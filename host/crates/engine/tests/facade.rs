@@ -2973,3 +2973,106 @@ fn show_declares_thinking_for_a_template_that_reads_enable_thinking_without_thin
     assert_eq!((row["family"].clone(), row["template_default_on"].clone(), row["server_default_on"].clone()), (json!("gemma4"), json!(false), json!(true)), "{table}");
     assert_eq!(row["named_levels"], json!(false), "only on and off: no levels of ours");
 }
+
+/// A Hugging Face stand-in for one file: `mode` "cut-once" answers the first whole-file request with
+/// the full length, half the bytes and a clean close, then honours Range; "missing" answers 404.
+/// Records the Range headers asked.
+fn fake_hugging_face(bytes: Vec<u8>, mode: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let ranges: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = ranges.clone();
+    std::thread::spawn(move || {
+        let mut cut = mode == "cut-once";
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut range = None;
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("range:") {
+                    range = Some(v.trim().to_string());
+                }
+            }
+            let mut stream = stream;
+            if mode == "missing" {
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
+            match range {
+                Some(r) => {
+                    seen.lock().unwrap().push(r.clone());
+                    let start: usize = r.trim_start_matches("bytes=").trim_end_matches('-').parse().unwrap();
+                    let part = &bytes[start..];
+                    let _ = write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n", part.len(), bytes.len() - 1, bytes.len());
+                    let _ = stream.write_all(part);
+                }
+                None => {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len());
+                    let _ = stream.write_all(if std::mem::take(&mut cut) { &bytes[..bytes.len() / 2] } else { &bytes });
+                }
+            }
+        }
+    });
+    (url, ranges)
+}
+
+/// A level from Hugging Face not on disk, behind `hf` (the offers' base); the first wait after a
+/// network failure is 50 ms.
+fn world_hf_level(hf: String, bytes: &[u8]) -> (Facade, std::path::PathBuf) {
+    let dir = scratch("facade-hf-pull");
+    let mut light = Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q8_0", &"ab".repeat(32));
+    light.hf = Some(earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), "level-Q8_0.gguf", bytes.len() as u64, &common::digest(bytes)));
+    let (router, _seen, _) = fake_router(vec![]);
+    let mut cfg = FacadeConfig::new(Catalog::new(vec![light]), Store::new(dir.join("own"), None), router);
+    cfg.listen_port = 0;
+    cfg.registry = "http://127.0.0.1:1".into();
+    cfg.offers_base = hf;
+    cfg.pull_retry = Duration::from_millis(50);
+    (Facade::start(cfg).unwrap(), dir)
+}
+
+/// Audit 2026-11-29: the first start's download was one attempt. A Wi-Fi drop or a CDN reset
+/// mid-file sent `{"error"}` to the setup, which stopped with «Preparazione interrotta» while its
+/// screen promised the download would resume by itself. A network failure once bytes have arrived
+/// is tried again from the partial file, and the stream ends in success with no error line.
+#[test]
+fn the_setup_s_download_resumes_by_itself_after_the_network_drops() {
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let (hf, ranges) = fake_hugging_face(bytes.clone(), "cut-once");
+    let (f, dir) = world_hf_level(hf, &bytes);
+    let (status, body) = request(f.port(), "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b"})));
+    assert_eq!(status, 200);
+    let events = lines(&body);
+    assert!(events.iter().all(|e| e.get("error").is_none()), "{events:?}");
+    assert_eq!(events.last().unwrap()["status"], "success", "{events:?}");
+    assert_eq!(*ranges.lock().unwrap(), vec!["bytes=150000-".to_string()], "resumed from the half that arrived");
+    let file = earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), "level-Q8_0.gguf", bytes.len() as u64, &common::digest(&bytes)).path(&dir.join("own"));
+    assert_eq!(std::fs::read(file).unwrap(), bytes);
+}
+
+/// What is not the network still fails at once with its reason: a file the server does not have
+/// (HTTP 404), and a first start with no network at all (nothing arrived yet), whose message says
+/// to check the connection and press Riprova.
+#[test]
+fn the_setup_s_download_still_fails_at_once_when_retrying_cannot_help() {
+    let (hf, _) = fake_hugging_face(vec![1, 2, 3], "missing");
+    let (f, _) = world_hf_level(hf, &[1, 2, 3]);
+    let started = std::time::Instant::now();
+    let (_, body) = request(f.port(), "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b"})));
+    let last = lines(&body).last().cloned().unwrap();
+    assert!(last["error"].as_str().is_some_and(|e| e.contains("HTTP Error 404")), "{last}");
+
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed = format!("http://127.0.0.1:{}", probe.local_addr().unwrap().port());
+    drop(probe);
+    let (f, _) = world_hf_level(closed, &[1, 2, 3]);
+    let (_, body) = request(f.port(), "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b"})));
+    let last = lines(&body).last().cloned().unwrap();
+    assert!(last["error"].as_str().is_some_and(|e| e.contains("connessione a internet")), "{last}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+}

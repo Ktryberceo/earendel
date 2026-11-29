@@ -62,6 +62,9 @@ pub struct FacadeConfig {
     pub warm_after_download: Vec<String>,
     /// Wait after a failed background download before trying it again.
     pub retry_after: Duration,
+    /// First wait before a streamed `/api/pull` (the setup's) tries again after the network failed
+    /// mid-download; the next ones are 3, 6 and 12 times longer ([`pull_retry_wait`]).
+    pub pull_retry: Duration,
     /// An answer the facade bounds (the caller set no `num_predict`) stops after this long.
     pub answer_time_limit: Duration,
     /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
@@ -166,6 +169,7 @@ impl FacadeConfig {
             pieces_support: crate::settings::support_dir(),
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
+            pull_retry: Duration::from_secs(5),
             // Long enough for a full-length answer (founder, 2026-11-29: the model's maximum output,
             // the largest served context) at the slowest measured speed, 8 tokens/s, plus two minutes of
             // reading; a caller that leaves or a Stop ends it sooner.
@@ -2632,7 +2636,7 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
             progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": f.size}));
             continue;
         }
-        let url = f.url(crate::offer_downloads::HUGGING_FACE);
+        let url = f.url(&inner.cfg.offers_base);
         let result = crate::offer_downloads::fetch(&url, &f.path(models), f.size, &f.sha256, &mut |done| {
             progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": done}));
         }, stop);
@@ -2777,28 +2781,86 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            let mut send_err = None;
-            let result = pull_tracked(
-                &inner,
-                &entry,
-                &mut |ev| {
-                    if send_err.is_none() {
-                        if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
-                            send_err = Some(e);
+            // The last event sent and when: repeated while the pull waits to try again.
+            let mut last: (Option<Value>, Instant) = (None, Instant::now());
+            let mut result = pull_sending(&inner, &entry, out, &mut last)?;
+            // The network failed once bytes had arrived (a Wi-Fi drop, a lid closed, a CDN reset):
+            // tried again from the partial file while the setup waits, as its screen promises
+            // (audit 2026-11-29: one attempt, and the first start stopped). Nothing arrived yet (no
+            // network at all), an HTTP error, a checksum or the disk still end it with the reason.
+            let mut attempt = 0;
+            loop {
+                let err = match result {
+                    Ok(()) => return Ok(()),
+                    Err(e) => e,
+                };
+                let arrived = inner.cfg.downloads.get(&entry.name).is_some_and(|p| p.done > 0);
+                if !(arrived && network_failure(&err)) {
+                    return out.send(format!("{}\n", json!({"error": err})).as_bytes());
+                }
+                let wait = pull_retry_wait(inner.cfg.pull_retry, attempt);
+                attempt += 1;
+                eprintln!("[earendel-engine] download of {} interrupted ({err}); tried again in {:.0} s from what arrived", entry.name, wait.as_secs_f64());
+                inner.cfg.downloads.set_state(&entry.name, State::Downloading);
+                // The setup reads with a 120 s timeout: the last event again now and then, until the
+                // next attempt and while the background holds the model (the same digest and bytes,
+                // so the setup's totals stay right).
+                let since = Instant::now();
+                while since.elapsed() < wait || lock.try_lock().is_err() {
+                    if last.1.elapsed() >= PULL_KEEPALIVE {
+                        if let Some(ev) = &last.0 {
+                            out.send(format!("{ev}\n").as_bytes())?;
                         }
+                        last.1 = Instant::now();
                     }
-                },
-                &AtomicBool::new(false),
-            );
-            if let Some(e) = send_err {
-                return Err(e);
-            }
-            match result {
-                Ok(()) => Ok(()),
-                Err(e) => out.send(format!("{}\n", json!({"error": e})).as_bytes()),
+                    std::thread::sleep(Duration::from_millis(50).min(wait));
+                }
+                result = pull_sending(&inner, &entry, out, &mut last)?;
             }
         }),
     )
+}
+
+/// [`pull_tracked`] with each event sent to `out` (the last one and its time kept in `last`); the
+/// caller gone is the outer error.
+fn pull_sending(inner: &Inner, entry: &Entry, out: &mut crate::http::Chunks, last: &mut (Option<Value>, Instant)) -> std::io::Result<Result<(), String>> {
+    let mut send_err = None;
+    let result = pull_tracked(
+        inner,
+        entry,
+        &mut |ev| {
+            if send_err.is_none() {
+                if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
+                    send_err = Some(e);
+                }
+            }
+            *last = (Some(ev), Instant::now());
+        },
+        &AtomicBool::new(false),
+    );
+    match send_err {
+        Some(e) => Err(e),
+        None => Ok(result),
+    }
+}
+
+/// How often a streamed pull waiting to try again repeats its numbers: under the setup's 120 s read
+/// timeout, and rare enough that its «non avanza» hint (after 30 s without news) stays up.
+const PULL_KEEPALIVE: Duration = Duration::from_secs(90);
+
+/// The wait before attempt `attempt + 1` of a streamed pull: 1, 3, 6, then 12 times `first`.
+fn pull_retry_wait(first: Duration, attempt: u32) -> Duration {
+    first * [1, 3, 6, 12][attempt.min(3) as usize]
+}
+
+/// A download error that is the network (connect, timeout, a connection cut or closed before the
+/// end): worth trying again from the partial file. Not an HTTP status, a checksum, the disk.
+fn network_failure(err: &str) -> bool {
+    const LEAD: &str = " non raggiungibile (";
+    if let Some(i) = err.find(LEAD) {
+        return !err[i + LEAD.len()..].starts_with("HTTP Error");
+    }
+    err.contains(": arrivati ") && err.contains(" byte su ")
 }
 
 /// The models of `cfg.background` that are missing, one after the other; a failed one is tried
