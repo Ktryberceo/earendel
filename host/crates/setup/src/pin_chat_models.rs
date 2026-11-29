@@ -309,6 +309,16 @@ pub fn scripts_dir() -> PathBuf {
 
 // ----------------------------------------------------------------------------- admin requests
 
+/// `url` with the engine's `port` when it is an Earendel entry (loopback, or Docker's
+/// host.docker.internal, with a port) on another port; None otherwise.
+pub fn follow_engine(url: &str, port: u16) -> Option<String> {
+    let rest = url.strip_prefix("http://")?;
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (host, old) = authority.rsplit_once(':')?;
+    let old: u16 = old.parse().ok()?;
+    (["127.0.0.1", "localhost", "[::1]", "host.docker.internal"].contains(&host) && old != port).then(|| format!("http://{host}:{port}{path}"))
+}
+
 /// What `request()` returns as payload: decoded JSON, `None` for an empty body, or the raw text of
 /// an error body that is not JSON.
 #[derive(Debug, Clone)]
@@ -672,6 +682,60 @@ impl Pins<'_> {
         self.ensure_function(BUDGET_ID, &body, token, "Non sono riuscito a installare il filtro del contesto.")
     }
 
+    /// The engine's address as the chat keeps it: Open WebUI saves its Ollama connection and the
+    /// documents' embedding address, and a saved value wins over the environment. The engine moves
+    /// off 11434 when another program holds it (earendel-address), so an Earendel entry (loopback or
+    /// Docker's host.docker.internal) whose port is not the engine's is moved to it; a server the
+    /// person added stays. Nothing is written when they already match.
+    pub fn ensure_engine_address(&self, token: &str) -> PyResult<bool> {
+        let Some(port) = self.ollama_url.rsplit(':').next().and_then(|p| p.trim_end_matches('/').parse::<u16>().ok()) else {
+            return Ok(true);
+        };
+        let (status, cfg) = self.get("/ollama/config", token)?;
+        let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
+            self.say("Non sono riuscito a leggere il collegamento della chat al motore.");
+            return Ok(false);
+        };
+        if let Some(Val::List(urls)) = cfg.get("OLLAMA_BASE_URLS") {
+            let changed = urls.iter().any(|u| u.as_str().and_then(|u| follow_engine(u, port)).is_some());
+            let moved: Vec<Val> = urls.iter().map(|u| u.as_str().and_then(|u| follow_engine(u, port)).map(Val::Str).unwrap_or_else(|| u.clone())).collect();
+            if changed {
+                let body = dict(vec![
+                    ("ENABLE_OLLAMA_API", cfg.get("ENABLE_OLLAMA_API").cloned().unwrap_or(Val::Bool(true))),
+                    ("OLLAMA_BASE_URLS", Val::List(moved)),
+                    ("OLLAMA_API_CONFIGS", cfg.get("OLLAMA_API_CONFIGS").cloned().unwrap_or(Val::Dict(vec![]))),
+                ]);
+                let (status, _) = self.post("/ollama/config/update", &body, token)?;
+                if status != 200 {
+                    self.say("Non sono riuscito a collegare la chat al motore sulla sua porta. Riapri Earendel per riprovare.");
+                    return Ok(false);
+                }
+            }
+        }
+        let (status, emb) = self.get("/api/v1/retrieval/embedding", token)?;
+        let Some(emb) = emb.dict().filter(|_| status == 200) else {
+            self.say("Non sono riuscito a leggere la configurazione dei documenti.");
+            return Ok(false);
+        };
+        let url = emb.get("ollama_config").and_then(|c| c.get("url")).and_then(Val::as_str).and_then(|u| follow_engine(u, port));
+        if let (Some(url), Some("ollama")) = (url, emb.get("RAG_EMBEDDING_ENGINE").and_then(Val::as_str)) {
+            let mut ollama = emb.get("ollama_config").cloned().unwrap_or(Val::Dict(vec![]));
+            ollama.set("url", Val::Str(url));
+            let mut body = dict(vec![("ollama_config", ollama)]);
+            for key in ["RAG_EMBEDDING_ENGINE", "RAG_EMBEDDING_MODEL", "RAG_EMBEDDING_BATCH_SIZE", "ENABLE_ASYNC_EMBEDDING", "RAG_EMBEDDING_CONCURRENT_REQUESTS"] {
+                if let Some(v) = emb.get(key) {
+                    body.set(key, v.clone());
+                }
+            }
+            let (status, _) = self.post("/api/v1/retrieval/embedding/update", &body, token)?;
+            if status != 200 {
+                self.say("Non sono riuscito a collegare la ricerca nei documenti al motore. Riapri Earendel per riprovare.");
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Documents attached to a chat are always searched: embedded (qwen3-embedding, 3.77 GB at 4096
     /// tokens, inside the engine's one memory budget) and the relevant pieces retrieved. Founder's
     /// decision 2026-10-31: before, setup turned on `BYPASS_EMBEDDING_AND_RETRIEVAL` and full
@@ -896,6 +960,7 @@ impl Pins<'_> {
         failed |= !self.ensure_vision_filter(&token)?;
         failed |= !self.ensure_budget_filter(&token)?;
         failed |= !self.ensure_retrieval_config(&token)?;
+        failed |= !self.ensure_engine_address(&token)?;
         failed |= !self.ensure_memories_off(&token)?;
         // dict.fromkeys([*names, *CHAT_MODELS])
         let mut order: Vec<Val> = Vec::new();
@@ -1314,6 +1379,53 @@ mod tests {
         // Nothing in the setup sources turns the bypass on again.
         let source = include_str!("pin_chat_models.rs");
         assert!(!source.contains(&["\"BYPASS_EMBEDDING_AND_RETRIEVAL\", Val::Bool(", "true)"].concat()));
+    }
+
+    /// The engine moved off 11434 (Ollama holds it, earendel-address): the chat's saved connection
+    /// and its documents' embedding address follow it, in Docker (host.docker.internal) as on the
+    /// Mac; a server the person added stays; nothing is written when they already match.
+    #[test]
+    fn the_chats_engine_address_follows_the_engine() {
+        use crate::testing::{respond, FakeServer};
+        for (saved, updated) in [(11434, true), (11435, false)] {
+            let server = FakeServer::start(move |seen, stream| {
+                let body = match seen.path.as_str() {
+                    "/ollama/config" => format!("{{\"ENABLE_OLLAMA_API\": true, \"OLLAMA_BASE_URLS\": [\"http://host.docker.internal:{saved}\", \"http://10.0.0.5:11434\"], \"OLLAMA_API_CONFIGS\": {{\"0\": {{\"prefix_id\": \"\"}}}}}}"),
+                    "/api/v1/retrieval/embedding" => format!("{{\"status\": true, \"RAG_EMBEDDING_ENGINE\": \"ollama\", \"RAG_EMBEDDING_MODEL\": \"qwen3-embedding:4b\", \"RAG_EMBEDDING_BATCH_SIZE\": 1, \"ENABLE_ASYNC_EMBEDDING\": true, \"RAG_EMBEDDING_CONCURRENT_REQUESTS\": 0, \"ollama_config\": {{\"url\": \"http://127.0.0.1:{saved}\", \"key\": \"\"}}}}"),
+                    _ => "{\"status\": true}".to_string(),
+                };
+                respond(stream, 200, body.as_bytes());
+            });
+            let docker = OkDocker;
+            let pins = Pins {
+                chat_url: server.url.clone(),
+                ollama_url: "http://127.0.0.1:11435".into(),
+                email: "test".into(),
+                password: "test".into(),
+                scripts: repo_scripts(),
+                profile: Profile::new(32768).unwrap(),
+                docker: &docker,
+                messages: RefCell::new(vec![]),
+                echo: false,
+                chat_db: None,
+            };
+            assert!(pins.ensure_engine_address("t").unwrap());
+            let requests = server.requests();
+            let sent = |path: &str| -> Vec<serde_json::Value> { requests.iter().filter(|r| r.path == path).map(|r| r.json()).collect() };
+            let (connection, embedding) = (sent("/ollama/config/update"), sent("/api/v1/retrieval/embedding/update"));
+            if updated {
+                assert_eq!(connection.len(), 1);
+                assert_eq!(connection[0]["OLLAMA_BASE_URLS"], serde_json::json!(["http://host.docker.internal:11435", "http://10.0.0.5:11434"]));
+                assert_eq!(connection[0]["OLLAMA_API_CONFIGS"], serde_json::json!({"0": {"prefix_id": ""}}), "its settings keep their index");
+                assert_eq!(connection[0]["ENABLE_OLLAMA_API"], true);
+                assert_eq!(embedding.len(), 1);
+                assert_eq!(embedding[0]["ollama_config"]["url"], "http://127.0.0.1:11435");
+                assert_eq!(embedding[0]["RAG_EMBEDDING_MODEL"], "qwen3-embedding:4b");
+                assert_eq!(embedding[0]["RAG_EMBEDDING_ENGINE"], "ollama");
+            } else {
+                assert!(connection.is_empty() && embedding.is_empty(), "{connection:?} {embedding:?}");
+            }
+        }
     }
 
     /// Live test final17: Open WebUI's own add_memory made the chat say "Ho memorizzato" and loaded
