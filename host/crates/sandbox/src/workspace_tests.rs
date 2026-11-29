@@ -2068,3 +2068,20 @@ fn an_unfinished_venv_of_the_host_is_made_again() {
     let again = workspace.run_shell(Some("python3 main.py"), None, 300.0, &crate::runs::Input::None).unwrap();
     assert!(again.ok && root.join("build/venv/model-note.txt").exists(), "{again:?}");
 }
+
+/// Audit 2026-11-29: a shell line over 8,192 characters (a here-document that writes a file) came
+/// back as a bare `invalid_command`. A line holds up to 64 KiB now, and a longer one is refused as
+/// `command_too_long`.
+#[test]
+fn a_long_shell_line_runs_and_a_too_long_one_says_so() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("long"));
+    let body = "x".repeat(20_000);
+    let line = format!("cat > build/out.txt <<'EOF'\n{body}\nEOF\nwc -c < build/out.txt");
+    let ran = workspace.run_shell(Some(&line), None, 60.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "20001", "{ran:?}");
+    let too_long = "x".repeat(crate::workspace::MAX_SHELL_CHARS + 1);
+    let refused = workspace.run_shell(Some(&too_long), None, 60.0, &crate::runs::Input::None).unwrap();
+    assert_eq!(refused.reason.as_deref(), Some("command_too_long"), "{refused:?}");
+    assert_eq!(workspace.run_shell(Some(""), None, 60.0, &crate::runs::Input::None).unwrap().reason.as_deref(), Some("invalid_command"));
+}

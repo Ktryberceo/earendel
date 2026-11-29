@@ -80,8 +80,9 @@ pub const SHELL_TOOLS: &[&str] = &[
     "pr", "printenv", "sha1sum", "sha256sum", "sha512sum", "shasum", "sum", "sw_vers", "truncate",
     "uuidgen", "whoami",
 ];
-/// `MAX_SHELL_CHARS = 8192`
-pub const MAX_SHELL_CHARS: usize = 8192;
+/// The longest shell line (characters). It was 8192, and a here-document that writes a file went
+/// over it with a bare `invalid_command` (audit 2026-11-29); a longer line is `command_too_long`.
+pub const MAX_SHELL_CHARS: usize = 65536;
 /// `SHELL_COMMAND`: zsh in sh emulation. macOS /bin/sh (bash 3.2) writes here-documents to /tmp
 /// whatever TMPDIR says, and /tmp is not writable in the sandbox (2026-10-25 bench); zsh takes
 /// their folder from TMPPREFIX and also accepts [[ ]]. --no-rcs: no startup files (not -f: after

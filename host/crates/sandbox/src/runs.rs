@@ -1625,11 +1625,12 @@ except (SyntaxError, ValueError) as e:
         timeout: f64,
         stdin: &Input,
     ) -> Result<Report> {
-        let Some(script) = script
-            .filter(|s| (1..=MAX_SHELL_CHARS).contains(&s.chars().count()) && !s.contains('\0'))
-        else {
+        let Some(script) = script.filter(|s| !s.is_empty() && !s.contains('\0')) else {
             return Ok(Report::base(true).with_reason("invalid_command"));
         };
+        if script.chars().count() > MAX_SHELL_CHARS {
+            return Ok(Report::base(true).with_reason("command_too_long"));
+        }
         // npm --offline needs a writable cache: the curated one is cloned into build/ first. A
         // failed clone shows as npm's own ENOTCACHED.
         if crate::offline::mentions_npm(script) {

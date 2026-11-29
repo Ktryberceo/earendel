@@ -4052,7 +4052,7 @@ impl Job {
         if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
             return Err(JobError::cancelled());
         }
-        let blocked = ["command_not_allowed", "invalid_command", "missing_built_program", "command_path_outside_project", "workspace_busy"];
+        let blocked = ["command_not_allowed", "invalid_command", "command_too_long", "missing_built_program", "command_path_outside_project", "workspace_busy"];
         if !argv.is_empty() && !get(&result, "reason").as_str().is_some_and(|r| blocked.contains(&r)) {
             self.note_input_run(h, &argv, stdin)?;
             if argv.len() > 1 && argv[0].as_str().is_some_and(|p| ["python3", "python", "node"].contains(&p)) {
@@ -4095,6 +4095,12 @@ impl Job {
             if py::truthy(get(&result, key)) {
                 py::set(&mut feedback, key, get(&result, key).clone());
             }
+        }
+        if get(&result, "reason").as_str() == Some("command_too_long") {
+            py::set(&mut feedback, "detail", s(&format!(
+                "A command line holds at most {} characters. Write a long file with write_file (in parts with apply_edit if it is very long), or pass long input with stdin, then run a short command.",
+                earendel_sandbox::workspace::MAX_SHELL_CHARS
+            )));
         }
         let cap = self.tcfg().output_excerpt_bytes;
         let mut cut = false;

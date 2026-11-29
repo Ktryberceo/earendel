@@ -5141,6 +5141,23 @@ fn number_and_boolean_arguments_are_taken_as_their_text() {
     assert!(detail.contains("command"), "names the argument: {detail}");
 }
 
+/// Audit 2026-11-29: a shell line over the sandbox's limit came back as a bare `invalid_command`. The
+/// refusal says what the limit is and what to do instead.
+#[test]
+fn a_command_line_too_long_says_the_limit_and_the_way() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": null, "stdout": "", "stderr": "", "reason": "command_too_long"}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let out = guarded(&job, &h, "run_command", json!({"command": "cat > data.txt <<'EOF'\nlong\nEOF"}), 1);
+    assert_eq!(out["reason"], json!("command_too_long"), "{out}");
+    let detail = py::str_of(&out["detail"]);
+    assert!(detail.contains("65536") && detail.contains("write_file"), "{detail}");
+}
+
 /// Audit 2026-11-29: a call with a wrong or missing argument name came back as a bare
 /// `arguments_mismatch`, so the model had to guess which name was wrong. The refusal names the
 /// unknown and the missing arguments and says what to send, in the job and in a helper.
