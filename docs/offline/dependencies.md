@@ -105,7 +105,6 @@ development tooling, not something a person's Mac needs.
   `~/Library/Caches/Earendel/toolchains` or `--offline` from a kit folder; checks every SHA-256
   before extracting, never runs downloaded code (Rust components are copied by their
   `manifest.in`), builds beside the output and renames into place, never overwrites a pack.
-- The frozen Python host (`scripts/developer_workspace.py`, rollback only) still searches Homebrew.
 
 Not yet done, in order of value:
 

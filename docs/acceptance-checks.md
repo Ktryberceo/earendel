@@ -100,7 +100,7 @@ examples to keep; collecting them is left to the training dataset work (`trainin
 
 | Python | Rust |
 |---|---|
-| `scripts/developer_checker.py` | `host/crates/job/src/developer_checker.rs` (texts in `host/crates/job/texts/checker_*`, from `tests/rust_port/extract_job_texts.py`) |
+| `scripts/developer_checker.py` (removed 2026-11-29) | `host/crates/job/src/developer_checker.rs` (texts in `host/crates/job/texts/checker_*`, from `tests/rust_port/extract_job_texts.py`) |
 | `ToolLoopJob.make_contract`, `run_checker`, `acceptance_verdict` (`scripts/developer_tools.py`) | same names in `host/crates/job/src/tool_loop.rs` |
 | `developer_runtime.delivery_headline`, `acceptance_receipt` | `host/crates/host/src/developer_runtime.rs` |
 | `contract_first` on the app's job class | `developer_runtime/jobs.rs`, `job_runner.rs` |
