@@ -98,8 +98,18 @@ pub const PREVIEW_KEY: &str = "earendel_previews";
 /// task loop before routing. Open WebUI's CSV reading splits `4,2` at the comma (owui-native live
 /// test 2026-10-30: 9 km instead of 9.4), so the chat answer gets the file as it is.
 pub const TEXT_KEY: &str = "earendel_texts";
-/// Text attachments up to this size are read whole for the chat answer.
-pub const TEXT_MAX_BYTES: usize = 64 * 1024;
+/// Text attachments up to this many characters are read whole for the chat answer: the chat filter's
+/// own whole-file size (context_budget `SMALL_FILE_CHARS`). Past it the filter sends a table's card or
+/// first rows and says the other rows are not there (audit 2026-11-29: 64 KB went whole here, so the
+/// message held the rows the prompt said were missing).
+pub const TEXT_MAX_CHARS: usize = 24_000;
+
+/// The exact text of an attachment for the chat answer ([`TEXT_KEY`]), without a byte-order mark;
+/// `None` when it is not UTF-8 or longer than [`TEXT_MAX_CHARS`].
+pub fn exact_text(payload: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(payload).ok()?.trim_start_matches('\u{feff}');
+    (text.chars().count() <= TEXT_MAX_CHARS).then_some(text)
+}
 /// A command that only reads attachments this small is answered in the chat on their exact text.
 pub const READ_IN_CHAT_BYTES: usize = 4 * 1024;
 pub const PROJECT_HEADER: &str = "x-earendel-project";

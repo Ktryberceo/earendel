@@ -213,10 +213,8 @@ pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -
             Ok(ex) if ex.status == 200 => {
                 if let Some(lines) = crate::chat_commands::attachment_preview(name, &ex.payload) {
                     found.insert(id.to_string(), json!(lines));
-                    if ex.payload.len() <= crate::chat_agent::TEXT_MAX_BYTES {
-                        if let Ok(text) = std::str::from_utf8(&ex.payload) {
-                            texts.insert(id.to_string(), json!({"name": name, "text": text.trim_start_matches('\u{feff}')}));
-                        }
+                    if let Some(text) = crate::chat_agent::exact_text(&ex.payload) {
+                        texts.insert(id.to_string(), json!({"name": name, "text": text}));
                     }
                 }
             }

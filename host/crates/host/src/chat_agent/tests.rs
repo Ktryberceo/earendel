@@ -853,3 +853,21 @@ fn the_route_waits_for_a_slow_model() {
     }
     assert!(agent_timeout_s() >= (ROUTER_OUTPUT_TOKENS + 768) as f64 / 8.0 + 120.0, "{}", agent_timeout_s());
 }
+
+/// Audit 2026-11-29: a table between 24,000 characters and 64 KB went whole in the person's message
+/// (the exact text) while the chat filter sent its card and said its rows were not there. One rule
+/// decides: the exact text only up to the filter's own whole-file size (context_budget
+/// SMALL_FILE_CHARS); past it the filter's card or sample is all the prompt has.
+#[test]
+fn the_exact_text_of_an_attachment_stops_where_the_filter_stops_sending_it_whole() {
+    let filter = include_str!("../../../../../scripts/context_budget.py");
+    assert!(filter.contains("\nSMALL_FILE_CHARS = 24_000\n") && TEXT_MAX_CHARS == 24_000, "the filter's threshold and this one are one rule");
+    let row = "2026-03-01;Fornitore Alfa;1.234,50\n";
+    let small = row.repeat(TEXT_MAX_CHARS / row.chars().count());
+    assert_eq!(exact_text(small.as_bytes()), Some(small.as_str()));
+    let table = row.repeat(30_000 / row.len());
+    assert!(table.len() < 64 * 1024 && table.chars().count() > TEXT_MAX_CHARS);
+    assert_eq!(exact_text(table.as_bytes()), None);
+    assert_eq!(exact_text("\u{feff}a;b\n".as_bytes()), Some("a;b\n"));
+    assert_eq!(exact_text(&[0xff, 0xfe, 0x00]), None);
+}
