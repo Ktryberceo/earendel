@@ -186,12 +186,25 @@ def code_lines(name, text):
             yield number, line
 
 
+def source_files():
+    roots = ('host', 'scripts', 'packaging', 'tests', 'bench', 'continue')
+    if (ROOT / '.git').exists():
+        return subprocess.check_output(['git', 'ls-files', *roots], cwd=ROOT, text=True).splitlines()
+    # Source archives have no Git index. Scan their shipped sources, pruning build output and
+    # the sealed release gate before walking into either directory.
+    files = []
+    for root in roots:
+        for directory, children, names in os.walk(ROOT / root):
+            parent = Path(directory).relative_to(ROOT)
+            children[:] = [child for child in children if child != 'target' and parent / child != Path('bench/gate')]
+            files.extend((parent / name).as_posix() for name in names)
+    return files
+
+
 class NoPortWrittenByHand(unittest.TestCase):
     def test_every_caller_reads_the_address_from_the_one_setting(self):
-        files = subprocess.run(['git', 'ls-files', 'host', 'scripts', 'packaging', 'tests', 'bench', 'continue'],
-                               cwd=ROOT, capture_output=True, text=True, check=True).stdout.split('\n')
         stray = []
-        for name in files:
+        for name in source_files():
             if not CODE.search(name) or name in ALLOWED_FILES or name.startswith(('tests/rust_port/', 'bench/gate/')):
                 continue
             path = ROOT / name
