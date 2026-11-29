@@ -5074,6 +5074,19 @@ fn a_refused_write_says_why_and_what_to_do() {
     assert!(py::str_of(&outside["detail"]).contains("relative"), "{outside}");
 }
 
+/// Audit 2026-11-29: ps (setuid) and pgrep/pkill (the whole Mac's process list) cannot work in the
+/// protected terminal; the model reads that and how to reach its own processes instead.
+#[test]
+fn ps_and_pgrep_failures_say_how_to_reach_the_commands_own_processes() {
+    use crate::tool_loop::{terminal_limit_note, wall_sign_in};
+    for output in ["zsh:1: operation not permitted: ps", "sysmon request failed with error: sysmond service not found\npgrep: Cannot get process list", "pkill: Cannot get process list"] {
+        let note = terminal_limit_note(output).unwrap_or_default();
+        assert!(note.contains("kill <pid>") && note.contains("$!"), "{output}: {note}");
+        assert_eq!(wall_sign_in(output, "/Users/p/app/"), None, "{output}");
+    }
+    assert_eq!(terminal_limit_note("AssertionError: 3 != 4"), None);
+}
+
 /// Audit 2026-11-29: every «operation not permitted» was explained as «outside the project folder»,
 /// in «Ask» too (a card saying the command writes outside the project, then a rerun without the
 /// sandbox). Only a message that names a path outside the project is the folder wall; a refused port

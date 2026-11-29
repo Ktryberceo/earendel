@@ -445,6 +445,18 @@ fn wall_note(kind: &str, output: &str) -> String {
     }
 }
 
+/// What the model reads when a command in the protected terminal met one of its limits that is not
+/// the folder or network wall, with what to do instead; None for any other failure.
+pub fn terminal_limit_note(output: &str) -> Option<&'static str> {
+    let lower = output.to_lowercase();
+    // `ps` is setuid (no sandboxed process may start one); pgrep and pkill ask the system for every
+    // process of the Mac, which the terminal does not give (audit 2026-11-29).
+    if lower.contains("operation not permitted: ps") || lower.contains("sysmon request failed") || lower.contains("cannot get process list") {
+        return Some("ps, pgrep and pkill do not work in this terminal: they need every process of the Mac. A command reaches its own processes: keep a pid with $! (or jobs and kill %1) and stop it with kill <pid>; lsof -p <pid> shows what it holds. Whatever a command leaves running is stopped when it ends.");
+    }
+    None
+}
+
 /// The sentence the «Chiedi» card shows: why this command is asked. `again`: it already ran in the
 /// protected terminal and stopped at the wall, so a yes runs it from the start.
 fn outside_why(kind: &str, again: bool) -> String {
@@ -3959,6 +3971,11 @@ impl Job {
         } else if let Some(kind) = wall {
             let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
             py::set(&mut feedback, "host_note", s(&wall_note(kind, &output)));
+        } else if let Some(note) = (level != "strict" && !opened && !py::truthy(get(&result, "ok")))
+            .then(|| terminal_limit_note(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")))))
+            .flatten()
+        {
+            py::set(&mut feedback, "host_note", s(note));
         } else if level == "strict"
             && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")

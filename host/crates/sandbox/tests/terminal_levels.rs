@@ -391,3 +391,25 @@ fn protected_commands_reach_their_own_standard_streams_and_dev_zero() {
     assert_eq!(report.stdout, "out\nin\nviafd\n000000\nsubstituted\n0\n", "{report:?}");
     assert_eq!(report.stderr, "err\n", "{report:?}");
 }
+
+/// Audit 2026-11-29: a command could signal only its direct children, so a script could not stop
+/// a server its own subshell started, and lsof saw nothing. A run reaches every
+/// process of its own sandbox (kill, lsof -p), and no process outside it. ps (setuid) and
+/// pgrep/pkill (the whole Mac's process list) stay unavailable; the job's note says so.
+#[test]
+fn protected_commands_see_and_stop_their_own_processes_only() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let report = sh(
+        &mut workspace,
+        "sh -c 'sleep 30 & echo $! > build/grandchild; wait' & sleep 1; pid=$(cat build/grandchild); kill -0 $pid && echo alive; lsof -p $pid >/dev/null && echo seen; kill $pid && echo stopped; wait; kill -0 $pid 2>/dev/null || echo gone",
+    );
+    assert_eq!(report.stdout, "alive\nseen\nstopped\ngone\n", "{report:?}");
+    // Another run's process stays out of reach: this one is outside the sandbox altogether.
+    let mut outside = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let report = sh(&mut workspace, &format!("kill {} 2>&1 | grep -c 'not permitted'", outside.id()));
+    let alive = outside.try_wait().unwrap().is_none();
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert!(alive, "a process of another sandbox was stopped: {report:?}");
+    assert_eq!(report.stdout, "1\n", "{report:?}");
+}

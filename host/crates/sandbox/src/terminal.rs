@@ -135,6 +135,7 @@ pub fn protected_policy<S: AsRef<str>>(
     named.dedup();
     lines.push(format!("(allow process-exec {} {})", subpaths(&exec), literals(&named)));
     lines.extend(PROTECTED_DEVICES.iter().map(|line| (*line).to_owned()));
+    lines.extend(PROTECTED_PROCESSES.iter().map(|line| (*line).to_owned()));
     lines.extend(PROTECTED_IPC.iter().map(|line| (*line).to_owned()));
     lines.push(format!("(deny process-exec {})", literals(CLOSED_PROGRAMS)));
     Ok(lines.join("\n"))
@@ -149,6 +150,14 @@ const PROTECTED_DEVICES: &[&str] = &[
     "(allow file-read* file-write* (literal \"/dev/stdin\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (subpath \"/dev/fd\"))",
     "(allow file-read* (literal \"/dev/zero\"))",
 ];
+
+/// Signals and process facts within the run's own sandbox: a script stops a server its subshell
+/// started (only direct children could be signalled), and `lsof -p`, `kill`, `jobs` see the run's
+/// processes (audit 2026-11-29). Each run has its own sandbox, so neither reaches another run (the
+/// background command beside it) or any other process of the Mac. `ps` is setuid, which no
+/// sandboxed process may start, and `pgrep`/`pkill` ask the system for every process of the Mac:
+/// both stay unavailable, and the job's note says so.
+const PROTECTED_PROCESSES: &[&str] = &["(allow signal (target same-sandbox))", "(allow process-info* (target same-sandbox))"];
 
 /// POSIX semaphores and shared memory, by the names Python's multiprocessing (`/mp-` semaphores,
 /// `/psm_` segments) and joblib's loky (`/loky-`) give them: without them a Lock, Pool, Queue or
