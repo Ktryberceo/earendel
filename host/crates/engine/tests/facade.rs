@@ -121,6 +121,13 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             loaded.lock().unwrap().push(body["model"].as_str().unwrap().to_string());
             json_reply(&mut stream, "200 OK", json!({"success": true}))
         }
+        // "refuse-unload:<id>" among the loaded models: every unload of that model is refused;
+        // "refuse-unload-once:<id>": only the next one. The model stays loaded.
+        ("POST", "/models/unload") if loaded.lock().unwrap().iter().any(|m| ["refuse-unload", "refuse-unload-once"].iter().any(|k| *m == format!("{k}:{}", body["model"].as_str().unwrap_or("")))) => {
+            let once = format!("refuse-unload-once:{}", body["model"].as_str().unwrap_or(""));
+            loaded.lock().unwrap().retain(|m| *m != once);
+            json_reply(&mut stream, "500 Internal Server Error", json!({"error": {"code": 500, "message": "failed to stop the model's server"}}))
+        }
         ("POST", "/models/unload") => {
             loaded.lock().unwrap().retain(|m| m != body["model"].as_str().unwrap());
             json_reply(&mut stream, "200 OK", json!({"success": true}))
@@ -1327,6 +1334,42 @@ fn the_documents_model_is_unloaded_soon_after_its_last_use() {
     std::thread::sleep(Duration::from_millis(1000));
     let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3-embedding-4b").count();
     assert_eq!(unloads, 1);
+}
+
+/// Audit 2026-11-29 (#12): the router's answer to an unload was ignored and the model counted out of
+/// memory for 30 s, so the policy could load another model beside it. A refused unload is reported
+/// (engine.log, and to the caller that asked for it) and the model still counts as loaded.
+#[test]
+fn a_refused_unload_is_reported_and_the_model_still_counts_as_loaded() {
+    let w = world(vec!["qwen3.5-9b", "qwen3.6-35b-coding", "refuse-unload:qwen3.5-9b"]);
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": 0})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 502, "{text}");
+    assert!(text.contains("qwen3.5:9b") && text.contains("HTTP 500"), "what happened: {text}");
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert!(ps["models"].as_array().unwrap().iter().any(|m| m["name"] == "qwen3.5:9b"), "{ps}");
+    // «Libera memoria» lists what left and what did not, and counts only what left.
+    let freed: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/models/unload-idle", None).1).unwrap();
+    assert_eq!(freed["unloaded"].as_array().unwrap().len(), 1, "{freed}");
+    assert_eq!(freed["not_unloaded"].as_array().unwrap().len(), 1, "{freed}");
+    let heavy_only: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/models/unload-idle", None).1).unwrap();
+    assert_eq!(heavy_only["freed_gb"], json!(0.0), "Light did not leave: nothing counted freed: {heavy_only}");
+}
+
+/// The keep-alive reaper removed a model's keep before its unload: one the router refused stayed in
+/// memory with no deadline, never tried again. It is tried again a little later.
+#[test]
+fn a_timed_out_model_whose_unload_was_refused_is_unloaded_on_a_later_try() {
+    let w = world(vec!["refuse-unload-once:qwen3.5-9b"]);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": 0.2})));
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
+    let t = std::time::Instant::now();
+    while unloads(&w) < 2 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(unloads(&w), 2, "refused once, then unloaded");
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert!(ps["models"].as_array().unwrap().is_empty(), "{ps}");
 }
 
 /// Live test final15: six web searches in a row and Open WebUI's "Tool-call limit reached" instead

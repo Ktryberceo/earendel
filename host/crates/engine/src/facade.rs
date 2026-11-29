@@ -551,7 +551,9 @@ fn models_in(v: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-fn unload(inner: &Inner, id: &str) {
+/// `id` leaves memory with its chats' slots saved first, so a later question restores them
+/// ([`router_unload`]).
+fn unload(inner: &Inner, id: &str) -> Result<(), String> {
     if let Some(c) = &inner.cfg.slots {
         // Its chats are saved now, so a later question restores them.
         for line in c.save_all(inner.cfg.router_port, id) {
@@ -559,7 +561,41 @@ fn unload(inner: &Inner, id: &str) {
         }
         c.forget(id);
     }
-    let _ = router_post(inner, "/models/unload", &json!({"model": id}));
+    router_unload(inner, id)
+}
+
+/// Asks the router to unload `id`. Ok once it left memory: the router said so (2xx), or it refused
+/// a model it no longer lists in memory (nothing was left to unload). Only then is `id` counted out
+/// at once ([`loaded_now`]); a refusal is written to engine.log, `id` still counts as loaded, and
+/// the Err says what the router answered (audit 2026-11-29 #12: every answer was taken as success
+/// and the model counted gone for 30 s, so another could load beside it).
+fn router_unload(inner: &Inner, id: &str) -> Result<(), String> {
+    let why = match router_post(inner, "/models/unload", &json!({"model": id})) {
+        Ok((status, _)) if (200..300).contains(&status) => None,
+        Ok((status, body)) => Some(format!("llama-server answered HTTP {status}: {}", String::from_utf8_lossy(&body).chars().take(200).collect::<String>().trim())),
+        Err(e) => Some(e),
+    };
+    let gone = why.is_none() || router_models(inner).is_ok_and(|m| !m.iter().any(|(m, s)| m == id && in_memory(s)));
+    if gone {
+        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), Instant::now());
+        return Ok(());
+    }
+    let why = why.unwrap_or_default();
+    eprintln!("[earendel-engine] {id} not unloaded: {why}; it still counts as loaded");
+    Err(why)
+}
+
+/// A refused unload of a model whose keep had ended ([`reap`], [`leave`]) is tried again this long
+/// after (ten reaper ticks), not at every tick.
+fn unload_retry(inner: &Inner) -> Duration {
+    inner.cfg.reaper_interval * 10
+}
+
+/// `id`'s unload was refused after its keep was removed: it gets a deadline again, so the reaper
+/// tries once more ([`unload_retry`]); a request that came meanwhile keeps its own entry.
+fn retry_unload_later(inner: &Inner, id: &str) {
+    let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+    keep.entry(id.to_string()).or_insert_with(|| Keep { deadline: Instant::now().checked_add(unload_retry(inner)), ..Keep::default() });
 }
 
 fn reap(inner: &Inner) {
@@ -573,7 +609,9 @@ fn reap(inner: &Inner) {
         due
     };
     for id in due {
-        unload(inner, &id);
+        if unload(inner, &id).is_err() {
+            retry_unload_later(inner, &id);
+        }
     }
 }
 
@@ -897,8 +935,8 @@ fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[Str
         let how = if v.model(m).is_some_and(|x| x.resident) { "unloaded explicitly" } else { "unloaded" };
         let gb = v.model(m).map_or(0.0, |x| x.gb);
         eprintln!("[earendel-engine] {m} {how} to make room for {id} ({gb:.1} GB; {} GB read)", v.reading.strict_gb.map_or("?".into(), |a| format!("{a:.1}")));
-        unload(inner, m);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(m.clone(), Instant::now());
+        // A refusal is in engine.log and `m` still counts as loaded for the next decision.
+        let _ = unload(inner, m);
     }
 }
 
@@ -982,9 +1020,11 @@ fn relieve_pressure(inner: &Inner) {
         }
         if idle {
             eprintln!("[earendel-engine] memory pressure held {:.0} s: {id} unloaded, back with one slot", started.elapsed().as_secs_f64());
-            inner.pressure_capped.store(true, Ordering::SeqCst);
-            unload(inner, &id);
-            *since = None;
+            // Refused: the pressure still holds, and the next tick tries again.
+            if unload(inner, &id).is_ok() {
+                inner.pressure_capped.store(true, Ordering::SeqCst);
+                *since = None;
+            }
         } else {
             let mut step = inner.step_down.lock().unwrap_or_else(|e| e.into_inner());
             if step.is_none() {
@@ -1011,9 +1051,11 @@ fn stand_in_leaves(inner: &Inner) {
         return;
     }
     eprintln!("[earendel-engine] {id} unloaded: it stood in for another level and is not the level in use; it comes back with one slot");
-    inner.pressure_capped.store(true, Ordering::SeqCst);
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    match unload(inner, &id) {
+        Ok(()) => inner.pressure_capped.store(true, Ordering::SeqCst),
+        // Still loaded: it leaves at a later tick.
+        Err(_) => *inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(id),
+    }
 }
 
 /// Heavy waiting to step down ([`relieve_pressure`]) and idle now: unloaded, back with one slot.
@@ -1028,8 +1070,8 @@ fn step_down_when_idle(inner: &Inner) -> bool {
     *step = None;
     drop(step);
     eprintln!("[earendel-engine] {id} unloaded {:.0} s after held pressure called for it, once its requests ended: back with one slot", since.elapsed().as_secs_f64());
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    // A refusal is in engine.log; the requests waiting for the step-down go on with the slots it has.
+    let _ = unload(inner, &id);
     true
 }
 
@@ -1119,8 +1161,7 @@ fn reload_with_room(inner: &Inner, why: &str) {
         return;
     }
     eprintln!("[earendel-engine] {id} unloaded to load again with {planned} slots ({why}; {now} now)");
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    let _ = unload(inner, &id);
 }
 
 /// A developer job opens (the host, before its first model call). Light only serves the chat, so
@@ -1173,8 +1214,7 @@ fn job_open(inner: &Inner, id: Option<String>) {
     let light_id = light.router_id();
     if loaded(&light_id) && idle(&light_id) {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} unloaded for the job (pressure {level}, {} has {slots} slots)", heavy.router_id());
-        unload(inner, &light_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(light_id.clone(), Instant::now());
+        let _ = unload(inner, &light_id);
     } else {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} kept out for the job, {} (pressure {level}, {} has {slots} slots)",
             if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());
@@ -1262,8 +1302,7 @@ fn release_after_jobs(inner: &Inner) {
     };
     if !loaded(&light_id) && loaded(&heavy_id) && heavy_idle && room_for_light {
         eprintln!("[earendel-engine] job closed: {heavy_id} unloaded so {light_id} fits again; both load again");
-        unload(inner, &heavy_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
+        let _ = unload(inner, &heavy_id);
     } else {
         eprintln!("[earendel-engine] job closed: {light_id} may load again");
     }
@@ -1438,8 +1477,8 @@ fn leave(inner: &Inner, id: &str, requested_keep: Option<Option<Duration>>) {
             }
             now
         };
-        if unload_now {
-            unload(inner, id);
+        if unload_now && unload(inner, id).is_err() {
+            retry_unload_later(inner, id);
         }
     }
 }
@@ -1902,7 +1941,8 @@ fn revive_once(inner: &Inner, id: &str) -> bool {
         recent.push(Instant::now());
     }
     eprintln!("[earendel-engine] {id}: its llama-server is gone (connection refused) while the router lists it as loaded; reloading it");
-    unload(inner, id);
+    // A refused unload is in engine.log; the load below says whether the model is back.
+    let _ = unload(inner, id);
     load(inner, id).is_ok()
 }
 
@@ -2211,7 +2251,9 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             // Unloading a model still downloading never unloads its stand-in.
             if !stand_in_for_pending {
                 inner.keep.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-                unload(inner, &id);
+                if let Err(why) = unload(inner, &id) {
+                    return Response::error(502, &trf!("{} non è stato tolto dalla memoria: {}. Riprova tra poco; se succede ancora, riavvia Earendel.", name, why));
+                }
             }
             "unload"
         } else if deferred {
@@ -3211,6 +3253,11 @@ fn swap_level(inner: &Inner, e: &Entry) -> bool {
     if level_busy(inner, &id) {
         return false;
     }
+    // Its slots are not saved: another model's cache must not be restored into the new one. A
+    // refusal leaves the change waiting, tried again with the next pending changes.
+    if router_unload(inner, &id).is_err() {
+        return false;
+    }
     if let Some(c) = &inner.cfg.slots {
         c.forget(&id);
         c.set_load(&id, &slots::load_of(e));
@@ -3221,8 +3268,6 @@ fn swap_level(inner: &Inner, e: &Entry) -> bool {
             }
         }
     }
-    let _ = router_post(inner, "/models/unload", &json!({"model": id}));
-    inner.unloaded_at.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), Instant::now());
     inner.rewarm_after.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
     let catalog = {
         let mut now = inner.catalog.write().unwrap_or_else(|p| p.into_inner());
@@ -3449,21 +3494,26 @@ fn level_model_name(e: &Entry) -> String {
 /// (Verifica Earendel's «Libera memoria», when it found too little free). Kept models come back on
 /// their next request, not before [`UNLOAD_IDLE_HOLD`].
 fn unload_idle(inner: &Inner) -> Value {
-    let Ok(models) = router_models(inner) else { return json!({"unloaded": [], "freed_gb": 0.0}) };
+    let Ok(models) = router_models(inner) else { return json!({"unloaded": [], "not_unloaded": [], "freed_gb": 0.0}) };
     let idle: Vec<String> = {
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
         models.iter().filter(|(_, s)| s == "loaded").map(|(m, _)| m.clone()).filter(|m| keep.get(m).is_none_or(|k| k.inflight == 0)).collect()
     };
     let mut freed = 0.0;
-    let mut names = vec![];
+    let (mut names, mut refused) = (vec![], vec![]);
     for id in &idle {
-        freed += memory_of(inner, id).unwrap_or(0.0);
+        let label = catalog_now(inner).entries.iter().find(|e| e.router_id() == *id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.clone());
+        // Only what left is counted freed and held back; a refusal is listed and in engine.log.
+        if unload(inner, id).is_err() {
+            refused.push(label);
+            continue;
+        }
         eprintln!("[earendel-engine] {id} unloaded on request: memory for the person's work");
-        unload(inner, id);
+        freed += memory_of(inner, id).unwrap_or(0.0);
         inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Instant::now() + UNLOAD_IDLE_HOLD);
-        names.push(catalog_now(inner).entries.iter().find(|e| e.router_id() == *id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.clone()));
+        names.push(label);
     }
-    json!({"unloaded": names, "freed_gb": (freed * 10.0_f64).round() / 10.0})
+    json!({"unloaded": names, "not_unloaded": refused, "freed_gb": (freed * 10.0_f64).round() / 10.0})
 }
 
 /// After «Libera memoria», kept models wait this long (or a request) before they load again.

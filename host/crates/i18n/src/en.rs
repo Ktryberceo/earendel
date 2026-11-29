@@ -2,6 +2,9 @@
 //! (`tr("…")`, `trf!("…", …)`, or a `const` handed to `tr`). Grouped by the file that writes it.
 //! Values keep the same `{}` / `{N}` / `{name}` placeholders as their key.
 pub static EN: &[(&str, &str)] = &[
+    // engine/facade.rs: an unload the router refused
+    ("{} non è stato tolto dalla memoria: {}. Riprova tra poco; se succede ancora, riavvia Earendel.",
+     "{} was not unloaded from memory: {}. Try again shortly; if it happens again, restart Earendel."),
     // engine/bin/earendel-engine.rs, engine/facade.rs: a model file that failed its checksum
     ("il file di {} sul disco non corrispondeva al checksum sha256 fissato: l'ho rimosso e lo scarico di nuovo",
      "the file of {} on disk did not match its pinned sha256 checksum: it was removed and is being downloaded again"),
