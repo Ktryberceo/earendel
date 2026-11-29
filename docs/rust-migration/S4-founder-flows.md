@@ -1,4 +1,4 @@
-# S4 · Giuseppe's trial of the native app on the Rust host
+# S4 · the founder's trial of the native app on the Rust host
 
 This is the script for the day of the switch. It closes item S4 of the
 "Rust switch checklist" in `ROADMAP.md`: the signed app, on the Rust host, must pass

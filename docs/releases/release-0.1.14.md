@@ -6,7 +6,7 @@ EAR-001 fixes the false file-completion path. Explicit file requests now require
 
 60 tests passed on the host and with bundled CPython outside the repository, with bytecode disabled. Live synthetic first-action creation, stream suppression, byte-level downloads, content parsing and replay/idempotency passed. In the extracted native app, one request produced a PDF attachment, the PDF opened, save cancellation created no local file, and a second save wrote matching bytes to Desktop. Arithmetic, Stop, subsequent chat and PDF creation passed. Native discussion about PDFs created no file; model explanation quality remains a limitation. Strict signature, stapled ticket and Gatekeeper passed after use.
 
-Detailed evidence, raw results and harness limitations: [EAR-001 validation](validation/ear-001/observations.md).
+Detailed evidence, raw results and harness limitations: EAR-001 validation.
 
 ## Distribution
 

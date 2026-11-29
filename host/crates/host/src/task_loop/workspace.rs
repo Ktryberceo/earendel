@@ -1,8 +1,7 @@
-//! What the app's workspace panels draw (design `docs/design/journal-and-workspace-ui.md` §3.2,
-//! §3.3, §3.6): the status bar, the sessions sidebar and the status stack above the composer.
+//! What the app's workspace panels draw: the status bar, the sessions sidebar and the status stack above the composer.
 //!
 //! The host computes every state and every word that says what Arc is doing; the app only draws.
-//! Nothing here reads the action journal, which does not exist yet: sessions come from Open
+//! Sessions come from Open
 //! WebUI's chat list, the live turns and the job receipts; the stack from the running job.
 //!
 //! - `GET /earendel/status` → [`status_payload`]

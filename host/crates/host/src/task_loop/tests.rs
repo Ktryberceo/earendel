@@ -2062,7 +2062,7 @@ fn publication_refuses_a_missing_reply_of_another_or_cancelled_turn() {
 }
 
 // The chat Stop over a real socket (2026-11-25, build d3769b0d) ---------------------------------
-// Giuseppe pressed the «■ Stop» of the Comandi di Arc panel about a hundred times while a job ran and
+// The founder pressed the «■ Stop» of the Comandi di Arc panel about a hundred times while a job ran and
 // nothing stopped: that Stop only interrupted shells. The panel now sends the chat Stop the page
 // sends; these tests send that request to a host over TCP, the way the page's fetch reaches it.
 

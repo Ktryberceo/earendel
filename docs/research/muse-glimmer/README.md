@@ -1,6 +1,6 @@
 # Muse Glimmer (Meta) for Earendel — evaluation, 2026-10-25
 
-## Summary for Giuseppe
+## Summary
 
 Muse Glimmer is not a product: it is an open model from Meta (August 2026), 30 billion parameters,
 dense, text + images in and text out, 128K context, **Apache-2.0** licence (compatible with

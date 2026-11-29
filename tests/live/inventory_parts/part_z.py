@@ -7,4 +7,4 @@ def _ready(ctx):
 
 
 CHECKS = [Row("Z-001", "Earendel is ready", _ready),
-          Row("Z-002", "founder-only example", lambda ctx: ("NOT_RUN", "lo fa Giuseppe"))]
+          Row("Z-002", "founder-only example", lambda ctx: ("NOT_RUN", "requires the operator"))]

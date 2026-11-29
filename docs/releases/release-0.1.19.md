@@ -23,7 +23,7 @@ Arc Heavy is always discoverable beside the native chat's model selector. Its av
 | Native regressions | Visible Medium response, Light first-request PDF, actual preview, Cancel/Save and exact download bytes; active chat Stop → Richiesta annullata → visible subsequent response |
 | Post-use integrity | All 1,710 bundle files unchanged; no added bytecode; codesign strict/deep, stapled ticket and Gatekeeper accepted; ZIP hashes unchanged |
 
-[Detailed observations](validation/ear-005/observations.md) separate synthetic tests, intermediate candidates, actual backend/native observations and conclusive package results. [Technical behavior](heavy-discovery.md) documents state, disk and coordination boundaries.
+Detailed observations separate synthetic tests, intermediate candidates, actual backend/native observations and conclusive package results. [Technical behavior](../heavy-discovery.md) documents state, disk and coordination boundaries.
 
 ## Limits and manual installation
 

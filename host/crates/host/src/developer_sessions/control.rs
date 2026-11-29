@@ -70,7 +70,7 @@ pub trait Controller {
     fn redo_job(&self, _user: &Value, _window: &Value, _project_id: &Value, _job_id: &Value) -> Res<Value> {
         Err(SessError::session("invalid_project_request"))
     }
-    /// The project recipe (Rust host only; the frozen Python host has none).
+    /// The project recipe.
     fn recipe(&self, _user: &Value, _project_id: &Value) -> Res<Value> {
         Err(SessError::session("invalid_project_request"))
     }

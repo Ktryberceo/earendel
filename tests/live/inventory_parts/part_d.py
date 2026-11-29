@@ -4,7 +4,7 @@ search, Esporta / Importa / Ripristina, and the Earendel menu entries that open 
 Every check changes a control on the real app through accessibility, reads the effect where the
 app keeps it (UserDefaults, arc-settings.json, cloud.json, developer-settings.json, the page
 itself), puts the original value back and reads that too. Rows that need a key, an account, a
-microphone or Giuseppe's real data return NOT_RUN with the reason; rows whose control moved or
+microphone or the operator's real data return NOT_RUN with the reason; rows whose control moved or
 changed by design since final26 return CHANGED with what the app does now, after looking at it.
 Files a check makes («[prova]» data, exports, test images) stay in the run's folder."""
 from __future__ import annotations
@@ -397,7 +397,7 @@ def d011(ctx):
     diff = d_pref_diff(prefs, d_prefs())
     r.ok("nothing changed after Annulla", not diff and d_json("arc-settings.json") == arc and d_json("developer-settings.json") == dev,
          ", ".join(diff))
-    r.note("the confirmed reset is Giuseppe's (it resets his real settings)")
+    r.note("the confirmed reset is the operator's (it resets his real settings)")
     return r.verdict()
 
 
@@ -534,7 +534,7 @@ def d028(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_open(ctx, "Generale", "Il tuo avatar")
     if d_default("EarendelPersonAvatar") == "image" and not r.dry:
-        return "NOT_RUN", "the avatar is Giuseppe's image: the initials field is off by design and his kind is not changed"
+        return "NOT_RUN", "the avatar is the operator's image: the initials field is off by design and his kind is not changed"
     field = "=" + L("Iniziali")
     original = d.value("AXTextField", field, window=W)
     try:
@@ -578,7 +578,7 @@ def d029(ctx):
         d_cancel_panel(ctx)
         if had:
             _choose_image(ctx, real)
-            r.ok("Giuseppe's image back (re-cropped from the saved copy)", d.wait(AVATAR.exists, 4))
+            r.ok("the operator's image back (re-cropped from the saved copy)", d.wait(AVATAR.exists, 4))
             r.note(f"his image before the check is kept as {real}")
         elif AVATAR.exists():
             W = d_open(ctx, "Generale", "Il tuo avatar")
@@ -599,8 +599,8 @@ def d030(ctx):
         d.press("AXButton", "=" + L("Rimuovi"), window=W)
         r.ok("sheet «Rimuovere l’immagine?»", d_dialog_text(ctx, L("Rimuovere l’immagine?")))
         r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
-        r.ok("Giuseppe's image is still there", AVATAR.exists())
-        r.note("Rimuovi confirmed is not run on Giuseppe's real photo")
+        r.ok("the operator's image is still there", AVATAR.exists())
+        r.note("Rimuovi confirmed is not run on the operator's real photo")
         return r.verdict()
     _choose_image(ctx, d_tiny_png(ctx.run_dir / f"{TEST_PREFIX} avatar.png"))
     r.ok("test image set", d.wait(AVATAR.exists, 5))
@@ -619,7 +619,7 @@ d031 = _preview("Così compare Arc.")
 d032 = pill_round("Generale", "Avatar di Arc", ["Cerchio di Earendel", "Particelle"], "defaults", "EarendelArcAvatar", row="Avatar di Arc",
                   note="the avatar beside Arc's answers is drawn in the chat (part F)")
 d033 = switch_round("Generale", "Quick Entry", "Quick Entry da qualunque app", "defaults", "EarendelQuickEntryEnabled",
-                    note="the global combination in another app is not pressed: it would type into Giuseppe's apps",
+                    note="the global combination in another app is not pressed: it would type into the operator's apps",
                     change=("row titled «Quick Entry da qualunque app»", "SettingsSections.swift", "SettingsItem(id: \"quickEntry\""))
 
 
@@ -644,7 +644,7 @@ QE_STANDARD = "control+option+49"  # ⌃⌥Spazio as QuickEntryShortcut.stored w
 
 
 def _qe_custom() -> bool:
-    """Giuseppe's own combination: saved and not the standard one (fourth pass 2026-11-04: the
+    """the operator's own combination: saved and not the standard one (fourth pass 2026-11-04: the
     standard one was saved explicitly, and D-034/D-035 had not run for that)."""
     return d_default("EarendelQuickEntryShortcut") not in (None, QE_STANDARD)
 
@@ -666,7 +666,7 @@ def _qe_reset(ctx):
 def d034(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     if _qe_custom() and not r.dry:
-        return "NOT_RUN", "Giuseppe chose his own Quick Entry combination: the check records only over the standard one"
+        return "NOT_RUN", "the operator chose his own Quick Entry combination: the check records only over the standard one"
     stored = d_default("EarendelQuickEntryShortcut")
     try:
         if _record_qe(ctx, r):
@@ -686,7 +686,7 @@ def d034(ctx):
 def d035(ctx):
     r, L = DRun(ctx), ctx.L
     if _qe_custom() and not r.dry:
-        return "NOT_RUN", "Giuseppe chose his own Quick Entry combination: Ripristina would discard it"
+        return "NOT_RUN", "the operator chose his own Quick Entry combination: Ripristina would discard it"
     stored = d_default("EarendelQuickEntryShortcut")
     try:
         _record_qe(ctx, r)
@@ -831,7 +831,7 @@ def d052(ctx):
     W = d_open(ctx, "Aspetto", "Finestra")
     original = _layout_chosen(ctx)
     if not original and not r.dry:
-        return "NOT_RUN", "the window is arranged by hand (no preset chosen): a preset would replace Giuseppe's arrangement"
+        return "NOT_RUN", "the window is arranged by hand (no preset chosen): a preset would replace the operator's arrangement"
     keys = ["EarendelViewMode", "EarendelSessionsHidden", "EarendelRightColumn"]
     before = {k: d_default(k) for k in keys}
     try:
@@ -870,7 +870,7 @@ def d054(ctx):
     r.note(f"answer: «{line}»")
     r.changed(*("new texts: «Controllo il permesso di macOS…» then the delivery check (G-077…G-079)", "SettingsArcPages.swift", "Controllo il permesso di macOS"))
     if kind != "shown":
-        return "NOT_RUN", f"macOS did not show it («{line}»): Giuseppe's System Settings decide (G-078, G-079); the app's answer is the designed one"
+        return "NOT_RUN", f"macOS did not show it («{line}»): the operator's System Settings decide (G-078, G-079); the app's answer is the designed one"
     return r.verdict()
 
 
@@ -933,7 +933,7 @@ def d061(ctx):
     for name, combo in SHORTCUTS:
         r.ok(f"{name} {combo}", _listed(ctx, name) and (combo in buttons or custom is not None), "")
     if custom is not None:
-        r.note("Giuseppe changed some combinations (EarendelShortcuts): only the names are checked")
+        r.note("the operator changed some combinations (EarendelShortcuts): only the names are checked")
     r.changed(*(f"{len(SHORTCUTS)} commands, not 21: also «Mostra o nascondi il terminale» ⌃⌘T (⌃` could not be pressed on the Italian layout, final27c), «Riduci a icona» ⌘M, «Aiuto di Earendel» ⇧⌘/", "AppShortcuts.swift", "AppShortcut(\"toggleTerminal\""))
     return r.verdict()
 
@@ -953,7 +953,7 @@ def _custom_shortcuts(ctx) -> bool:
 def d062(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     if _custom_shortcuts(ctx):
-        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check records only over the defaults"
+        return "NOT_RUN", "the operator changed some combinations (EarendelShortcuts): the check records only over the defaults"
     W = d_open(ctx, "Scorciatoie")
     try:
         _record(ctx, "⌘N", D_KEYS["n"], "cmd,opt")
@@ -977,7 +977,7 @@ def d062(ctx):
 def d063(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     if _custom_shortcuts(ctx):
-        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check records only over the defaults"
+        return "NOT_RUN", "the operator changed some combinations (EarendelShortcuts): the check records only over the defaults"
     W = d_open(ctx, "Scorciatoie")
     # A refusal ends the recording (SettingsArcPages.swift:618-626): each try presses ⌘N again.
     qe_code, qe_mods = _quick_entry_keys()
@@ -1011,7 +1011,7 @@ def d063(ctx):
 
 
 def _quick_entry_keys() -> tuple[int, str]:
-    """Quick Entry's global combination as (key code, driver modifiers): Giuseppe's own when saved
+    """Quick Entry's global combination as (key code, driver modifiers): the operator's own when saved
     («control+option+40», QuickEntry.swift:39-42), else ⌃⌥Spazio."""
     stored = d_default("EarendelQuickEntryShortcut") or "control+option+49"
     parts = stored.split("+")
@@ -1025,7 +1025,7 @@ def _quick_entry_keys() -> tuple[int, str]:
 def d064(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     if _custom_shortcuts(ctx):
-        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check edits only the defaults"
+        return "NOT_RUN", "the operator changed some combinations (EarendelShortcuts): the check edits only the defaults"
     W = d_open(ctx, "Scorciatoie")
     try:
         _shortcut_search(ctx, L("Chiudi tab"))
@@ -1050,7 +1050,7 @@ def _import_file(ctx, path) -> bool:
 def d065(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     if _custom_shortcuts(ctx):
-        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): an import would have to replace them"
+        return "NOT_RUN", "the operator changed some combinations (EarendelShortcuts): an import would have to replace them"
     data = _export(ctx, r)
     saved = ctx.run_dir / f"{TEST_PREFIX} prima-dei-doppioni.json"
     if _export_file(ctx).exists():
@@ -1080,7 +1080,7 @@ def d066(ctx):
         d.press("AXButton", "=" + L("Ripristina tutte"), window=W)
         r.ok("sheet «Ripristinare tutte le scorciatoie?»", d_dialog_text(ctx, L("Ripristinare tutte le scorciatoie?")))
         r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
-        r.note("Giuseppe has his own combinations: Ripristina tutte is not confirmed over them")
+        r.note("the operator has his own combinations: Ripristina tutte is not confirmed over them")
         return r.verdict()
     qe = d_default("EarendelQuickEntryShortcut")
     _record(ctx, "⌘N", D_KEYS["n"], "cmd,opt")
@@ -1100,12 +1100,12 @@ d067 = popup_round("Chat", "Personalità", "Personalità di Arc", ["Concisa", "D
                    note="the «Tono: …» line in the next answer needs a model turn (part F)")
 d068 = popup_round("Chat", "Fuso orario", "Fuso orario", ["Asia/Tokyo", "Europe/London"], "arc", "time_zone",
                    note="Arc's «oggi» in that zone needs a model turn (part F)")
-d069 = not_run("lo fa Giuseppe: making arc-settings.json unwritable means changing permissions on his Application Support folder")
+d069 = not_run("requires the operator: making arc-settings.json unwritable means changing permissions on his Application Support folder")
 
 
 # --- D.6 Sessioni ------------------------------------------------------------------------------------
 
-d070 = not_run("needs Giuseppe: any value but «Mai» archives his real inactive chats at the next sessions refresh "
+d070 = not_run("needs the operator: any value but «Mai» archives his real inactive chats at the next sessions refresh "
                "(EarendelWindow.swift:1738-1746)")
 
 
@@ -1122,7 +1122,7 @@ def d071(ctx):
 
 def d072(ctx):
     """Archives a «[prova]» chat of its own from the sidebar (right click › Archivia), then restores
-    it from Sessioni › Archiviate; Giuseppe's archived chats are never touched."""
+    it from Sessioni › Archiviate; the operator's archived chats are never touched."""
     r, d, L = DRun(ctx), ctx.d, ctx.L
     if not d.foreground:
         return "NOT_RUN", "needs --foreground: «Archivia» is in the session row's context menu (a real right click)"
@@ -1214,7 +1214,7 @@ def _local_model(title, purpose):
 
 d074 = _local_model("Arc Light", "veloce, smista le richieste")
 d075 = _local_model("Arc Medium", "livello di lavoro su 64 GB")
-d076 = not_run("lo fa Giuseppe: «Scarica e configura» downloads a model (shown only when a download is paused, missing or failed)")
+d076 = not_run("requires the operator: «Scarica e configura» downloads a model (shown only when a download is paused, missing or failed)")
 
 
 def d077(ctx):
@@ -1276,7 +1276,7 @@ def d079(ctx):
     return r.verdict()
 
 
-d080 = not_run("lo fa Giuseppe: saving an API key (the check never types or reads keys)")
+d080 = not_run("requires the operator: saving an API key (the check never types or reads keys)")
 
 
 def d081(ctx):
@@ -1472,7 +1472,7 @@ def d090(ctx):
         _reopen_repos(ctx)
         r.ok("roots back", d.dry or _roots() == roots0, ", ".join(_roots()))
     if roots0:
-        r.note("Giuseppe's roots were put back with `defaults write` (the page has no control to remove one root)")
+        r.note("the operator's roots were put back with `defaults write` (the page has no control to remove one root)")
     return r.verdict()
 
 
@@ -1604,7 +1604,7 @@ def d098(ctx):
         for command in allowed[:10]:
             r.ok(f"«{command[:40]}» listed", d_shows(ctx, command[:60], 2))
         r.ok("one «Togli» each", len(d.find("AXButton", "=" + L("Togli"), window=W)) >= min(len(allowed), 10))
-    r.note("Togli is not pressed: the commands are Giuseppe's own answers and «Consenti sempre» needs a model job to add one")
+    r.note("Togli is not pressed: the commands are the operator's own answers and «Consenti sempre» needs a model job to add one")
     return r.verdict()
 
 
@@ -1621,7 +1621,7 @@ def d099(ctx):
     if stored is None:
         r.ok("unset in arc-settings.json → on", r.dry or shown == "1", shown)
     else:
-        r.note(f"Giuseppe's file holds redact_secrets={stored!r}: the default is not what is shown")
+        r.note(f"the operator's file holds redact_secrets={stored!r}: the default is not what is shown")
         r.ok("the switch follows the file", r.dry or shown == ("1" if stored else "0"), shown)
     status, evidence = _d099_switch(ctx)
     status2, evidence2 = r.verdict()
@@ -1668,7 +1668,7 @@ def d101(ctx):
     W = d_settings_window(ctx)
     original = d_switch(ctx, "Linear")
     if original == "1" and not r.dry:
-        return "NOT_RUN", "Linear is on (Giuseppe's): turning it off could drop his connection"
+        return "NOT_RUN", "Linear is on (the operator's): turning it off could drop his connection"
     try:
         now = d_flip(ctx, "Linear")
         r.ok("Linear on", now == "1", now)
@@ -1683,8 +1683,8 @@ def d101(ctx):
     return r.verdict()
 
 
-d102 = not_run("lo fa Giuseppe: «Collega» signs in to the service with his account (OAuth)")
-d103 = not_run("lo fa Giuseppe: a token is a credential (the check never types or reads one)")
+d102 = not_run("requires the operator: «Collega» signs in to the service with his account (OAuth)")
+d103 = not_run("requires the operator: a token is a credential (the check never types or reads one)")
 
 
 def _with_connected(action):
@@ -1692,7 +1692,7 @@ def _with_connected(action):
         _connectors(ctx)
         name = _connected(ctx)
         if not name and not ctx.d.dry:
-            return "NOT_RUN", "no connected service: connecting one needs Giuseppe's account"
+            return "NOT_RUN", "no connected service: connecting one needs the operator's account"
         return action(ctx, name or "GitHub")
     return run
 
@@ -1705,7 +1705,7 @@ def _d104(ctx, name):
     r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
     time.sleep(1)
     r.ok(f"{name} still connected", d.dry or _connected(ctx) == name)
-    r.changed(*("Scollega asks first «Scollegare …?»; the confirmed disconnect is Giuseppe's", "ConnectorsPage.swift", "Scollegare \\(row.title)?"))
+    r.changed(*("Scollega asks first «Scollegare …?»; the confirmed disconnect is the operator's", "ConnectorsPage.swift", "Scollegare \\(row.title)?"))
     return r.verdict()
 
 
@@ -1745,7 +1745,7 @@ def _d106(ctx, name):
                 d_flip(ctx, box["desc"])
             r.ok("tool back", d.wait(lambda: count() == start, 3), count())
         writing = [t for t in tools if L(", modifica dati") in t["desc"]]
-        r.note(f"{sum(t.get('value') == '1' for t in writing)} of {len(writing)} writing tools on (they start off; Giuseppe may have turned some on)")
+        r.note(f"{sum(t.get('value') == '1' for t in writing)} of {len(writing)} writing tools on (they start off; the operator may have turned some on)")
     return r.verdict()
 
 
@@ -1776,7 +1776,7 @@ def d107(ctx):
     return r.verdict()
 
 
-d108 = not_run("needs Giuseppe: a pending write needs a connected service (his account) and a model job asking to write")
+d108 = not_run("needs the operator: a pending write needs a connected service (his account) and a model job asking to write")
 
 
 def d109(ctx):
@@ -1887,7 +1887,7 @@ def d111(ctx):
 def d112(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     if _custom_shortcuts(ctx):
-        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check records only over the defaults"
+        return "NOT_RUN", "the operator changed some combinations (EarendelShortcuts): the check records only over the defaults"
     W = d_open(ctx, "Voce", "Dettatura")
     button = "=" + L("Scorciatoia della dettatura")
     shown = lambda: next((x["title"] for x in d.find("AXButton", button, window=W, limit=1)), "")
@@ -2099,7 +2099,7 @@ def d123(ctx):
     time.sleep(2)
     after = sorted(p.name for p in backups.iterdir()) if backups.exists() else []
     r.ok("no archive made", after == before, f"{len(before)} → {len(after)}")
-    r.note("the full copy (Continua) is Giuseppe's")
+    r.note("the full copy (Continua) is the operator's")
     return r.verdict()
 
 

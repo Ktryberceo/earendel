@@ -369,7 +369,7 @@ impl Controller for PyController<'_> {
     fn rollback_selected_data(&self, user: &Value, window: &Value, project_id: &Value) -> Res<Value> {
         self.m("rollback_selected_data", vec![user, window, project_id])
     }
-    /// The frozen Python host keeps no journal: nothing to review or restore.
+    /// This bridge has no journal to review or restore.
     fn review_last_job(&self, _user: &Value, _project_id: &Value) -> Res<Value> {
         Err(SessError::session("invalid_project_request"))
     }

@@ -5,7 +5,7 @@ app or the engine: every claim cites the code (`path:line`), the live chat datab
 read-only mode, or an official source. Where a claim could not be checked it says **not
 verified**. The privacy rules are those of [cloud-models.md §5](cloud-models.md) and do not change.
 
-## Summary for Giuseppe
+## Summary
 
 - With a key (Anthropic, OpenAI, xAI) the engine already passes tools and receives their calls; the
   tests with recorded answers prove it. But cloud models are registered in Open WebUI «bare»: without

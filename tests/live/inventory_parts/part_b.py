@@ -1902,7 +1902,7 @@ def b086(ctx):
     if not help_button and not ctx.d.dry:
         b_back(ctx, "Connettori")
         return ("NOT_RUN", "«Crea un token» sits in the token row, shown only once a service's program is installed and it waits for "
-                           "a token (ConnectorsPage.swift:299-301, 360-362): installing GitHub's server is a download, Giuseppe's call")
+                           "a token (ConnectorsPage.swift:299-301, 360-362): installing GitHub's server is a download, the operator's call")
     ctx.d.press("AXButton", "=" + ctx.L("Crea un token"), window=W)
     app = ctx.d.wait(lambda: (a := b_front_app(ctx)) not in ("Earendel", "") and a, 8)
     c.ok("the service's help page opens in the browser", app, app or "")
@@ -1921,7 +1921,7 @@ def _connected_only(ctx, what: str):
     connected = [r for r in _con_cards(ctx) if "Collegato" in r["desc"]]
     b_back(ctx)
     if not connected and not ctx.d.dry:
-        return ("NOT_RUN", f"{what} needs a connected service: connecting one needs Giuseppe's account or token")
+        return ("NOT_RUN", f"{what} needs a connected service: connecting one needs the operator's account or token")
     return None
 
 
@@ -1947,7 +1947,7 @@ def b089(ctx):
     disclose = ctx.d.find("*", "~" + ctx.L("Strumenti che Arc può usare:"), window=W, limit=1)
     if not disclose and not ctx.d.dry:
         b_back(ctx)
-        return ("NOT_RUN", "the tools list shows on a connected service: connecting needs Giuseppe's account or token")
+        return ("NOT_RUN", "the tools list shows on a connected service: connecting needs the operator's account or token")
     label = b_first(disclose)
     ctx.d.press("*", "=" + label, window=W)
     c.ok("the boxes open", ctx.d.wait(lambda: ctx.d.find("AXCheckBox", "*", window=W, limit=1), 4))
@@ -1963,7 +1963,7 @@ def b090(ctx):
     disclose = ctx.d.find("*", "~" + ctx.L("Strumenti che Arc può usare:"), window=W, limit=1)
     if not disclose and not ctx.d.dry:
         b_back(ctx)
-        return ("NOT_RUN", "the tool boxes show on a connected service: connecting needs Giuseppe's account or token")
+        return ("NOT_RUN", "the tool boxes show on a connected service: connecting needs the operator's account or token")
     before = b_first(disclose)
     ctx.d.press("*", "=" + before, window=W)
     box = ctx.d.wait(lambda: ctx.d.find("AXCheckBox", "*", window=W, limit=1), 4) or [{}]
@@ -3049,7 +3049,7 @@ def b154(ctx):
     revoke = ctx.d.find("AXButton", "=" + ctx.L("Revoca"), window=W2, limit=1)
     if not revoke and not ctx.d.dry:
         b_close_settings(ctx)
-        return ("NOT_RUN", "no connected app: connecting one is done by Giuseppe (earendel-host mcp from a client)")
+        return ("NOT_RUN", "no connected app: connecting one is done by the operator (earendel-host mcp from a client)")
     ctx.d.press("AXButton", "=" + ctx.L("Revoca"), window=W2, required=False)  # an app-modal alert: the press waits for it
     alert = ctx.d.wait(lambda: [r for r in ctx.d.find("AXButton", "=" + ctx.L("Annulla"), limit=3) if r.get("window") != W2] or
                        ctx.d.find("AXButton", "=" + ctx.L("Annulla"), window=W2, sheet=True, limit=1), 5) or []
@@ -3057,7 +3057,7 @@ def b154(ctx):
     c.ok("alert «Revocare «<nome>»?»", "Revocare" in text or "Revocare" in b_text(ctx, window=W2, sheet=True), b_short(text, 80))
     ctx.d.press("AXButton", "=" + ctx.L("Annulla"), window=(alert[0]["window"] if alert else W2), required=False)
     c.ok("Annulla: still connected", ctx.d.find("AXButton", "=" + ctx.L("Revoca"), window=W2, limit=1))
-    c.note("the revoke itself is Giuseppe's (it cuts a real client off)")
+    c.note("the revoke itself is the operator's (it cuts a real client off)")
     b_close_settings(ctx)
     return c.done()
 
@@ -3581,7 +3581,7 @@ def b162(ctx):
     ctx.work_window()
     if not _downloads_chip(ctx) and not ctx.d.dry:
         return ("NOT_RUN", f"no model is downloading (Heavy «{h['state'] or '?'}»): the pause of the status bar's chip has nothing to stop; "
-                           "starting a download is Giuseppe's call")
+                           "starting a download is the operator's call")
     status, evidence = _pause_resume(ctx, "Metti in pausa i download", "Riprendi i download")
     return status, "the status bar's pause replaces «Interrompi»: " + evidence
 
@@ -3593,7 +3593,7 @@ def b163(ctx):
     h = _heavy_card(ctx)
     b_close_settings(ctx)
     if not h["ready"] and not ctx.d.dry:
-        return ("NOT_RUN", f"Heavy is not on this Mac («{h['state'] or '?'}»): downloading it is Giuseppe's call")
+        return ("NOT_RUN", f"Heavy is not on this Mac («{h['state'] or '?'}»): downloading it is the operator's call")
     c = BCheck(ctx)
     ctx.new_session()
     original = selector_choice(ctx)
@@ -3640,7 +3640,7 @@ def b166(ctx):
 
 # --- the rows ------------------------------------------------------------------------------------
 
-GIUSEPPE = "lo fa Giuseppe"
+GIUSEPPE = "requires the operator"
 
 CHECKS = [
     Row("B-001", "Agenti (barra laterale)", b001),

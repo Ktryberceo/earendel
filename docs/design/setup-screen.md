@@ -1,6 +1,6 @@
 # First-start screen: integration contract (EAR-131-UX01)
 
-The design was approved by Giuseppe on 2026-10-16. The approved snapshot is `EAR-131-UX01-approved-v1.html`,
+The design was approved by the founder on 2026-10-16. The approved snapshot is `EAR-131-UX01-approved-v1.html`,
 sha256 `30d145431f3c5d37713e6be3a7ea2e1efea72a46f4c007f6b53f700ced5f3ead`, in
 `~/.codex/earendel-design/ear-131-ux01/` (read only; checked 2026-10-30). This page records how 0.3.1
 implements it natively. It does not reopen the design.

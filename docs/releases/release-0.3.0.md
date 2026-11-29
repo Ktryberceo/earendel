@@ -56,7 +56,7 @@ Full procedure: [rust-switch-runbook.md](rust-switch-runbook.md) §4.
 | Commits | merge `2d49fa64` (main `897c7f9e` + rust/migration `dd79c4e4`, rust-bugfixes and the 0.3.1 branches excluded), version and evidence up to the build commit `7c3bded5` |
 | check.sh | green on `d552fd0f`, isolated HOME, 7 min 50 s at nice 19: Python 1,406 + 33, Node 6, rust-sdk, rust-host 578, rust-differentials ([log](rust-switch-rehearsal/switch-0.3.0/check.log)); the founder's `RuntimeDiagnostics/events.jsonl` unchanged (4,485 lines, same newest event and SHA-256) |
 | App | `/Users/user/Repos/Formray/earendel/output/dist-0.3.0/Earendel.app` (zip `Earendel-0.3.0.zip`, SHA-256 `835101eb22000a4b284a8937874a4dc7bd5d80ad65a49a2e3ffdf12e17113ec1`) |
-| Signing | `codesign --verify --deep --strict` valid; `earendel-host` and `earendel-migrate` Developer ID Application: Giuseppe Albrizio (G82L8GHKMW), hardened runtime, timestamped |
+| Signing | `codesign --verify --deep --strict` valid; `earendel-host` and `earendel-migrate` Developer ID Application, hardened runtime, timestamped |
 | Notarization | Accepted, id `706b5305-cf9d-4e6a-a57a-4689fdde7775`; stapled; spctl: accepted, source=Notarized Developer ID |
 | Isolated checks (no model) | `isolated_check.py` 10/10 (first answer 28 ms, RSS 9.5 MiB, restart keeps data, rollback to Python and back); `leak_check.py` 3/3 verified jobs; `example_value_check.py` both cases ran once ([log](rust-switch-rehearsal/switch-0.3.0/build-checks.log)) |
 

@@ -1296,7 +1296,7 @@ def c062(ctx):
 
 @keeps_panel
 def c063(ctx):
-    return "NOT_RUN", "lo fa Giuseppe: needs the host stopped by hand while the app runs; pausing or killing Earendel's own child from the suite would make the app restart it mid-run"
+    return "NOT_RUN", "requires the operator: needs the host stopped by hand while the app runs; pausing or killing Earendel's own child from the suite would make the app restart it mid-run"
 
 
 @keeps_panel

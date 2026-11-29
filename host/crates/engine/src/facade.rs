@@ -1,6 +1,6 @@
 //! Ollama's HTTP API on 127.0.0.1 at the engine's port (earendel-address), served from llama-server's router.
 //!
-//! Every caller (the Rust host, the frozen Python host, Open WebUI and its image filter, the
+//! Every caller (the Rust host, Open WebUI and its image filter, the
 //! setup) keeps using Ollama's endpoints. Names are the catalog's (or an alias made with
 //! `/api/copy`); the router knows each model by [`Entry::router_id`]. Ollama's keep-alive is kept
 //! here: each request sets its model's deadline (`keep_alive`, default 5 minutes; negative means

@@ -4,7 +4,7 @@ Status: study only, 2026-10-30. No product code changed. Nothing was run against
 no keys, no paid calls, no GPU. Every claim cites the code (`path:line`) or an official page;
 where a claim could not be checked it says **not verified**.
 
-## Summary for Giuseppe
+## Summary
 
 - Today Earendel uses no cloud models: Open WebUI has its OpenAI connection off and the Rust host
   talks only to Ollama on the Mac.
@@ -137,7 +137,7 @@ Source: the `open-webui==0.11.4` wheel as bundled in a 0.3.x build (`open_webui/
   - Any admin can read keys in clear through `GET /openai/config` (`routers/openai.py:544-546`)
     and `GET /api/v1/configs/export` (`routers/configs.py:118-120`).
 - **Earendel today.**
-  - `ENABLE_OPENAI_API: "false"` (`docker-compose.yml:84`).
+  - `ENABLE_OPENAI_API: "false"` (the Docker configuration used when this design was written).
   - Persistent config is left on (the default), so an admin could enable a cloud connection from
     the admin UI, and the database row would win. Whether the current database already has such
     a row: **not verified**.
@@ -224,7 +224,7 @@ account per provider.
 2. **A visible notice whenever data leaves the Mac.**
    - Cloud models are listed with a "(cloud: Anthropic)" suffix.
    - Each turn that goes out shows "Questa richiesta esce dal Mac verso Anthropic" in the status
-     stack (docs/design/journal-and-workspace-ui.md, branch `ai/journal-ui-design`).
+     stack.
    - The status bar shows the cloud state.
    - Each call writes an `egress` journal record: provider, model, bytes sent and received,
      tokens, the provider's request id and the estimated cost. It never holds the content.

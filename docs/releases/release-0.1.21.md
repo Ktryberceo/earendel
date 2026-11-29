@@ -32,8 +32,8 @@ The historical PDF compositing limitation was reproduced: AX content existed bef
 
 ## Evidence and handoff
 
-Detailed repairs, preserved failures, byte oracles, native observations and timing: [final qualification](validation/ear-101/repair-loop-2026-10-09.md). The earlier [failed distribution attempt](validation/ear-101/distribution-2026-10-09.md) and [candidate-8 N07](validation/ear-101/n07-candidate8-2026-10-09.md) remain historical records, not final gate substitutes.
+Detailed repairs, preserved failures, byte oracles, native observations and timing: final qualification. The earlier failed distribution attempt and candidate-8 N07 remain historical records, not final gate substitutes.
 
 Raw root: `output/ear-101/repair-loop-2026-10-09/`. Key records: `identity-r8.json`, `source-r8.json`, `r6-campaign-source-equivalence-r8.json`, `r6-full/report.json`, `bundled-tests-r8.log`, `bundled-ui-r8.log`, `native-r8/*.json`, `native-r8/visual-F0*.png`, `offline-connectivity-r8.jsonl`, `runtime-source-final-r8.json`, `notarization-r8.log`, `post-use-r8.json`, `bundle-before-r8.json`, `bundle-after-r8.json`, `delivery.json`, `owned-cleanup-r8.json`. Authentication material is private fixture state and must not be distributed or committed.
 
-[ROADMAP](../ROADMAP.md) closes EAR-101 on 2026-10-09, records the actually delivered baseline and exactly one next task: **EAR-102 scoping only**. No next runtime task was started.
+[ROADMAP](../../ROADMAP.md) closes EAR-101 on 2026-10-09, records the actually delivered baseline and exactly one next task: **EAR-102 scoping only**. No next runtime task was started.

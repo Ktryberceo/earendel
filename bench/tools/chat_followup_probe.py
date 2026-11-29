@@ -25,7 +25,7 @@ import engine_address  # noqa: E402
 
 ENGINE = engine_address.url()
 ROUTER = 'http://127.0.0.1:47323'
-# scripts/pin-chat-models.py FILE_SYSTEM (the system prompt of Arc's models with files), first lines.
+# host/crates/setup/src/pin_chat_models.rs FILE_SYSTEM (the system prompt of Arc's models with files), first lines.
 SYSTEM = "Sei Arc su questo Mac. Rispondi nella lingua del messaggio."
 # Open WebUI 0.11.4 DEFAULT_RAG_TEMPLATE, the part around the context.
 RAG = ("### Task:\nRespond to the user query using the provided context, incorporating inline citations in the "

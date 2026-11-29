@@ -89,7 +89,7 @@ enum SidebarCheck {
         expect(new.accessibilityRole() == .button && new.accessibilityLabel() == "Nuova sessione"
                && new.toolTip == "Nuova sessione (⌘N)", "VoiceOver and help")
         expect(new.accessibilityPerformPress() && newChats == 1, "press opens a new conversation")
-        // Giuseppe, final28n: scrolling the list under a still pointer left five rows lit at once; a row
+        // The founder, final28n: scrolling the list under a still pointer left five rows lit at once; a row
         // got its enter and never its exit. One row shows hover at a time, whatever events arrive.
         let sessionRows = descendants(sidebar).compactMap { $0 as? SessionRowView }
         expect(sessionRows.count >= 3, "session rows: \(sessionRows.count)")

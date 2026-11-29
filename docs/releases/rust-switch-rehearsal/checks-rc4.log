@@ -2,10 +2,10 @@
 output/dist-0.3.0-rc4/Earendel.app: valid on disk
 output/dist-0.3.0-rc4/Earendel.app: satisfies its Designated Requirement
 CodeDirectory v=20500 size=32569 flags=0x10000(runtime) hashes=1012+2 location=embedded
-Authority=Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)
+Authority=Developer ID Application
 Timestamp=28 Oct 2026 at 1:10:08 AM
 CodeDirectory v=20500 size=4924 flags=0x10000(runtime) hashes=148+2 location=embedded
-Authority=Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)
+Authority=Developer ID Application
 Timestamp=28 Oct 2026 at 1:10:08 AM
 The validate action worked!
 output/dist-0.3.0-rc4/Earendel.app: accepted

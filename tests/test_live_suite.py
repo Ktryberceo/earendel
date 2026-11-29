@@ -201,7 +201,7 @@ class InventoryPartD(unittest.TestCase):
         missing = [(f, n) for f, n in cites if not d_source_line(f, n.replace('\\"', '"').replace("\\\\", "\\"))]
         self.assertEqual(missing, [])
 
-    def test_quick_entry_keys_follow_giuseppes_combination(self):
+    def test_quick_entry_keys_follow_the_documented_combination(self):
         from inventory_parts import part_d
         with mock.patch.object(part_d, "d_default", return_value="control+option+40"):
             self.assertEqual(part_d._quick_entry_keys(), (40, "ctrl,opt"))

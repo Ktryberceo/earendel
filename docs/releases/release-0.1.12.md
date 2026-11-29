@@ -35,4 +35,4 @@ The final ZIP was extracted to `~/Library/Application Support/Earendel/validatio
 
 A separate real Medium request completed MEDIUMPRONTO in 12.991 seconds including cold loading on this busy host; the native Light chat subsequently completed LIGHTPRONTO. This confirms both models can answer here, not simultaneous residency or cold-start performance on the receiving Mac.
 
-Evidence: [validation directory](validation/0.1.12/), including the earlier dual-load experiment, final native observations, API results, extracted-bundle tests, signature and notarization records.
+Evidence: validation directory, including the earlier dual-load experiment, final native observations, API results, extracted-bundle tests, signature and notarization records.

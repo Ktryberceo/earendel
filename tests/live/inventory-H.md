@@ -14,11 +14,11 @@ run's «[prova]» ones, renamed and deleted at the end of the row. Projects made
 listed in the row's evidence; nothing is deleted by the check. Cloud rows use one short question or file each
 (budget 20 USD in all, ≈0.1 spent before this part) and are skipped under 0.10 USD left.
 
-Status rules: PASS / FAIL as usual; NOT_RUN «needs Giuseppe» for a real voice, memory pressure, consent or a
+Status rules: PASS / FAIL as usual; NOT_RUN «needs the operator» for a real voice, memory pressure, consent or a
 write on a connected service; NOT_RUN «not exercised» when the model reached the goal without the row's tool
 (no verdict on the tool); BLOCKED when the suite could not drive the app.
 
-Rows needing Giuseppe: H-031, H-032, H-033, H-034, H-049, H-062 (and H-030 outside a `--foreground` night run).
+Rows needing the operator: H-031, H-032, H-033, H-034, H-049, H-062 (and H-030 outside a `--foreground` night run).
 
 ## H.1 Tables (query_table)
 
@@ -49,10 +49,10 @@ Rows needing Giuseppe: H-031, H-032, H-033, H-034, H-049, H-062 (and H-030 outsi
 | ID | Where | Control / feature | Action | Expected effect | Code |
 |---|---|---|---|---|---|
 | H-030 | Chat composer › voice mode | Call opens; voice.log | Press voice mode, wait 15 s, Escape | voice.log «open … input="…"», ≥5 «level» lines with rms/floor/gain, no words; «stop» on close. Runs only in `--foreground` (real microphone) | packaging/VoiceLog.swift:12; packaging/loader.js:2253 |
-| H-031 | Call | Orb listening → thinking → speaking; spoken answer | Speak a question | Ring swells while speaking, turns while Arc thinks, amber ripples while Arc speaks; Arc answers aloud — **needs Giuseppe** | packaging/loader.js:2044 |
-| H-032 | Call | Dead microphone note | Choose a silent input | «Il microfono non manda suono: scegli l'ingresso giusto…» under the orb — **needs Giuseppe** | packaging/loader.js:2262 |
-| H-033 | Call | Memory full | Talk during a Heavy job under swap | «Arc non riesce ad ascoltare adesso: la memoria del Mac è piena…», never «503» — **needs Giuseppe** | host/crates/engine/src/voice.rs:128 |
-| H-034 | Call | Reduce Motion | Turn Reduce Motion on, open a call | One still frame per state — **needs Giuseppe** | CHANGELOG «Voice: the call hears the microphone, and Arc's orb moves» |
+| H-031 | Call | Orb listening → thinking → speaking; spoken answer | Speak a question | Ring swells while speaking, turns while Arc thinks, amber ripples while Arc speaks; Arc answers aloud — **needs the operator** | packaging/loader.js:2044 |
+| H-032 | Call | Dead microphone note | Choose a silent input | «Il microfono non manda suono: scegli l'ingresso giusto…» under the orb — **needs the operator** | packaging/loader.js:2262 |
+| H-033 | Call | Memory full | Talk during a Heavy job under swap | «Arc non riesce ad ascoltare adesso: la memoria del Mac è piena…», never «503» — **needs the operator** | host/crates/engine/src/voice.rs:128 |
+| H-034 | Call | Reduce Motion | Turn Reduce Motion on, open a call | One still frame per state — **needs the operator** | CHANGELOG «Voice: the call hears the microphone, and Arc's orb moves» |
 
 ## H.4 Job tools
 
@@ -67,7 +67,7 @@ Rows needing Giuseppe: H-031, H-032, H-033, H-034, H-049, H-062 (and H-030 outsi
 | H-046 | Chat → job | `view_image` | Attach a PNG with a 4-digit number; ask a copy named after it | Number in the answer; `<number>.png` in the project; view_image called | host/crates/job/src/developer_tools.rs:174 |
 | H-047 | Chat → job, card in the chat | `ask_person` | Ask a converter, «chiedimi prima…» | Card in the chat page (no native sheet) with «Decidi tu» and the options; the chosen option leaves «Hai scelto» and is in the job's journal result; delivered | host/crates/job/src/person_questions.rs:1; packaging/chat-cards.js |
 | H-048 | Chat → job | `notebook_edit` | Ask a 3-cell notebook, then change only cell 3 | calcoli.ipynb: 3 cells, cell 2 unchanged, cell 3 `a * b`; notebook_edit called | host/crates/job/src/notebook_edit.rs:1 |
-| H-049 | Chat → job, connector card | `connector_write` | A write on a connected service | One card per write, even with «scrivi senza chiedere» — **needs Giuseppe** | host/crates/job/src/connector_tool.rs:6 |
+| H-049 | Chat → job, connector card | `connector_write` | A write on a connected service | One card per write, even with «scrivi senza chiedere» — **needs the operator** | host/crates/job/src/connector_tool.rs:6 |
 | H-050 | Chat → job | `read_file` on an attached recording | Ask verbale.md with the recording's key words | verbale.md has both words; read_file on the .m4a | docs/design/file-readers.md §3 (Job) |
 
 ## H.5 Cloud models
@@ -76,7 +76,7 @@ Rows needing Giuseppe: H-031, H-032, H-033, H-034, H-049, H-062 (and H-030 outsi
 |---|---|---|---|---|---|
 | H-060 | Selector → Claude Haiku | Cloud chat with Arc's tools | Ask a small .txt file | cloud-egress.jsonl ok; a file card with the name; model switched back | docs/design/cloud-tools.md §4 |
 | H-061 | Selector → cloud, project request | Per-project consent | Ask a tiny project | Note «Il progetto è rimasto sul Mac: … serve il tuo consenso…»; the job runs on a local model | host/crates/host/src/cloud_projects.rs:89 |
-| H-062 | Cloud job with consent | Job on a cloud model | Grant consent, ask a project | The job's calls in cloud-egress.jsonl — **needs Giuseppe** (consent is his) | host/crates/host/src/cloud_projects.rs:47 |
+| H-062 | Cloud job with consent | Job on a cloud model | Grant consent, ask a project | The job's calls in cloud-egress.jsonl — **needs the operator** (consent is his) | host/crates/host/src/cloud_projects.rs:47 |
 | H-063 | Selector → Grok | Regression 2026-11-02: xAI cost 0 $ | One arithmetic question | Exact product; xai egress with tokens > 0 and cost > 0 | LEARNINGS 2026-11-02 «xAI calls cost $0» |
 
 ## H.6 Routing, saved answers, prewarm, status

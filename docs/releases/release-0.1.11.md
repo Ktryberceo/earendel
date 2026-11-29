@@ -22,7 +22,7 @@ The development Mac is an M2 Max with 64 GB RAM and an existing Docker/Ollama in
 - Superseded ZIP native verification, retained as diagnosis evidence: chat `f658bdd9-beb5-48df-90bc-5d7f03978e9a` displayed 391 and 55 once each, stopped an active analysis (835 ms in the module log), then displayed RIPARTITO. Read-back confirmed 391, 55 and RIPARTITO in stored history.
 - Bundled Python: all 29 tests also passed under CPython 3.12.14. Imports and calculation succeeded outside the repository with a system-only PATH. The running task-loop process uses the extracted app's Python and scripts; bundled sources match the final source.
 - Delivery ZIP integrity and credential/data exclusions passed. Python includes three upstream encoding bytecode files sealed at build time; no runtime writes are needed in the app. Run developer checks with PYTHONDONTWRITEBYTECODE=1 as well as -B so child Python processes also preserve the bundle seal. A test-only extraction was discarded after the harness omitted that environment variable; the final acceptance uses a fresh extraction.
-- Final artifact initial native checks: chat `8645ca6c-5eb8-41f7-9c94-e783d9b264e9` displayed 391, 55 and RIPARTITO; active Stop was observed and recorded at 857 ms. No task IDs remained after Stop or after the next answer. See [native observations](validation/0.1.11/native-observations.md).
+- Final artifact initial native checks: chat `8645ca6c-5eb8-41f7-9c94-e783d9b264e9` displayed 391, 55 and RIPARTITO; active Stop was observed and recorded at 857 ms. No task IDs remained after Stop or after the next answer. See native observations.
 - Three native quit/reopen cycles passed on the final extracted artifact: history retained, new replies CICLO1/CICLO2/CICLO3 visible, and no upstream task IDs remaining after each response. The signature, stapled ticket and Gatekeeper assessment still passed after the full sequence.
 
 ## Final artifact
@@ -31,7 +31,7 @@ The development Mac is an M2 Max with 64 GB RAM and an existing Docker/Ollama in
 
 SHA-256: `1e6203eb70c86923e85743c2fc35b83d209973794ee172d3ba02db9c0c883288`
 
-Apple notarization: Accepted, submission `f8c1adff-acf1-4a1a-a2fc-e97a27f42593`. Stapling and Gatekeeper assessment succeeded. Evidence: [validation files](validation/0.1.11/).
+Apple notarization: Accepted, submission `f8c1adff-acf1-4a1a-a2fc-e97a27f42593`. Stapling and Gatekeeper assessment succeeded. Evidence: validation files.
 
 A superseded native reopening run failed its third short request at the 45-second deadline. Ollama logs showed an auxiliary generation running for 2m54s after the preceding visible answer, blocking the next request. After disabling auxiliary generations and automatic memory review, the same chat displayed LIBERO and its upstream task list was empty. Final-package reopenings are repeated after this correction; the earlier run is not counted as a pass.
 

@@ -825,8 +825,8 @@ mod tests {
         let file = scratch("page");
         let (code, view) = answer(&file, "GET", ROUTE, b"", 1);
         assert_eq!((code, view["entries"].clone(), view["limit"].clone(), view["cloud"].clone()), (200, json!([]), json!(MAX_CHARS), json!(false)));
-        let (code, view) = answer(&file, "POST", "/earendel/memory/entries", br#"{"text": "Mi chiamo Giuseppe"}"#, 5);
-        assert_eq!((code, view["entries"][0]["text"].clone(), view["used"].clone()), (200, json!("Mi chiamo Giuseppe"), json!(18)));
+        let (code, view) = answer(&file, "POST", "/earendel/memory/entries", br#"{"text": "Mi chiamo TestUser"}"#, 5);
+        assert_eq!((code, view["entries"][0]["text"].clone(), view["used"].clone()), (200, json!("Mi chiamo TestUser"), json!(18)));
         let id = view["entries"][0]["id"].as_str().unwrap().to_string();
         let (code, view) = answer(&file, "POST", &format!("/earendel/memory/entries/{id}"), br#"{"text": "Mi chiamo Beppe"}"#, 6);
         assert_eq!((code, view["entries"][0]["text"].clone()), (200, json!("Mi chiamo Beppe")));

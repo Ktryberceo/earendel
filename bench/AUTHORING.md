@@ -94,7 +94,7 @@ a Python one.
 ## Chat-side tasks (`kind: "chat"`, M1.4)
 
 Some requests are not projects: "convert this video", "count the rows of this CSV". The chat
-agent answers them with `run_command` in a per-chat sandbox (`scripts/chat_commands.py`), and a
+agent answers them with `run_command` in a per-chat sandbox (`host/crates/host/src/chat_commands.rs`), and a
 chat task measures that path end to end: first action, command, output files.
 
 - `task.json`: `"kind": "chat"`, `"language": "command"`, `"attachments": ["name.ext", ...]`,

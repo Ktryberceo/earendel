@@ -21,7 +21,7 @@ from inventory import Row
 from livekit import KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked
 import scenarios as sc
 
-MIC = "needs a real microphone and a voice; the suite has neither (lo fa Giuseppe)"
+MIC = "needs a real microphone and a voice; the suite has neither (requires the operator)"
 
 
 def L(ctx, text):
@@ -393,7 +393,7 @@ def f022(ctx):
 def f023(ctx):
     labels = sc.cloud_labels()
     if not labels:
-        return "NOT_RUN", "no cloud model turned on in cloud.json: the chip is hidden by design; turning one on needs a key (lo fa Giuseppe)"
+        return "NOT_RUN", "no cloud model turned on in cloud.json: the chip is hidden by design; turning one on needs a key (requires the operator)"
     chip = ctx.d.find("AXPopUpButton", "~" + ctx.L("Sul Mac"), window=WORK, limit=1) or \
         ctx.d.find("AXButton", "~" + ctx.L("Sul Mac"), window=WORK, limit=1)
     return verdict(ctx, chip, f"cloud models {labels}; status bar chip «{(chip or [{}])[0].get('title') or (chip or [{}])[0].get('desc', '')}» "
