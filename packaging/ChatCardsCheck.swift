@@ -112,6 +112,25 @@ enum ChatCardsCheck {
         gone2.sent(again[0].card, again[0].answer, status: 200, reply: ["id": "ask-1", "choice": 0, "repeat": true], now: Date(timeIntervalSince1970: 23))
         let askLine = (gone2.payload(titles: [:], now: Date(timeIntervalSince1970: 23))["closed"] as? [[String: Any]] ?? []).first { $0["id"] as? String == "ask-1" } ?? [:]
         expect(askLine["badge"] as? String == "Hai scelto" && askLine["text"] as? String == "C a F", "the truth once the host says it: \(askLine)")
+        // Review 2026-11-29: a gone card whose resend gets no reply is never offered as answerable.
+        // The app asks again on its own; a click on it could never be taken, so the controls stay off.
+        var lostReply = ChatCardBoard()
+        lostReply.update(cards, now: Date(timeIntervalSince1970: 0))
+        let asked = lostReply.take(["id": "cmd-1", "button": 1])!
+        let lostKey = lostReply.begin(asked.card, asked.answer, ack: 2)
+        lostReply.update(cards.filter { $0.id != "cmd-1" }, now: Date(timeIntervalSince1970: 1))
+        lostReply.sent(asked.card, asked.answer, status: 0, now: Date(timeIntervalSince1970: 21))
+        let resend = lostReply.toConfirm()
+        expect(resend.count == 1 && resend[0].key == lostKey, "first resend: \(resend.map { $0.key })")
+        lostReply.sent(resend[0].card, resend[0].answer, status: 0, now: Date(timeIntervalSince1970: 41))
+        let waiting = row(lostReply, "cmd-1")
+        expect(waiting["state"] as? String == "confirming" && waiting["error"] == nil, "a gone card is confirming, never «failed» with live controls: \(waiting)")
+        expect(lostReply.take(["id": "cmd-1", "button": 0]) == nil, "a click on it is not an answer")
+        lostReply.refuse(["id": "cmd-1", "button": 0, "seq": 3])
+        expect(row(lostReply, "cmd-1")["state"] as? String == "confirming", "and does not turn it into an answerable card")
+        let third = lostReply.toConfirm()
+        expect(third.count == 1 && third[0].key == lostKey && third[0].answer == .allow, "the app asks again with the same id and answer")
+        expect((lostReply.payload(titles: [:], now: Date(timeIntervalSince1970: 41))["words"] as? [String: String])?["confirming"]?.isEmpty == false, "the page has the words for it")
         // A host that never answers again: after a few sends the line says the answer is not confirmed.
         var silent = ChatCardBoard()
         silent.update(cards, now: Date(timeIntervalSince1970: 0))

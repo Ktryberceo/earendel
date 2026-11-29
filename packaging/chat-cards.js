@@ -39,7 +39,8 @@
   }
 
   // How a card's controls stand (audit 2026-11-29: no dead card, no blind timer). The app says the
-  // truth in the payload: `state` "sending" while the answer travels, "failed" with `error` when the
+  // truth in the payload: `state` "sending" while the answer travels, "confirming" while the app asks
+  // again about a card gone from the host's list, "failed" with `error` when the
   // host did not settle it, and `ack`, the number of the click it took. A click the app has not
   // acknowledged yet keeps the controls off for at most CLICK_MS; past that the message never
   // reached the app, and the card says so and can be answered again.
@@ -47,6 +48,9 @@
   function controls(card, click, now, words) {
     words = words || {};
     if (card.state === 'sending') return {disabled: true, text: words.sending || '', tone: ''};
+    // Gone from the host's list while the answer was unsettled: the app asks again on its own and
+    // no click could be taken, so the card is off with the app's words until the host settles it.
+    if (card.state === 'confirming') return {disabled: true, text: words.confirming || words.sending || '', tone: ''};
     if (click && click.seq && card.ack !== click.seq) {
       if (now - click.at < CLICK_MS) return {disabled: true, text: words.sending || '', tone: ''};
       return {disabled: false, text: words.notTaken || '', tone: 'bad'};

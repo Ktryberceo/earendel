@@ -193,7 +193,12 @@ struct ChatCardBoard {
                                       "buttons": card.buttons, "free": card.free, "left": left(card, now: now)]
             if let chat = card.chatID { row["chat"] = chat }
             if let attempt = attempts[card.id] {
-                if attempt.sending { row["state"] = "sending" } else if let error = attempt.error { row["state"] = "failed"; row["error"] = error }
+                // A gone card can no longer be answered from here (take() reads only `pending`): the
+                // app asks again with its answer id on its own, so the page shows that, controls off,
+                // never «failed» with a «rispondi di nuovo» no click could honour (review 2026-11-29).
+                if attempt.sending { row["state"] = "sending" }
+                else if vanished.contains(where: { $0.id == card.id }) { row["state"] = "confirming" }
+                else if let error = attempt.error { row["state"] = "failed"; row["error"] = error }
                 if let ack = attempt.ack { row["ack"] = ack }
             }
             return row
@@ -208,7 +213,9 @@ struct ChatCardBoard {
         let words = ["placeholder": L("Oppure scrivi la tua risposta…"), "send": L("Invia"), "open": L("Apri"),
                      "elsewhere": L("Arc aspetta una tua risposta in un’altra chat"),
                      "elsewhereTitled": L("Arc aspetta una tua risposta in «{{title}}»"), "count": L("({{count}} in attesa)"),
-                     "sending": L("Invio la risposta…"), "notTaken": L("La risposta non è arrivata all’app: rispondi di nuovo.")]
+                     "sending": L("Invio la risposta…"),
+                     "confirming": L("Earendel non ha ancora confermato la risposta: la chiedo di nuovo da sola, non serve rispondere."),
+                     "notTaken": L("La risposta non è arrivata all’app: rispondi di nuovo.")]
         return ["cards": cards, "closed": lines, "titles": titles, "words": words]
     }
 

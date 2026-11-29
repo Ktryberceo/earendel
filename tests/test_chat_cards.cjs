@@ -87,6 +87,11 @@ test('a card is off while its answer travels and comes back with what went wrong
   assert.equal(controls({...card, state: 'failed', error: 'x', ack: 4}, {seq: 5, at: 2000}, 2100, words).disabled, true);
   // The click never reached the app (no ack): back on after CLICK_MS, saying so.
   assert.deepEqual(plain(controls(card, click, 1000 + CLICK_MS + 1, words)), {disabled: false, text: words.notTaken, tone: 'bad'});
+  // Review 2026-11-29: a card gone from the host's list, its answer being asked again by the app:
+  // off, with the app's words, whatever click or timer the page has.
+  const confirmingWords = {...words, confirming: 'Earendel non ha ancora confermato la risposta: la chiedo di nuovo…'};
+  assert.deepEqual(plain(controls({...card, state: 'confirming', ack: 4}, click, 60000, confirmingWords)), {disabled: true, text: confirmingWords.confirming, tone: ''});
+  assert.equal(controls({...card, state: 'confirming', ack: 2}, click, 1000 + CLICK_MS + 1, confirmingWords).text, confirmingWords.confirming, 'never «non è arrivata» on a card being confirmed');
   const source = fs.readFileSync('packaging/chat-cards.js', 'utf8');
   assert.ok(!/sentAt > 6000/.test(source), 'the blind 6 s timer is gone');
   assert.match(source, /message\.seq = clicks/, 'each click carries its number for the ack');

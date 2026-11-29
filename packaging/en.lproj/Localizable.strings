@@ -1644,6 +1644,7 @@
 "Earendel non ha accettato questa risposta (errore 400). Scegli di nuovo." = "Earendel did not accept this answer (error 400). Choose again.";
 "Earendel non ha registrato la risposta (errore %@). Rispondi di nuovo: se era arrivata, resta quella." = "Earendel did not record your answer (error %@). Answer again: if it did arrive, that answer stands.";
 "Invio la risposta…" = "Sending your answer…";
+"Earendel non ha ancora confermato la risposta: la chiedo di nuovo da sola, non serve rispondere." = "Earendel has not confirmed your answer yet: the app is asking again on its own, no need to answer.";
 "La risposta non è arrivata all’app: rispondi di nuovo." = "The answer did not reach the app: answer again.";
 "Oppure scrivi la tua risposta…" = "Or write your own answer…";
 "Arc aspetta una tua risposta in un’altra chat" = "Arc is waiting for your answer in another chat";
