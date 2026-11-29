@@ -550,7 +550,7 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   for the founder: a PR to Aider-AI/aider with Earendel's polyglot row and the public evidence; later a
   Harbor Hub account for Terminal-Bench, and an sb-cli key, a public artifacts repo and a tech report for
   SWE-bench. Research and plan: [docs/leaderboards.md](docs/leaderboards.md).
-- **128 GB Mac (founder action).** Follow `docs/research/model-refresh-2026-10/PROCEDURA-128GB.md`
+- **128 GB Mac (founder action).** Follow `docs/research/model-refresh-2026-10/PROCEDURE-128GB.md`
   (no SSH needed; results come back as one zip).
 
 ## Rust switch checklist (proposed by the Rust session 2026-10-26, tracked by the main session)
