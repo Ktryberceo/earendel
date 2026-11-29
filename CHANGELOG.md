@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Default models of the first alpha (2026-11-29)
+- Light is Gemma 4 E4B Q8_0 with its MTP head, at 32K (6.0 GB): it routes 65 of 68 test requests with
+  thinking off in 0.3 s, where Qwen3.5 4B routed 49-58 in 0.7-3.1 s.
+- Heavy is Inkling 2 Mini Q8_0 at 256K (38.8 GB, about 24 tokens a second on an M2 Max): one-shot 3 of 3
+  and 7 of 8 in an earlier round. It is the working model of a 64 GB Mac, alone; 16-48 GB Macs work on
+  Gemma 4 E4B; from 96 GB Gemma 4 E4B stays beside Inkling 2 Mini. Medium stays Gemma 4 26B-A4B.
+- Qwen3.6 35B-A3B, Heavy until now, stays a choice in Settings › Arc (its Q8_0 file; no Q4 offered).
+- The first start downloads only the levels the memory plan uses: a 64 GB Mac no longer fetches Medium
+  beside its working model.
+- A routing call on a model that reasons even at its lowest level (Inkling 2 Mini at «none») gets room
+  for that reasoning: as the only model it had lost 7 of 68 routes, cut at 320 tokens.
+
 ### First alpha's guided test: voice and the new chat's level (2026-11-27)
 - Dictation works with what WebKit records since macOS 27 (Opus in WebM): the engine moves the Opus packets
   into CAF, which macOS decodes, instead of answering «unsupported audio format».

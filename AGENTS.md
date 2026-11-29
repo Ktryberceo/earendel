@@ -167,11 +167,14 @@ release builds; cleaning artifacts your own sessions created.
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
   Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);
   Postgres, Qdrant and SearXNG run in Docker and hold real user data.
-- Models (founder, 2026-11-25; docs/models/ranking-2026-11-25.md), all GGUF Q8_0 with MTP (MLX builds
-  crash or stall on M1/M2, see LEARNINGS): Light Qwen3.5 4B at 32K, Medium Gemma 4 26B-A4B at 256K, Heavy
-  Qwen3.6 35B-A3B at 256K (MoE; ≈55 tokens/s short, 100K read in ≈5 min). Their caller names stay
-  `qwen3.5:9b`, `qwen3.8:27b` and `qwen3.6:35b-coding` (engine `catalog.rs`). Embedding
-  `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
+- Models (founder, 2026-11-29; output/ragionamento-2026-11-29/TABELLA.md), all GGUF Q8_0 (MLX builds
+  crash or stall on M1/M2, see LEARNINGS): Light Gemma 4 E4B + MTP at 32K (6.0 GB, 80 tokens/s, routes
+  65/68 with thinking off), Medium Gemma 4 26B-A4B + MTP at 256K (32.7 GB, 61-72 tokens/s), Heavy Inkling 2
+  Mini at 256K (MoE 26B/5.4B, 38.8 GB, ≈24 tokens/s, reasoning levels none…max, never fully off). The
+  engine's plan: 16-48 GB work on Gemma 4 E4B alone, 64 GB on Inkling 2 Mini alone (it also routes),
+  96 GB and more on Inkling 2 Mini with Gemma 4 E4B beside it. Qwen3.6 35B-A3B (Heavy until 2026-11-29)
+  stays an offer. Their caller names stay `qwen3.5:9b`, `qwen3.8:27b` and `qwen3.6:35b-coding` (engine
+  `catalog.rs`). Embedding `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
 - Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
   `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
 - Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`
