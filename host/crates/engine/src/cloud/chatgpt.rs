@@ -1097,12 +1097,18 @@ fn responses_request_with(body: &Value, slug: &str, tools: bool) -> Result<Value
             }
         }
     }
+    let mut forbid = false;
     if tools {
         if let Some(item) = body["tools"].as_array().and_then(|t| namespace_of(t)) {
             input.insert(0, item);
+            // The facade's answer-now stop (`answer_now`): no further call.
+            forbid = body["tool_choice"] == "none";
         }
     }
     let mut out = json!({"model": slug, "input": input, "store": false, "stream": true});
+    if forbid {
+        out["tool_choice"] = json!("none");
+    }
     if !instructions.is_empty() {
         out["instructions"] = json!(instructions.join("\n\n"));
     }
@@ -1265,6 +1271,18 @@ mod tests {
         assert_eq!(end[0]["choices"][0]["finish_reason"], "tool_calls");
         let plain = responses_request_with_tools(&json!({"messages": [{"role": "user", "content": "x"}]}), "m").unwrap();
         assert_eq!(plain["input"], json!([{"role": "user", "content": "x"}]), "no tools, no additional_tools item");
+    }
+
+    /// The engine's answer-now stop (facade `answer_now`, audit 2026-11-29): with the tools sent, a
+    /// turn past its rounds forbids another call; without them (text history) nothing names a tool.
+    #[test]
+    fn a_turn_past_its_tool_rounds_forbids_another_call() {
+        let body = json!({"messages": [{"role": "user", "content": "x"}], "tool_choice": "none",
+                          "tools": [{"type": "function", "function": {"name": "f", "parameters": {"type": "object", "properties": {}}}}]});
+        assert_eq!(responses_request_with_tools(&body, "m").unwrap()["tool_choice"], "none");
+        assert!(responses_request(&body, "m").unwrap().get("tool_choice").is_none());
+        let free = json!({"messages": [{"role": "user", "content": "x"}], "tools": body["tools"].clone()});
+        assert!(responses_request_with_tools(&free, "m").unwrap().get("tool_choice").is_none());
     }
 
     #[test]

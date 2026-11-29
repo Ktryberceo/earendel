@@ -406,6 +406,66 @@ fn openai_stream_with_bearer_key_and_tool_call_ids() {
     assert!((usage["today"]["spent_usd"].as_f64().unwrap() - 0.0024).abs() < 1e-9, "{usage}");
 }
 
+/// A chat turn of `rounds` tool rounds since the person's message, with tools offered (none of
+/// them Open WebUI's web tools) and, for a job, the job crate's mark.
+fn tool_turn(model: &str, rounds: usize, job: bool) -> Value {
+    let mut m = vec![json!({"role": "user", "content": "cosa dice il contratto?"})];
+    for i in 0..rounds {
+        m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"id": format!("call_{i}"), "function": {"name": "search_document", "arguments": {"q": "x"}}}]}));
+        m.push(json!({"role": "tool", "tool_call_id": format!("call_{i}"), "content": "ancora in elaborazione"}));
+    }
+    let mut body = json!({"model": model, "messages": m, "stream": false,
+                          "tools": [{"type": "function", "function": {"name": "search_document", "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}}]});
+    if job {
+        body[earendel_job::ollama::JOB_MARK] = json!(true);
+    }
+    body
+}
+
+/// Audit 2026-11-29: cloud requests skipped the answer-now stop, so a cloud chat of six tool rounds
+/// ended with Open WebUI's «Tool-call limit reached» and no answer. After four rounds the model is
+/// asked to answer: the tools stay defined (Anthropic refuses tool_use blocks without them) and
+/// tool_choice forbids another call; a job (marked) keeps calling.
+#[test]
+fn a_cloud_chat_answers_after_four_tool_rounds_and_a_cloud_job_keeps_its_tools() {
+    let (anthropic, a_calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let (openai, o_calls) = fake(|_| Reply::Sse(openai_answer()));
+    let mut c = anthropic_on(&format!("http://127.0.0.1:{anthropic}"), 2.0);
+    c.openai.enabled = true;
+    c.openai.base_url = format!("http://127.0.0.1:{openai}");
+    c.openai.models = vec![earendel_engine::cloud::config::ModelPrice::new("gpt-test", "GPT test", Some(1.0), Some(4.0))];
+    let w = world(Some(c), &[(Provider::Anthropic, FAKE_KEY), (Provider::OpenAI, FAKE_OPENAI_KEY)]);
+    let last_user_text = |b: &Value| -> String {
+        let last = b["messages"].as_array().unwrap().last().unwrap().clone();
+        match &last["content"] {
+            Value::String(s) => s.clone(),
+            Value::Array(blocks) => blocks.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"),
+            _ => String::new(),
+        }
+    };
+
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 3, false)), &[]).0, 200);
+    let b = a_calls.lock().unwrap().last().unwrap().json();
+    assert!(b.get("tool_choice").is_none() && b["tools"].is_array(), "three rounds: the model may still call: {b}");
+
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 4, false)), &[]).0, 200);
+    let b = a_calls.lock().unwrap().last().unwrap().json();
+    assert_eq!(b["tool_choice"], json!({"type": "none"}), "{b}");
+    assert!(b["tools"].is_array(), "the tools stay defined beside the tool_use blocks: {b}");
+    assert!(last_user_text(&b).contains("answer now from the results above"), "{b}");
+
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn("cloud/openai/gpt-test", 5, false)), &[]).0, 200);
+    let b = o_calls.lock().unwrap().last().unwrap().json();
+    assert_eq!(b["tool_choice"], "none", "{b}");
+    assert!(last_user_text(&b).contains("answer now from the results above"), "{b}");
+
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 9, true)), &[]).0, 200);
+    let b = a_calls.lock().unwrap().last().unwrap().json();
+    assert!(b.get("tool_choice").is_none() && b["tools"].is_array(), "a cloud job keeps calling: {b}");
+    assert!(!b.to_string().contains(earendel_job::ollama::JOB_MARK), "the mark never leaves the Mac: {b}");
+    assert!(!last_user_text(&b).contains("answer now"), "{b}");
+}
+
 /// xAI's Chat Completions (docs.x.ai, read 2026-10-31: `https://api.x.ai/v1`, `Authorization:
 /// Bearer`, a usage object in the stream's chunks): OpenAI's shape, the bound in `max_tokens`, no
 /// `stream_options` (not documented). Its own key, budget and models (grok-4.7, grok-4.3 priced).

@@ -1440,7 +1440,8 @@ fn a_chat_answer_reads_at_most_two_pages_of_four_thousand_characters() {
 }
 
 /// Live test final20: a developer job is one long turn of tool calls; the cap took its tools away
-/// after four rounds, seventeen times. Only the chat's web searches count.
+/// after four rounds, seventeen times. A job's requests carry the job crate's mark
+/// (`earendel_job::ollama::JOB_MARK`) and keep their tools; the mark never reaches llama-server.
 #[test]
 fn a_developer_job_s_tool_rounds_never_take_its_tools_away() {
     let w = world(vec!["qwen3.5-9b"]);
@@ -1450,9 +1451,38 @@ fn a_developer_job_s_tool_rounds_never_take_its_tools_away() {
         m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "a.py"}}}]}));
         m.push(json!({"role": "tool", "content": "ok"}));
     }
-    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools})));
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools, earendel_job::ollama::JOB_MARK: true})));
     let sent = w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
     assert!(sent.get("tools").is_some(), "the job keeps its tools after twelve rounds");
+    assert!(sent.get(earendel_job::ollama::JOB_MARK).is_none(), "the mark stays in the engine: {sent}");
+}
+
+/// Audit 2026-11-29: a chat with web search switched off offers no web tool, so its rounds of
+/// document or connector tools were not recognised as the chat's and the turn still ended with
+/// Open WebUI's «Tool-call limit reached» and no answer. Every request that is not a job's counts
+/// every round.
+#[test]
+fn a_chat_with_web_search_off_answers_after_four_tool_rounds_too() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let tools = json!([
+        {"type": "function", "function": {"name": "search_document", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "list_files", "parameters": {"type": "object", "properties": {}}}}
+    ]);
+    let turn = |rounds: usize| {
+        let mut m = vec![json!({"role": "user", "content": "cosa dice il contratto?"})];
+        for _ in 0..rounds {
+            m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_document", "arguments": {}}}]}));
+            m.push(json!({"role": "tool", "content": "ancora in elaborazione"}));
+        }
+        json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools, "options": {"earendel_turn": "msg-7"}})
+    };
+    let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
+    request(w.port, "POST", "/api/chat", Some(turn(3)));
+    assert!(sent(&w).get("tools").is_some(), "three rounds: tools still offered");
+    request(w.port, "POST", "/api/chat", Some(turn(4)));
+    let b = sent(&w);
+    assert!(b.get("tools").is_none(), "four rounds with no web tool offered: {b}");
+    assert!(b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("answer now from the results above"), "{b}");
 }
 
 /// The documents model on the GPU (as before 2026-11-01), for tests about making room.

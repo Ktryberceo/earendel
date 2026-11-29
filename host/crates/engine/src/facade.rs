@@ -1845,7 +1845,14 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         return complete_local(inner, body, mode, peer, None);
     }
     let started = match &inner.cfg.cloud {
-        Some(cloud) => cloud.start(&name, &body, mode),
+        Some(cloud) => {
+            // The cloud's copy: a fallback to the local model below starts from the request as sent.
+            let mut sent = body.clone();
+            if mode == Mode::Chat && answer_now(&mut sent, true) {
+                eprintln!("[earendel-engine] {MAX_TOOL_ROUNDS} tool rounds in this turn: {name} answers without another call");
+            }
+            cloud.start(&name, &sent, mode)
+        }
         None => Err(tr("i modelli cloud non sono disponibili in questo motore").to_string()),
     };
     match started {
@@ -1866,37 +1873,36 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
 /// an error and no answer: live test final15, six web searches in a row).
 pub const MAX_TOOL_ROUNDS: usize = 4;
 
-/// The chat's web tools (Open WebUI's): the rounds [`answer_now`] counts.
-const CHAT_WEB_TOOLS: [&str; 2] = ["search_web", "fetch_url"];
+/// A request of a developer job's tool loop (the job crate's [`earendel_job::ollama::JOB_MARK`]):
+/// one long turn of tool calls, whose tools are never taken away. The mark stays in the engine:
+/// the requests built for llama-server and the cloud providers carry only the fields they name.
+fn job_request(body: &Value) -> bool {
+    body[earendel_job::ollama::JOB_MARK] == json!(true)
+}
 
 /// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of tool calls since the person's last
-/// message goes to the model without tools, with a note to answer from what it found.
+/// message is asked to answer from what it found, so it never reaches Open WebUI's stop at six
+/// («Tool-call limit reached», no text: live test final15, collaudo-finale g4 and h1, LEARNINGS
+/// final27y). Every round counts, whatever its tools. A job's request ([`job_request`], live test
+/// final20: seventeen job requests went out without tools) keeps its tools.
 ///
-/// Only the chat page's turns are held: a developer job is one long turn of other tools (live test
-/// final20: seventeen job requests went out without tools). A request is the chat page's when Open
-/// WebUI's web tools ([`CHAT_WEB_TOOLS`]) are offered or called in it; the host's own callers never
-/// use those names (the job's search is `web_search`). There every round counts, whatever its tools
-/// (collaudo-finale g4 and h1, LEARNINGS final27y: rounds of document or file tools reached Open
-/// WebUI's stop at six and the turn ended with «Tool-call limit reached» and no text). Elsewhere only
-/// rounds whose calls are all web tools count, as before. A chat with web search switched off offers
-/// no such tool and is not recognised: Open WebUI's own stop is still its limit.
-fn answer_now(body: &mut Value) -> bool {
+/// The local engine gets the request without tools. A cloud provider (`keep_tools`) gets them still
+/// defined with `tool_choice` "none": Anthropic refuses `tool_use` blocks without their tools, and
+/// every provider's translation turns "none" into its own form (audit 2026-11-29: cloud requests
+/// skipped this stop, and a chat with web search off was not recognised as a chat).
+fn answer_now(body: &mut Value, keep_tools: bool) -> bool {
+    if job_request(body) {
+        return false;
+    }
     let Some(messages) = body["messages"].as_array() else { return false };
     let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
-    let web = |n: Option<&str>| n.is_some_and(|n| CHAT_WEB_TOOLS.contains(&n));
-    let calls = |m: &Value| -> Vec<Value> { if m["role"] == "assistant" { m["tool_calls"].as_array().cloned().unwrap_or_default() } else { Vec::new() } };
-    let offered = body["tools"].as_array().is_some_and(|t| t.iter().any(|t| web(t["function"]["name"].as_str())));
-    let called = messages[start..].iter().any(|m| calls(m).iter().any(|c| web(c["function"]["name"].as_str())));
-    let chat_page = offered || called;
-    let counted = |m: &Value| {
-        let c = calls(m);
-        !c.is_empty() && (chat_page || c.iter().all(|c| web(c["function"]["name"].as_str())))
-    };
-    let rounds = messages[start..].iter().filter(|m| counted(m)).count();
+    let rounds = messages[start..].iter().filter(|m| m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty())).count();
     if rounds < MAX_TOOL_ROUNDS || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
         return false;
     }
-    if let Some(o) = body.as_object_mut() {
+    if keep_tools {
+        body["tool_choice"] = json!("none");
+    } else if let Some(o) = body.as_object_mut() {
         o.remove("tools");
     }
     if let Some(messages) = body["messages"].as_array_mut() {
@@ -1979,7 +1985,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     if mode == Mode::Chat && limit_pages(&mut body) {
         eprintln!("[earendel-engine] web pages in this turn held to {} of {} characters", earendel_host::chat_server::CHAT_PAGES_PER_ANSWER, earendel_host::chat_server::CHAT_PAGE_CHARS);
     }
-    if mode == Mode::Chat && answer_now(&mut body) {
+    if mode == Mode::Chat && answer_now(&mut body, false) {
         eprintln!("[earendel-engine] {} tool rounds in this turn: answering without tools", MAX_TOOL_ROUNDS);
     }
     let mut name = body["model"].as_str().unwrap_or("").to_string();

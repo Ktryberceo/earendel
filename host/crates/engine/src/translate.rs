@@ -291,6 +291,10 @@ pub fn chat_request_with(body: &Value, defaults: &Map<String, Value>, router_mod
     out.insert("messages".into(), Value::Array(converted));
     if let Some(tools) = body["tools"].as_array().filter(|t| !t.is_empty()) {
         out.insert("tools".into(), Value::Array(tools.clone()));
+        // The facade's answer-now stop for a cloud model (`answer_now`): no further call.
+        if body["tool_choice"] == "none" {
+            out.insert("tool_choice".into(), json!("none"));
+        }
     }
     Ok((Value::Object(out), applied))
 }
