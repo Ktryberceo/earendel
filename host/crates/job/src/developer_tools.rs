@@ -180,13 +180,12 @@ pub const TERMINAL_OPEN: &str = "This terminal is the person's own on this Mac: 
 /// What the open terminal's job reads in place of «one Python, the project's own» (founder decision
 /// 2026-11-29: python3 is the Mac's own there, as in the person's Terminal).
 pub const PYTHON_OPEN: &str = "python3 is the Mac's own. For libraries make the project's venv once (python3 -m venv build/venv) and use build/venv/bin/python and build/venv/bin/pip; run_check uses build/venv.";
-/// The (closed, opened) passages the open terminal's opening swaps ([`instruction_with`]).
-pub const OPEN_PASSAGES: [(&str, &str); 6] = [
+/// The (closed, opened) passages the open terminal's opening swaps ([`instruction_with`]). A sixth,
+/// about the no-shell instruction's mirror sentence, matched no text any more and was dropped.
+pub const OPEN_PASSAGES: [(&str, &str); 5] = [
     (TERMINAL_WALL, TERMINAL_OPEN),
     ("python3, pip and pytest are one Python, the project's own (build/venv).", PYTHON_OPEN),
     ("They download from the official registries;", "They download from the internet (pypi.org, registry.npmjs.org, crates.io);"),
-    // The instruction without a shell still names only the mirror.
-    ("offline-packages lists them; it is a tool, not a command):", "offline-packages lists them; it is a tool, not a command) or, in this open terminal, from the internet:"),
     ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
     ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
 ];

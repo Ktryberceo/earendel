@@ -1993,7 +1993,9 @@ fn a_swift_helper_the_app_ships_is_used_without_swiftc() {
 }
 
 /// First-install review, 2026-11-26: on a Mac without Node.js, install_package for npm answered
-/// «zsh: command not found: npm». It says what is missing and what the person can do.
+/// «zsh: command not found: npm». It says what is missing and what the person can do. Founder
+/// decision 2026-11-29: it no longer sends the person to nodejs.org (it pinned that until then): a
+/// Node.js request offers to download Node.js in the chat.
 #[test]
 fn installing_an_npm_package_without_node_says_node_is_missing() {
     let temp = Temp::new();
@@ -2001,7 +2003,8 @@ fn installing_an_npm_package_without_node_says_node_is_missing() {
     workspace.tools.node = None;
     let answer = workspace.install_offline("express", "npm", None, 60.0).unwrap();
     assert_eq!(answer["reason"], "missing_node", "{answer}");
-    assert!(answer["detail"].as_str().unwrap().contains("nodejs.org"), "{answer}");
+    let detail = answer["detail"].as_str().unwrap();
+    assert!(detail.contains("Node.js is not installed") && detail.contains("offer to download Node.js") && !detail.contains("nodejs.org"), "{answer}");
 }
 
 /// Founder decision 2026-11-29: no fixed wall-clock ceiling cuts a command that still prints or
