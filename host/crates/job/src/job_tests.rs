@@ -52,6 +52,8 @@ struct MemWs {
     /// The terminal level (empty: strict, as every fake before the levels), and the lines run open.
     level: Mutex<String>,
     opened: Mutex<Vec<String>>,
+    /// A run holds the project, as the sandbox's `busy()`: writes and deletes are refused.
+    busy: AtomicBool,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -131,6 +133,9 @@ impl Workspace for MemWs {
         Ok(())
     }
     fn delete_file(&self, path: &Value) -> JR<Value> {
+        if self.busy.load(Ordering::SeqCst) {
+            return Err(JobError::value("workspace_busy"));
+        }
         self.files.lock().unwrap().remove(&py::str_of(path));
         Ok(json!({"path": path, "deleted": true}))
     }
@@ -154,7 +159,7 @@ impl Workspace for MemWs {
         Ok(())
     }
     fn running(&self) -> JR<bool> {
-        Ok(false)
+        Ok(self.busy.load(Ordering::SeqCst))
     }
     fn prerequisites(&self) -> JR<Value> {
         Ok(self.prerequisites.lock().unwrap().clone())
@@ -1625,6 +1630,38 @@ fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
     assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
     std::env::remove_var("EARENDEL_ENGINE_PORT");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Audit 2026-11-29: while a background command (a server, a long build) held the project, an edit
+/// answered a bare `workspace_busy`, and the model repeated it. Writes are still refused, but the
+/// answer names the command and says to stop it, change the file, and start it again.
+#[test]
+fn a_write_refused_by_a_background_command_says_how_to_go_on() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.background.lock().unwrap() = Some(Arc::new(FakeRun::default()));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("run_command", json!({"command": "python3 server.py", "background": "true"}))["id"], json!(1));
+    ws.busy.store(true, Ordering::SeqCst);
+    for (name, arguments) in [
+        ("write_file", json!({"path": "main.py", "content": "print('fixed')\n"})),
+        ("write_file", json!({"path": "new.py", "content": "x = 1\n"})),
+        ("apply_edit", json!({"path": "main.py", "old": "ok", "new": "fixed"})),
+        ("delete_file", json!({"path": "main.py"})),
+    ] {
+        let refused = call(name, arguments);
+        assert_eq!((refused["ok"].clone(), refused["reason"].clone(), refused["id"].clone()), (json!(false), json!("background_running"), json!(1)), "{name}: {refused}");
+        let detail = refused["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("Background command 1") && detail.contains("stop=\"true\"") && detail.contains("start it again"), "{name}: {refused}");
+    }
+    assert_eq!(ws.files.lock().unwrap().get("main.py").map(String::as_str), Some("print('ok')\n"));
 }
 
 #[test]

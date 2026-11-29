@@ -1863,6 +1863,9 @@ impl Job {
         match dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
+                if let Some(answer) = self.held_by_background(error.message()) {
+                    return Ok(Some(answer));
+                }
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
                 if let Some(detail) = error.attr("plan_error") {
                     py::set(&mut failure, "detail", detail.clone());
@@ -2983,6 +2986,9 @@ impl Job {
         match outcome {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
+                if let Some(answer) = self.held_by_background(error.message()) {
+                    return Ok(answer);
+                }
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
                 return Ok(dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]));
@@ -3331,6 +3337,21 @@ impl Job {
             return Ok(feedback);
         }
         self.run_command_with(h, command, turn, stdin, true).await
+    }
+
+    /// A write or delete refused with `workspace_busy` while a background command holds the
+    /// project files: which command, and what to do (audit 2026-11-29: the bare reason was repeated).
+    fn held_by_background(&self, reason: &str) -> Option<Value> {
+        if reason != "workspace_busy" {
+            return None;
+        }
+        let id = self.background_running()?;
+        Some(dict(vec![
+            ("ok", json!(false)),
+            ("reason", s("background_running")),
+            ("id", json!(id)),
+            ("detail", s(&format!("Background command {id} is still running and holds the project files, so they cannot change now. Stop it with command_status id=\"{id}\" stop=\"true\", make the change, then start it again."))),
+        ]))
     }
 
     /// The id of a background command that has not ended yet.
