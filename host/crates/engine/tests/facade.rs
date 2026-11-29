@@ -3234,6 +3234,61 @@ fn a_job_still_calling_the_model_keeps_counting_past_the_hold() {
     assert_eq!(again["jobs"], json!(2), "{again}");
 }
 
+/// Audit 2026-11-29 (#7): a job's open and close carry its id, so a job of any length keeps its
+/// hold (no timer drops a declared job, however long it goes without a model request), its close
+/// removes that job and no other, and opening the same id twice counts it once.
+#[test]
+fn a_job_declared_by_id_keeps_its_hold_however_long_and_closes_only_itself() {
+    let w = world_with(vec![], |c| {
+        c.one_model = true;
+        c.job_hold_max = Duration::from_millis(300);
+    });
+    let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&request(w.port, "POST", path, Some(body)).1).unwrap() };
+    assert_eq!(post("/earendel/job/open", json!({"id": "a"}))["jobs"], json!(1));
+    assert_eq!(post("/earendel/job/open", json!({"id": "a"}))["jobs"], json!(1), "the same id counts once");
+    assert_eq!(post("/earendel/job/open", json!({"id": "b"}))["jobs"], json!(2));
+    std::thread::sleep(Duration::from_millis(600));
+    // Twice the hold without a request: both still open (an anonymous one would have gone).
+    assert_eq!(post("/earendel/job/open", json!({"id": "c"}))["jobs"], json!(3), "declared jobs are never timed out");
+    let closed = post("/earendel/job/close", json!({"id": "a"}));
+    assert_eq!(closed["jobs"], json!(2), "{closed}");
+    let unknown = post("/earendel/job/close", json!({"id": "a"}));
+    assert_eq!(unknown["jobs"], json!(2), "a second close of the same job closes nothing else: {unknown}");
+}
+
+/// Audit 2026-11-29 (#7): the host declares the jobs it has open when it starts (and again while it
+/// runs), so the jobs of a host that crashed stop holding the engine at once: the declared list
+/// replaces the engine's, and with none left Light may load again.
+#[test]
+fn the_host_s_declaration_replaces_the_jobs_a_crashed_host_left_open() {
+    let w = world_with(vec![], |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(38.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(|| Some(2)));
+        c.pressure_hold = Duration::from_secs(3600);
+    });
+    let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&request(w.port, "POST", path, Some(body)).1).unwrap() };
+    post("/earendel/job/open", json!({"id": "old-1"}));
+    let opened = post("/earendel/job/open", json!({"id": "old-2"}));
+    assert_eq!((opened["jobs"].clone(), opened["light_held"].clone()), (json!(2), json!(true)), "{opened}");
+    // A new host with one job of its own.
+    let declared = post("/earendel/jobs/declare", json!({"ids": ["new-1"]}));
+    assert_eq!(declared["jobs"], json!(1), "{declared}");
+    assert_eq!(declared["light_held"], json!(true), "its own job still holds: {declared}");
+    let closed = post("/earendel/job/close", json!({"id": "old-1"}));
+    assert_eq!(closed["jobs"], json!(1), "an old job is gone already: {closed}");
+    // A new host with no job: nothing holds the engine any more.
+    let empty = post("/earendel/jobs/declare", json!({"ids": []}));
+    assert_eq!((empty["jobs"].clone(), empty["light_held"].clone()), (json!(0), json!(false)), "{empty}");
+    let (status, body) = request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"ids": "new-1"})));
+    assert_eq!(status, 400, "a declaration is a list of ids: {}", String::from_utf8_lossy(&body));
+}
+
 /// Review 2026-11-29: the wait before trying again (and the wait for the background downloader)
 /// looped while the model's download lock could not be taken. A lock poisoned by a panicked
 /// thread never can be, so the setup got keepalives for good and no other attempt. Only a lock
