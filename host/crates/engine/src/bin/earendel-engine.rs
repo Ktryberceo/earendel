@@ -145,9 +145,11 @@ fn file_key(p: &std::path::Path) -> Option<String> {
 }
 
 /// Hashes every file once (cached by size and mtime); returns the ones that do not match.
-fn verify_all(models: &[Resolved], store: &Store) -> BTreeSet<PathBuf> {
+/// `remove_corrupt`: the serving engine removes a mismatching file of its own store; the `verify`
+/// subcommand only reports.
+fn verify_all(models: &[Resolved], store: &Store, remove_corrupt: bool) -> BTreeSet<PathBuf> {
     let _ = std::fs::create_dir_all(engine_dir());
-    verify_all_with(models, store, &verified_cache())
+    verify_all_with(models, store, &verified_cache(), remove_corrupt)
 }
 
 /// [`verify_all`] with its cache at `cache_file`. A file in Earendel's own store that does not
@@ -155,7 +157,7 @@ fn verify_all(models: &[Resolved], store: &Store) -> BTreeSet<PathBuf> {
 /// «Scarica» or the next start's background); kept, it was dropped from the router but still
 /// offered as downloaded, and never fetched again (audit 2026-11-29). One in Ollama's store is
 /// Ollama's: it is only left unused.
-fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::Path) -> BTreeSet<PathBuf> {
+fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::Path, remove_corrupt: bool) -> BTreeSet<PathBuf> {
     let mut cache: BTreeMap<String, Value> = std::fs::read(cache_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let mut bad = BTreeSet::new();
     for r in models {
@@ -176,7 +178,7 @@ fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::P
                 }
                 Ok(false) => {
                     cache.remove(&key);
-                    if origin == earendel_engine::store::Origin::Own {
+                    if remove_corrupt && origin == earendel_engine::store::Origin::Own {
                         match std::fs::remove_file(&path) {
                             Ok(()) => log(&format!("{} does not match sha256:{}: removed, {} is downloaded again", path.display(), l.hex, r.entry.name)),
                             Err(e) => log(&format!("{} does not match sha256:{}: not used (could not remove it: {e})", path.display(), l.hex)),
@@ -378,6 +380,7 @@ fn serve() -> i32 {
         }
         cfg.pieces.insert(i, p);
     }
+    let verify_downloads = cfg.downloads.clone();
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {
@@ -402,12 +405,23 @@ fn serve() -> i32 {
 
     // EARENDEL_ENGINE_VERIFY=0 skips the one-time full hash (smoke runs that must not load the disk).
     let verify = std::env::var("EARENDEL_ENGINE_VERIFY").map(|v| v != "0").unwrap_or(true);
-    let (vs, vb, vr) = (store.clone(), bad.clone(), refresh.clone());
+    let (vs, vb, vr, vd) = (store.clone(), bad.clone(), refresh.clone(), verify_downloads);
     std::thread::spawn(move || {
         if !verify {
             return;
         }
-        let found = verify_all(&models, &vs);
+        let found = verify_all(&models, &vs, true);
+        // A removed file's model reads as failed with the reason, not «queued» (the background may
+        // have ended already): the setup's Riprova or «Scarica» downloads it again.
+        for r in &models {
+            let removed = [Some(&r.model), r.projector.as_ref()].into_iter().flatten().any(|p| found.contains(p) && !p.exists());
+            if removed {
+                vd.fail(&r.entry.name, &format!(
+                    "il file di {} sul disco non corrispondeva al checksum sha256 fissato: l'ho rimosso. Premi Riprova per scaricarlo di nuovo.",
+                    r.entry.name
+                ));
+            }
+        }
         if !found.is_empty() {
             vb.lock().unwrap().extend(found);
             vr();
@@ -547,7 +561,7 @@ fn main() {
             let store = Store::default_paths();
             let models = resolved(&c, &store, &BTreeSet::new());
             let _ = std::fs::remove_file(verified_cache());
-            let bad = verify_all(&models, &store);
+            let bad = verify_all(&models, &store, false);
             for r in &models {
                 println!("{}: {}", r.entry.name, if bad.contains(&r.model) { "MISMATCH" } else { "ok" });
             }
@@ -589,7 +603,10 @@ mod tests {
         let store = Store::new(dir.join("own"), None);
         let entry = Entry::new("qwen3-embedding:4b", Role::Embedding, "qwen3-embedding", "4b", &digest);
         let r = store.resolve(&entry).expect("resolves before the check: only the size is looked at");
-        let bad = verify_all_with(&[r], &store, &dir.join("verified.json"));
+        // The `verify` subcommand only reports.
+        assert_eq!(verify_all_with(&[r.clone()], &store, &dir.join("verified.json"), false).len(), 1);
+        assert!(blobs.join(format!("sha256-{hex}")).exists());
+        let bad = verify_all_with(&[r.clone()], &store, &dir.join("verified.json"), true);
         assert_eq!(bad.len(), 1);
         assert!(!blobs.join(format!("sha256-{hex}")).exists(), "the corrupt file is removed");
         assert!(store.resolve(&entry).is_err(), "the model reads as missing, so it is downloaded again");
