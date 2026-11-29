@@ -1,5 +1,5 @@
-// The engine's reasoning table, when its first request fails, is asked again at the next check (1 s),
-// not a minute later: until it is known a chat's stored named effort cannot be read and is sent as
+// The engine's reasoning table, when its first request fails, is asked again 5 s later, not a minute
+// later: until it is known a chat's stored named effort cannot be read and is sent as
 // Automatico.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,6 +13,7 @@ const code = source.slice(start, end);
 const storage = {};
 const sent = [];
 let asked = 0;
+let clock = 1_000_000;
 storage['earendel-thinking:chat1'] = JSON.stringify({on: true, level: 'high', picked: true});
 const timers = [];
 const documentListeners = {};
@@ -57,6 +58,7 @@ const context = {
   innerWidth: 1280, innerHeight: 400,
   addEventListener(name, callback) { documentListeners['window:' + name] = callback; },
   URL, Request, Headers, JSON,
+  Date: {now: () => clock},
 };
 context.window = context;
 const session = {selectedModels: JSON.stringify(['effort-model'])};
@@ -84,11 +86,26 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(asked, 1, 'asked once at start, and the engine failed');
   tick();
   await settle();
-  assert.equal(asked, 2, 'asked again at the next check, not a minute later');
+  assert.equal(asked, 1, 'not asked again every second');
+  clock += 5000;
+  tick();
+  await settle();
+  assert.equal(asked, 2, 'asked again 5 s later, not a minute later');
   await context.window.fetch('http://127.0.0.1:47321/api/chat/completions', {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'effort:high', 'the chat\'s stored effort is sent');
   tick();
   await settle();
   assert.equal(asked, 2, 'once known, the table is not asked every second');
+  // A chat opened on the same model whose stored effort that model does not have: repaired to the
+  // nearest level it has, so the label and what is sent agree.
+  session.selectedModels = JSON.stringify(['qwen3.6:35b-coding']);
+  tick();
+  storage['earendel-thinking:chat2'] = JSON.stringify({on: true, level: 'high', picked: true});
+  location.pathname = '/c/chat2';
+  location.href = 'http://127.0.0.1:47321/c/chat2';
+  tick();
+  await context.window.fetch('http://127.0.0.1:47321/api/chat/completions', {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso', 'an on/off model is sent On, not an effort it lacks');
+  assert.equal(JSON.parse(storage['earendel-thinking:chat2']).level, 'acceso');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });

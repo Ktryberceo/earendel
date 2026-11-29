@@ -428,19 +428,29 @@
         .then(function (r) { return r && r.ok && typeof r.json === "function" ? r.json() : null; })
         .then(function (body) {
           if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); }
-          else tableAt = 0;  // not known yet: asked again at the next check, not a minute later
+          else retrySoon();
         })
-        .catch(function () { tableAt = 0; });
-    } catch (e) { tableAt = 0; }
+        .catch(retrySoon);
+    } catch (e) { retrySoon(); }
   }
-  // The menu follows the selected model; a level it does not have becomes its nearest.
+  // Not known yet: asked again in 5 s, not a minute later (and not every second where it never answers).
+  function retrySoon() {
+    tableAt = Date.now() - 55000;
+  }
+
+  // The menu follows the selected model; a level it does not have becomes its nearest. That repair
+  // also runs, once the table is known, for a chat opened on the same model with a level the model
+  // lacks, so the label and what is sent agree.
   var shownModel = null;
   function follow(force) {
     var model = selectedModel();
-    if (!force && model === shownModel) return;
+    var changed = force || model !== shownModel;
+    if (!changed && !table) return;
     var before = LEVELS;
-    LEVELS = levelsOf(model);
-    shownModel = model;
+    if (changed) {
+      LEVELS = levelsOf(model);
+      shownModel = model;
+    }
     var value = current();
     if (value.level !== "auto" && !LEVELS.some(function (l) { return l.id === value.level; })) {
       var id = chatId();
@@ -448,7 +458,7 @@
       if (id) write(PREFIX + id, moved);
       write(NEXT, moved);
     }
-    if (menu) rebuild();
+    if (changed && menu) rebuild();
   }
 
   var original = window.fetch;
