@@ -426,6 +426,13 @@ impl Pins<'_> {
         Ok(self.sign_in_status()?.ok())
     }
 
+    /// Open WebUI's `/api/config` says `onboarding` while it has no account (0.11.4 main.py): the
+    /// admin from .env was never made, so a refused sign-in is no changed password.
+    fn chat_has_no_account(&self) -> PyResult<bool> {
+        let (status, payload) = self.request("GET", &format!("{}/api/config", self.chat_url), None, None, 20.0)?;
+        Ok(status == 200 && payload.dict().and_then(|d| d.get("onboarding")).is_some_and(|v| v.truthy()))
+    }
+
     /// The token, or the status the chat answered when it gave none.
     fn sign_in_status(&self) -> PyResult<Result<String, u16>> {
         let body = dict(vec![("email", s(&self.email)), ("password", s(&self.password))]);
@@ -839,6 +846,10 @@ impl Pins<'_> {
         }
         let token = match self.sign_in_status()? {
             Ok(token) => token,
+            Err(400 | 401 | 403) if self.chat_has_no_account()? => {
+                self.say("La chat non ha ancora un account: riprovo al prossimo avvio.");
+                return Ok(1);
+            }
             Err(400 | 401 | 403) => return Ok(EXIT_SIGN_IN_REFUSED),
             Err(_) => return Ok(1),
         };
@@ -1148,7 +1159,41 @@ mod tests {
                 chat_db: None,
             };
             assert_eq!(pins.main().unwrap(), expected, "sign-in answered {status}");
-            assert_eq!(server.requests().iter().map(|r| r.path.clone()).collect::<Vec<_>>(), ["/api/v1/auths/signin"], "nothing else is tried");
+            let paths: Vec<String> = server.requests().iter().map(|r| r.path.clone()).collect();
+            assert!(paths.iter().all(|p| p == "/api/v1/auths/signin" || p == "/api/config"), "nothing else is tried: {paths:?}");
+        }
+    }
+
+    /// A first start whose admin was never made (Open WebUI creates it from .env only while it has
+    /// no account): the chat refuses the sign-in AND reports onboarding. That is no changed password:
+    /// no note could hold a way in, and the chat's own page would offer to create the admin, so the
+    /// start stops (1) and the next one tries again, as before the refused-password warning.
+    #[test]
+    fn a_refused_sign_in_on_a_chat_without_accounts_stops_the_start() {
+        use crate::testing::{respond, FakeServer};
+        for (config, expected) in [
+            (&b"{\"name\": \"Open WebUI\", \"onboarding\": true}"[..], 1),
+            (&b"{\"name\": \"Open WebUI\"}"[..], EXIT_SIGN_IN_REFUSED),
+        ] {
+            let server = FakeServer::start(move |seen, stream| match seen.path.as_str() {
+                "/api/v1/auths/signin" => respond(stream, 400, b"{\"detail\": \"The email or password provided is incorrect.\"}"),
+                "/api/config" => respond(stream, 200, config),
+                _ => respond(stream, 200, b"{}"),
+            });
+            let docker = OkDocker;
+            let pins = Pins {
+                chat_url: server.url.clone(),
+                ollama_url: server.url.clone(),
+                email: "test".into(),
+                password: "new".into(),
+                scripts: repo_scripts(),
+                profile: Profile::new(32768).unwrap(),
+                docker: &docker,
+                messages: RefCell::new(vec![]),
+                echo: false,
+                chat_db: None,
+            };
+            assert_eq!(pins.main().unwrap(), expected, "config {}", String::from_utf8_lossy(config));
         }
     }
 
