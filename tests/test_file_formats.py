@@ -62,6 +62,16 @@ class FormatTests(unittest.TestCase):
         self.assertNotIn('|---', text)
         self.assertIn(b'Helvetica-Bold', payload, 'headings are set in bold')
 
+    def test_pdf_lines_stay_inside_the_page(self):
+        """Rendered live content: «POTREBBE USCIRE DAL BORDO DESTRO DELLA PAGINA» at 22 pt bold capitals is
+        about 710 pt wide, past the 495 pt between the margins; a character count let it run off the page."""
+        heading = '# UN TITOLO MOLTO LUNGO IN MAIUSCOLO CHE POTREBBE USCIRE DAL BORDO DESTRO DELLA PAGINA'
+        lines = re.findall(rb'BT /F2 22 Tf 50 \d+ Td \(([^)]*)\) Tj ET', writer.prepare('a.pdf', heading)[1])
+        self.assertGreaterEqual(len(lines), 3)
+        self.assertTrue(all(len(line) <= 34 for line in lines), lines)
+        text = ' '.join(pdf_text(writer.prepare('a.pdf', 'Richiesta → consegna, *Esempio illustrativo*.')[1]))
+        self.assertIn('Richiesta -> consegna, Esempio illustrativo.', text)
+
     def test_pdf_is_checked_before_it_is_announced(self):
         self.assertTrue(writer.pdf_readable(writer.prepare('a.pdf', DECK)[1], DECK))
         self.assertFalse(writer.pdf_readable(b'%PDF-1.4\n%%EOF\n', DECK))

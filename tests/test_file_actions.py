@@ -298,6 +298,16 @@ class OrdinaryFileRequestTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(request=current):
                 self.assertIsNone(contract.requested_file(routed))
 
+    def test_a_rule_routed_document_keeps_its_format_or_falls_back_to_text(self):
+        """The host's document rule routes «fammi una presentazione PowerPoint» as file/pptx (a format
+        the classifier's create_file list does not hold) and «me lo dai come documento» as file/''."""
+        for text, file_format, suffix in [('fammi una presentazione PowerPoint su Earendel', 'pptx', '.pptx'),
+                                          ('me lo dai come documento da scaricare?', '', '.txt')]:
+            routed = {'messages': [{'role': 'user', 'content': text}], 'earendel_route': {
+                'route': 'file', 'file_format': file_format, 'text_sha256': hashlib.sha256(text.encode()).hexdigest()}}
+            with self.subTest(text=text):
+                self.assertEqual(contract.requested_file(routed)['suffix'], suffix)
+
     async def test_no_refusal_tells_the_person_to_ask_again_in_a_new_turn(self):
         source = Path(writer.__file__).read_text(encoding='utf-8')
         for words in ('nuovo turno', 'new turn', 'explicit creation', 'creazione esplicita'):

@@ -590,6 +590,10 @@ def inline(text: str) -> str:
     text = re.sub(r'!\[([^\]]*)\]\([^)]*\)', r'\1', text)
     text = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'\1 (\2)', text)
     text = re.sub(r'(\*\*|__)(.+?)\1', r'\2', text)
+    text = re.sub(r'(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])', r'\1', text)
+    # Arrows and ticks have no glyph in the PDF's WinAnsi fonts.
+    for sign, plain in (('→', '->'), ('←', '<-'), ('⇒', '=>'), ('✓', 'v'), ('✔', 'v'), ('✗', 'x')):
+        text = text.replace(sign, plain)
     return text.replace('`', '')
 
 
@@ -644,7 +648,7 @@ def pdf_bytes(text: str) -> bytes:
         value = '   '.join(value) if kind == 'row' else value
         if kind in PDF_STYLE and page:
             y -= leading // 2
-        for piece in wrap(value, int(990 / size)) or ['']:
+        for piece in wrap_points(value, size, font == 'F2') or ['']:
             if y < 50:
                 pages.append(page)
                 page, y = [], 792
@@ -707,22 +711,38 @@ def pdf_readable(payload: bytes, content: str) -> bool:
         return False
 
 
-def wrap(text: str, width: int) -> list[str]:
+def text_points(text: str, size: int, bold: bool) -> float:
+    """About how wide `text` is in Helvetica at `size` points (capitals and m/w wide, i/l/punctuation narrow)."""
+    def em(c):
+        if c in "il.,;:!|'`()[] ":
+            return 0.28
+        if c in 'WM@m':
+            return 0.95 if c in 'W@' else 0.84
+        if c == 'w':
+            return 0.73
+        if c.isupper() or c in '—%&':
+            return 0.72
+        return 0.56
+    return sum(em(c) for c in text) * size * (1.07 if bold else 1.0)
+
+
+def wrap_points(text: str, size: int, bold: bool, width: float = 495) -> list[str]:
+    """`text` cut into lines that fit `width` points of an A4 page between 50 pt margins."""
     if text == "":
         return [""]
-    words = text.split(" ")
-    lines = []
-    current = ""
-    for word in words:
-        while len(word) > width:
-            piece = word[:width]
-            word = word[width:]
+    lines, current = [], ""
+    for word in text.split(" "):
+        while text_points(word, size, bold) > width:
+            cut = len(word)
+            while cut > 1 and text_points(word[:cut], size, bold) > width:
+                cut -= 1
             if current:
                 lines.append(current)
                 current = ""
-            lines.append(piece)
+            lines.append(word[:cut])
+            word = word[cut:]
         candidate = word if current == "" else f"{current} {word}"
-        if len(candidate) <= width:
+        if text_points(candidate, size, bold) <= width:
             current = candidate
         else:
             lines.append(current)
