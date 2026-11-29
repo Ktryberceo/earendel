@@ -21,6 +21,7 @@
 "Continua" = "Continue";
 "Annulla" = "Cancel";
 "Arresta il lavoro di Arc" = "Stop Arc's job";
+"Non sono riuscito a fermare il lavoro di Arc: riprova" = "Could not stop Arc's job: try again";
 "Arresto in corso…" = "Stopping…";
 "Manca il programma della copia." = "The backup program is missing.";
 "Non riesco a fare la copia." = "I cannot make the backup.";
@@ -935,6 +936,8 @@
 "Nessuna impostazione trovata. Prova con un’altra parola." = "No settings found. Try another word.";
 "Ultima copia: %@" = "Last backup: %@";
 "Nessuna copia ancora." = "No backup yet.";
+"Copia in corso…" = "Copying…";
+"La copia si apre solo con la sua chiave, Application Support/Earendel/backup.key, che non è nell’archivio: se porti la copia fuori dal Mac, porta anche la chiave." = "The copy opens only with its key, Application Support/Earendel/backup.key, which is not in the archive: if you take the copy off the Mac, take the key too.";
 "Torna al modello di Arc" = "Back to Arc’s model";
 "Scarica e configura" = "Download and set up";
 "Cambiato" = "Changed";
@@ -948,6 +951,9 @@
 "Consigliato" = "Recommended";
 "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac." = "Open models verified on Hugging Face: file, size and SHA-256 fingerprint pinned. “Fits” comes from this Mac’s memory.";
 "Non partito: %@" = "Not started: %@";
+"Non scaricato: %@" = "Not downloaded: %@";
+"Scarica · %@" = "Download · %@";
+"Il motore non ha risposto: il download non è partito. Riprova tra poco." = "The engine did not answer: the download did not start. Try again shortly.";
 "Si liberano %@ sul disco. Puoi scaricarlo di nuovo quando vuoi." = "This frees %@ on disk. You can download it again whenever you want.";
 " Arc %@ lo sta usando: torna prima al modello di Arc e, se sta lavorando, la rimozione aspetta che finisca." = " Arc %@ is using it: first go back to Arc’s model and, if it is working, the removal waits for it to finish.";
 "Rimuovere %@?" = "Remove %@?";
@@ -955,6 +961,7 @@
 "Si rimuove appena finisce il lavoro in corso; intanto Arc %@ torna al modello di Arc." = "It is removed as soon as the current job finishes; meanwhile Arc %@ goes back to Arc’s model.";
 "Rimosso: liberati %@." = "Removed: %@ freed.";
 "Non scelto: %@" = "Not chosen: %@";
+"Il motore non ha risposto in tempo: rileggo i modelli in uso." = "The engine did not answer in time: reading the models in use again.";
 "Non salvato: riprova." = "Not saved: try again.";
 "Incluso" = "Included";
 "Incluso in Earendel" = "Included in Earendel";
@@ -1429,7 +1436,14 @@
 "La verifica può partire quando la chat è pronta." = "The check can start when the chat is ready.";
 "Earendel" = "Earendel";
 "Non riesco ad avviare la preparazione." = "I cannot start the setup.";
-"La chat non risponde. Chiudi la finestra e riaprila." = "The chat is not answering. Close the window and open it again.";
+"La chat non risponde. Ricaricala, o esci e riapri Earendel." = "The chat is not answering. Reload it, or quit and reopen Earendel.";
+"Il servizio di Earendel non risponde." = "Earendel's service is not answering.";
+"La chat non risponde. Earendel la sta riavviando." = "The chat is not answering. Earendel is restarting it.";
+"I servizi di Earendel si sono fermati." = "Earendel's services have stopped.";
+"Riavvia i servizi" = "Restart services";
+"Ricarica la chat" = "Reload the chat";
+"Riavvio i servizi di Earendel…" = "Restarting Earendel's services…";
+"Non riesco a riavviare i servizi di Earendel. Riprova, o esci e riapri Earendel." = "Earendel's services could not be restarted. Try again, or quit and reopen Earendel.";
 "La chat non risponde. Riprovo." = "The chat is not answering. Trying again.";
 "Scegli dove salvare il file." = "Choose where to save the file.";
 "Choose where to save the file." = "Choose where to save the file.";

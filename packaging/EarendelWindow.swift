@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The stop below may take up to 40 s: say what Earendel is doing meanwhile.
             chat.showStopping()
         }
+        chat.quitting = true
         chat.stopSetup()
         chat.stopProjects {}
         chat.stopShells()
@@ -279,6 +280,14 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var chatAtEdge: NSLayoutConstraint?
     private let root = NSView()
     private var navigationFailures = 0
+    /// The services behind the chat (audit 2026-11-29): what the polls say, the line over the chat,
+    /// and the one automatic restart when the host stops answering.
+    private var serviceWatch = ServiceWatch()
+    private let serviceBanner = ServiceBanner()
+    private var restartingServices = false
+    private var autoRestartTried = false
+    /// Set once the quit goes ahead: the host stops on purpose, nothing restarts it.
+    var quitting = false
     private var setupProcess: Process?
     private var heavyToken = ""
     /// Arc's questions and approvals as cards inside the chat (ChatCards.swift): no native window.
@@ -443,10 +452,25 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         return settings
     }
 
-    /// The chat's token for a native panel; a new sign-in only when the chat has none yet.
+    /// The chat's token for a native panel; a new sign-in only when the chat has none yet, and that
+    /// sign-in then reaches everything the first one should have (setToken).
     private func panelSessionToken() async -> String {
         if let token = await MainActor.run(body: { panelToken(chat: client.token) }) { return token }
-        return await localSession()?.token ?? ""
+        let token = await localSession()?.token ?? ""
+        if !token.isEmpty { await MainActor.run { self.setToken(token) } }
+        return token
+    }
+
+    /// The chat's sign-in, for everything that asks the host as the person: the workspace client,
+    /// the panels, Arc's activity, the approvals and the routines. A sign-in that failed at launch
+    /// left them all empty for the session; a later one now reaches them. Never "" over a token.
+    private func setToken(_ token: String) {
+        guard !token.isEmpty || heavyToken.isEmpty else { return }
+        heavyToken = token
+        client.token = token
+        arcActivity.start(token: token)
+        clientApprovals.start(token: token)
+        startRoutines(token: token)
     }
 
     @objc func openProjects(_ sender: Any?) {
@@ -545,7 +569,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         spinner.startAnimation(nil)
         let line = NSStackView(views: [spinner, NSTextField(labelWithString: L("Fermo Arc…"))])
         line.spacing = 8
-        line.edgeInsets = NSEdgeInsets(top: 18, left: 24, bottom: 18, right: 24)
+        // The title bar is see-through (WindowChrome): the line starts below it.
+        line.edgeInsets = NSEdgeInsets(top: 32, left: 24, bottom: 18, right: 24)
         let panel = WindowChrome.panel(.zero, style: [.titled])
         panel.title = L("Earendel")
         panel.isReleasedWhenClosed = false
@@ -555,6 +580,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             let frame = window.frame
             panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
         } else {
+            // On the screen the person is on, never AppKit's center() (WindowChrome.place).
             WindowChrome.place(panel)
         }
         panel.orderFrontRegardless()
@@ -570,6 +596,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
+        arcActivity.onHealth = { [weak self] code, refused in self?.serviceHealth(code, refused: refused) }
+        serviceBanner.button.target = self
+        serviceBanner.button.action = #selector(restartServicesPressed(_:))
         arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }
         chatCards.onAnswer = { [weak self] card, answer, done in self?.arcActivity.send(card, answer, done) }
         chatCards.onOpen = { [weak self] chat in self?.openChat(chat) }
@@ -613,13 +642,26 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let waiting = await MainActor.run { webView == nil }
         guard waiting else { return }
         if code == 0, await chatIsUp() {
-            let session = await localSession()
+            let session = await signInWithRetries()
             await MainActor.run { showChat(session: session) }
         } else {
             await MainActor.run {
                 setupView.fail()
             }
         }
+    }
+
+    /// The first sign-in, tried again a few times a second apart when the chat's account exists but
+    /// the chat did not answer it yet; the chat opens without one after that (reloadChat signs in again).
+    private func signInWithRetries() async -> LocalSession? {
+        var session = await localSession()
+        var tries = 1
+        while session == nil, tries < 4, localAccount() != nil {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            session = await localSession()
+            tries += 1
+        }
+        return session
     }
 
     private func chatIsUp() async -> Bool {
@@ -706,9 +748,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     private func showChat(session: LocalSession?) {
-        heavyToken = session?.token ?? ""
-        client.token = heavyToken
-        guard webView == nil else { return }
+        // The workspace client signs its first requests below; the rest starts at the end, as before.
+        let token = session?.token ?? ""
+        if !token.isEmpty || heavyToken.isEmpty { heavyToken = token; client.token = token }
+        guard webView == nil else { return setToken(token) }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: session))
@@ -762,6 +805,12 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             self?.workspaceLayout?.refit()
         }
+        root.addSubview(serviceBanner, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            serviceBanner.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+            serviceBanner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            serviceBanner.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+        ])
         window.contentView = root
         layout.alignToggle(in: window)
         webView = view
@@ -771,9 +820,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
-        arcActivity.start(token: session?.token ?? "")
-        clientApprovals.start(token: session?.token ?? "")
-        startRoutines(token: session?.token ?? "")
+        setToken(token)
     }
 
     private func showFile(_ url: URL) {
@@ -966,6 +1013,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         navigationFailures = 0
+        if webView === self.webView, serviceWatch.alarm == nil, !restartingServices { serviceBanner.hide() }
         // A voice the person picked stays theirs when the chat's default changes with the language
         // (Open WebUI drops a choice whose defaultVoice is not the chat's default).
         if webView === self.webView, VoiceSettings.chosenVoice() != nil { webView.evaluateJavaScript(VoiceSettings.chatScript()) }
@@ -993,15 +1041,20 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             return
         }
         navigationFailures += 1
+        // On the chat, where the person sees it (it went to the hidden setup view before).
         if navigationFailures > 3 {
-            add(!L10n.isEnglish
-                ? L("La chat non risponde. Chiudi la finestra e riaprila.")
-                : "The chat is not responding. Close the window and open it again.")
+            serviceBanner.show(L("La chat non risponde. Ricaricala, o esci e riapri Earendel."),
+                               action: serviceWatch.alarm == .hostDown ? L("Riavvia i servizi") : L("Ricarica la chat"))
             return
         }
-        add(!L10n.isEnglish
-            ? L("La chat non risponde. Riprovo.")
-            : "The chat is not responding. Trying again.")
+        if !restartingServices { serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + chatReloadDelay(afterFailures: navigationFailures)) { [weak self] in
+            self?.reloadChat()
+        }
+    }
+
+    /// The chat page again, with a fresh sign-in and the startup scripts.
+    private func reloadChat() {
         Task {
             let session = await localSession()
             await MainActor.run {
@@ -1010,8 +1063,73 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 controller.removeAllUserScripts()
                 controller.addUserScript(startupScript(session: session))
                 controller.addUserScript(self.workspaceScript())
-                if let token = session?.token { self.client.token = token }
+                if let token = session?.token { self.setToken(token) }
                 view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
+            }
+        }
+    }
+
+    /// A poll of the host's health line: say on the chat when the host or the chat stops answering,
+    /// restart the services once by itself only when nothing listens on the host's port (a slow host
+    /// with a job is never replaced), and load the chat again when they are back.
+    private func serviceHealth(_ code: Int, refused: Bool) {
+        guard !quitting, !restartingServices else { return }
+        let before = serviceWatch.alarm
+        switch serviceWatch.observe(code: code, refused: refused) {
+        case .chatDown?:
+            serviceBanner.show(L("La chat non risponde. Earendel la sta riavviando."), action: L("Ricarica la chat"))
+        case .hostSilent?:
+            serviceBanner.show(L("Il servizio di Earendel non risponde."), action: L("Ricarica la chat"))
+        case .hostDown?:
+            if autoRestartTried {
+                serviceBanner.show(L("I servizi di Earendel si sono fermati."), action: L("Riavvia i servizi"))
+            } else {
+                autoRestartTried = true
+                restartServices()
+            }
+        case .back?:
+            autoRestartTried = false
+            serviceBanner.hide()
+            // A host that was only slow left the page working: no reload under the person's work.
+            if before == .chatDown || before == .hostDown || navigationFailures > 0 { reloadChat() }
+        case nil:
+            break
+        }
+    }
+
+    /// The banner's button: the preparation again only when nothing listens on the host's port;
+    /// otherwise the host is alive (maybe with a job) and only the chat page loads again.
+    @objc private func restartServicesPressed(_ sender: Any?) {
+        guard serviceWatch.alarm == .hostDown else {
+            navigationFailures = 0
+            serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true)
+            reloadChat()
+            return
+        }
+        restartServices()
+    }
+
+    /// The preparation again (mac-setup.sh starts only what is down and keeps a live host of the same
+    /// revision), then the chat page. `prepare()` cannot: it stops once the chat is shown.
+    private func restartServices() {
+        guard !restartingServices, !quitting, setupProcess?.isRunning != true else { return }
+        restartingServices = true
+        serviceBanner.show(L("Riavvio i servizi di Earendel…"), action: nil, busy: true)
+        Task {
+            let code = await runPreparation()
+            let up = code == 0 ? await chatIsUp() : false
+            await MainActor.run {
+                self.restartingServices = false
+                guard !self.quitting else { return }
+                if up {
+                    self.serviceWatch = ServiceWatch()
+                    self.autoRestartTried = false
+                    self.navigationFailures = 0
+                    self.serviceBanner.hide()
+                    self.reloadChat()
+                } else {
+                    self.serviceBanner.show(L("Non riesco a riavviare i servizi di Earendel. Riprova, o esci e riapri Earendel."), action: L("Riprova"))
+                }
             }
         }
     }
@@ -1110,7 +1228,11 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         webView.load(URLRequest(url: url))
     }
 
+    /// A copy is being written: «Fai una copia ora…» waits for it (a second click started a second one).
+    private var backingUp = false
+
     @objc func makeBackup(_ sender: Any?) {
+        guard !backingUp else { return }
         let italian = !L10n.isEnglish
         let ask = NSAlert()
         ask.messageText = L("Faccio una copia.")
@@ -1122,9 +1244,14 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         ask.addButton(withTitle: L("Continua"))
         ask.addButton(withTitle: L("Annulla"))
         guard ask.runModal() == .alertFirstButtonReturn else { return }
+        backingUp = true
+        settings.backup.isEnabled = false
+        settings.backupRow?.say(L("Copia in corso…"))
         DispatchQueue.global(qos: .userInitiated).async {
             let result = runBackup()
             DispatchQueue.main.async {
+                self.backingUp = false
+                self.settings.backup.isEnabled = true
                 self.settings.showLatestBackup()
                 let done = NSAlert()
                 done.messageText = result
@@ -1297,6 +1424,9 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     private var seenJob: Int?
     /// Opens a chat by id when the person clicks a notification.
     var openChat: ((String) -> Void)?
+    /// Every poll's status code (0 for no reply) and whether the connection was refused: the window
+    /// watches the services with it.
+    var onHealth: ((Int, Bool) -> Void)?
 
     /// The turns running at the last poll, for the question before a quit.
     var runningTurns: Int { state.running }
@@ -1318,13 +1448,16 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         polling = true
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/task-loop")!)
         request.timeoutInterval = 4  // the module waits up to 2 s for the chat before answering
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             // 503 only says the chat behind the module is down; its turns are still current.
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let running = code == 200 || code == 503 ? runningArcTurns(data) : nil
+            // Refused: nothing listens on the port (a slow host times out instead).
+            let refused = (error as? URLError)?.code == .cannotConnectToHost
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.polling = false
+                self.onHealth?(code, refused)
                 self.apply(running)
             }
         }.resume()
@@ -2412,6 +2545,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
     let italian = preferredLocale() == "it-IT"
     let stopLabel = L("Arresta il lavoro di Arc")
     let stoppingLabel = L("Arresto in corso…")
+    let stopFailedLabel = L("Non sono riuscito a fermare il lavoro di Arc: riprova")
     let source = """
     (function() {
       var host = location.hostname;
@@ -2449,7 +2583,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       // (its classes and icon, in the same place); no composer, no Stop (Giuseppe, 2026-11-05: the
       // floating red pill was detached from the composer and styled outside the theme).
       (function() {
-        let button = null, chat = null, stopping = null;
+        let button = null, chat = null, stopping = null, failed = null, misses = 0;
         const login = function() {
           return {'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'X-Earendel-Window': '\(windowSessionID)'};
         };
@@ -2470,11 +2604,18 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             if (!chat || stopping === chat) return;
             const target = chat;
             stopping = target;
+            failed = null;
             show(true);
+            // Refused or unanswered: the button says so and can be pressed again, at once.
+            const refused = function() {
+              failed = target;
+              if (chat === target) show(true);
+              setTimeout(function() { if (failed === target) { failed = null; if (chat === target) show(true); } }, 8000);
+            };
             window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', headers: {
               'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
-            }, body: '{}'}).then(r => { if (!r.ok && stopping === target) stopping = null; })
-              .catch(() => { if (stopping === target) stopping = null; })
+            }, body: '{}'}).then(r => { if (!r.ok && stopping === target) stopping = null; if (!r.ok) refused(); })
+              .catch(() => { if (stopping === target) stopping = null; refused(); })
               .finally(() => setTimeout(poll, 500));
           });
           return made;
@@ -2510,23 +2651,30 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           if (!button) return;
           button.style.display = visible ? '' : 'none';
           button.disabled = stopping !== null && stopping === chat;
-          const label = button.disabled ? '\(jsString(stoppingLabel))' : '\(jsString(stopLabel))';
+          const label = button.disabled ? '\(jsString(stoppingLabel))'
+            : failed !== null && failed === chat ? '\(jsString(stopFailedLabel))' : '\(jsString(stopLabel))';
           button.setAttribute('aria-label', label);
           button.title = label;
         };
         const poll = function() {
           const id = openChat();
           if (!id) { chat = null; show(false); return; }
+          // One slow or failed answer keeps what the window last knew; three in a row, or another
+          // chat open, and no Stop is offered for a job the window cannot see.
           originalFetch('/earendel/running', {headers: login()})
-            .then(r => r.ok ? r.json() : {chats: []})
+            .then(r => { if (!r.ok) throw new Error('running ' + r.status); return r.json(); })
             .then(v => {
+              misses = 0;
               const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
               chat = running ? id : null;
               if (stopping !== null && stopping !== id) stopping = null;
               if (!running && stopping === id) stopping = null;
               show(running);
             })
-            .catch(() => show(false));
+            .catch(() => {
+              misses += 1;
+              if (misses >= 3 || chat !== id) { chat = null; show(false); }
+            });
         };
         setInterval(poll, 2000);
         // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.
@@ -2942,5 +3090,65 @@ extension ChatWindow {
                 if code == 200 { self?.webView?.reload() }
             }
         }
+    }
+}
+
+/// The line over the chat when the services behind it stop (audit 2026-11-29): what happened, a
+/// spinner while Earendel works on it, and a button when the person can do something.
+final class ServiceBanner: NSView {
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private let spinner = NSProgressIndicator()
+    let button = NSButton(title: "", target: nil, action: nil)
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = .labelColor
+        label.maximumNumberOfLines = 3
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        button.bezelStyle = .rounded
+        let line = NSStackView(views: [spinner, label, button])
+        line.spacing = 10
+        line.alignment = .centerY
+        line.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: leadingAnchor), line.trailingAnchor.constraint(equalTo: trailingAnchor),
+            line.topAnchor.constraint(equalTo: topAnchor), line.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityRole(.group)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.borderColor = NSColor.systemOrange.cgColor
+    }
+
+    /// `action` names the button (nil hides it); `busy` turns the spinner.
+    func show(_ text: String, action: String?, busy: Bool = false) {
+        label.stringValue = text
+        setAccessibilityLabel(text)
+        button.title = action ?? ""
+        button.isHidden = action == nil
+        spinner.isHidden = !busy
+        if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        if isHidden { NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: text]) }
+        isHidden = false
+    }
+
+    func hide() {
+        spinner.stopAnimation(nil)
+        isHidden = true
     }
 }

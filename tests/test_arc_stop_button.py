@@ -79,15 +79,19 @@ class ArcStopButtonTests(unittest.TestCase):
         table = (ROOT / 'packaging' / 'en.lproj' / 'Localizable.strings').read_text()
         self.assertIn('"Arresta il lavoro di Arc" = "Stop Arc\'s job";', table)
 
-    def run_stop_block(self, composer):
+    def run_stop_block(self, composer, answers=('running',), stop='ok'):
         """The Stop block run in node on a minimal composer: `composer` is 'voice' (empty prompt: Open
-        WebUI's voice-mode button where send goes, MessageInput.svelte 0.11.4) or 'send'. The host says
-        the open chat runs a job. Returns what the page shows after one poll."""
+        WebUI's voice-mode button where send goes, MessageInput.svelte 0.11.4) or 'send'. Each poll
+        gets the next of `answers` from `GET /earendel/running`: 'running' (the open chat runs a job),
+        'idle', 'error' (a 503) or 'down' (no answer). With `stop` 'refused' or 'down', the Stop is then
+        pressed and the host refuses it or does not answer. Returns what the page shows."""
         import json, shutil, subprocess, tempfile
         node = shutil.which('node')
         if not node:
             self.skipTest('node missing')
-        block = re.sub(r'\\\((?:[^()]|\([^()]*\))*\)', 'X', self.stop_block()).replace('\\\\', '\\')
+        # jsString(stopLabel) stays its name, so the harness tells the button's labels apart.
+        named = lambda m: (re.match(r'\\\(jsString\((\w+)\)\)', m.group(0)) or [None, 'X'])[1]
+        block = re.sub(r'\\\((?:[^()]|\([^()]*\))*\)', named, self.stop_block()).replace('\\\\', '\\')
         harness = r"""
 class El {
   constructor(tag, id, className) { this.tagName = tag.toUpperCase(); this.id = id || ''; this.className = className || '';
@@ -117,18 +121,30 @@ global.MutationObserver = class { constructor(f) {} observe() {} };
 let poll = null;
 global.setInterval = f => { poll = f; };
 global.setTimeout = () => {};
-const originalFetch = () => Promise.resolve({ ok: true, json: () => ({ chats: ['abc'] }) });
-global.window = { fetch: originalFetch };
+const ANSWERS = ANSWERLIST, STOP = STOPANSWER;
+let asked = 0;
+const originalFetch = () => {
+  const a = ANSWERS[Math.min(asked++, ANSWERS.length - 1)];
+  if (a === 'down') return Promise.reject(new Error('down'));
+  if (a === 'error') return Promise.resolve({ ok: false, status: 503, json: () => ({}) });
+  return Promise.resolve({ ok: true, json: () => ({ chats: a === 'running' ? ['abc'] : [] }) });
+};
+global.window = { fetch: () => STOP === 'down' ? Promise.reject(new Error('down')) : Promise.resolve({ ok: STOP === 'ok', status: STOP === 'ok' ? 200 : 403 }) };
 BLOCK
 setInterval(poll, 2000);
 })();
-poll();
-setImmediate(() => setImmediate(() => {
-  const stop = [...root.walk()].find(e => e.id === 'earendel-arc-stop');
+const settle = () => new Promise(done => setImmediate(() => setImmediate(() => setImmediate(done))));
+const find = () => [...root.walk()].find(e => e.id === 'earendel-arc-stop');
+(async () => {
+  const seen = [];
+  for (const _ of ANSWERS) { poll(); await settle(); const s = find(); seen.push(!!s && s.style.display !== 'none'); }
+  let stop = find();
+  if (STOP !== 'ok' && stop) { stop.listeners.click({ preventDefault() {} }); await settle(); stop = find(); }
   const shown = [...root.walk()].filter(e => e.tagName === 'BUTTON' && e.style.display !== 'none').map(e => e.id || e.className.split(' ')[0]);
-  console.log(JSON.stringify({ stop: !!stop && stop.style.display !== 'none', placed: !!stop && stop.parentElement === last, shown }));
-}));
-""".replace('COMPOSER', json.dumps(composer)).replace('BLOCK', block)
+  console.log(JSON.stringify({ stop: !!stop && stop.style.display !== 'none', placed: !!stop && stop.parentElement === last, shown, seen,
+    label: stop ? stop.title : null, aria: stop ? stop.getAttribute('aria-label') : null, disabled: stop ? stop.disabled : null }));
+})();
+""".replace('COMPOSER', json.dumps(composer)).replace('ANSWERLIST', json.dumps(list(answers))).replace('STOPANSWER', json.dumps(stop)).replace('BLOCK', block)
         with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
             handle.write(harness)
         ran = subprocess.run([node, handle.name], capture_output=True, text=True)
@@ -142,6 +158,25 @@ setImmediate(() => setImmediate(() => {
             seen = self.run_stop_block(composer)
             self.assertTrue(seen['stop'] and seen['placed'], f'{composer}: {seen}')
             self.assertEqual(seen['shown'], ['voice-input-button', 'earendel-arc-stop'], f'{composer}: the Stop takes the last button\'s place: {seen}')
+
+    def test_one_failed_poll_keeps_the_stop(self):
+        # Audit 2026-11-29: `r.ok ? r.json() : {chats: []}` and `.catch(() => show(false))` took the Stop
+        # away on one slow or failed answer while the job kept running.
+        for failure in ('error', 'down'):
+            seen = self.run_stop_block('send', answers=('running', failure, failure))
+            self.assertEqual(seen['seen'], [True, True, True], f'{failure}: {seen}')
+        # Several in a row: the window no longer knows, and no Stop is offered for a job it cannot see.
+        seen = self.run_stop_block('send', answers=('running', 'down', 'down', 'down'))
+        self.assertEqual(seen['seen'], [True, True, True, False], seen)
+        # The host says the job ended: gone at once.
+        self.assertEqual(self.run_stop_block('send', answers=('running', 'idle'))['seen'], [True, False])
+
+    def test_a_refused_or_unanswered_stop_says_so_and_can_be_pressed_again(self):
+        for stop in ('refused', 'down'):
+            seen = self.run_stop_block('send', stop=stop)
+            self.assertTrue(seen['stop'] and not seen['disabled'], f'{stop}: {seen}')
+            self.assertEqual((seen['label'], seen['aria']), ('stopFailedLabel', 'stopFailedLabel'), f'{stop}: {seen}')
+        self.assertIn('L("Non sono riuscito a fermare il lavoro di Arc: riprova")', self.script)
 
 
 if __name__ == '__main__':

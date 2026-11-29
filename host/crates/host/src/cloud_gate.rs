@@ -177,8 +177,20 @@ fn engine_port() -> Option<u16> {
 
 /// One request to the engine on loopback: (status, JSON body).
 pub fn engine_call(port: u16, method: &str, path: &str, body: Option<&Value>, admin: Option<&str>) -> Option<(u16, Value)> {
+    engine_call_within(port, method, path, body, admin, Duration::from_secs(10))
+}
+
+/// How long the host waits for the engine's answer on `route`. «Usa per» and reading a GGUF measure
+/// the file with a separate llama-server (engine role_files.rs, up to 120 s): those two wait for it;
+/// every other route (the status bar, a job's hold) stays short so a stalled engine is seen at once.
+pub fn engine_read_timeout(route: &str) -> Duration {
+    if route == USE_FOR || route == INSPECT { Duration::from_secs(150) } else { Duration::from_secs(10) }
+}
+
+/// [`engine_call`] with the read limit given.
+pub fn engine_call_within(port: u16, method: &str, path: &str, body: Option<&Value>, admin: Option<&str>, read_timeout: Duration) -> Option<(u16, Value)> {
     let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2)).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    s.set_read_timeout(Some(read_timeout)).ok()?;
     let payload = body.map(Value::to_string).unwrap_or_default();
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", payload.len());
     if let Some(token) = admin {
@@ -284,7 +296,7 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
             } else {
                 None
             };
-            match engine_call(port, method, route, (method == "POST").then_some(&parsed), admin.as_deref()) {
+            match engine_call_within(port, method, route, (method == "POST").then_some(&parsed), admin.as_deref(), engine_read_timeout(route)) {
                 Some((status, mut v)) => {
                     if status == 200 && v.is_object() {
                         v["chats"] = json!(load_choices(dir, account));
@@ -686,5 +698,33 @@ mod tests {
         let sent = seen.lock().unwrap().clone();
         assert!(sent.starts_with("POST /earendel/cloud/chatgpt/connect ") && sent.contains(&format!("X-Earendel-Admin: {token}")), "{sent}");
         assert!(is_route(CHATGPT_DISCONNECT) && cloud_name_ok("cloud/chatgpt/gpt-6.1-sol"));
+    }
+
+    /// Audit 2026-11-29: «Usa per» and reading an added GGUF start a measuring llama-server in the
+    /// engine (up to 120 s); the 10 s read limit turned a slow measure into «engine_unavailable»
+    /// while the engine went on and saved the choice. Only those two routes wait longer.
+    #[test]
+    fn measuring_routes_wait_for_the_measure_and_the_others_stay_short() {
+        assert!(engine_read_timeout(USE_FOR) >= Duration::from_secs(150));
+        assert!(engine_read_timeout(INSPECT) >= Duration::from_secs(150));
+        for route in [ROUTE, CONFIG, KEY, CONNECT, DOWNLOAD, DOWNLOAD_CANCEL, REMOVE, CHATGPT_CONNECT, "/earendel/cloud/job"] {
+            assert_eq!(engine_read_timeout(route), Duration::from_secs(10), "{route}");
+        }
+        // An engine that answers after 300 ms: a 100 ms read limit gives up, a longer one gets the answer.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf);
+                std::thread::sleep(Duration::from_millis(300));
+                let body = r#"{"applied":true}"#;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            }
+        });
+        assert!(engine_call_within(port, "POST", USE_FOR, Some(&json!({})), None, Duration::from_millis(100)).is_none());
+        let answered = engine_call_within(port, "POST", USE_FOR, Some(&json!({})), None, Duration::from_secs(5));
+        assert_eq!(answered.map(|(s, v)| (s, v["applied"].clone())), Some((200, json!(true))));
     }
 }

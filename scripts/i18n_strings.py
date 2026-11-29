@@ -168,6 +168,9 @@ def italianish(text: str, before: str) -> bool:
     """A text the person reads: Italian words or letters, or a single word handed to a UI sink."""
     if not re.search(r'[a-zà-ù]', text) or text in NAMES:
         return False
+    core = text.strip(' ·:–—|-')
+    if core and core != text:  # «"Scarica · " + size»: the word before a separator is the text
+        return italianish(core, before)
     if _SINKS.search(before) and text not in NAMES and re.match(r'^[A-ZÀ-Ù][a-zà-ù]+[a-zà-ù…]*$', text):
         return True
     if _CODE.search(text) and not _ITALIAN.search(text):

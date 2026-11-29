@@ -45,7 +45,8 @@ class RoutinesWiring(unittest.TestCase):
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('.routines: { [weak self] in self?.showRoutines() }', window)
         self.assertIn('sidebar.onRoutines = ', (PACKAGING / 'WorkspacePages.swift').read_text())
-        self.assertIn('startRoutines(token: session?.token ?? "")', window)
+        # The routines get every sign-in through setToken, not only the launch's (test_chat_sign_in).
+        self.assertIn('startRoutines(token: token)', window)
         # Opening a chat leaves the page: navigating hides the page before the chat moves (other pages are hidden there too).
         self.assertRegex(window, r'private func navigate\(to path: String\) \{\n(?:[ \t]+[^\n]*\n)*?[ \t]+pages\.reveal\(nil\)\n(?:[ \t]+[^\n]*\n)*?[ \t]+let source = ')
 

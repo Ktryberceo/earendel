@@ -735,7 +735,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         wire(backup, #selector(backupPressed(_:)))
         backupRow = SettingsRow("backup", control: backup)
         return SettingsPageView(title: L("Copia di sicurezza"), summary: L("In Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono."), groups: [
-            SettingsGroup(L("Copia di sicurezza"), [backupRow]),
+            SettingsGroup(L("Copia di sicurezza"), footnote: L("La copia si apre solo con la sua chiave, Application Support/Earendel/backup.key, che non è nell’archivio: se porti la copia fuori dal Mac, porta anche la chiave."), [backupRow]),
         ])
     }
 
@@ -1172,7 +1172,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 guard let self else { return }
                 if code != 200 {
                     self.useAfterDownload[offer.file] = nil
-                    return self.sayOffer(offer.file, L("Non partito: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                    return self.sayOffer(offer.file, L("Non partito: \(engineReason(code, value))"), problem: true)
                 }
                 self.followDownloads()
             }
@@ -1204,7 +1204,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             self?.arc.request("POST", "/earendel/models/remove", ["gguf": path]) { code, value in
                 guard let self else { return }
                 if code != 200 {
-                    self.sayOffer(file, L("Non rimosso: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                    self.sayOffer(file, L("Non rimosso: \(engineReason(code, value))"), problem: true)
                 } else if value?["waiting"] as? Bool == true {
                     self.sayOffer(file, L("Si rimuove appena finisce il lavoro in corso; intanto Arc \(level ?? "") torna al modello di Arc."))
                 } else {
@@ -1246,7 +1246,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 self.sayOffer(offer.file, levelChangeText(value, level: level, model: offer.name))
                 self.refreshModels()
             } else {
-                self.sayOffer(offer.file, L("Non scelto: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                self.sayOffer(offer.file, levelUseFailure(code, value), problem: true)
+                // No reply at all: the engine may still have saved the choice, so the page reads it again.
+                if code == 0 { self.refreshModels() }
             }
         }
     }
@@ -1393,11 +1395,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// when it is downloaded only when chosen (Heavy on a 64 GB Mac); the row shows the new state.
     @objc func downloadModelPressed(_ sender: Any?) {
         let role = (sender as? NSView)?.identifier?.rawValue.replacingOccurrences(of: "download-", with: "") ?? ""
-        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] _, _ in
+        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] resumed, resumeAnswer in
             guard let self else { return }
-            guard !role.isEmpty else { return self.refreshModels() }
-            self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] _, _ in self?.refreshModels() }
+            // The level's download is asked even when the resume was refused, as before (the two
+            // routes are gated apart); the person reads the download's refusal, else the resume's.
+            guard !role.isEmpty else {
+                if resumed != 200 { self.sayDownloadFailure(resumed, resumeAnswer) }
+                return self.refreshModels()
+            }
+            self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] code, value in
+                if code != 200 { self?.sayDownloadFailure(code, value) } else if resumed != 200 { self?.sayDownloadFailure(resumed, resumeAnswer) }
+                self?.refreshModels()
+            }
         }
+    }
+
+    /// A download the engine refused or did not answer: why, where the person reads it (a 200 with
+    /// `started: false` is a level already downloading or downloaded, not a failure).
+    private func sayDownloadFailure(_ code: Int, _ value: [String: Any]?) {
+        if code == 0 { return say(L("Il motore non ha risposto: il download non è partito. Riprova tra poco."), problem: true) }
+        say(L("Non scaricato: \(engineReason(code, value))"), problem: true)
     }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }

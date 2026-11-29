@@ -40,6 +40,33 @@ enum ArcActivityCheck {
 
         // Quitting ends every running turn (the host and the engine follow the app): ask first, except
         // on «Riavvia ora», whose new copy is already waiting for this one to go.
+        // Audit 2026-11-29: the host or the chat dying mid-session went unseen (the messages went to
+        // the hidden setup view). The window watches the host's health line at every poll.
+        var link = ServiceWatch()
+        expect(link.observe(code: 200) == nil, "healthy stays quiet")
+        expect(link.observe(code: 0, refused: true) == nil && link.observe(code: 0, refused: true) == nil, "two missed polls are tolerated (sleep, a busy Mac)")
+        expect(link.observe(code: 200) == nil, "an answer resets the count")
+        _ = link.observe(code: 0, refused: true); _ = link.observe(code: 0, refused: true)
+        expect(link.observe(code: 0, refused: true) == .hostDown && link.alarm == .hostDown, "nothing listening three times: the host is down")
+        expect(link.observe(code: 0, refused: true) == nil, "said once, not at every poll")
+        expect(link.observe(code: 200) == .back && link.alarm == nil, "the host answers again: back")
+        // A host that is alive but slow (a model loading, memory pressure) is never called down: only
+        // a refused connection proves nothing listens, and only then may the window restart it.
+        expect(link.observe(code: 0) == nil && link.observe(code: 0) == nil && link.observe(code: 0) == .hostSilent, "timeouts: silent, not down")
+        expect(link.observe(code: 0, refused: true) == nil && link.observe(code: 0, refused: true) == nil, "a refusal starts its own count")
+        expect(link.observe(code: 0, refused: true) == .hostDown, "then it is down")
+        expect(link.observe(code: 200) == .back, "back")
+        _ = link.observe(code: 0, refused: true); _ = link.observe(code: 0)
+        expect(link.observe(code: 0, refused: true) == .hostSilent, "a mixed streak is only silent")
+        expect(link.observe(code: 200) == .back, "back")
+        expect(link.observe(code: 503) == nil && link.observe(code: 503) == nil, "chat down: two polls tolerated")
+        expect(link.observe(code: 503) == .chatDown, "503 three times: the host lives, the chat behind it does not")
+        expect(link.observe(code: 200) == .back, "back")
+        expect(link.observe(code: 404) == nil && link.observe(code: 500) == nil && link.observe(code: 0) == .hostSilent,
+               "any answer that is not the health line counts as the host not answering")
+        expect(chatReloadDelay(afterFailures: 1) == 2 && chatReloadDelay(afterFailures: 2) == 4 && chatReloadDelay(afterFailures: 3) == 8
+               && chatReloadDelay(afterFailures: 9) == 30, "reloads back off, up to the chat supervisor's 30 s")
+
         expect(quitNeedsQuestion(runningTurns: 1, relaunching: false), "work running: the quit asks")
         expect(quitNeedsQuestion(runningTurns: 3, relaunching: false), "several turns: the quit asks")
         expect(!quitNeedsQuestion(runningTurns: 0, relaunching: false), "nothing running: no question")

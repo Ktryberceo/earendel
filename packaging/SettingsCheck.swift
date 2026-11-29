@@ -561,6 +561,16 @@ enum SettingsCheck {
         let heavyDownload = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }
         heavyDownload?.performClick(nil)
         expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/models/download" && $0.2?["role"] as? String == "heavy" }, "Heavy's download asked: \(sent.map { ($0.1, $0.2 ?? [:]) })")
+        expect(settings.footerStatus.isHidden || !settings.footerStatus.stringValue.contains("Non scaricato"), "a started download says nothing wrong: \(settings.footerStatus.stringValue)")
+        // The engine refuses, or does not answer: the person reads why, not a card that stays the same.
+        answers["/earendel/models/download"] = (400, ["error": "unknown level"])
+        all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }?.performClick(nil)
+        expect(settings.footerStatus.stringValue == "Non scaricato: unknown level" && !settings.footerStatus.isHidden, "a refused download said: \(settings.footerStatus.stringValue)")
+        answers["/earendel/models/download"] = nil
+        answers["/earendel/downloads/resume"] = (0, nil)
+        all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }?.performClick(nil)
+        expect(settings.footerStatus.stringValue.contains("non ha risposto") && !settings.footerStatus.isHidden, "an engine that does not answer said: \(settings.footerStatus.stringValue)")
+        answers["/earendel/downloads/resume"] = nil
         sent.removeAll()
 
         // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's
@@ -763,8 +773,24 @@ enum SettingsCheck {
         settings.refreshModels()
         button("glm.gguf")?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/download/cancel" }, "Annulla")
-        answers["/earendel/models/use"] = (200, ["applied": true])
+        // Audit 2026-11-29: «Usa per» measures the file in the engine for longer than the old 8 s; a
+        // reply that never came said «Non scelto: errore 0» while the engine went on and saved the
+        // choice. Now the measuring routes wait for it, and a missing reply reads the models again.
+        expect(WorkspaceClient.timeout(for: "/earendel/models/use") >= 150 && WorkspaceClient.timeout(for: "/earendel/models/inspect") >= 150
+               && WorkspaceClient.timeout(for: "/earendel/status") == 8 && WorkspaceClient.timeout(for: "/earendel/models/catalog") == 8,
+               "only the measuring routes wait longer")
+        answers["/earendel/models/use"] = (0, nil)
         var readsBefore = catalogReads
+        settings.useOffer("q27.gguf", role: "light")
+        let unanswered = settings.row("offer-q27.gguf")?.detailLabel.stringValue ?? ""
+        expect(catalogReads == readsBefore + 1 && !unanswered.contains("errore 0") && unanswered.contains("rileggo"),
+               "no reply: the page reads the engine again instead of declaring failure: reads \(catalogReads - readsBefore), «\(unanswered)»")
+        answers["/earendel/models/use"] = (502, ["reason": "engine_unavailable"])
+        settings.useOffer("q27.gguf", role: "light")
+        expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("engine_unavailable") == true,
+               "a host refusal names its reason: \(settings.row("offer-q27.gguf")?.detailLabel.stringValue ?? "")")
+        answers["/earendel/models/use"] = (200, ["applied": true])
+        readsBefore = catalogReads
         settings.useOffer("q27.gguf", role: "medium")
         let used = sent.last { $0.1 == "/earendel/models/use" }?.2
         expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
@@ -905,6 +931,29 @@ enum SettingsCheck {
         expect(SettingsConfirm.lastText.contains("il file resta sul Mac") && defaults.stringArray(forKey: ModelSearchSection.addedKey) == []
                && !searchSent.dropFirst(sentBefore).contains { $0.0 == "/earendel/models/remove" }, "an added file is only forgotten: \(SettingsConfirm.lastText)")
         SettingsConfirm.answer = nil
+        // Audit 2026-11-29: every found file was measured at once, each with its own llama-server in the
+        // engine. Now one at a time, the next after the previous answer; a missing reply to «Usa per»
+        // reads the models again (the engine may have saved the choice after all).
+        let serial = ModelSearchSection(defaults: UserDefaults(suiteName: "earendel-serial-\(UUID().uuidString)")!)
+        var held: [(String, (Int, [String: Any]?) -> Void)] = []
+        var serialReads = 0
+        serial.onLevelChanged = { serialReads += 1 }
+        serial.request = { _, path, _, done in
+            if path == "/earendel/models/found" { return done(200, ["found": [["path": "/m/a.gguf", "file": "a.gguf"], ["path": "/m/b.gguf", "file": "b.gguf"]]]) }
+            if path == "/earendel/models/inspect" { return held.append((path, done)) }
+            if path == "/earendel/models/use" { return done(0, nil) }
+            done(200, [:])
+        }
+        serial.refresh()
+        expect(held.count == 1, "one measure at a time: \(held.count) in flight")
+        let fit: [String: Any] = ["architecture": "llama", "gb": 9.5, "ctx": 131_072, "fits": ["light": true, "medium": false, "heavy": false]]
+        held.removeFirst().1(200, fit)
+        expect(held.count == 1 && serial.mine.first?["inspect"] != nil && serial.mine.last?["inspect"] == nil, "the second after the first: \(held.count)")
+        held.removeFirst().1(200, fit)
+        expect(held.isEmpty && serial.mine.allSatisfy { $0["inspect"] != nil }, "both measured")
+        all(serial.view).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light|/m/a.gguf" }?.performClick(nil)
+        expect(serialReads == 1 && serial.searchRow.detailLabel.stringValue.contains("rileggo"),
+               "Usa per without a reply reads the models again: \(serialReads), «\(serial.searchRow.detailLabel.stringValue)»")
 
         // Fornitori › Endpoint personalizzati: the address first, then Collega; no budget group here.
         let custom = settings.customCloud
