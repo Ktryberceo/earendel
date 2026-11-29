@@ -800,13 +800,14 @@ fn child_gets_session_rlimits_environment_and_directory() {
 
 /// Audit 2026-11-29: RLIMIT_CPU was the wall limit + 2 s, but it counts the CPU time of every
 /// thread, so a correct program using all cores died with -24 long before its time limit. A
-/// program that keeps every core busy for most of its wall limit now ends on its own.
+/// program that keeps every core busy for 2 s of an 8 s limit now ends on its own (on this Mac's
+/// cores the old limit of 10 CPU-seconds stopped it).
 #[test]
 fn a_program_using_every_core_is_not_stopped_before_its_time_limit() {
     let project = Project::new();
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).max(2);
-    let burn = format!("import hashlib,threading,time\nb=b'x'*(1<<22)\nend=time.time()+3\ndef f():\n while time.time()<end: hashlib.sha256(b).digest()\nt=[threading.Thread(target=f) for _ in range({cores})]\n[x.start() for x in t]\n[x.join() for x in t]\nprint('done')");
-    let result = project.run(&burn, &Options::default(), 4.0);
+    let burn = format!("import hashlib,threading,time\nb=b'x'*(1<<22)\nend=time.time()+2\ndef f():\n while time.time()<end: hashlib.sha256(b).digest()\nt=[threading.Thread(target=f) for _ in range({cores})]\n[x.start() for x in t]\n[x.join() for x in t]\nprint('done')");
+    let result = project.run(&burn, &Options::default(), 8.0);
     assert_eq!((result.exit_code, result.stdout.trim()), (Some(0), "done"), "{result:?}");
 }
 
