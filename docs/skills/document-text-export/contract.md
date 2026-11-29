@@ -1,6 +1,6 @@
 # EAR-101 — literal text export contract
 
-Contract version: **1.0.0**. Skill ID: **`document.text.export`**. This is a product specification, not an installed Codex skill or an executable skill package. Task state, ownership and activation belong only to [ROADMAP.md](../../../ROADMAP.md). [Acceptance card](acceptance.md) defines the implementation gates; scoping evidence records what was inspected.
+Contract version: **1.0.0**. Skill ID: **`document.text.export`**. This is a product specification, not an installed Codex skill or an executable skill package. Task state, ownership and activation belong only to [ROADMAP.md](../../../ROADMAP.md). [Acceptance card](acceptance.md) defines the implementation gates.
 
 ## One bounded outcome
 

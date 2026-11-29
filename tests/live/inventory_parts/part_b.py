@@ -3640,7 +3640,7 @@ def b166(ctx):
 
 # --- the rows ------------------------------------------------------------------------------------
 
-GIUSEPPE = "requires the operator"
+OPERATOR_REQUIRED = "requires the operator"
 
 CHECKS = [
     Row("B-001", "Agenti (barra laterale)", b001),
@@ -3726,18 +3726,18 @@ CHECKS = [
     Row("B-081", "Connettori (barra laterale)", b081),
     Row("B-082", "Connettori › Torna alla conversazione", b082),
     Row("B-083", "Connettori › interruttore del servizio", b083),
-    Row("B-084", "Connettori › Collega / Collega di nuovo", _founder(f"{GIUSEPPE}: OAuth consent with his account")),
-    Row("B-085", "Connettori › Incolla qui il token + Salva token", _founder(f"{GIUSEPPE}: needs a real service token")),
+    Row("B-084", "Connettori › Collega / Collega di nuovo", _founder(f"{OPERATOR_REQUIRED}: OAuth consent with his account")),
+    Row("B-085", "Connettori › Incolla qui il token + Salva token", _founder(f"{OPERATOR_REQUIRED}: needs a real service token")),
     Row("B-086", "Connettori › Crea un token", b086),
-    Row("B-087", "Connettori › Scollega", _founder(f"{GIUSEPPE}: needs a connected service (G-107: it now asks «Scollegare …?» first)")),
+    Row("B-087", "Connettori › Scollega", _founder(f"{OPERATOR_REQUIRED}: needs a connected service (G-107: it now asks «Scollegare …?» first)")),
     Row("B-088", "Connettori › Modifiche permesse senza chiedere", b088),
     Row("B-089", "Connettori › Strumenti che Arc può usare: N di M", b089),
     Row("B-090", "Connettori › casella per strumento", b090),
-    Row("B-091", "Connettori › In attesa della tua conferma › Consenti", _founder(f"{GIUSEPPE}: a write on a connected service (G-095: it also comes as a card)")),
-    Row("B-092", "Connettori › In attesa della tua conferma › Rifiuta", _founder(f"{GIUSEPPE}: a write on a connected service")),
-    Row("B-093", "Connettori › Installa il connettore (Blender)", _founder(f"{GIUSEPPE}: installs into a real app")),
-    Row("B-094", "Connettori › Disinstalla", _founder(f"{GIUSEPPE}: an installed connector")),
-    Row("B-095", "Connettori › Installa in un progetto Unity…", _founder(f"{GIUSEPPE}: a Unity test project")),
+    Row("B-091", "Connettori › In attesa della tua conferma › Consenti", _founder(f"{OPERATOR_REQUIRED}: a write on a connected service (G-095: it also comes as a card)")),
+    Row("B-092", "Connettori › In attesa della tua conferma › Rifiuta", _founder(f"{OPERATOR_REQUIRED}: a write on a connected service")),
+    Row("B-093", "Connettori › Installa il connettore (Blender)", _founder(f"{OPERATOR_REQUIRED}: installs into a real app")),
+    Row("B-094", "Connettori › Disinstalla", _founder(f"{OPERATOR_REQUIRED}: an installed connector")),
+    Row("B-095", "Connettori › Installa in un progetto Unity…", _founder(f"{OPERATOR_REQUIRED}: a Unity test project")),
     Row("B-096", "Connettori › App sul Mac (vuoto)", b096),
     Row("B-097", "Quick Entry › ⌃⌥Spazio (apre)", _qe_row(b097, True)),
     Row("B-098", "Quick Entry › ⌃⌥Spazio (chiude)", _qe_row(b098, True)),
@@ -3792,10 +3792,10 @@ CHECKS = [
     Row("B-147", "Verifica › Mostra report", b147),
     Row("B-148", "Verifica › Esporta report…", b148),
     Row("B-149", "Impostazioni › App collegate (pagina)", b149),
-    Row("B-150", "Avviso client › Consenti", _founder(f"{GIUSEPPE}: an MCP/ACP client started from his tools")),
-    Row("B-151", "Avviso client › Non consentire", _founder(f"{GIUSEPPE}: an MCP/ACP client started from his tools")),
-    Row("B-152", "App collegate › Richieste in attesa › Consenti", _founder(f"{GIUSEPPE}: a pending client")),
-    Row("B-153", "App collegate › Richieste in attesa › Non consentire", _founder(f"{GIUSEPPE}: a pending client")),
+    Row("B-150", "Avviso client › Consenti", _founder(f"{OPERATOR_REQUIRED}: an MCP/ACP client started from his tools")),
+    Row("B-151", "Avviso client › Non consentire", _founder(f"{OPERATOR_REQUIRED}: an MCP/ACP client started from his tools")),
+    Row("B-152", "App collegate › Richieste in attesa › Consenti", _founder(f"{OPERATOR_REQUIRED}: a pending client")),
+    Row("B-153", "App collegate › Richieste in attesa › Non consentire", _founder(f"{OPERATOR_REQUIRED}: a pending client")),
     Row("B-154", "App collegate › Revoca", b154),
     Row("B-155", "Barra di stato › chip dei download", b155),
     Row("B-156", "Barra di stato › Metti in pausa i download", b156),

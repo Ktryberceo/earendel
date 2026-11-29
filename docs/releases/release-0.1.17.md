@@ -18,7 +18,7 @@ Choose **Earendel → Verifica Earendel…** for native Start, active case/progr
 - First-action PDF, actual preview, native save/cancel, exact downloaded bytes and replay without duplicates verified. Preview needed a window resize: the known layout limitation remains.
 - Post-use codesign, stapling and Gatekeeper accepted; all 1,707 bundled files unchanged and no additional bytecode. Previous 0.1.16 ZIP preserved unchanged. No shared Docker/Ollama restart or Heavy download.
 
-Detailed evidence and failed-candidate history. The first final candidate failed early cancellation and was not delivered; its evidence is retained separately. The delivered source serializes Stop, waits for observable provider admission and prevents later dispatch after an uncertain stop.
+The first final candidate failed early cancellation and was not delivered; its evidence is retained separately. The delivered source serializes Stop, waits for observable provider admission and prevents later dispatch after an uncertain stop.
 
 ## Boundaries
 
