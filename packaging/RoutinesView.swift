@@ -1084,7 +1084,66 @@ func routineNavigationAllowed(_ url: URL?) -> Bool {
     return url.scheme == "http" && url.host == "127.0.0.1" && url.port == 47321 && url.user == nil && url.password == nil
 }
 
-final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
+/// What a claimed run does before its chat exists, at each check.
+enum RoutineStartStep: Equatable {
+    case wait
+    /// Fill the box and send once (the `q` parameter did not send by itself).
+    case nudge
+    /// The page could not load: tell the host at once and close it.
+    case fail
+    /// The host no longer waits for this run (it ended it and recorded why): close the page.
+    case close
+}
+
+/// Before the chat exists no clock fails the run (work-swift-app-2: the page's address became
+/// /c/<id> only after the answer, so the old 90 s cut slow models): a page that could not load fails
+/// at once, and otherwise the page stays while the host still lists this run as starting.
+/// `starting` is the host's answer (nil when it did not answer, .some(nil) when nothing starts).
+func routineStartStep(pageFailed: Bool, starting: String??, routine: String, age: Double, nudged: Bool) -> RoutineStartStep {
+    if pageFailed { return .fail }
+    if case .some(let id) = starting, id == nil || (!routine.isEmpty && id != routine) { return .close }
+    return age > 25 && !nudged ? .nudge : .wait
+}
+
+/// Whether a failed load of the run page means the run cannot start: a network error, not a load
+/// cancelled or refused by the page's own policy (routineNavigationAllowed).
+func routineLoadFailed(_ error: Error) -> Bool {
+    let error = error as NSError
+    return error.domain == NSURLErrorDomain && error.code != NSURLErrorCancelled
+}
+
+/// The chat a run's completion request names (RoutineRunner.chatScript posts the request's body):
+/// the run's chat exists from that moment, long before the page's address shows it.
+func routineChatID(in body: String) -> String? {
+    guard let value = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+          let chat = value["chat_id"] as? String,
+          chat.range(of: "^[0-9A-Za-z-]{1,64}$", options: .regularExpression) != nil else { return nil }
+    return chat
+}
+
+final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    /// The message the run page sends with its completion request's body.
+    static let chatMessage = "earendelRoutineChat"
+    /// Added to the run page only (ChatWindow.makeRoutineWebView), after the window's scripts.
+    static let chatScript = """
+    (function() {
+      const before = window.fetch;
+      window.fetch = function(input, init) {
+        try {
+          const url = new URL(input instanceof Request ? input.url : input, location.href);
+          const method = String((init && init.method) || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+          if (method === 'POST' && url.origin === location.origin && url.pathname.endsWith('/chat/completions')) {
+            const post = (body) => { if (typeof body === 'string') window.webkit.messageHandlers.\(RoutineRunner.chatMessage).postMessage(body); };
+            // Its body as a string, or a Request the page built: read from a copy, the request goes out as it is.
+            if (init && typeof init.body === 'string') post(init.body);
+            else if (input instanceof Request) input.clone().text().then(post, () => {});
+          }
+        } catch (e) {}
+        return before.apply(this, arguments);
+      };
+    })();
+    """
+
     let client = RoutinesClient()
     /// A web view like the window's (its user scripts), added hidden to the window.
     var makeWebView: (() -> WKWebView?)?
@@ -1097,6 +1156,9 @@ final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var opened: Date?
     private var chatReported = false
     private var nudged = false
+    private var routine = ""
+    private var pageFailed = false
+    private var asking = false
 
     func start(token: String) {
         client.token = token
@@ -1113,11 +1175,11 @@ final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
             self.claiming = false
             guard code == 200, let run = value["run"] as? [String: Any], let token = run["token"] as? String,
                   let text = run["text"] as? String else { return }
-            self.open(token: token, text: text)
+            self.open(token: token, text: text, routine: run["routine_id"] as? String ?? "")
         }
     }
 
-    private func open(token: String, text: String) {
+    private func open(token: String, text: String, routine: String) {
         guard let view = makeWebView?(),
               var parts = URLComponents(string: "http://127.0.0.1:47321/") else {
             client.call("POST", "/failed", body: ["token": token]) { _, _ in }
@@ -1127,10 +1189,12 @@ final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.navigationDelegate = self
         view.uiDelegate = self
         self.token = token
+        self.routine = routine
         web = view
         opened = Date()
         chatReported = false
         nudged = false
+        pageFailed = false
         observation = view.observe(\.url, options: [.new]) { [weak self] view, _ in
             DispatchQueue.main.async { self?.urlChanged(view.url, text: text) }
         }
@@ -1138,25 +1202,39 @@ final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func urlChanged(_ url: URL?, text: String) {
-        guard !chatReported, let token, let path = url?.path,
-              path.range(of: "^/c/[0-9A-Za-z-]{1,64}$", options: .regularExpression) != nil else { return }
+        guard let path = url?.path, path.range(of: "^/c/[0-9A-Za-z-]{1,64}$", options: .regularExpression) != nil else { return }
+        report(chat: String(path.dropFirst(3)))
+    }
+
+    /// The page's completion request: the run's chat exists now, whatever the model's speed.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == Self.chatMessage, message.webView === web, let body = message.body as? String,
+              let chat = routineChatID(in: body) else { return }
+        report(chat: chat)
+    }
+
+    private func report(chat: String) {
+        guard !chatReported, let token else { return }
         chatReported = true
-        let chat = String(path.dropFirst(3))
         client.call("POST", "/started", body: ["token": token, "chat_id": chat]) { [weak self] _, _ in self?.onStarted?() }
     }
 
-    /// Before the chat exists: one nudge (fill the box and send), then give up. After: keep the
+    /// Before the chat exists: the page stays while the host still waits for this run (one nudge
+    /// after 25 s), and fails at once when it could not load (routineStartStep). After: keep the
     /// page until the host says the run ended.
     private func watch() {
         guard let opened, let web else { return }
         let age = Date().timeIntervalSince(opened)
         if !chatReported {
-            if age > 25 && !nudged {
-                nudged = true
-                web.evaluateJavaScript(RoutineRunner.sendScript, completionHandler: nil)
-            } else if age > 90 {
-                if let token { client.call("POST", "/failed", body: ["token": token]) { _, _ in } }
-                close()
+            if pageFailed { return decide(starting: nil, age: age, web: web) }
+            guard !asking else { return }
+            asking = true
+            client.call("GET", "") { [weak self] code, value in
+                guard let self else { return }
+                self.asking = false
+                guard self.web === web, !self.chatReported else { return }
+                let starting: String?? = code == 200 ? .some(value["starting"] as? String) : nil
+                self.decide(starting: starting, age: age, web: web)
             }
             return
         }
@@ -1166,7 +1244,41 @@ final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    private func decide(starting: String??, age: Double, web: WKWebView) {
+        switch routineStartStep(pageFailed: pageFailed, starting: starting, routine: routine, age: age, nudged: nudged) {
+        case .wait: break
+        case .nudge:
+            nudged = true
+            web.evaluateJavaScript(RoutineRunner.sendScript, completionHandler: nil)
+        case .fail:
+            if let token { client.call("POST", "/failed", body: ["token": token]) { _, _ in } }
+            close()
+        case .close:
+            close()
+        }
+    }
+
+    /// The run page could not load (the host stopped, the page refused): the run fails at once.
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === web, routineLoadFailed(error) else { return }
+        pageFailed = true
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard webView === web, routineLoadFailed(error) else { return }
+        pageFailed = true
+    }
+
+    /// The page's process ended (memory pressure). Before the chat exists the run cannot start; after,
+    /// the host carries the turn and the page is not loaded again: its address is still /?q=<text>,
+    /// so a reload would send the request a second time.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === web, !chatReported else { return }
+        pageFailed = true
+    }
+
     private func close() {
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: Self.chatMessage)
         observation = nil
         web?.stopLoading()
         web?.removeFromSuperview()

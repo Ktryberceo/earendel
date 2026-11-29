@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The stop below may take up to 40 s: say what Earendel is doing meanwhile.
             chat.showStopping()
         }
-        chat.quitting = true
+        chat.quit()
         chat.stopSetup()
         chat.stopProjects {}
         chat.stopShells()
@@ -280,15 +280,11 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var chatBesideFile: NSLayoutConstraint?
     private var chatAtEdge: NSLayoutConstraint?
     private let root = NSView()
-    private var navigationFailures = 0
-    /// The services behind the chat (audit 2026-11-29): what the polls say, the line over the chat,
-    /// and the one automatic restart when the host stops answering.
-    private var serviceWatch = ServiceWatch()
+    /// The services behind the chat (audit 2026-11-29): ServiceRecovery (ArcActivity.swift, run by
+    /// ArcActivityCheck) decides from the polls and the page's loads; the window shows its line over
+    /// the chat and performs its restarts.
+    private var services = ServiceRecovery()
     private let serviceBanner = ServiceBanner()
-    private var restartingServices = false
-    private var autoRestartTried = false
-    /// Set once the quit goes ahead: the host stops on purpose, nothing restarts it.
-    var quitting = false
     private var setupProcess: Process?
     private var heavyToken = ""
     /// Arc's questions and approvals as cards inside the chat (ChatCards.swift): no native window.
@@ -600,7 +596,14 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
-        arcActivity.onHealth = { [weak self] code, refused in self?.serviceHealth(code, refused: refused) }
+        arcActivity.onHealth = { [weak self] code, refused in
+            guard let self else { return }
+            self.perform(self.services.health(code: code, refused: refused))
+        }
+        arcActivity.onEngine = { [weak self] answered, refused in
+            guard let self else { return }
+            self.perform(self.services.engine(answered: answered, refused: refused))
+        }
         serviceBanner.button.target = self
         serviceBanner.button.action = #selector(restartServicesPressed(_:))
         arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }
@@ -668,14 +671,25 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         return session
     }
 
+    /// The chat after the preparation said it is up, asked until chatProbeStep decides.
     private func chatIsUp() async -> Bool {
-        var request = URLRequest(url: chatURL)
-        request.timeoutInterval = 3
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return (response as? HTTPURLResponse)?.statusCode == 200
-        } catch {
-            return false
+        let start = Date()
+        while true {
+            var request = URLRequest(url: chatURL)
+            request.timeoutInterval = 10
+            var code = 0
+            var refused = false
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            } catch {
+                refused = (error as? URLError)?.code == .cannotConnectToHost
+            }
+            switch chatProbeStep(code: code, refused: refused, elapsed: Date().timeIntervalSince(start)) {
+            case .up: return true
+            case .down: return false
+            case .again: try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
         }
     }
 
@@ -689,14 +703,16 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         await runPreparation()
     }
 
-    private func runPreparation() async -> Int32 {
+    /// mac-setup.sh through setup-runner; `arguments` go to the script (`--engine`: only the model
+    /// engine). Its lines go to the setup screen, and a failure's reason also to `failure`.
+    private func runPreparation(_ arguments: [String] = [], failure: ((String) -> Void)? = nil) async -> Int32 {
         guard let script = Bundle.main.url(forResource: "mac-setup", withExtension: "sh"),
               let resources = Bundle.main.resourceURL else { return 1 }
         let process = Process()
         // earendel-setup setup-runner (host/crates/setup/src/setup_runner.rs): no Python script runs
         // the setup; the bundled interpreter stays on PATH for the chat and Arc's programs.
         process.executableURL = resources.appendingPathComponent("earendel-setup")
-        process.arguments = ["setup-runner", script.path]
+        process.arguments = ["setup-runner", script.path] + arguments
         setupProcess = process
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
@@ -725,30 +741,35 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                         while let end = pending.firstIndex(of: 10) {
                             let line = String(decoding: pending[..<end], as: UTF8.self)
                             pending.removeSubrange(...end)
-                            DispatchQueue.main.async { self.preparationLine(line) }
+                            DispatchQueue.main.async { self.preparationLine(line, failure: failure) }
                         }
                     }
                     if !pending.isEmpty {
                         let line = String(decoding: pending, as: UTF8.self)
-                        DispatchQueue.main.async { self.preparationLine(line) }
+                        DispatchQueue.main.async { self.preparationLine(line, failure: failure) }
                     }
                     process.waitUntilExit()
                     continuation.resume(returning: process.terminationStatus)
                 } catch {
-                    DispatchQueue.main.async { self.preparationLine(L("Non riesco ad avviare la preparazione.")) }
+                    DispatchQueue.main.async {
+                        self.preparationLine(L("Non riesco ad avviare la preparazione."))
+                        failure?(L("Non riesco ad avviare la preparazione."))
+                    }
                     continuation.resume(returning: 1)
                 }
             }
         }
     }
 
-    /// Setup's progress lines go to the setup screen.
-    private func preparationLine(_ line: String) {
+    /// Setup's progress lines go to the setup screen; once the chat is shown that screen is hidden,
+    /// so a failure's reason is also handed to `failure` (the banner over the chat).
+    private func preparationLine(_ line: String, failure: ((String) -> Void)? = nil) {
         if let state = dockerChatsState(line) {
             dockerChatsWaiting = state
             return
         }
         setupView.receive(line)
+        if let failure, let reason = preparationFailure(line) { failure(setupText(reason)) }
     }
 
     /// The conversations of the chat in Docker wait for Docker (setup's EARENDEL_DOCKER_CHATS): the
@@ -1105,8 +1126,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        navigationFailures = 0
-        if webView === self.webView, serviceWatch.alarm == nil, !restartingServices { serviceBanner.hide() }
+        if webView === self.webView { perform(services.pageLoaded()) }
         // A voice the person picked stays theirs when the chat's default changes with the language
         // (Open WebUI drops a choice whose defaultVoice is not the chat's default).
         if webView === self.webView, VoiceSettings.chosenVoice() != nil { webView.evaluateJavaScript(VoiceSettings.chatScript()) }
@@ -1130,20 +1150,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     private func recover(from error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled {
-            return
-        }
-        navigationFailures += 1
-        // On the chat, where the person sees it (it went to the hidden setup view before).
-        if navigationFailures > 3 {
-            serviceBanner.show(L("La chat non risponde. Ricaricala, o esci e riapri Earendel."),
-                               action: serviceWatch.alarm == .hostDown ? L("Riavvia i servizi") : L("Ricarica la chat"))
-            return
-        }
-        if !restartingServices { serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + chatReloadDelay(afterFailures: navigationFailures)) { [weak self] in
-            self?.reloadChat()
-        }
+        perform(services.pageFailed(cancelled: (error as NSError).code == NSURLErrorCancelled))
     }
 
     /// The chat page again, with a fresh sign-in and the startup scripts.
@@ -1162,68 +1169,52 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         }
     }
 
-    /// A poll of the host's health line: say on the chat when the host or the chat stops answering,
-    /// restart the services once by itself only when nothing listens on the host's port (a slow host
-    /// with a job is never replaced), and load the chat again when they are back.
-    private func serviceHealth(_ code: Int, refused: Bool) {
-        guard !quitting, !restartingServices else { return }
-        let before = serviceWatch.alarm
-        switch serviceWatch.observe(code: code, refused: refused) {
-        case .chatDown?:
-            serviceBanner.show(L("La chat non risponde. Earendel la sta riavviando."), action: L("Ricarica la chat"))
-        case .hostSilent?:
-            serviceBanner.show(L("Il servizio di Earendel non risponde."), action: L("Ricarica la chat"))
-        case .hostDown?:
-            if autoRestartTried {
-                serviceBanner.show(L("I servizi di Earendel si sono fermati."), action: L("Riavvia i servizi"))
-            } else {
-                autoRestartTried = true
-                restartServices()
+    /// The quit goes ahead: the host and the engine stop on purpose, nothing restarts them.
+    func quit() {
+        services.quit()
+    }
+
+    /// What ServiceRecovery decided, done: the line over the chat, a restart, the page again.
+    private func perform(_ actions: [ServiceAction]) {
+        for action in actions {
+            switch action {
+            case .show(let text, let button, let busy):
+                serviceBanner.show(text, action: button.map(serviceButtonTitle), busy: busy)
+            case .hide:
+                serviceBanner.hide()
+            case .restart(let kind):
+                restart(kind)
+            case .reloadChat(let delay):
+                if delay <= 0 { reloadChat(); continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.reloadChat() }
             }
-        case .back?:
-            autoRestartTried = false
-            serviceBanner.hide()
-            // A host that was only slow left the page working: no reload under the person's work.
-            if before == .chatDown || before == .hostDown || navigationFailures > 0 { reloadChat() }
-        case nil:
-            break
         }
     }
 
-    /// The banner's button: the preparation again only when nothing listens on the host's port;
-    /// otherwise the host is alive (maybe with a job) and only the chat page loads again.
+    private func serviceButtonTitle(_ button: ServiceButton) -> String {
+        switch button {
+        case .reloadChat: return L("Ricarica la chat")
+        case .restartServices: return L("Riavvia i servizi")
+        case .retry: return L("Riprova")
+        }
+    }
+
     @objc private func restartServicesPressed(_ sender: Any?) {
-        guard serviceWatch.alarm == .hostDown else {
-            navigationFailures = 0
-            serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true)
-            reloadChat()
-            return
-        }
-        restartServices()
+        perform(services.pressed())
     }
 
-    /// The preparation again (mac-setup.sh starts only what is down and keeps a live host of the same
-    /// revision), then the chat page. `prepare()` cannot: it stops once the chat is shown.
-    private func restartServices() {
-        guard !restartingServices, !quitting, setupProcess?.isRunning != true else { return }
-        restartingServices = true
-        serviceBanner.show(L("Riavvio i servizi di Earendel…"), action: nil, busy: true)
+    /// The preparation again (`prepare()` cannot: it stops once the chat is shown), or only the
+    /// engine (`mac-setup.sh --engine`). The whole preparation runs only when nothing listens on
+    /// the host's port (ServiceRecovery): it starts only what is down, and the engine's part leaves a
+    /// live engine alone (ensure_engine returns at once when it answers).
+    private func restart(_ kind: ServiceRestart) {
+        guard setupProcess?.isRunning != true else {
+            return perform(services.restartEnded(ok: false, reason: L("un’altra preparazione è in corso.")))
+        }
+        let reason = PreparationFailure()
         Task {
-            let code = await runPreparation()
-            let up = code == 0 ? await chatIsUp() : false
-            await MainActor.run {
-                self.restartingServices = false
-                guard !self.quitting else { return }
-                if up {
-                    self.serviceWatch = ServiceWatch()
-                    self.autoRestartTried = false
-                    self.navigationFailures = 0
-                    self.serviceBanner.hide()
-                    self.reloadChat()
-                } else {
-                    self.serviceBanner.show(L("Non riesco a riavviare i servizi di Earendel. Riprova, o esci e riapri Earendel."), action: L("Riprova"))
-                }
-            }
+            let code = await runPreparation(kind == .engine ? ["--engine"] : [], failure: { reason.text = $0 })
+            await MainActor.run { self.perform(self.services.restartEnded(ok: code == 0, reason: reason.text)) }
         }
     }
 
@@ -1387,8 +1378,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         settings.backup.isEnabled = false
         settings.restore.isEnabled = false
         settings.restoreRow?.say(L("Ripristino in corso…"))
-        // The host and the chat stop on purpose: nothing restarts them meanwhile (serviceHealth).
-        quitting = true
+        // The host and the chat stop on purpose: nothing restarts them meanwhile (ServiceRecovery).
+        services.hold()
         DispatchQueue.global(qos: .userInitiated).async {
             let (status, output) = runRestore(archive: archive, key: key)
             DispatchQueue.main.async {
@@ -1399,7 +1390,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 let outcome = restoreOutcome(status: status, output: output)
                 if case .restored = outcome {} else {
                     // Nothing changed: the services come back if the restore stopped them.
-                    self.quitting = false
+                    var stopped = false
+                    if case let .failed(_, servicesStopped) = outcome { stopped = servicesStopped }
+                    self.perform(self.services.release(stopped: stopped))
                 }
                 let alert = NSAlert()
                 switch outcome {
@@ -1429,8 +1422,6 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                     alert.informativeText = setupText(message) + L("\n\nNon ho cambiato niente: chat, progetti e impostazioni sono come prima.")
                         + (servicesStopped ? L(" Riavvio la chat.") : "")
                     alert.runModal()
-                    // The restore had stopped the host and the chat: they start again now.
-                    if servicesStopped { self.restartServices() }
                 }
             }
         }
@@ -1603,6 +1594,9 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     /// Every poll's status code (0 for no reply) and whether the connection was refused: the window
     /// watches the services with it.
     var onHealth: ((Int, Bool) -> Void)?
+    /// Every poll of the model engine's port: whether it answered and whether it was refused.
+    var onEngine: ((Bool, Bool) -> Void)?
+    private var probingEngine = false
 
     /// The turns running at the last poll, for the question before a quit.
     var runningTurns: Int { state.running }
@@ -1635,6 +1629,25 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
                 self.polling = false
                 self.onHealth?(code, refused)
                 self.apply(running)
+            }
+        }.resume()
+        probeEngine()
+    }
+
+    /// The model engine (earendel-engine, or Ollama when chosen) on 11434: any HTTP answer is alive,
+    /// a refused connection is nothing listening, a late answer is a busy engine.
+    private func probeEngine() {
+        guard !probingEngine else { return }
+        probingEngine = true
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/version")!)
+        request.timeoutInterval = 4
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+            let answered = response is HTTPURLResponse
+            let refused = (error as? URLError)?.code == .cannotConnectToHost
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.probingEngine = false
+                self.onEngine?(answered, refused)
             }
         }.resume()
     }
@@ -2289,19 +2302,28 @@ extension ChatWindow: NSMenuItemValidation {
         for chat in finished {
             let since = (workingSince.removeValue(forKey: chat) ?? clock) - 5
             guard chat == shownChat else { continue }
-            lookForDeliveredPage(chat: chat, since: since, tries: 6)
+            lookForDeliveredPage(chat: chat, since: since, answersLeft: 6, failures: 0)
         }
     }
 
     /// The delivery's receipt may be written a moment after the session stops working: asked again
-    /// every 2 s, a few times.
-    private func lookForDeliveredPage(chat: String, since: Double, tries: Int) {
+    /// while the host answers without it (six answers) or does not answer (deliveredPageStep).
+    private func lookForDeliveredPage(chat: String, since: Double, answersLeft: Int, failures: Int) {
         client.request("GET", "/earendel/artifacts") { [weak self] code, value in
             guard let self, chat == self.shownChat else { return }
-            if code == 200, let list = value?["artifacts"] as? [[String: Any]], let page = deliveredWebPage(list, chat: chat, since: since) {
-                self.openInChatBrowser(id: page.id, name: page.name)
-            } else if tries > 1 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.lookForDeliveredPage(chat: chat, since: since, tries: tries - 1) }
+            let list = code == 200 ? value?["artifacts"] as? [[String: Any]] : nil
+            let page = list.flatMap { deliveredWebPage($0, chat: chat, since: since) }
+            let answered = deliveredPageAnswered(code: code)
+            switch deliveredPageStep(answered: answered, found: page != nil, answersLeft: answersLeft, failures: failures + 1) {
+            case .open:
+                if let page { self.openInChatBrowser(id: page.id, name: page.name) }
+            case .again(let delay, let left):
+                let failed = answered ? 0 : failures + 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    self.lookForDeliveredPage(chat: chat, since: since, answersLeft: left, failures: failed)
+                }
+            case .stop:
+                break
             }
         }
     }
@@ -2727,6 +2749,13 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
     let stopLabel = L("Arresta il lavoro di Arc")
     let stoppingLabel = L("Arresto in corso…")
     let stopFailedLabel = L("Non sono riuscito a fermare il lavoro di Arc: riprova")
+    // The note under the composer: stopping, stopped, or why it could not stop and what to do.
+    let stoppedLabel = L("Lavoro di Arc fermato.")
+    let stopNotYet = L("Il lavoro di Arc non si è ancora fermato. Premi di nuovo il pulsante per fermarlo.")
+    let stopFailedNote = L("Non sono riuscito a fermare il lavoro di Arc: \("{reason}") Premi di nuovo il pulsante per riprovare.")
+    let stopUnconfirmed = L("il lavoro non ha confermato l’arresto.")
+    let stopUnanswered = L("il servizio di Earendel non ha risposto.")
+    let stopRefusedStatus = L("la chat ha rifiutato la richiesta (errore \("{status}")).")
     let source = """
     (function() {
       var host = location.hostname;
@@ -2734,6 +2763,15 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       var local = (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]') && port === '47321';
       if (!local) return;
       const originalFetch = window.fetch;
+      // The page's own requests in flight: Quick Entry's wait (QuickEntrySend) counts only while there
+      // are none, so a page still waiting for the service is never given up by a clock.
+      window.__earendelPending = 0;
+      const counted = function(promise) {
+        window.__earendelPending += 1;
+        const done = function() { window.__earendelPending = Math.max(0, window.__earendelPending - 1); };
+        promise.then(done, done);
+        return promise;
+      };
       let lastActivity = 0;
       document.addEventListener('input', function(event) {
         if (!event.target.closest('textarea, [contenteditable="true"]')) return;
@@ -2755,9 +2793,9 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           const request = new Request(input, init);
           const headers = new Headers(request.headers);
           headers.set('X-Earendel-Window', '\(windowSessionID)');
-          return originalFetch.call(this, new Request(request, { headers }));
+          return counted(originalFetch.call(this, new Request(request, { headers })));
         }
-        return originalFetch.call(this, input, init);
+        return counted(originalFetch.call(this, input, init));
       };
       // The chat's own Stop goes away once the host takes a project job over. While the host says this
       // window's open chat has a job running, the composer's send button shows as Open WebUI's own Stop
@@ -2765,6 +2803,30 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       // floating red pill was detached from the composer and styled outside the theme).
       (function() {
         let button = null, chat = null, stopping = null, failed = null, misses = 0;
+        // The note: its element, the chat it speaks of, and the chat whose stop the host accepted.
+        let note = null, noteChat = null, accepted = null;
+        const say = function(text, target, kind) {
+          noteChat = text ? target : null;
+          const box = document.getElementById('message-input-container');
+          if (!text) { if (note) note.style.display = 'none'; return; }
+          if (!box) return;
+          if (!note) {
+            note = document.createElement('div');
+            note.id = 'earendel-arc-stop-note';
+            note.setAttribute('role', 'status');
+            note.setAttribute('aria-live', 'polite');
+          }
+          // Open WebUI may draw the composer again: the note follows it, set only when it changes so
+          // the page's observer below does not see a mutation at every call.
+          if (note.nextElementSibling !== box) box.insertAdjacentElement('beforebegin', note);
+          const look = 'text-xs px-3 pb-1 ' + (kind === 'error' ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400');
+          if (note.className !== look) note.className = look;
+          if (note.textContent !== text) note.textContent = text;
+          note.style.display = '';
+        };
+        const fade = function(target, text) {
+          setTimeout(function() { if (noteChat === target && note && note.textContent === text) say('', null); }, 8000);
+        };
         const login = function() {
           return {'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'X-Earendel-Window': '\(windowSessionID)'};
         };
@@ -2786,17 +2848,39 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             const target = chat;
             stopping = target;
             failed = null;
+            accepted = null;
+            say('\(jsString(stoppingLabel))', target);
             show(true);
-            // Refused or unanswered: the button says so and can be pressed again, at once.
-            const refused = function() {
+            // Refused or unanswered: the note says why and what to do, the button can be pressed again.
+            const refused = function(reason) {
               failed = target;
+              say('\(jsString(stopFailedNote))'.replace('{reason}', reason), target, 'error');
               if (chat === target) show(true);
               setTimeout(function() { if (failed === target) { failed = null; if (chat === target) show(true); } }, 8000);
             };
             window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', headers: {
               'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
-            }, body: '{}'}).then(r => { if (!r.ok && stopping === target) stopping = null; if (!r.ok) refused(); })
-              .catch(() => { if (stopping === target) stopping = null; refused(); })
+            }, body: '{}'}).then(r => {
+              if (!r.ok && stopping === target) stopping = null;
+              if (r.ok) {
+                accepted = target;
+                // Accepted, and the job still runs a while later: say so, and let it be pressed again.
+                setTimeout(function() {
+                  if (stopping === target && chat === target) {
+                    stopping = null;
+                    say('\(jsString(stopNotYet))', target);
+                    show(true);
+                  }
+                }, 15000);
+                return;
+              }
+              // The host's own sentence when it gives one (403: the job belongs to another window).
+              return Promise.resolve().then(() => r.json()).catch(() => null).then(body => {
+                const detail = body && typeof body.detail === 'string' && body.detail.trim() ? body.detail.trim() : '';
+                refused(detail || (r.status === 503 ? '\(jsString(stopUnconfirmed))'
+                  : '\(jsString(stopRefusedStatus))'.replace('{status}', String(r.status))));
+              });
+            }).catch(() => { if (stopping === target) stopping = null; refused('\(jsString(stopUnanswered))'); })
               .finally(() => setTimeout(poll, 500));
           });
           return made;
@@ -2839,6 +2923,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         };
         const poll = function() {
           const id = openChat();
+          if (noteChat !== null && noteChat !== id) say('', null);
           if (!id) { chat = null; show(false); return; }
           // One slow or failed answer keeps what the window last knew; three in a row, or another
           // chat open, and no Stop is offered for a job the window cannot see.
@@ -2849,6 +2934,13 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
               const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
               chat = running ? id : null;
               if (stopping !== null && stopping !== id) stopping = null;
+              if (!running && accepted === id) {
+                accepted = null;
+                say('\(jsString(stoppedLabel))', id);
+                fade(id, '\(jsString(stoppedLabel))');
+              } else if (!running && noteChat === id) {
+                say('', null);
+              }
               if (!running && stopping === id) stopping = null;
               show(running);
             })
@@ -2859,7 +2951,11 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         };
         setInterval(poll, 2000);
         // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.
-        new MutationObserver(function() { if (chat) show(true); }).observe(document.documentElement, {childList: true, subtree: true});
+        // A composer drawn again takes the note along (say() moves it only when it is not in place).
+        new MutationObserver(function() {
+          if (chat) show(true);
+          if (noteChat !== null && note && note.style.display !== 'none') say(note.textContent, noteChat, note.className.indexOf('text-red') >= 0 ? 'error' : '');
+        }).observe(document.documentElement, {childList: true, subtree: true});
       })();
       \(tokenLine)
       localStorage.setItem('locale', '\(preferredLocale())');
@@ -3151,6 +3247,9 @@ extension ChatWindow {
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: LocalSession(token: token, locale: preferredLocale())))
         configuration.userContentController.addUserScript(workspaceScript())
+        // The run's chat from its completion request, not from the address (set only after the answer).
+        configuration.userContentController.addUserScript(WKUserScript(source: RoutineRunner.chatScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configuration.userContentController.add(routineRunner, name: RoutineRunner.chatMessage)
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: configuration)
         view.alphaValue = 0
         view.setAccessibilityElement(false)
@@ -3201,6 +3300,7 @@ extension ChatWindow {
         guard let webView, setupProcess?.isRunning != true else {
             return done(.failed(L("La chat non è ancora pronta. Il testo è ancora qui: riprova tra poco.")))
         }
+        if let refused = QuickEntrySendResult.unavailable(servicesAnswering: services.answering) { return done(refused) }
         switch target {
         case .new: newConversation(nil)
         case .chat: navigate(to: target.path)
@@ -3315,6 +3415,11 @@ extension ChatWindow {
             }
         }
     }
+}
+
+/// The last failure sentence a preparation printed, read on the main queue after it ended.
+private final class PreparationFailure {
+    var text: String?
 }
 
 /// The line over the chat when the services behind it stop (audit 2026-11-29): what happened, a

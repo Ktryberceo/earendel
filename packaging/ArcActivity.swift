@@ -74,11 +74,22 @@ struct ServiceWatch {
     /// The state last reported; nil while everything answers.
     private(set) var alarm: ServiceEvent?
 
+    /// Set by `rearm()`: the next due streak reports its event again, though it is the current alarm.
+    private var repeatDue = false
+
+    /// After a restart that failed: count again from zero and report the same state again when it is
+    /// due, so the window can try once more; an answer still reports `.back`.
+    mutating func rearm() {
+        (refusals, silences, chatMisses) = (0, 0, 0)
+        repeatDue = true
+    }
+
     /// The event when the state changes, nil otherwise.
     mutating func observe(code: Int, refused: Bool = false) -> ServiceEvent? {
         switch code {
         case 200:
             (refusals, silences, chatMisses) = (0, 0, 0)
+            repeatDue = false
             guard alarm != nil else { return nil }
             alarm = nil
             return .back
@@ -101,10 +112,258 @@ struct ServiceWatch {
     }
 
     private mutating func raise(_ event: ServiceEvent, when due: Bool) -> ServiceEvent? {
-        guard due, alarm != event else { return nil }
+        guard due, alarm != event || repeatDue else { return nil }
         alarm = event
+        repeatDue = false
         return event
     }
+}
+
+/// The model engine (`GET /api/version` on 127.0.0.1:11434) at each poll. Only a refused connection
+/// counts: an engine loading a model may answer late, and a late engine is never a dead one.
+struct EngineWatch {
+    private var refusals = 0
+    private var repeatDue = false
+    /// True once nothing listened on the engine's port three polls in a row.
+    private(set) var down = false
+
+    /// true when the engine went down (or is due again after `rearm()`), false when it answers again
+    /// after that, nil otherwise.
+    mutating func observe(answered: Bool, refused: Bool) -> Bool? {
+        if answered {
+            refusals = 0
+            repeatDue = false
+            guard down else { return nil }
+            down = false
+            return false
+        }
+        guard refused else { return nil }
+        refusals += 1
+        guard refusals >= ServiceWatch.downAfter, !down || repeatDue else { return nil }
+        down = true
+        repeatDue = false
+        return true
+    }
+
+    mutating func rearm() {
+        refusals = 0
+        repeatDue = true
+    }
+}
+
+/// What the window restarts: the whole preparation (only when nothing listens on the host's port,
+/// since the preparation replaces a host whose revision it cannot read) or only the engine.
+enum ServiceRestart: Equatable {
+    case services
+    case engine
+}
+
+/// The banner's button.
+enum ServiceButton: Equatable {
+    /// «Ricarica la chat»: the page again, nothing restarted (the host is alive).
+    case reloadChat
+    /// «Riavvia i servizi»: shown only while nothing listens on the host's port.
+    case restartServices
+    /// «Riprova» after a restart that failed.
+    case retry(ServiceRestart)
+}
+
+/// What the window does.
+enum ServiceAction: Equatable {
+    case show(String, button: ServiceButton?, busy: Bool)
+    case hide
+    case restart(ServiceRestart)
+    case reloadChat(after: TimeInterval)
+}
+
+/// The services behind the chat, decided outside AppKit so ArcActivityCheck runs every case (founder,
+/// 2026-11-29: when the chat or the host stops answering mid-session the person is told in the window
+/// and the app restarts what died by itself). The window feeds it the polls, the page's loads and the
+/// restarts' ends, and performs what it returns.
+struct ServiceRecovery {
+    /// Restarts tried by themselves in one outage; then the banner keeps the reason and «Riprova».
+    static let automaticRestarts = 3
+
+    private(set) var watch = ServiceWatch()
+    private(set) var engineWatch = EngineWatch()
+    /// The restart running now; polls wait for its end.
+    private(set) var restarting: ServiceRestart?
+    /// The button on the banner now, nil without one.
+    private(set) var button: ServiceButton?
+    private(set) var pageFailures = 0
+    private(set) var quitting = false
+    private var servicesTried = 0
+    private var engineTried = 0
+    /// The engine's last line (its failure and Riprova), shown again when a host alarm clears over it.
+    private var engineNote: ServiceAction?
+
+    /// The quit goes ahead: the host and the engine stop on purpose, nothing restarts them.
+    mutating func quit() { quitting = true }
+
+    /// A restore stops the host and the chat on purpose: nothing restarts them until it ends.
+    mutating func hold() { quitting = true }
+
+    /// The restore ended with nothing changed. `stopped`: it had stopped the host and the chat, so
+    /// they are started again now, as the banner's Riprova would.
+    mutating func release(stopped: Bool) -> [ServiceAction] {
+        quitting = false
+        guard stopped, restarting == nil else { return [] }
+        return begin(.services)
+    }
+
+    /// False while a service is reported down, silent or being restarted (Quick Entry waits for it).
+    var answering: Bool { watch.alarm == nil && !engineWatch.down && restarting == nil }
+
+    /// A poll of the host's health line: its status code (0 for none) and whether it was refused.
+    mutating func health(code: Int, refused: Bool) -> [ServiceAction] {
+        guard !quitting, restarting == nil else { return [] }
+        let before = watch.alarm
+        switch watch.observe(code: code, refused: refused) {
+        case .chatDown?:
+            return [show(L("La chat non risponde. Earendel la sta riavviando."), .reloadChat)]
+        case .hostSilent?:
+            return [show(L("Il servizio di Earendel non risponde: può essere solo occupato. Aspetto che risponda; intanto puoi ricaricare la chat."), .reloadChat)]
+        case .hostDown?:
+            guard servicesTried < Self.automaticRestarts else { return [] }
+            servicesTried += 1
+            return begin(.services)
+        case .back?:
+            servicesTried = 0
+            var actions: [ServiceAction] = [hide()]
+            if engineWatch.down, case .show(let text, let button, let busy)? = engineNote {
+                actions = [show(text, button, busy: busy)]
+            }
+            // A host that was only slow left the page working: no reload under the person's work.
+            if before == .chatDown || before == .hostDown || pageFailures > 0 { actions.append(.reloadChat(after: 0)) }
+            return actions
+        case nil:
+            return []
+        }
+    }
+
+    /// A poll of the engine's port. While the host is down the preparation starts the engine as well.
+    mutating func engine(answered: Bool, refused: Bool) -> [ServiceAction] {
+        guard !quitting, restarting == nil, watch.alarm != .hostDown else { return [] }
+        switch engineWatch.observe(answered: answered, refused: refused) {
+        case true?:
+            guard engineTried < Self.automaticRestarts else { return [] }
+            engineTried += 1
+            return begin(.engine)
+        case false?:
+            engineTried = 0
+            engineNote = nil
+            return watch.alarm == nil && pageFailures == 0 ? [hide()] : []
+        case nil:
+            return []
+        }
+    }
+
+    mutating func pageLoaded() -> [ServiceAction] {
+        pageFailures = 0
+        return watch.alarm == nil && restarting == nil && !engineWatch.down ? [hide()] : []
+    }
+
+    mutating func pageFailed(cancelled: Bool) -> [ServiceAction] {
+        guard !cancelled, !quitting else { return [] }
+        pageFailures += 1
+        if pageFailures > 3 {
+            return [show(L("La chat non risponde. Ricaricala, o esci e riapri Earendel."),
+                         watch.alarm == .hostDown ? .restartServices : .reloadChat)]
+        }
+        let wait = ServiceAction.reloadChat(after: chatReloadDelay(afterFailures: pageFailures))
+        return restarting == nil ? [show(L("La chat non risponde. Riprovo."), nil, busy: true), wait] : [wait]
+    }
+
+    /// The restart ended: `reason` is the preparation's own failure sentence when it gave one.
+    mutating func restartEnded(ok: Bool, reason: String?) -> [ServiceAction] {
+        guard let kind = restarting else { return [] }
+        restarting = nil
+        guard !quitting else { return [] }
+        if ok {
+            engineWatch = EngineWatch()
+            engineTried = 0
+            engineNote = nil
+            guard kind == .services else { return watch.alarm == nil && pageFailures == 0 ? [hide()] : [] }
+            watch = ServiceWatch()
+            servicesTried = 0
+            pageFailures = 0
+            return [hide(), .reloadChat(after: 0)]
+        }
+        let tried = kind == .services ? servicesTried : engineTried
+        let failed = kind == .services
+            ? (reason.map { L("Non riesco a riavviare i servizi di Earendel: \($0)") } ?? L("Non riesco a riavviare i servizi di Earendel."))
+            : (reason.map { L("Non riesco a riavviare il motore dei modelli: \($0)") } ?? L("Non riesco a riavviare il motore dei modelli."))
+        let next: String
+        if tried < Self.automaticRestarts {
+            // Counted again from zero: still down at the next three polls, it is tried again.
+            if kind == .services { watch.rearm() } else { engineWatch.rearm() }
+            next = L("Riprovo da solo tra poco.")
+        } else {
+            next = L("Premi Riprova, o esci e riapri Earendel.")
+        }
+        let note = show(failed + " " + next, .retry(kind))
+        if kind == .engine { engineNote = note }
+        return [note]
+    }
+
+    /// The banner's button.
+    mutating func pressed() -> [ServiceAction] {
+        guard !quitting, restarting == nil, let button else { return [] }
+        switch button {
+        case .retry(let kind) where kind == .services ? watch.alarm == .hostDown : engineWatch.down:
+            return begin(kind)
+        case .restartServices where watch.alarm == .hostDown:
+            return begin(.services)
+        default:
+            // The host is alive (maybe with a job): only the page loads again.
+            pageFailures = 0
+            return [show(L("La chat non risponde. Riprovo."), nil, busy: true), .reloadChat(after: 0)]
+        }
+    }
+
+    private mutating func begin(_ kind: ServiceRestart) -> [ServiceAction] {
+        restarting = kind
+        let text = kind == .services ? L("Riavvio i servizi di Earendel…") : L("Il motore dei modelli si è fermato. Lo riavvio…")
+        return [show(text, nil, busy: true), .restart(kind)]
+    }
+
+    private mutating func show(_ text: String, _ button: ServiceButton?, busy: Bool = false) -> ServiceAction {
+        self.button = button
+        return .show(text, button: button, busy: busy)
+    }
+
+    private mutating func hide() -> ServiceAction {
+        button = nil
+        return .hide
+    }
+}
+
+/// One check of the chat after a preparation that succeeded.
+enum ChatProbeStep: Equatable {
+    case up
+    case down
+    case again
+}
+
+/// The chat after a preparation said it is up (work-swift-app-2: one 3 s answer decided, so a busy
+/// host showed the setup's failure): 200 is up, a refused connection is down (nothing listens), and
+/// anything else (503 while the host's chat supervisor restarts the chat, a slow answer) is asked
+/// again for as long as two of that supervisor's longest waits (30 s each, chat_server.rs).
+func chatProbeStep(code: Int, refused: Bool, elapsed: TimeInterval) -> ChatProbeStep {
+    if code == 200 { return .up }
+    if refused || elapsed > 60 { return .down }
+    return .again
+}
+
+/// The reason a preparation failed, from setup-runner's `EARENDEL_SETUP` line with phase `error`:
+/// its detail when it has one, else its message; nil for every other line.
+func preparationFailure(_ line: String) -> String? {
+    guard line.hasPrefix("EARENDEL_SETUP "),
+          let value = try? JSONSerialization.jsonObject(with: Data(line.dropFirst("EARENDEL_SETUP ".count).utf8)) as? [String: Any],
+          value["phase"] as? String == "error" else { return nil }
+    let pick = { (key: String) in (value[key] as? String ?? "").trimmingCharacters(in: .whitespaces) }
+    let text = pick("detail").isEmpty ? pick("message") : pick("detail")
+    return text.isEmpty ? nil : text
 }
 
 /// Seconds before the chat page is loaded again after its `failures`-th failed load: doubling, up to

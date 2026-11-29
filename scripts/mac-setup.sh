@@ -822,6 +822,14 @@ if [ "${1:-}" = "--install-heavy" ]; then
   exit 0
 fi
 
+# The window's restart of the model engine alone, when nothing listened on its port mid-session
+# (ServiceRecovery in packaging/ArcActivity.swift): a live engine is left as it is, and the host and
+# the chat are not touched (ensure_task_loop would replace a busy host it cannot read in 3 s).
+if [ "${1:-}" = "--engine" ]; then
+  ensure_ollama
+  exit 0
+fi
+
 if stack_ready; then
   phase docker "Servizi locali disponibili."
   phase ollama "Motore dei modelli disponibile."
