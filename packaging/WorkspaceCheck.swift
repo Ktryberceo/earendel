@@ -118,6 +118,16 @@ enum WorkspaceCheck {
         expect(restoreOutcome(status: 1, output: "La porta 47321 è usata da un altro programma.\n") == .failed("La porta 47321 è usata da un altro programma."), "failed")
         expect(restoreOutcome(status: 1, output: "") == .failed("Il ripristino non è riuscito."), "failed without a reason")
         expect(restoreOutcome(status: 0, output: "something else\n") == .failed("Il ripristino non è riuscito."), "an answer it cannot read is not a success")
+
+        // The conversations of the chat in Docker (earendel-setup docker-chats, mac-setup.sh).
+        expect(dockerChatsState("EARENDEL_DOCKER_CHATS {\"state\":\"docker-stopped\"}") == "docker-stopped", "setup's line")
+        expect(dockerChatsState("EARENDEL_SETUP {\"stage\":\"chat\"}") == nil && dockerChatsState("EARENDEL_DOCKER_CHATS {bad") == nil, "other lines")
+        expect(dockerChatsAnswer(status: 0, output: "docker-chats: imported 12\n") == .imported(12), "imported")
+        expect(dockerChatsAnswer(status: 0, output: "docker-chats: docker-stopped\n") == .dockerStopped, "Docker not up yet")
+        expect(dockerChatsAnswer(status: 0, output: "docker-chats: docker-missing\n") == .dockerMissing, "no Docker")
+        expect(dockerChatsAnswer(status: 0, output: "docker-chats: nothing\n") == .nothing, "nothing")
+        expect(dockerChatsAnswer(status: 1, output: "la chat non ha preso le conversazioni (busy)\n") == .failed("la chat non ha preso le conversazioni (busy)"), "failed")
+        expect(dockerChatsAnswer(status: 0, output: "?\n") == .failed(""), "an answer it cannot read")
     }
 
     /// The filter menu: grouping, order, state, archived, collapse, read.

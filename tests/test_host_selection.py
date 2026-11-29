@@ -810,7 +810,7 @@ class ChatMenuStep(unittest.TestCase):
         self.assertLess(local.index('signedInSession()'), local.index('runSetupTool(["session-token"])'))
         self.assertIn('await sessionWorks(token)', local)
         show = re.search(r'    private func showChat\(session: LocalSession\?\) \{.*?\n    \}\n', swift, re.S).group(0)
-        self.assertTrue(show.rstrip().endswith('if client.token.isEmpty { startTokenRecovery() }\n    }'.rstrip()), show[-200:])
+        self.assertLess(show.index('setToken(token)\n        if client.token.isEmpty { startTokenRecovery() }'), show.index('offerDockerChats()'))
         recovery = re.search(r'    private func startTokenRecovery\(\) \{.*?\n    \}\n', swift, re.S).group(0)
         self.assertIn("localStorage.getItem('token')", recovery)
         self.assertIn('recoveredToken(page: value, chat: self.client.token)', recovery)
@@ -829,3 +829,82 @@ class ChatMenuStep(unittest.TestCase):
         result = self.run_step(0)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
         self.assertNotIn('EARENDEL_SETUP', result.stderr)
+
+
+class DockerChatsStep(unittest.TestCase):
+    """mac-setup.sh import_docker_chats: an install whose chat ran in Docker is upgraded with its
+    conversations (earendel-setup docker-chats); without Docker running the window says where they
+    are and how they come over; nothing here ever stops the start."""
+
+    def run_step(self, answer, code=0, postgres=True, mode='native'):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            if postgres:
+                (temp / 'data/postgres').mkdir(parents=True)
+                (temp / 'data/postgres/PG_VERSION').write_text('16\n')
+            (scripts / 'earendel-setup').write_text(
+                f'#!/bin/sh\n[ "$1" = docker-chats ] || exit 9\necho "$EARENDEL_ROOT" > {temp}/root-seen\nprintf "%s\\n" "{answer}"\nexit {code}\n')
+            (scripts / 'earendel-setup').chmod(0o755)
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'CHAT_MODE={mode}',
+                                 'CHAT_URL=http://127.0.0.1:9', function('note'), function('failure'),
+                                 function('import_docker_chats'), 'import_docker_chats', 'echo went-on'])
+            result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+                                    capture_output=True, text=True, timeout=30)
+            seen = (temp / 'root-seen').read_text().strip() if (temp / 'root-seen').exists() else None
+            return result, seen, str(temp)
+
+    def events(self, result):
+        return [json.loads(l.split(' ', 1)[1]) for l in result.stderr.splitlines() if l.startswith('EARENDEL_SETUP ')]
+
+    def test_conversations_brought_over_are_said(self):
+        result, seen, root = self.run_step('docker-chats: imported 12')
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertEqual(seen, root)
+        events = self.events(result)
+        self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'done')])
+        self.assertEqual(events[0]['message'], 'Ho portato nella chat 12 conversazioni della versione con Docker.')
+        self.assertIn('allegati', events[0]['detail'])
+
+    def test_without_docker_running_the_window_says_where_they_are_and_how(self):
+        for answer, words in (('docker-chats: docker-stopped', 'Apri Docker Desktop'), ('docker-chats: docker-missing', 'Docker Desktop')):
+            result, _, _ = self.run_step(answer)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+            events = self.events(result)
+            self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'warning')], answer)
+            self.assertIn('data/postgres', events[0]['detail'])
+            self.assertIn(words, events[0]['detail'])
+            state = answer.split(': ')[1]
+            self.assertIn('EARENDEL_DOCKER_CHATS {"state":"%s"}' % state, result.stderr, 'the app offers to do it once the chat opens')
+
+    def test_a_failure_is_a_warning_with_its_reason_never_a_stop(self):
+        result, _, _ = self.run_step('la chat non ha preso le conversazioni (busy)', code=1)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertNotIn('EARENDEL_FAILURE', result.stderr)
+        events = self.events(result)
+        self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'warning')])
+        self.assertIn('la chat non ha preso le conversazioni (busy)', events[0]['detail'])
+        self.assertIn('Riprovo al prossimo avvio', events[0]['detail'])
+
+    def test_nothing_to_do_is_quiet_and_docker_is_never_asked_without_its_data(self):
+        result, _, _ = self.run_step('docker-chats: nothing')
+        self.assertEqual(self.events(result), [])
+        result, seen, _ = self.run_step('docker-chats: imported 1', postgres=False)
+        self.assertIsNone(seen)
+        result, seen, _ = self.run_step('docker-chats: imported 1', mode='docker')
+        self.assertIsNone(seen)
+
+    def test_the_app_offers_to_bring_them_over_once_the_chat_opens(self):
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        line = re.search(r'    private func preparationLine\(_ line: String\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('dockerChatsState(line)', line)
+        offer = re.search(r'    private func offerDockerChats\(\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('withBundleIdentifier: "com.docker.docker"', offer)
+        self.assertIn('runSetupTool(["docker-chats"])', offer)
+        self.assertIn('if answer != .dockerStopped { break }', offer)
+
+    def test_it_runs_once_the_native_chat_is_signed_in(self):
+        for branch in (SETUP.split('\nif stack_ready; then\n', 1)[1].split('\nfi\n', 1)[0],
+                       SETUP.split('\nif [ "$CHAT_MODE" = native ]; then\n', 1)[1].split('\nfi\n', 1)[0]):
+            self.assertLess(branch.index('pin_chat_models'), branch.index('import_docker_chats'), branch)

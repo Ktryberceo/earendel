@@ -520,3 +520,31 @@ func recoveredToken(page: Any?, chat: String) -> String? {
     guard chat.isEmpty, let token = (page as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else { return nil }
     return token
 }
+
+/// The state in setup's `EARENDEL_DOCKER_CHATS {"state": …}` line (mac-setup.sh import_docker_chats):
+/// the conversations of the chat in Docker wait for Docker; nil for any other line.
+func dockerChatsState(_ line: String) -> String? {
+    guard line.hasPrefix("EARENDEL_DOCKER_CHATS "), let data = line.dropFirst("EARENDEL_DOCKER_CHATS ".count).data(using: .utf8),
+          let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+    return event["state"] as? String
+}
+
+/// What `earendel-setup docker-chats` answered (host/crates/setup/src/docker_chats.rs).
+enum DockerChatsAnswer: Equatable {
+    case nothing, dockerMissing, dockerStopped
+    case imported(Int)
+    case failed(String)
+}
+
+func dockerChatsAnswer(status: Int32, output: String) -> DockerChatsAnswer {
+    let last = output.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    guard status == 0 else { return .failed(last) }
+    switch last {
+    case "docker-chats: nothing": return .nothing
+    case "docker-chats: docker-missing": return .dockerMissing
+    case "docker-chats: docker-stopped": return .dockerStopped
+    default:
+        if last.hasPrefix("docker-chats: imported "), let count = Int(last.dropFirst("docker-chats: imported ".count)) { return .imported(count) }
+        return .failed("")
+    }
+}

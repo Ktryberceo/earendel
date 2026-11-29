@@ -744,7 +744,69 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
 
     /// Setup's progress lines go to the setup screen.
     private func preparationLine(_ line: String) {
+        if let state = dockerChatsState(line) {
+            dockerChatsWaiting = state
+            return
+        }
         setupView.receive(line)
+    }
+
+    /// The conversations of the chat in Docker wait for Docker (setup's EARENDEL_DOCKER_CHATS): the
+    /// state, asked about once the chat opens.
+    private var dockerChatsWaiting: String?
+
+    /// Once the chat is open: the conversations of the earlier install whose chat ran in Docker are
+    /// readable only with Docker running. Without Docker Desktop the person reads where they are and
+    /// how they come over; with it stopped, Earendel offers to open it and bring them over as soon as
+    /// it answers (earendel-setup docker-chats, every 5 s for up to 10 minutes; after that, at the
+    /// next start with Docker open).
+    private func offerDockerChats() {
+        guard let state = dockerChatsWaiting else { return }
+        dockerChatsWaiting = nil
+        let alert = NSAlert()
+        alert.messageText = L("Le conversazioni della versione con Docker non sono ancora qui.")
+        if state == "docker-missing" {
+            alert.informativeText = L("Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker Desktop, che non è su questo Mac. Installalo da docker.com e aprilo: al prossimo avvio di Earendel le porto nella chat.")
+            alert.runModal()
+            return
+        }
+        alert.informativeText = L("Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker acceso. Apro Docker Desktop e le porto nella chat appena è pronto?")
+        alert.addButton(withTitle: L("Apri Docker e portale qui"))
+        alert.addButton(withTitle: L("Più tardi"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let docker = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.docker.docker") {
+            NSWorkspace.shared.openApplication(at: docker, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+        }
+        DispatchQueue.global(qos: .utility).async {
+            var answer = DockerChatsAnswer.dockerStopped
+            for _ in 0..<120 {
+                let (status, output) = runSetupTool(["docker-chats"]) ?? (1, "")
+                answer = dockerChatsAnswer(status: status, output: output)
+                if answer != .dockerStopped { break }
+                Thread.sleep(forTimeInterval: 5)
+            }
+            DispatchQueue.main.async {
+                let done = NSAlert()
+                switch answer {
+                case let .imported(count):
+                    done.messageText = L("Ho portato nella chat \(count) conversazioni della versione con Docker.")
+                    done.informativeText = L("Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.")
+                    self.refreshSessions()
+                case .nothing:
+                    done.messageText = L("Le conversazioni della versione con Docker sono già nella chat.")
+                case .dockerStopped:
+                    done.messageText = L("Docker non si è avviato.")
+                    done.informativeText = L("Le porto nella chat al prossimo avvio di Earendel con Docker aperto.")
+                case .dockerMissing:
+                    done.messageText = L("Docker Desktop non è su questo Mac.")
+                    done.informativeText = L("Installalo da docker.com e aprilo: al prossimo avvio di Earendel le porto nella chat.")
+                case let .failed(reason):
+                    done.messageText = L("Non sono riuscito a portare le conversazioni della versione con Docker.")
+                    done.informativeText = (reason.isEmpty ? "" : setupText(reason) + "\n\n") + L("Riprovo al prossimo avvio di Earendel.")
+                }
+                done.runModal()
+            }
+        }
     }
 
     private func add(_ line: String) {
@@ -826,6 +888,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
         setToken(token)
         if client.token.isEmpty { startTokenRecovery() }
+        DispatchQueue.main.async { [weak self] in self?.offerDockerChats() }
     }
 
     private var tokenRecovery: Timer?

@@ -49,7 +49,7 @@ const INFO: &[u8] = b"earendel native backup v1";
 /// projects, what Arc remembers and learned (`memory`, `learned`, `learned-skills`, `SkillUsage`),
 /// the files Arc's commands made in the chat (`ChatSandboxes`), and every choice the person made
 /// (connectors, cloud, Arc, warm-up, language, the model last chosen and the rest).
-pub const ENTRIES: [&str; 19] = [
+pub const ENTRIES: [&str; 20] = [
     "open-webui",
     "Projects",
     "memory",
@@ -69,6 +69,8 @@ pub const ENTRIES: [&str; 19] = [
     "prewarm-settings.json",
     "language",
     "resident-model",
+    // Which conversations of the chat in Docker came over (docker_chats.rs): none comes twice.
+    crate::docker_chats::MARKER,
 ];
 
 /// Why a store stays out of the copy; the copy dialog names each kind

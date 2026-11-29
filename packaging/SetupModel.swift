@@ -226,6 +226,14 @@ private func setupLine(_ line: String) -> String? {
     case "Questo file non è una copia di Earendel: scegli un file .earendel-backup.": return L("Questo file non è una copia di Earendel: scegli un file .earendel-backup.")
     case "Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.": return L("Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.")
     case "Una copia è già in corso.": return L("Una copia è già in corso.")
+    // mac-setup.sh import_docker_chats: the conversations of the chat in Docker.
+    case "Le conversazioni della versione con Docker non sono ancora qui.": return L("Le conversazioni della versione con Docker non sono ancora qui.")
+    case "Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker acceso. Apri Docker Desktop: le porto nella chat appena è pronto, o al prossimo avvio.":
+        return L("Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker acceso. Apri Docker Desktop: le porto nella chat appena è pronto, o al prossimo avvio.")
+    case "Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker Desktop, che non è su questo Mac. Installalo da docker.com e aprilo: al prossimo avvio le porto nella chat.":
+        return L("Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker Desktop, che non è su questo Mac. Installalo da docker.com e aprilo: al prossimo avvio le porto nella chat.")
+    case "Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.": return L("Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.")
+    case "il database della versione con Docker non si è avviato": return L("il database della versione con Docker non si è avviato")
     case "Earendel è pronto.": return L("Earendel è pronto.")
     case "Earendel, in questa versione, si installa su un Mac.": return L("Earendel, in questa versione, si installa su un Mac.")
     case "Questa versione di Earendel richiede un Mac con chip Apple Silicon.": return L("Questa versione di Earendel richiede un Mac con chip Apple Silicon.")
@@ -385,6 +393,12 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("La porta \($0[0]) è usata da un altro programma (\($0[1]), pid \($0[2])): chiudilo e riprova il ripristino.") }),
     ("La copia è danneggiata: %@ non corrisponde al suo elenco dei file.",  // i18n: keep, matched, not shown
      { L("La copia è danneggiata: \($0[0]) non corrisponde al suo elenco dei file.") }),
+    // mac-setup.sh import_docker_chats.
+    ("Ho portato nella chat %@ conversazioni della versione con Docker.",  // i18n: keep, matched, not shown
+     { L("Ho portato nella chat \($0[0]) conversazioni della versione con Docker.") }),
+    ("Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio.",  // i18n: keep, matched, not shown
+     { L("Non sono riuscito a portarle nella chat: \($0[0]). Riprovo al prossimo avvio.") }),
+    ("la chat non ha preso le conversazioni (%@)", { L("la chat non ha preso le conversazioni (\($0[0]))") }),  // i18n: keep, matched, not shown
     // prepare-models watch: a load or an answer still pending, how long and what the engine says.
     ("Da %@: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.",  // i18n: keep, matched, not shown
      { L("Da \($0[0]): il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.") }),

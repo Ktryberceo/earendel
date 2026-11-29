@@ -5,6 +5,7 @@
 
 pub mod argparse;
 pub mod backup;
+pub mod docker_chats;
 pub mod http;
 pub mod pin_chat_models;
 pub mod py;
@@ -49,6 +50,7 @@ pub fn cli(args: &[String]) -> i32 {
         Some("mac-setup") => mac_setup::cli(rest),
         Some("redact") => setup_diagnostics::redact_cli(),
         Some("session-token") => session::cli(),
+        Some("docker-chats") => docker_chats::cli(),
         _ => {
             eprintln!("usage: earendel-setup <subcommand> [args...]\n\n{}", USAGE);
             2
@@ -75,6 +77,7 @@ const USAGE: &str = "subcommands (each replaces the script named after it, same 
   backup-stage manifest WORK VERSION | contents DIR | format MANIFEST | compare MANIFEST LIVE
                                        the inline Python of backup.sh, restore.sh, check-backup.sh
   session-token                        the chat's session for .env's account, made on this Mac
+  docker-chats                         bring the conversations of the chat in Docker into the chat
   mac-setup stack-ready|revision-matches REV|spawn-resident HOST LOG|retire-monitors
   mac-setup spawn-detached LOG PIDFILE|- PROGRAM [ARGS]
                                        the python3 heredocs of scripts/mac-setup.sh";

@@ -274,7 +274,13 @@ enum FirstRunCheck {
                      "Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.",
                      "Questo file non è una copia di Earendel: scegli un file .earendel-backup.",
                      "La porta 47321 è usata da un altro programma (nginx, pid 42): chiudilo e riprova il ripristino.",
-                     "La copia è danneggiata: open-webui/webui.db non corrisponde al suo elenco dei file."]
+                     "La copia è danneggiata: open-webui/webui.db non corrisponde al suo elenco dei file.",
+                     "La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.",
+                     "Le conversazioni della versione con Docker non sono ancora qui.",
+                     "Ho portato nella chat 12 conversazioni della versione con Docker.",
+                     "Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.",
+                     "Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker acceso. Apri Docker Desktop: le porto nella chat appena è pronto, o al prossimo avvio.",
+                     "Non sono riuscito a portarle nella chat: la chat non ha preso le conversazioni (busy). Riprovo al prossimo avvio."]
         for line in lines {
             let shown = setupText(line)
             expect(english ? shown != line : shown == line, "runner line \(english ? "translated" : "kept"): \(line) -> \(shown)")
