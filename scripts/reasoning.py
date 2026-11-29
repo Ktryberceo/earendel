@@ -170,12 +170,16 @@ def choose(text, has_files=False, routed=False):
         return Decision(TOOL, verified, expression)
     if found and found.ok:
         return Decision(CALCULATION, found.text, found.expression, found.shown)
+    # A calculation is a value the calculator produced. A request to compute that it cannot work out
+    # (an area, a loan instalment, a price, a division by zero) is the model's to answer, with its tools
+    # and thinking: as a calculation its answer was replaced by «Non ho un calcolo verificato» (audit
+    # 2026-11-29).
     if found and not found.ok:
-        return Decision(CALCULATION, "", found.expression)
+        return Decision(ANALYSIS)
     if embedded and embedded.ok and CALC_WORDS.search(body) and not DATE.search(body):
         return Decision(CALCULATION, embedded.text, embedded.expression, embedded.shown)
     if CALC_INTENT.search(body) and not NAMES_CODE.search(body):
-        return Decision(CALCULATION)
+        return Decision(ANALYSIS)
     if ANALYSIS_REQUEST.search(body):
         return Decision(ANALYSIS)
     if COPY_REQUEST.search(body):
@@ -540,8 +544,9 @@ CASES = [
     ("2 più 3 più 4", False, CALCULATION, False),
     ("(2 * 3) + (4 * 5)", False, CALCULATION, False),
     ("9 times 8", False, CALCULATION, False),
-    ("1 / 0", False, CALCULATION, False),
-    ("Calcola il totale.", False, CALCULATION, False),
+    # Nothing the calculator can work out: the model answers (audit 2026-11-29).
+    ("1 / 0", False, ANALYSIS, True),
+    ("Calcola il totale.", False, ANALYSIS, True),
     ("Crea una nota breve, con un titolo e tre righe.", False, TOOL, False),
     ("Search the web and give me only the point, in one sentence.", False, ANALYSIS, True),
     ("Esporta un PDF con il verbale di oggi.", False, TOOL, False),

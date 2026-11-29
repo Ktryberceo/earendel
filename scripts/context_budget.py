@@ -1103,8 +1103,10 @@ class Filter:
         # A turn on an attached table answers from the table (or says why it cannot): the calculator's
         # refusal never replaces that answer (live H-008: a broken .xlsx).
         table = earendel_tabular is not None and earendel_tabular.is_table_turn(body.get("chat_id"))
-        if decision.kind == "calculation" and isinstance(assistant, dict) and not table:
-            text = decision.shown or "Non ho un calcolo verificato per questa richiesta. Non invento il numero."
+        # Only a value the calculator verified replaces the answer: with none, the model's answer stands
+        # (audit 2026-11-29: it was replaced by «Non ho un calcolo verificato per questa richiesta»).
+        if decision.kind == "calculation" and decision.shown and isinstance(assistant, dict) and not table:
+            text = decision.shown
             assistant["content"] = text
             assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
                                     "content": [{"type": "output_text", "text": text}]}]

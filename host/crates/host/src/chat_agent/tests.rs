@@ -632,6 +632,92 @@ fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_i
     }
 }
 
+/// Audit 2026-11-29: a make verb and a made thing anywhere in the first words was a project, so a
+/// text, a summary or advice that mentions an app, a game or a site started a developer job with no
+/// classifier. The thing must be what the verb makes. Phrasings written for this test, with the
+/// audit's six traced ones.
+#[test]
+fn a_text_or_advice_that_mentions_an_app_is_not_a_request_to_make_one() {
+    for text in [
+        "Scrivi una recensione del gioco Zelda",
+        "Voglio sapere quale app usare per prendere appunti",
+        "Write a short bio for my website",
+        "I need a good website to learn Spanish",
+        "Scrivimi un post per il lancio della mia app",
+        "Fai un riassunto del sito repubblica.it",
+        "Scrivi due righe di presentazione per la pagina del mio negozio",
+        "Mi serve un consiglio su quale editor usare per scrivere un romanzo",
+        "Fammi vedere com'è fatto il sito del comune",
+        "Vorrei provare un gioco da tavolo nuovo, hai idee?",
+        "Write a description of the app for the store listing",
+        "I want to know which game engine is easier to learn",
+        "I need help with the wording on my page",
+        "Is it hard to build a game on your own?",
+        "Mi serve una buona app per le note, quale mi consigli",
+    ] {
+        assert!(!asks_to_make(text), "{text}");
+    }
+    // The thing is what the verb makes, with its article, adjectives or «mi/me» in between.
+    for text in [
+        "Mi fai un gioco di carte?",
+        "Can you build me a timer app?",
+        "Vorrei creare un piccolo sito per il mio negozio di fiori",
+        "I want to build a small command-line to-do app",
+        "Create a clean, minimal landing page for a bakery",
+        "Ho bisogno di un convertitore di valute",
+        "I need a website for my bakery",
+        "Scrivi in Python uno script che rinomina le foto",
+        "Preparami una semplice calcolatrice per le percentuali",
+        "Make me a little pomodoro timer",
+        // English puts the modifier first: «list», «text», «help» name the thing here, not a text.
+        "Build me a to-do list app",
+        "Write a text editor in Rust",
+        "Create a help page for my app",
+    ] {
+        assert!(asks_to_make(text), "{text}");
+    }
+}
+
+/// Review 2026-11-29: the narrowed make rule sent common make requests back to the classifier when a
+/// text word («text», «list») or «il codice di / per» stood between the verb and the thing, or the
+/// verb was followed by whom it is for. A text word stops the match only when a preposition follows
+/// it before the thing; «codice/code» before «di/per/for/of» is the thing's code.
+#[test]
+fn a_text_word_or_the_code_before_the_thing_is_still_a_make_request() {
+    for text in [
+        "Write a text adventure game in Python",
+        "Make a text-based adventure game",
+        "Build a to-do list web app",
+        "Write the code for a snake game",
+        "Scrivi il codice di un gioco",
+        "Fammi il codice per un sito",
+        "Crea per mio figlio un gioco di memoria",
+    ] {
+        assert!(asks_to_make(text), "{text}");
+    }
+    for text in [
+        "Write an email to the website owner",
+        "Write for my website a short bio",
+        "Scrivi un commento sul codice di un gioco",
+        "Write the code of conduct for my website",
+    ] {
+        assert!(!asks_to_make(text), "{text}");
+    }
+}
+
+/// Review 2026-11-29: in English the thing can be the modifier of a text («a game review», «an app
+/// description»): then the text is what is asked, not the thing. Italian names the thing first and
+/// its modifier after («un'app lista della spesa»), so only English text words count here.
+#[test]
+fn an_english_text_named_after_the_thing_is_not_a_make_request() {
+    for text in ["Write a game review", "Write an app description for the store", "Write a website summary"] {
+        assert!(!asks_to_make(text), "{text}");
+    }
+    for text in ["Make a quiz app", "Crea un'app lista della spesa", "Build a game for my kids"] {
+        assert!(asks_to_make(text), "{text}");
+    }
+}
+
 /// Build 22, m1: «non funziona bene: …fai che dica solo…» in a chat that had a project went to chat,
 /// and the chat changed a copy the person never saw. A correction reopens the chat's project.
 #[test]
@@ -653,6 +739,67 @@ fn a_correction_in_a_chat_with_a_project_reopens_that_project() {
     let mut body = json!({"user_message": ask, "model": "qwen3.6:35b-coding", "messages": [
         {"role": "user", "content": first}, {"role": "assistant", "content": "Fatto."}, {"role": "user", "content": ask}]});
     assert_ne!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"], json!("project_followup"));
+}
+
+/// Audit 2026-11-29: in a chat with a project, thanks («Ho provato, funziona, grazie»), a question
+/// («perché non funziona con Python 3.9?») or an unrelated request («traduci questa frase…») reopened
+/// the project job by rule. They are the classifier's; a correction or a change still reopens it.
+/// Phrasings written for this test, with the audit's traced ones.
+#[test]
+fn thanks_a_question_or_an_unrelated_request_do_not_reopen_the_project() {
+    let chat_only = json!({"route": "chat", "reply": "answer", "runtime": null, "graphical": false, "desktop": false, "file_format": "", "task": ""});
+    let first = "Scrivimi uno script Python che riassume un file di log per livello";
+    let rescued = |next: &str| {
+        let mut routes = Routes::new();
+        let mut decide = |_: Value, _: bool| Ok(chat_only.clone());
+        let mut idle = Script::new(vec![]);
+        let mut body = json!({"user_message": first, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": first}]});
+        assert_eq!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "develop");
+        let mut body = json!({"user_message": next, "model": "qwen3.6:35b-coding", "messages": [
+            {"role": "user", "content": first}, {"role": "assistant", "content": "Fatto."}, {"role": "user", "content": next}]});
+        route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"].clone()
+    };
+    for text in [
+        "Ho provato, funziona, grazie",
+        "Ho provato, va benissimo, grazie!",
+        "perché non funziona con Python 3.9?",
+        "traduci questa frase in inglese: il treno parte alle otto",
+        "I tried it, works great, thanks",
+        "Perfetto, dovrebbe bastare così. Grazie mille",
+        "why doesn't it work with an empty file?",
+    ] {
+        assert_ne!(rescued(text), json!("project_followup"), "{text}");
+    }
+    for text in [
+        "non funziona, grazie lo stesso",
+        "funziona, ma dovrebbe saltare le righe vuote",
+        "grazie, ora aggiungi il conteggio degli errori",
+        "traduci i messaggi dello script in inglese",
+        "could you make it print the totals per hour?",
+        "ho provato ma non parte: sistemalo",
+        // A question word without a question mark is a report, not a question.
+        "quando premo invio non funziona",
+        "when I open a big file it doesn't work",
+        // Praise with a change asked is still a change.
+        "Great, now make it bigger",
+        "ottimo, fai che salvi anche in CSV",
+        "works, fallo più veloce",
+    ] {
+        assert_eq!(rescued(text), json!("project_followup"), "{text}");
+    }
+    // Review 2026-11-29: a change verb counts only as an imperative («I'll test it» is not), and a
+    // how-to question («How do I update it?») is the classifier's.
+    for text in [
+        "Thanks, I'll test it tomorrow",
+        "How do I make it start at login?",
+        "How do I update it?",
+        "Come faccio a farlo partire all'avvio?",
+    ] {
+        assert_ne!(rescued(text), json!("project_followup"), "{text}");
+    }
+    for text in ["Can you update it to read gzip files?", "Thanks, now test it with an empty file", "fix it, I'll test it tomorrow"] {
+        assert_eq!(rescued(text), json!("project_followup"), "{text}");
+    }
 }
 
 /// Founder, 2026-11-29: no cap cuts a slow model. The route's whole call (a model load included) had 90 s;

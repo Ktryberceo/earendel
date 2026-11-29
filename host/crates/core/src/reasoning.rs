@@ -218,8 +218,12 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
         }
         return Decision::with(TOOL, verified, expression);
     }
+    // A calculation is a value the calculator produced. A request to compute that it cannot work out
+    // (an area, a loan instalment, a price, a division by zero) is the model's to answer, with its
+    // tools and thinking: as a calculation it lost them and its answer was replaced by «Non ho un
+    // calcolo verificato» (audit 2026-11-29; LEARNINGS 2026-11-03, CHANGELOG H-008).
     if let Some(found) = found {
-        return if found.ok { Decision::calculation(&found) } else { Decision::with(CALCULATION, "", &found.expression) };
+        return if found.ok { Decision::calculation(&found) } else { Decision::new(ANALYSIS) };
     }
     if let Some(e) = embedded.as_ref() {
         if e.ok && calc_words().is_search(text) && !date().is_search(text) {
@@ -227,7 +231,7 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
         }
     }
     if calc_intent().is_search(text) && !names_code().is_search(text) {
-        return Decision::new(CALCULATION);
+        return Decision::new(ANALYSIS);
     }
     if analysis_request().is_search(text) {
         return Decision::new(ANALYSIS);
@@ -361,9 +365,32 @@ pub fn attachment_bytes(body: &Value) -> u64 {
     total
 }
 
-/// Seconds the model may spend reading the attachments before its first word.
+/// A prompt this short is read in a few seconds: its messages add no reading time.
+pub const READ_FREE_TOKENS: u64 = 4096;
+
+/// Bytes of the request's message text (strings and text parts): a text pasted into the message and
+/// the earlier turns are read again before the first word, like an attachment.
+pub fn message_bytes(body: &Value) -> u64 {
+    let mut total = 0u64;
+    for message in py::list(get(body, "messages")) {
+        match get(message, "content") {
+            Value::String(text) => total += text.len() as u64,
+            Value::Array(parts) => {
+                total += parts.iter().filter_map(|p| get(p, "text").as_str()).map(|t| t.len() as u64).sum::<u64>();
+            }
+            _ => {}
+        }
+    }
+    total
+}
+
+/// Seconds the model may spend reading the attachments and a long prompt before its first word
+/// (audit 2026-11-29: a long pasted text or conversation had none). Attached text the chat already
+/// inlined may count twice: that only lengthens the allowance before the first word.
 pub fn read_s(body: &Value) -> u64 {
-    (attachment_bytes(body) as f64 / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
+    let free = READ_FREE_TOKENS as f64 * BYTES_PER_TOKEN;
+    let prompt = (message_bytes(body) as f64 - free).max(0.0);
+    ((attachment_bytes(body) as f64 + prompt) / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
 }
 
 
@@ -550,6 +577,27 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     turn["shown_chars"] = json!(chars.max(shown as usize));
     turn["tools_extended"] = json!(tools.max(counted) as i64);
     turn["streamed_extended"] = json!(streamed.max(streamed_seen) as i64);
+    let started = num(get(turn, "started_at")).unwrap_or(now);
+    let deadline = num(get(turn, "deadline")).unwrap_or(now);
+    let read = num(get(turn, "read_s")).unwrap_or(0.0);
+    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + plain_limit(turn, &kind)));
+    turn["deadline"] = pycompat::json::float(new_deadline);
+    turn["limit_s"] = pycompat::json::float(new_deadline - started);
+}
+
+/// The engine still holds this turn: it is queued behind other work on a busy model (`queued`), or
+/// the engine is reading its prompt (`reading`, already attributed to this turn, has processed <
+/// total). Waiting for the engine is not silence (audit 2026-11-29: a question beside a running job
+/// expired at 45 / 120 s «Questa richiesta è scaduta»): before the first streamed text the turn gets
+/// its limit again, up to the same ceiling as [`extend`]. An empty reading moves nothing, so a turn
+/// of a dead engine still expires at its limit.
+pub fn engine_holds(turn: &mut Value, reading: &Value, queued: bool, now: f64) {
+    let Some(kind) = kind_of(turn).map(str::to_string) else { return };
+    let started_streaming = num(get(turn, "shown_chars")).unwrap_or(0.0) > 0.0 || num(get(turn, "streamed_chars")).unwrap_or(0.0) > 0.0;
+    let reads = matches!((get(reading, "total").as_i64(), get(reading, "processed").as_i64()), (Some(total), Some(done)) if done < total);
+    if started_streaming || !(queued || reads) {
+        return;
+    }
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
     let read = num(get(turn, "read_s")).unwrap_or(0.0);
@@ -780,8 +828,38 @@ mod tests {
                      "In quale funzione si calcola il totale?", "Which function computes the average in the script?"] {
             assert_ne!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
         }
-        for text in ["Calcola la media di 4, 6 e 8", "calcola 17 * 23", "Calcola quanto spendo in un anno a 40 euro al mese"] {
-            assert_eq!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
+        assert_eq!(choose("calcola 17 * 23", false, true, &routes).kind, CALCULATION);
+    }
+
+    /// Audit 2026-11-29: «calcola / calculate / compute / quanto fa / quanto vale» with nothing the
+    /// calculator can work out was still a calculation: tools and web search went off, the limit was
+    /// 20 s and the model's answer was replaced by «Non ho un calcolo verificato». Only a value the
+    /// calculator produced is a calculation; any other such request is the model's to answer, thinking.
+    #[test]
+    fn a_request_to_compute_with_no_arithmetic_is_the_models_to_answer() {
+        let routes = Routes::default();
+        for text in ["Calcola l'area di un cerchio di raggio 5", "Quanto vale un Bitcoin oggi?",
+                     "Calculate the monthly payment on a 200,000 loan at 3% over 20 years",
+                     "Compute how many litres a tank of 3 by 2 by 1.5 metres holds", "Quanto fa 10 diviso 0?",
+                     "Calcola la media di 4, 6 e 8", "Calcola quanto spendo in un anno a 40 euro al mese"] {
+            let decision = choose(text, false, true, &routes);
+            assert_eq!((decision.kind, decision.think(), decision.verified.as_str()), (ANALYSIS, true, ""), "{text}");
+            let mut body = json!({"messages": [{"role": "user", "content": text}], "tool_ids": ["web_search"],
+                                  "features": {"web_search": true, "memory": true}});
+            apply_request(&mut body, &routes).unwrap();
+            assert_eq!(body["tool_ids"], json!(["web_search"]), "{text}");
+            assert_eq!(body["features"], json!({"web_search": true, "memory": true}), "{text}");
+            assert!(!body["messages"].to_string().contains(UNVERIFIED_MARK), "{text}: {body}");
+            let mut turn = json!({});
+            attach_decision(&mut turn, &json!({"messages": [{"role": "user", "content": text}]}), 0.0, &routes);
+            let answer = "The model's own answer, with its steps.";
+            let decided = resolution(&turn, answer, true, 5.0);
+            assert_eq!((decided["outcome"].clone(), decided["text"].clone(), decided["accept"].clone()), (json!("risposta"), json!(answer), json!(true)), "{text}");
+        }
+        // What the calculator works out stays verified.
+        for (text, value) in [("Quanto fa 6 × 7?", "42"), ("calcola 17 * 23", "391")] {
+            let decision = choose(text, false, true, &routes);
+            assert_eq!((decision.kind, decision.verified.as_str()), (CALCULATION, value), "{text}");
         }
     }
 
@@ -863,6 +941,65 @@ mod tests {
         assert_eq!((plain["read_s"].clone(), plain["limit_s"].clone()), (json!(0), json!(limit_s(kind))));
     }
 
+    /// Audit 2026-11-29: a long text pasted into the message, or a long conversation read again, had
+    /// no reading time: only attachments counted, and the watcher expired the turn before its first word.
+    #[test]
+    fn a_long_pasted_text_gets_its_reading_time() {
+        let pasted = "riga di un registro lungo, ".repeat(20_000);
+        let body = json!({"messages": [{"role": "user", "content": "Riassumi questo testo"},
+                                       {"role": "assistant", "content": "Va bene."},
+                                       {"role": "user", "content": [{"type": "text", "text": pasted}]}]});
+        let free = READ_FREE_TOKENS as f64 * BYTES_PER_TOKEN;
+        let expected = ((pasted.len() as f64 + 29.0 - free) / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64;
+        assert_eq!(read_s(&body), expected);
+        assert!(expected > 2000, "{expected}");
+        // A short conversation is read in a few seconds: nothing added.
+        assert_eq!(read_s(&json!({"messages": [{"role": "user", "content": "ciao, come va?"}]})), 0);
+    }
+
+    /// Audit 2026-11-29: an answer queued behind a job's turn on the one model, or a prompt still being
+    /// read, was silence to the watcher and expired at 45 / 120 s («Questa richiesta è scaduta») though
+    /// nothing was wrong. While the engine holds the turn the deadline moves; an empty reading (a dead
+    /// engine, or nothing for this turn) moves nothing, so a really silent turn still expires.
+    #[test]
+    fn a_turn_the_engine_still_holds_is_not_silent() {
+        let routes = Routes::new();
+        let fresh = || {
+            let mut turn = json!({});
+            attach_decision(&mut turn, &json!({"messages": [{"role": "user", "content": "Riassumi in una riga la trama di Amleto"}]}), 100.0, &routes);
+            turn
+        };
+        let first = fresh();
+        let limit = first["plain_limit_s"].as_f64().unwrap();
+        assert_eq!(first["deadline"].as_f64(), Some(100.0 + limit));
+        // Queued for 200 s: still alive at its limit, with its whole limit from now.
+        let mut queued = fresh();
+        let now = 100.0 + limit + 150.0;
+        engine_holds(&mut queued, &json!({}), true, now);
+        assert_eq!(queued["deadline"].as_f64(), Some(now + limit));
+        assert_eq!(queued["limit_s"].as_f64(), Some(now + limit - 100.0));
+        assert!(expired_at(&queued, 100.0 + limit + 1.0) == false);
+        // Reading the prompt (processed < total) is the same.
+        let mut reading = fresh();
+        engine_holds(&mut reading, &json!({"total": 90_000, "processed": 40_000}), false, 140.0);
+        assert_eq!(reading["deadline"].as_f64(), Some(140.0 + limit));
+        // A finished read, an empty reading or text already streaming: nothing moves.
+        for (reading, streamed) in [(json!({"total": 90_000, "processed": 90_000}), 0), (json!({}), 0), (json!({"total": 9, "processed": 1}), 12)] {
+            let mut turn = fresh();
+            turn["streamed_chars"] = json!(streamed);
+            engine_holds(&mut turn, &reading, false, 140.0);
+            assert_eq!(turn["deadline"].as_f64(), Some(100.0 + limit), "{reading}");
+        }
+        // Never past the ceiling.
+        let mut late = fresh();
+        engine_holds(&mut late, &json!({}), true, 100.0 + CEILING_S);
+        assert_eq!(late["deadline"].as_f64(), Some(100.0 + CEILING_S));
+    }
+
+    fn expired_at(turn: &Value, now: f64) -> bool {
+        now >= turn["deadline"].as_f64().unwrap()
+    }
+
     // S4 row 7 (2026-10-29): a calculation asked with words and "show me the steps" was refused
     // as unverified because the extra words were not wrapper words.
     #[test]
@@ -885,7 +1022,9 @@ mod tests {
     fn words_around_a_number_that_is_not_arithmetic_stay_unverified() {
         let routes = Routes::default();
         for text in ["Calcola quanti giorni mancano al 2026-12-25", "Come si calcola l'IVA su 100 euro?", "Calcola 3 per 4 e poi 5 per 6"] {
-            assert_eq!(choose(text, false, false, &routes).verified, "", "{text}");
+            let decision = choose(text, false, false, &routes);
+            assert_eq!(decision.verified, "", "{text}");
+            assert_ne!(decision.kind, CALCULATION, "{text}: nothing verified, so not a calculation");
         }
     }
 }

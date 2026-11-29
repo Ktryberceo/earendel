@@ -812,33 +812,148 @@ const ANSWER_ONLY: [&str; 16] = [
 pub fn asks_to_make(text: &str) -> bool {
     let words = plain_words(text);
     let lead: Vec<&String> = words.iter().take(12).collect();
-    let verb = lead.iter().any(|w| MAKE_VERBS.contains(&w.as_str())) || has_phrase(&words, &["mi fai", "mi crei", "mi scrivi", "mi prepari", "mi serve", "mi servirebbe", "ho bisogno di", "i need", "i want"]);
     // «programma di allenamento», «pagina di diario»: these nouns name software only when not followed
     // by «di/del/della…» something else (unless that is a language or the web).
-    let thing = words.iter().take(16).enumerate().any(|(i, w)| {
-        MADE_THINGS.contains(&w.as_str()) && !(matches!(w.as_str(), "programma" | "pagina" | "programmi" | "page" | "program")
+    let is_thing = |i: usize| {
+        let w = words[i].as_str();
+        MADE_THINGS.contains(&w) && !(matches!(w, "programma" | "pagina" | "programmi" | "page" | "program")
             && words.get(i + 1).is_some_and(|n| matches!(n.as_str(), "di" | "del" | "della" | "dei" | "delle" | "dello" | "of"))
             && !words.get(i + 2).is_some_and(|n| matches!(n.as_str(), "calcolo" | "python" | "rust" | "javascript" | "node")))
+    };
+    // The thing must be what the verb makes (audit 2026-11-29: «Scrivi una recensione del gioco…»,
+    // «Voglio sapere quale app usare…» started a project job): it follows the verb within a few words,
+    // with no knowing word, no «of/for/del…» and no text word tied to it, in between. A wish («voglio», «I
+    // need») is a make request only when it does not ask which one is good.
+    let asks_which = words.iter().any(|w| WHICH_WORDS.contains(&w.as_str()));
+    let made = lead.iter().enumerate().any(|(v, w)| {
+        let desire = DESIRE_VERBS.contains(&w.as_str()) || (w.as_str() == "bisogno" && words.get(v + 1).is_some_and(|n| n == "di"));
+        if !(MAKE_VERBS.contains(&w.as_str()) || desire) || (desire && asks_which) {
+            return false;
+        }
+        let mut i = if w.as_str() == "bisogno" { v + 2 } else { v + 1 };
+        // «Crea per mio figlio un gioco»: «per/for» and a possessive right after the verb say whom it
+        // is for; the thing comes after that person.
+        if words.get(i).is_some_and(|n| matches!(n.as_str(), "per" | "for")) && words.get(i + 1).is_some_and(|n| POSSESSIVES.contains(&n.as_str())) {
+            i += 3;
+        }
+        let end = words.len().min(i + 8);
+        // A word that names a text («text», «list», «bio») stops the match only when a preposition
+        // follows it before the thing: «a text adventure game» is made, «a bio for my website» is not.
+        let mut text_noun = false;
+        while i < end {
+            // «a game review», «an app description»: in English a text named right after the thing
+            // is what is asked, and the thing only says what the text is about.
+            if is_thing(i) && !words.get(i + 1).is_some_and(|n| EN_TEXT_NOUNS.contains(&n.as_str())) {
+                return true;
+            }
+            let between = words[i].as_str();
+            let polite = between == "per" && words.get(i + 1).is_some_and(|n| n == "favore");
+            // «il codice di un gioco», «the code for a snake game»: the code is the thing's.
+            let of_code = !text_noun && matches!(words[i - 1].as_str(), "codice" | "code");
+            if KNOW_VERBS.contains(&between)
+                || (desire && WHICH_WORDS.contains(&between))
+                || (TIE_WORDS.contains(&between) && !polite && !of_code)
+                || (text_noun && LINK_WORDS.contains(&between))
+            {
+                return false;
+            }
+            text_noun |= TEXT_NOUNS.contains(&between);
+            i += 1;
+        }
+        false
     });
-    let answer_only = lead.iter().take(3).any(|w| ANSWER_ONLY.contains(&w.as_str())) || words.iter().any(|w| matches!(w.as_str(), "snippet" | "frammento"));
+    let question = question_form(text.trim()) && !has_phrase(&words, &ASKS_FOR_WORK);
+    let answer_only = question || lead.iter().take(3).any(|w| ANSWER_ONLY.contains(&w.as_str())) || words.iter().any(|w| matches!(w.as_str(), "snippet" | "frammento"));
     // A document asked for (a PDF, a spreadsheet) is a file, not a program.
     let document = words.iter().any(|w| matches!(w.as_str(), "pdf" | "xlsx" | "excel" | "docx" | "word" | "pptx" | "csv" | "foglio"))
         && !words.iter().any(|w| matches!(w.as_str(), "script" | "programma" | "app" | "applicazione" | "program" | "tool" | "strumento"));
-    verb && thing && !answer_only && !document
+    made && !answer_only && !document
 }
+
+/// Prepositions that, between a make verb and a thing, tie the thing to something else («per la
+/// pagina», «for my website», «una recensione del gioco»): the thing is not what is made.
+const TIE_WORDS: [&str; 16] = ["di", "del", "della", "dello", "dei", "degli", "delle", "dell", "per", "sul", "sulla", "su", "of", "for", "about", "on"];
+/// Prepositions that tie the thing to a text named before it («an email to the website owner»).
+const LINK_WORDS: [&str; 13] = ["to", "al", "alla", "allo", "ai", "agli", "alle", "with", "con", "from", "da", "dal", "dalla"];
+/// Possessives that, after «per/for» right after the verb, name whom the thing is for.
+const POSSESSIVES: [&str; 16] = ["mio", "mia", "miei", "mie", "tuo", "tua", "suo", "sua", "nostro", "nostra", "nostri", "my", "our", "his", "her", "their"];
+/// Verbs of a wish: they ask for a thing to make, or for advice on which one to get.
+const DESIRE_VERBS: [&str; 6] = ["voglio", "vorrei", "serve", "servirebbe", "need", "want"];
+/// Words of a wish that asks which one is good, not for one to be made.
+const WHICH_WORDS: [&str; 18] = [
+    "quale", "quali", "qual", "consigli", "consigliami", "consiglieresti", "buona", "buono", "buon", "migliore", "migliori",
+    "which", "recommend", "good", "best", "decent", "suggest", "suggestions",
+];
+/// Words that name a text or advice: before a preposition they show the thing is what the text is about.
+const TEXT_NOUNS: [&str; 50] = [
+    "recensione", "riassunto", "sintesi", "post", "bio", "biografia", "descrizione", "articolo", "mail", "email", "lettera", "testo",
+    "righe", "riga", "presentazione", "consiglio", "consigli", "idea", "idee", "aiuto", "commento", "slogan", "poesia", "storia",
+    "guida", "elenco", "lista", "nome", "nomi", "review", "summary", "description", "article", "letter", "text", "lines", "advice",
+    "help", "ideas", "comment", "wording", "name", "names", "tagline", "essay", "poem", "story", "guide", "list", "copy",
+];
+/// English words of [`TEXT_NOUNS`] that, right after the thing, name the text asked about it
+/// («a game review»). Words also used as verbs or in Italian («list», «help», «copy», «post») are left out.
+const EN_TEXT_NOUNS: [&str; 18] = [
+    "review", "summary", "description", "article", "letter", "text", "lines", "advice", "ideas", "comment", "wording", "name",
+    "names", "tagline", "essay", "poem", "story", "guide",
+];
+/// Verbs of knowing or using: between a make verb and a thing, the thing is not what is made.
+const KNOW_VERBS: [&str; 20] = [
+    "sapere", "capire", "conoscere", "vedere", "provare", "usare", "scegliere", "trovare", "cercare", "imparare", "leggere",
+    "know", "understand", "see", "try", "use", "choose", "find", "learn", "read",
+];
 
 /// A turn that asks to change or fix the project this chat already has («non funziona…», «fai che…»,
 /// «aggiungi…»): its route, so the job reopens that project. A plain question stays the classifier's.
 fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<Option<Value>, Raise> {
     let words = plain_words(current);
-    let complaint = has_phrase(&words, &["non funziona", "non va", "non parte", "non compila", "non si apre", "non si sente", "non si vede",
-        "ho provato", "fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "doesn t work", "does not work", "make it"]);
-    let change = words.iter().take(6).any(|w| CHANGE_VERBS.contains(&w.as_str()) || matches!(w.as_str(), "aggiungi" | "togli" | "cambia" | "metti" | "sposta" | "rendi" | "add" | "remove" | "change"));
-    if !(complaint || change) || di::ends_project(current) {
+    let broken = has_phrase(&words, &["non funziona", "non va", "non parte", "non compila", "non si apre", "non si sente", "non si vede",
+        "doesn t work", "does not work", "isn t working", "is not working"]);
+    let wish = has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "make it"]);
+    // «Traduci/riscrivi» changes the project only when the message names it (a program, a thing it
+    // made, a file), not «traduci questa frase» (audit 2026-11-29).
+    let names_project = words.iter().any(|w| PROGRAM_WORDS.contains(&w.as_str()) || MADE_THINGS.contains(&w.as_str()))
+        || names_file_or_place(current);
+    // A change verb counts as an imperative only: «I'll test it tomorrow», «how do I update it» ask nothing.
+    let imperative = |i: usize| {
+        !(i > 0 && matches!(words[i - 1].as_str(), "ll" | "will" | "i" | "we"))
+            && !(i > 1 && words[i - 2] == "going" && words[i - 1] == "to")
+    };
+    let change = words.iter().take(6).enumerate().filter(|(i, _)| imperative(*i)).any(|(_, w)| {
+        (CHANGE_VERBS.contains(&w.as_str()) && (names_project || !matches!(w.as_str(), "traduci" | "riscrivi" | "translate" | "rewrite")))
+            || matches!(w.as_str(), "aggiungi" | "togli" | "cambia" | "metti" | "sposta" | "rendi" | "add" | "remove" | "change")
+    });
+    // A question («perché non funziona con Python 3.9?») is the classifier's, unless it also asks
+    // for a change; praise or thanks alone («Ho provato, funziona, grazie») is not a correction.
+    let question = current.trim_end().ends_with('?')
+        && words.iter().find(|w| !QUESTION_LEADS.contains(&w.as_str())).is_some_and(|w| QUESTION_STARTS.contains(&w.as_str()));
+    // «fai che / fallo / make it / invece di» ask for a change even after praise; «dovrebbe» alone does not.
+    let asks = has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "invece di", "make it"]);
+    let praise = words.iter().any(|w| PRAISE_WORDS.contains(&w.as_str())) || has_phrase(&words, &["va bene", "va benissimo"]);
+    let but = words.iter().any(|w| matches!(w.as_str(), "ma" | "però" | "pero" | "but" | "however"));
+    let praise_alone = praise && !broken && !change && !asks && !but;
+    // «How do I make it start at login?»: a how-to question asks for an answer; the classifier reads it.
+    let how_to = current.trim_end().ends_with('?') && {
+        let lead: Vec<&str> = words.iter().map(String::as_str).skip_while(|w| QUESTION_LEADS.contains(w)).take(3).collect();
+        let lead = format!("{} ", lead.join(" "));
+        HOW_TO_LEADS.iter().any(|p| lead.starts_with(&format!("{p} ")))
+    };
+    let asked = change || wish || (broken && !question);
+    if !asked || how_to || praise_alone || (question && !change && !wish) || di::ends_project(current) {
         return Ok(None);
     }
     chat_project(body, current, history, routes)
 }
+
+/// Openings of a question that asks how to do something.
+const HOW_TO_LEADS: [&str; 10] = ["how do i", "how can i", "how should i", "how do you", "how to", "come faccio", "come posso",
+                                  "come si", "come devo", "come lo"];
+
+/// Words of praise or thanks after a delivery.
+const PRAISE_WORDS: [&str; 18] = [
+    "grazie", "perfetto", "perfetta", "ottimo", "benissimo", "funziona", "funzionano", "bellissimo", "fantastico",
+    "thanks", "thank", "perfect", "works", "worked", "great", "awesome", "excellent", "nice",
+];
 
 /// The route of the latest earlier request this host remembers.
 fn nearest_route(priors: &[String], routes: &Routes) -> Option<Value> {
