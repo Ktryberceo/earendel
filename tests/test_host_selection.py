@@ -673,11 +673,16 @@ class MemoryCheck(unittest.TestCase):
     """mac-setup.sh check_memory, before any download: a Mac whose memory can never hold Arc Light
     (8 GB) is told so at once, with the engine's own numbers; anything unclear lets setup go on."""
 
-    def run_check(self, fits_output, fits_code=1, engine='embedded', binary=True):
+    def run_check(self, fits_output, fits_code=1, engine='embedded', binary=True, engine_up=False):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             scripts = temp / 'Resources'
             scripts.mkdir()
+            # curl: the engine's /api/version, never the live engine of this Mac.
+            fake_bin = temp / 'bin'
+            fake_bin.mkdir()
+            (fake_bin / 'curl').write_text('#!/bin/sh\n' + ('echo \'{"version":"0.12","engine":"llama.cpp"}\'\n' if engine_up else 'exit 7\n'))
+            (fake_bin / 'curl').chmod(0o755)
             if binary:
                 (scripts / 'earendel-engine').write_text(
                     '#!/bin/sh\ncase "$1" in\n'
@@ -687,7 +692,7 @@ class MemoryCheck(unittest.TestCase):
                 (scripts / 'earendel-engine').chmod(0o755)
             script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('failure'), function('note'),
                                  function('model_engine'), function('check_memory'), 'check_memory', 'echo went-on'])
-            return subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+            return subprocess.run(['/bin/bash', '-c', script], env={'PATH': f'{fake_bin}:/usr/bin:/bin', 'HOME': str(temp)},
                                   capture_output=True, text=True, timeout=30)
 
     def test_a_mac_too_small_stops_before_any_download(self):
@@ -715,6 +720,10 @@ class MemoryCheck(unittest.TestCase):
         self.assertIn('EARENDEL_SETUP {"stage":"check","phase":"warning",', result.stderr)
         self.assertIn('Arc Light ha bisogno di 11.0 GB liberi per caricarsi; macOS ne ha liberi 6.4 adesso.', result.stderr)
         self.assertIn('Chiudi le app che non ti servono', result.stderr)
+        # The engine already up (Riprova, a relaunch): Arc's own models take that memory, nothing is said.
+        again = self.run_check('tight 11.0 6.4', fits_code=0, engine_up=True)
+        self.assertEqual((again.returncode, again.stdout.strip()), (0, 'went-on'), again.stderr)
+        self.assertNotIn('EARENDEL_SETUP', again.stderr)
 
     def test_it_runs_before_the_engine_or_any_download(self):
         call = SETUP.index('\ncheck_memory\n')
