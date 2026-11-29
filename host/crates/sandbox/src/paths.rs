@@ -60,9 +60,11 @@ pub const ORDINARY_DOTFILES: &[&str] = &[
 const ORDINARY_DOTFILE_PREFIXES: &[&str] = &[".eslintrc", ".prettierrc", ".stylelintrc", ".markdownlintrc"];
 /// Program sources: one named after a secret (`secrets.py`, `credentials.js`) is code that reads
 /// one, not the secret itself, so only the whole name of a data file (`credentials.json`) is refused.
+/// Not `.sh` nor `.php` (review 2026-11-29): `secrets.sh` and `credentials.php` usually hold the
+/// values themselves (`export TOKEN=...`, `$password = '...'`), so they stay refused like `.env`.
 const SOURCE_SUFFIXES: &[&str] = &[
     ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rs", ".go", ".rb", ".java", ".kt", ".swift", ".c", ".h",
-    ".cc", ".cpp", ".hpp", ".cs", ".php", ".sh",
+    ".cc", ".cpp", ".hpp", ".cs",
 ];
 
 /// True when a hidden name is one of [`ORDINARY_DOTFILES`] (case-insensitive, as the rest).
@@ -186,6 +188,8 @@ mod tests {
             "app/credentials.js",
             "credentials.ts",
             "src/secrets.rs",
+            "deploy.sh",
+            "index.php",
         ] {
             assert_eq!(parts(path, false).map(|p| p.len()), Ok(path.split('/').count()), "{path}");
         }
@@ -205,6 +209,12 @@ mod tests {
             "ID_RSA.pub",
             "server.key",
             "cert.pem",
+            // A shell or PHP file named after a secret usually holds the values themselves
+            // (`export TOKEN=...`, `$password = '...'`), not code that reads them (review 2026-11-29).
+            "secrets.sh",
+            "deploy/credentials.sh",
+            "secrets.php",
+            "config/credentials.php",
         ] {
             assert_eq!(parts(path, false), Err(WorkspaceError::RestrictedFile), "{path}");
         }

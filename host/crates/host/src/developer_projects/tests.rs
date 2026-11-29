@@ -143,6 +143,7 @@ fn an_ordinary_repository_imports_and_names_what_it_left_out() {
     f.file("data/blob.bin", b"\xff\xfe\x00binary");
     f.file("huge.txt", &vec![b'c'; earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES + 1]);
     f.file(".env", b"SECRET=1\n");
+    f.file("deploy/secrets.sh", b"export TOKEN=abc\n");
     std::os::unix::fs::symlink(f.source.join("src/m0000.js"), f.source.join("link.js")).unwrap();
     f.file("shared.txt", b"also elsewhere\n");
     std::fs::hard_link(f.source.join("shared.txt"), f.base.join("outside-hard-link")).unwrap();
@@ -161,6 +162,7 @@ fn an_ordinary_repository_imports_and_names_what_it_left_out() {
     let expected = [
         (".env", "secret"),
         (".git", "version_control"),
+        ("deploy/secrets.sh", "secret"),
         ("assets/logo.png", "binary"),
         ("data/blob.bin", "binary"),
         ("dist", "build_output"),

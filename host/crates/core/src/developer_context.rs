@@ -933,7 +933,7 @@ const ORDINARY_DOTFILES: &[&str] = &[
 const ORDINARY_DOTFILE_PREFIXES: &[&str] = &[".eslintrc", ".prettierrc", ".stylelintrc", ".markdownlintrc"];
 const SOURCE_SUFFIXES: &[&str] = &[
     ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rs", ".go", ".rb", ".java", ".kt", ".swift", ".c", ".h",
-    ".cc", ".cpp", ".hpp", ".cs", ".php", ".sh",
+    ".cc", ".cpp", ".hpp", ".cs",
 ];
 
 fn splitext(name: &str) -> (&str, &str) {

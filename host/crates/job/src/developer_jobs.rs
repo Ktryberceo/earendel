@@ -1334,6 +1334,7 @@ mod name_rule_tests {
             ".gitignore", ".github/workflows/ci.yml", ".eslintrc.json", ".prettierrc", ".env.example", "secrets.py",
             "app/credentials.js", "main.rs", ".env", ".env.local", ".npmrc", ".git/config", "credentials.json",
             "secrets.yaml", "id_rsa", "ID_RSA.pub", "server.key", "build/x", "node_modules/a", ".earendel/x",
+            "secrets.sh", "credentials.sh", "secrets.php", "deploy.sh", "index.php",
         ] {
             let sandbox = earendel_sandbox::paths::parts(path, false).map(|p| p.len()).map_err(|e| e.code());
             let framed = jobs.ws.parts(path).map(|p| p.len());

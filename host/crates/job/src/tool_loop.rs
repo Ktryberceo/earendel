@@ -2054,7 +2054,7 @@ impl Job {
                 } else {
                     "files under build/ are written by your program when it runs"
                 };
-                format!("write_file does not write there: build/, secret-looking names (.env, .env.local, keys, credentials.json, .npmrc), other hidden names, node_modules, target, __pycache__ and .earendel are kept for commands and for the host. Project dotfiles such as .gitignore, .editorconfig, .eslintrc*, .github/ and .env.example are written like any source. Keep sources elsewhere in the project; {build}.")
+                format!("write_file does not write there: build/, secret-looking names (.env, .env.local, keys, credentials.json, secrets.sh, credentials.php, .npmrc), other hidden names, node_modules, target, __pycache__ and .earendel are kept for commands and for the host. Project dotfiles such as .gitignore, .editorconfig, .eslintrc*, .github/ and .env.example are written like any source. Keep sources elsewhere in the project; {build}.")
             }
             "unsafe_path" => "Give a path relative to the project folder, such as src/main.py: no leading /, no .., no ':'.".to_string(),
             // One message carries at most this much; where the project holds larger files (past the
