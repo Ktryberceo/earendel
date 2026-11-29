@@ -131,9 +131,9 @@ enum ToolView: String, CaseIterable {
 }
 
 /// How much of a job's story the chat shows (loader.js "Transcript view"), as in Claude's desktop
-/// app: Normale folds each step to one line and hides the reasoning; Ragionamento also shows the
-/// reasoning, folded in place; Dettagliata opens every step on its input and output, and the
-/// reasoning. The default for every chat; a chat can choose its own in the «…» menu of its header.
+/// app: Normale hides the reasoning; Ragionamento also shows the reasoning, folded in place;
+/// Dettagliata opens the reasoning. The blocks of a tool call start closed at every level and open
+/// on the person's click (loader.js). The default for every chat; a chat can choose its own in the «…» menu of its header.
 enum TranscriptView: String, CaseIterable {
     case normal, reasoning, detailed
 

@@ -2445,9 +2445,10 @@
 // Transcript view (founder request 14, 2026-11-28), as in Claude's desktop app: how much of a job's
 // story the chat shows. Normale folds each step to one line and hides the reasoning (a block still
 // thinking keeps its «Thinking…» line, so a slow model does not look stuck); Ragionamento also shows
-// the reasoning, folded in place; Dettagliata opens every step on its input and output, and the
-// reasoning. Open WebUI groups consecutive reasoning and steps under one «Explored …» line
-// (MarkdownTokens getDisplayTokens): that group is open at every level, so each step is its own line. The default is Impostazioni › Aspetto's (the app's data-earendel-transcript-default
+// the reasoning, folded in place; Dettagliata opens the reasoning. Open WebUI groups consecutive
+// reasoning and steps under one «Explored …» line (MarkdownTokens getDisplayTokens): that group and its
+// steps, the blocks of a tool call, start closed at every level and open only on the person's click
+// (founder, 2026-11-29). The default is Impostazioni › Aspetto's (the app's data-earendel-transcript-default
 // on <html>); a chat chooses its own in the «…» menu of its header (kept in this page, per chat).
 // Display only: nothing the host stores or sends changes.
 // Open WebUI 0.11.4 puts a block's content in the page only while it is open (Collapsible.svelte,
@@ -2564,7 +2565,36 @@
     return found;
   }
 
-  // Each block once per level; a step with nothing inside is closed and stays so.
+  // The blocks of a tool call (a group of steps, a step with its input and output) start closed at
+  // every level and open only when the person clicks them (founder, 2026-11-29: «Explored fetch_url,
+  // write_file» and «View Result from fetch_url» drawn open filled the chat). Open WebUI draws them
+  // again while the answer streams, sometimes open: each pass puts them back where the person left them,
+  // or closed. `byPerson` holds what the person did, by block; `driving` marks the view's own clicks.
+  var byPerson = {};
+  var driving = false;
+  function toolBlock(target) {
+    var step = target.closest("[id$='-tc']");
+    var line = step && header(step);
+    if (line && line.contains(target)) return {id: step.id, open: !!step.querySelector(".rounded-2xl.space-y-2")};
+    var group = target.closest("[id$='-detail-group']");
+    var head = group && group.querySelector("button[aria-expanded]");
+    if (head && head.contains(target)) return {id: group.id, open: head.getAttribute("aria-expanded") === "true"};
+    return null;
+  }
+  // Capture: the header's own handler, which opens or closes the block, runs after this.
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (driving || !target || typeof target.closest !== "function") return;
+    var hit = toolBlock(target);
+    if (hit) byPerson[api.chat() + "|" + hit.id] = !hit.open;
+  }, true);
+  function click(head) {
+    driving = true;
+    try { head.click(); } finally { driving = false; }
+  }
+
+  // Each block once per level; a step with nothing inside is closed and stays so; a tool call's blocks
+  // as the person left them, or closed.
   function apply(id) {
     id = id || api.chat();
     var chosen = level(id);
@@ -2577,10 +2607,15 @@
     for (var i = 0; i < list.length; i++) {
       var block = list[i];
       var key = id + "|" + block.key;
-      var want = block.kind === "group" || (chosen === "detailed" && !block.empty);
+      if (block.kind === "group" || block.kind === "step") {
+        var keep = key in byPerson ? byPerson[key] && !block.empty : false;
+        if (block.open !== keep) click(block.head);
+        continue;
+      }
+      var want = chosen === "detailed" && !block.empty;
       if (applied[key] === chosen && !(block.empty && block.open)) continue;
       applied[key] = chosen;
-      if (block.open !== want) block.head.click();
+      if (block.open !== want) click(block.head);
     }
   }
 

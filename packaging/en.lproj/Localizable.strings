@@ -751,7 +751,7 @@
 "ragionamento pensiero dettagli espandi apri chiudi" = "reasoning thinking details expand open close ragionamento pensiero dettagli espandi apri chiudi";
 "Chiamate degli strumenti" = "Tool calls";
 "Vista della trascrizione" = "Transcript view";
-"Normale: ogni passo in una riga, niente ragionamento. Ragionamento: anche il ragionamento, chiuso al suo posto. Dettagliata: ogni passo aperto con ingresso e uscita. Ogni chat può sceglierne un’altra dal menu «…» in alto." = "Normal: each step on one line, no reasoning. Reasoning: the reasoning too, folded in place. Detailed: every step open with its input and output. Each chat can choose another one from the «…» menu at the top.";
+"Normale: niente ragionamento. Ragionamento: anche il ragionamento, chiuso al suo posto. Dettagliata: il ragionamento aperto. Gli strumenti usati restano chiusi su una riga e si aprono con un clic. Ogni chat può sceglierne un’altra dal menu «…» in alto." = "Normal: no reasoning. Reasoning: the reasoning too, folded in place. Detailed: the reasoning open. The tools used stay folded on one line and open with a click. Each chat can choose another one from the «…» menu at the top.";
 "trascrizione vista normale ragionamento dettagliata passi pensieri dettagli" = "transcript view normal reasoning detailed steps thinking details";
 "Dettagliata" = "Detailed";
 "Ragionamento" = "Reasoning";
