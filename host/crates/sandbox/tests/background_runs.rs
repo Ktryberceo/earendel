@@ -228,3 +228,25 @@ fn files_change_while_a_background_command_runs_and_it_sees_them() {
         assert_eq!(workspace.read_file("main.py").unwrap(), "print('ok')\n", "{level:?}");
     }
 }
+
+/// Audit 2026-11-29 (review): signals and process facts are allowed within a run's own sandbox in
+/// the protected terminal. The command beside a background command is another run, so it cannot
+/// stop the background one's processes.
+#[test]
+fn the_command_beside_cannot_signal_the_background_commands_processes() {
+    let (_temp, mut workspace) = project();
+    workspace.set_terminal(earendel_sandbox::terminal::Terminal::Protected);
+    let live = Arc::new(Mutex::new(Live::default()));
+    let cancel = Event::new();
+    let mut runner = workspace.command_runner(live.clone());
+    let stop = cancel.clone();
+    let thread = std::thread::spawn(move || runner.run_shell(Some("sleep 30 & echo $! > build/bg.pid; echo started; wait"), Some(&stop), 60.0, &Input::None).unwrap());
+    assert!(wait_for(&live, "started", Duration::from_secs(60)), "{:?}", live.lock().unwrap().since(0));
+    let beside = workspace.run_shell(Some("kill $(cat build/bg.pid) 2>&1 | grep -c 'not permitted'; kill -0 $(cat build/bg.pid) 2>&1 | grep -c 'not permitted'"), None, 20.0, &Input::None).unwrap();
+    assert_eq!(beside.stdout, "1\n1\n", "{beside:?}");
+    assert!(wait_for(&live, "started", Duration::from_secs(1)));
+    assert!(thread.is_finished() == false, "the background command still runs");
+    cancel.set();
+    let report = thread.join().unwrap();
+    assert!(report.cancelled, "it ran until it was stopped: {report:?}");
+}
