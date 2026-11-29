@@ -612,3 +612,50 @@ class DockerChatDetection(unittest.TestCase):
         self.assertNotIn('docker_chat_running', SETUP)
         self.assertNotIn('docker ', function('chat_mode'))
 
+
+
+class MemoryCheck(unittest.TestCase):
+    """mac-setup.sh check_memory, before any download: a Mac whose memory can never hold Arc Light
+    (8 GB) is told so at once, with the engine's own numbers; anything unclear lets setup go on."""
+
+    def run_check(self, fits_output, fits_code=1, engine='embedded', binary=True):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            if binary:
+                (scripts / 'earendel-engine').write_text(
+                    '#!/bin/sh\ncase "$1" in\n'
+                    f'  selected) echo {engine} ;;\n'
+                    f'  fits) printf "%s\\n" "{fits_output}"; exit {fits_code} ;;\n'
+                    '  *) exit 9 ;;\nesac\n')
+                (scripts / 'earendel-engine').chmod(0o755)
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('failure'),
+                                 function('model_engine'), function('check_memory'), 'check_memory', 'echo went-on'])
+            return subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+                                  capture_output=True, text=True, timeout=30)
+
+    def test_a_mac_too_small_stops_before_any_download(self):
+        result = self.run_check('small 8 14')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn('went-on', result.stdout)
+        self.assertIn('EARENDEL_FAILURE\tEarendel ha bisogno di un Mac con almeno 14 GB di memoria; questo ne ha 8 GB.',
+                      result.stderr)
+        self.assertNotIn('Riprova', result.stderr, 'retrying cannot help on this Mac')
+
+    def test_a_mac_that_fits_goes_on(self):
+        result = self.run_check('ok', fits_code=0)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+
+    def test_anything_unclear_goes_on(self):
+        for output, code in (('', 2), ('usage: earendel-engine serve', 2), ('small x y', 1)):
+            result = self.run_check(output, fits_code=code)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), (output, result.stderr))
+        self.assertEqual(self.run_check('small 8 14', engine='ollama').stdout.strip(), 'went-on')
+        self.assertEqual(self.run_check('small 8 14', binary=False).stdout.strip(), 'went-on')
+
+    def test_it_runs_before_the_engine_or_any_download(self):
+        call = SETUP.index('\ncheck_memory\n')
+        self.assertLess(SETUP.index('\ndefault_model_engine\n'), call)
+        for later in ('\nensure_ollama\n', 'prepare_models\n', 'ensure_engine'):
+            self.assertLess(call, SETUP.index(later), later)

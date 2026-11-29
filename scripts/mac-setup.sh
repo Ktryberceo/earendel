@@ -121,6 +121,23 @@ default_model_engine() {
 }
 default_model_engine
 
+# Before any download: a Mac whose memory can never hold Arc Light (8 GB) is told so now, instead
+# of downloading about 5 GB that then cannot load. The engine answers with its own budget rule and
+# the person's reserve (`earendel-engine fits`, plan::mac_fits); anything but a clear «small» (no
+# engine, Ollama chosen, an older engine) lets the setup go on.
+check_memory() {
+  local answer have need
+  [ "$(model_engine)" = embedded ] || return 0
+  answer="$("${SCRIPT_DIR}/earendel-engine" fits 2>/dev/null || true)"
+  if [[ "$answer" =~ ^small\ ([0-9]+)\ ([0-9]+)$ ]]; then
+    have="${BASH_REMATCH[1]}"
+    need="${BASH_REMATCH[2]}"
+    failure "Earendel ha bisogno di un Mac con almeno ${need} GB di memoria; questo ne ha ${have} GB. I modelli di Arc non possono caricarsi qui."
+    exit 1
+  fi
+}
+check_memory
+
 # The embedded engine answers Ollama's /api/version with an "engine" field; Ollama does not.
 engine_is_up() {
   curl -sf --max-time 3 http://127.0.0.1:11434/api/version | grep -q '"engine"'

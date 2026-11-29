@@ -307,6 +307,9 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e \($0[0]).") }),
     ("La porta 11434, che serve al motore di Earendel, è usata da %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
      { L("La porta 11434, che serve al motore di Earendel, è usata da \($0[0]) (pid \($0[1])). Chiudi quel programma e \($0[2]).") }),
+    // mac-setup.sh check_memory: a Mac whose memory can never hold Arc Light (GB needed, GB it has).
+    ("Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui.",  // i18n: keep, matched, not shown
+     { L("Earendel ha bisogno di un Mac con almeno \($0[0]) GB di memoria; questo ne ha \($0[1]) GB. I modelli di Arc non possono caricarsi qui.") }),
     ("Scarico %@…", { L("Scarico \($0[0])…") }),  // i18n: keep, matched, not shown
     ("Carico %@ in memoria…", { L("Carico \($0[0]) in memoria…") }),  // i18n: keep, matched, not shown
     ("Download completato: %@.", { L("Download completato: \($0[0]).") }),  // i18n: keep, matched, not shown

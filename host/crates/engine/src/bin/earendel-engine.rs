@@ -537,12 +537,29 @@ fn main() {
             }
             i32::from(!bad.is_empty())
         }
+        // mac-setup.sh before any download: «ok», or «small <GiB this Mac has> <GiB it needs>» and
+        // exit 1 when Arc Light can never load here (plan::mac_fits). Unknown memory: «ok».
+        Some("fits") => {
+            let s = Settings::read(&settings_file());
+            let bytes = memory_bytes();
+            match earendel_engine::plan::mac_fits(bytes, s.memory_reserve_gb, &Catalog::pinned().entries) {
+                Some(fit) if bytes > 0 && !fit.fits => {
+                    let gib = |b: f64| b / 1_073_741_824.0;
+                    println!("small {} {}", gib(bytes as f64).round(), gib(fit.min_memory_gb * 1e9).ceil());
+                    1
+                }
+                _ => {
+                    println!("ok");
+                    0
+                }
+            }
+        }
         Some("version") => {
             println!("llama.cpp {} (commit {}), archive sha256 {}", earendel_engine::LLAMA_CPP_RELEASE, earendel_engine::LLAMA_CPP_COMMIT, earendel_engine::LLAMA_CPP_ARCHIVE_SHA256);
             0
         }
         _ => {
-            eprintln!("usage: earendel-engine serve|selected|models|preset|verify|version");
+            eprintln!("usage: earendel-engine serve|selected|models|preset|verify|fits|version");
             2
         }
     };
