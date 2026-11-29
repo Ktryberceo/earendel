@@ -805,7 +805,9 @@ impl Workspace {
         !shared.api_sessions.is_empty() || (shared.running && shared.background.is_none())
     }
 
-    /// A project file the host changed (write, delete, undo): kept while a background command runs.
+    /// A project file the host is about to change (write, delete, undo): kept while a background
+    /// command runs. Noted before the change, so the run's end never sees the change unnoted; a
+    /// change that then fails only leaves the path out of the run's own comparison.
     pub(crate) fn note_host_write(&self, relative: &str) {
         if let Some(written) = self.shared().host_written.as_mut() {
             written.insert(relative.to_owned());

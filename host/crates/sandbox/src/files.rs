@@ -318,6 +318,7 @@ impl Workspace {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
         parts(relative_path, false)?;
+        self.note_host_write(relative_path);
         match payload {
             Some(payload) => self.root.atomic(relative_path, payload, false, 0o600)?,
             None => self.root.parent(relative_path, false, false, |parent, name| {
@@ -329,7 +330,6 @@ impl Workspace {
                 Ok(())
             })?,
         }
-        self.note_host_write(relative_path);
         self.invalidate_artifacts();
         Ok(())
     }
@@ -530,8 +530,8 @@ impl Workspace {
         // A script the job made executable (chmod +x, 2026-11-26) stays executable when rewritten.
         let executable = had_previous
             && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o100 != 0);
-        self.root.atomic(relative_path, payload, false, if executable { 0o700 } else { 0o600 })?;
         self.note_host_write(relative_path);
+        self.root.atomic(relative_path, payload, false, if executable { 0o700 } else { 0o600 })?;
         self.invalidate_artifacts();
         Ok(Written {
             path: relative_path.to_owned(),
@@ -554,6 +554,7 @@ impl Workspace {
         let previous = self.root.bytes(relative_path, false, self.source_file_limit())?;
         let snapshot = format!(".earendel/history/{}", uuid4_hex());
         self.root.atomic(&snapshot, &previous, true, 0o600)?;
+        self.note_host_write(relative_path);
         self.root
             .parent(relative_path, false, false, |parent, name| {
                 let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
@@ -567,7 +568,6 @@ impl Workspace {
             .entry(relative_path.to_owned())
             .or_default()
             .push(Some(snapshot));
-        self.note_host_write(relative_path);
         self.invalidate_artifacts();
         Ok(serde_json::json!({"path": relative_path, "deleted": true}))
     }
@@ -587,6 +587,7 @@ impl Workspace {
             None => return Err(WorkspaceError::NoPreviousVersion.into()),
             Some(previous) => previous.clone(),
         };
+        self.note_host_write(relative_path);
         match previous {
             None => self
                 .root
@@ -620,7 +621,6 @@ impl Workspace {
         if let Some(versions) = self.history.get_mut(relative_path) {
             versions.pop();
         }
-        self.note_host_write(relative_path);
         self.invalidate_artifacts();
         Ok(())
     }
