@@ -149,6 +149,44 @@ fn a_request_waits_for_a_prewarm_of_its_start_and_cancels_any_other() {
     assert_eq!(warming.make_way("heavy", &same, Duration::from_secs(1)), Yield::Go, "nothing runs any more");
 }
 
+/// Audit 2026-11-29: a prewarm still waiting for the engine (a developer job open, another answer
+/// running) had not read anything, yet the question of its start waited for it up to five minutes,
+/// and the prewarm then gave up. A prewarm that has not started reading stops at once and the
+/// question reads its own start; one already reading is still waited for.
+#[test]
+fn a_question_does_not_wait_for_a_prewarm_that_has_not_started_reading() {
+    let start = vec!["t".to_string(), "s".to_string()];
+    let same = vec!["t".to_string(), "s".to_string(), "q".to_string()];
+    let warming = std::sync::Arc::new(Warming::default());
+    let ticket = warming.begin("heavy", start.clone());
+    let w = warming.clone();
+    let runner = std::thread::spawn(move || {
+        while !w.cancelled(ticket) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        w.end(ticket);
+    });
+    let asked = std::time::Instant::now();
+    assert_eq!(warming.make_way("heavy", &same, Duration::from_secs(5)), Yield::Ahead);
+    assert!(asked.elapsed() < Duration::from_secs(2), "{:?}", asked.elapsed());
+    runner.join().unwrap();
+    assert!(warming.cancelled(ticket));
+
+    // Reading already (its request to the model is attached): the question waits and reuses it.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let upstream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let ticket = warming.begin("heavy", start.clone());
+    warming.attach(ticket, upstream);
+    let w = warming.clone();
+    let runner = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        w.end(ticket);
+    });
+    assert_eq!(warming.make_way("heavy", &same, Duration::from_secs(5)), Yield::Wait);
+    assert!(!warming.cancelled(ticket) || warming.running_start("heavy").is_none());
+    runner.join().unwrap();
+}
+
 #[test]
 fn a_long_read_reports_its_progress() {
     let chunk = json!({"choices": [], "prompt_progress": {"total": 29035, "cache": 0, "processed": 12288, "time_ms": 31000}});

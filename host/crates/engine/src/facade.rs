@@ -2109,6 +2109,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             crate::prewarm::Yield::Wait => eprintln!("[earendel-engine] {id}: waited {:.1} s for the prewarm of this request's start", waited.elapsed().as_secs_f64()),
             crate::prewarm::Yield::Cancel => eprintln!("[earendel-engine] {id}: a request of another start stopped the prewarm: {}",
                 warming.map(|w| crate::prewarm::parting(&w, &marks)).unwrap_or_default()),
+            crate::prewarm::Yield::Ahead => eprintln!("[earendel-engine] {id}: the prewarm of this request's start had not started reading: stopped, the request reads it now"),
             crate::prewarm::Yield::Go => {}
         }
     }

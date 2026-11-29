@@ -53,6 +53,9 @@ pub enum Yield {
     Wait,
     /// Same model, another start: the prewarm stops.
     Cancel,
+    /// Same model and start, but the prewarm had not started reading (still waiting for the
+    /// engine): it stops, and the request reads its own start at once.
+    Ahead,
 }
 
 pub fn yield_for(warming: Option<(&str, &[String])>, model: &str, marks: &[String]) -> Yield {
@@ -148,9 +151,13 @@ impl Warming {
         let until = Instant::now() + limit;
         let decided = {
             let st = self.state();
-            yield_for(st.1.as_ref().map(|r| (r.model.as_str(), r.start.as_slice())), model, marks)
+            match yield_for(st.1.as_ref().map(|r| (r.model.as_str(), r.start.as_slice())), model, marks) {
+                // Nothing read yet: waiting would only wait for the engine the prewarm waits for.
+                Yield::Wait if st.1.as_ref().is_some_and(|r| r.upstream.is_none()) => Yield::Ahead,
+                y => y,
+            }
         };
-        if decided == Yield::Cancel {
+        if matches!(decided, Yield::Cancel | Yield::Ahead) {
             self.cancel_all();
         }
         if decided != Yield::Go {
