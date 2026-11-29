@@ -30,3 +30,10 @@ __pycache__/
 .ops/
 /scripts/offline-packages/cargo/target/
 /.claude/
+
+# Local browser automation and data left by pre-alpha Docker installs
+/.playwright-mcp/
+/searxng/
+
+# Local test-runner caches
+.pytest_cache/

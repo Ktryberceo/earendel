@@ -4,9 +4,16 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 VERSION="$(tr -d '[:space:]' < VERSION)"
-IDENTITY="Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)"
-if ! security find-identity -v -p codesigning | grep -F -q "$IDENTITY"; then
-  echo "Developer ID signing identity missing; no distributable package was created." >&2
+IDENTITY="${EARENDEL_SIGNING_IDENTITY:-}"
+identities="$(security find-identity -v -p codesigning | sed -n 's/^[^"]*"\(Developer ID Application: [^"]*\)".*/\1/p')"
+if [ -z "$IDENTITY" ]; then
+  if [ -z "$identities" ] || [ "$(printf '%s\n' "$identities" | wc -l)" -ne 1 ]; then
+    echo "Set EARENDEL_SIGNING_IDENTITY to one available Developer ID Application identity." >&2
+    exit 1
+  fi
+  IDENTITY="$identities"
+elif ! grep -Fxq -- "$IDENTITY" <<< "$identities"; then
+  echo "Configured Developer ID signing identity is unavailable." >&2
   exit 1
 fi
 DIST="${EARENDEL_DIST_DIR:-dist}"
