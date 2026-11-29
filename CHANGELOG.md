@@ -18,7 +18,8 @@
   the pinned Node.js through `earendel-engine fetch-tool node`, runs the official rustup installer, or
   opens macOS's own `xcode-select --install` and waits for clang; the job then continues. No, «Decidi
   tu» or no answer stops it with one sentence. While the engine is already downloading the same
-  toolchain the job waits for it instead of asking. The bench runner keeps its protected default and
+  toolchain the job waits for it instead of asking. At the open level a Mac whose only python3 is
+  Apple's installer stub reports Python missing, so a Python job offers Apple's tools. The bench runner keeps its protected default and
   its old error.
 
 ### The chat needs no Docker, and the Docker path left the repository (2026-11-29)

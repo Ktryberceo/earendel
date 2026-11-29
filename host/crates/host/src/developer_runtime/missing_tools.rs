@@ -31,7 +31,9 @@ impl Kit {
         match tool {
             "node" => Some(Kit::Node),
             "rustc" | "cargo" => Some(Kit::Rust),
-            "clang" => Some(Kit::AppleTools),
+            // Apple's tools hold clang, and the python3 of a Mac with no other (open level: workspace.rs
+            // open_tools_on reports python missing when only Apple's installer stub is there).
+            "clang" | "python" => Some(Kit::AppleTools),
             _ => None,
         }
     }
@@ -62,7 +64,7 @@ impl Kit {
         match self {
             Kit::Node => tr("Node.js non è installato su questo Mac. Lo scarico? Earendel scarica la versione ufficiale di Node.js per Apple silicon (circa 27 MB) da nodejs.org e la tiene nella sua cartella.").to_string(),
             Kit::Rust => tr("Rust non è installato su questo Mac. Lo scarico? Earendel avvia l’installatore ufficiale di Rust, rustup, da sh.rustup.rs: mette Rust in ~/.cargo e ~/.rustup, come se lo installassi tu (circa 600 MB).").to_string(),
-            Kit::AppleTools => tr("Gli strumenti da riga di comando di Apple (il compilatore clang) non sono installati su questo Mac. Li scarico? macOS apre il suo installatore (xcode-select --install) e li scarica da Apple; il lavoro aspetta che finisca.").to_string(),
+            Kit::AppleTools => tr("Gli strumenti da riga di comando di Apple (il compilatore clang e python3) non sono installati su questo Mac. Li scarico? macOS apre il suo installatore (xcode-select --install) e li scarica da Apple; il lavoro aspetta che finisca.").to_string(),
         }
     }
 
@@ -199,13 +201,20 @@ struct Child {
     tail: std::sync::Arc<std::sync::Mutex<String>>,
     /// Apple's tools: the installer process only opens the system dialog; done when clang is there.
     until_clang: bool,
+    started: std::time::Instant,
 }
+
+/// How long the job waits for Apple's installer (a dismissed dialog never says so).
+const APPLE_TOOLS_WAIT: std::time::Duration = std::time::Duration::from_secs(3600);
 
 impl Install for Child {
     fn poll(&mut self) -> Option<Result<(), String>> {
         if self.until_clang {
             let _ = self.child.try_wait();
-            return clang_present().then_some(Ok(()));
+            if clang_present() {
+                return Some(Ok(()));
+            }
+            return (self.started.elapsed() > APPLE_TOOLS_WAIT).then(|| Err(tr("l’installatore di Apple non ha finito entro un’ora").to_string()));
         }
         let status = self.child.try_wait().ok()??;
         if status.success() {
@@ -258,7 +267,7 @@ fn spawn(mut command: std::process::Command, until_clang: bool) -> Result<Box<dy
     if let Some(err) = child.stderr.take() {
         read(Box::new(err));
     }
-    Ok(Box::new(Child { child, percent, tail, until_clang }))
+    Ok(Box::new(Child { child, percent, tail, until_clang, started: std::time::Instant::now() }))
 }
 
 impl Installer for MacInstaller {
@@ -293,7 +302,9 @@ impl Installer for MacInstaller {
             Kit::AppleTools => return None,
         };
         let status = earendel_sandbox::toolchains::mirror_status(&earendel_sandbox::toolchains::mirror_dir());
-        matches!(status[key]["state"].as_str(), Some("queued" | "downloading")).then(|| status[key]["percent"].as_u64().unwrap_or(0))
+        // Only a download under way: a «queued» one may wait behind the models for a long time, and the
+        // engine skips a piece that is in place by then (facade.rs: `!p.missing`).
+        (status[key]["state"].as_str() == Some("downloading")).then(|| status[key]["percent"].as_u64().unwrap_or(0))
     }
 }
 
@@ -365,6 +376,7 @@ mod tests {
     #[test]
     fn a_missing_tool_is_one_question_and_yes_installs_it() {
         assert_eq!(kits(&["rustc", "cargo", "clang", "python", "node"]), [Kit::Rust, Kit::AppleTools, Kit::Node]);
+        assert_eq!(kits(&["python"]), [Kit::AppleTools], "no python3 but Apple's stub: Apple's tools are offered");
         let fake = Fake::default();
         let none = Mutex::new(Vec::new());
         let (result, asked, said) = run(&[Kit::Node], &fake, Answer::Choice(0), &none);

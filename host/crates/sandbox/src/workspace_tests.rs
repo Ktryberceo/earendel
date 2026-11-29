@@ -2183,3 +2183,30 @@ fn a_page_naming_an_earendel_library_is_delivered_with_the_file_inside() {
     plain.write_file("index.html", "<!doctype html><p>three little pigs</p>").unwrap();
     assert!(plain.bring_libraries().unwrap().is_empty() && !temp.0.join("plain/vendor").exists());
 }
+
+/// Founder decision 2026-11-29 (open is the default): at the open level python3 is the person's own.
+/// Apple's /usr/bin/python3 counts only with the developer tools; without them (or with no python3)
+/// python is missing, so the job offers Apple's tools instead of running commands on the host's
+/// Python while the person's terminal has none. A refresh finds Apple's tools again (after
+/// `xcode-select --install`), and leaving the open level puts the host's tools back.
+#[test]
+fn the_open_levels_python_is_the_persons_or_missing() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("open-python"));
+    let host_python = workspace.tools.python.clone();
+    workspace.sdk = None;
+    let bare = workspace.open_tools_on("/usr/bin:/bin");
+    assert_eq!(bare.python, "", "only Apple's stub, no developer tools: missing");
+    assert_eq!(workspace.open_tools_on("/nowhere").python, "", "no python3 at all: missing");
+    workspace.sdk = Some("/sdk".into());
+    if Path::new("/usr/bin/python3").exists() {
+        assert_eq!(workspace.open_tools_on("/usr/bin:/bin").python, "/usr/bin/python3", "with the developer tools Apple's python3 runs");
+    }
+    workspace.sdk = None;
+    workspace.set_terminal(crate::terminal::Terminal::Open);
+    workspace.refresh_tools();
+    let (sdk, clang) = crate::workspace::developer_tools();
+    assert_eq!((workspace.sdk.clone(), workspace.tools.clang.clone()), (sdk, clang), "the refresh asks xcrun again");
+    workspace.set_terminal(crate::terminal::Terminal::Protected);
+    assert_eq!(workspace.tools.python, host_python, "the host's tools are back");
+}

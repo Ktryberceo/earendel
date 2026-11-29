@@ -46,7 +46,8 @@ which models stay loaded: see [Memory and models](#memory-and-models).
 Earendel needs nothing else installed: the chat, the model engine (llama.cpp) and web search are
 inside the app. Arc's projects use the tools already on your Mac, as your own terminal finds them.
 When a job needs Node.js, Rust or Apple's command line tools and they are missing, Arc asks in the
-chat whether to download them, and continues after the install.
+chat whether to download them, and continues after the install. Python projects use your Mac's own
+python3; on a Mac with no Python but Apple's, Arc offers Apple's command line tools first.
 
 ## First start and model download
 

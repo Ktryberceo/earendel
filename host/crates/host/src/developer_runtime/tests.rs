@@ -1799,3 +1799,16 @@ fn files_past_the_count_are_named_for_the_person() {
     assert_eq!(super::not_copied_line(&names[..4], 4), None);
     assert_eq!(super::not_copied_line(&[], 4), None);
 }
+
+/// Founder decision 2026-11-29: a missing tool is offered for download only where the question card
+/// exists (the app installs it at start). Without it (bench, bridge, these tests) the admission's own
+/// error stands unchanged, and nothing is asked or installed.
+#[test]
+fn without_the_question_card_a_missing_tool_keeps_its_error() {
+    assert!(earendel_job::person_questions::installed().is_none(), "no card in the host's unit tests");
+    let env = ScriptedEnv { expire_below: 0.0, sets: Default::default() };
+    let rt = Rt::new(&env);
+    let missing = rt.check_prerequisites(&json!("node"), &json!({"node": null})).unwrap_err();
+    let kept = rt.offer_missing_tools(&json!({}), &json!({}), &json!({}), &json!("node"), missing).unwrap_err();
+    assert_eq!((kept.is("ValueError"), kept.message()), (true, "project_prerequisite_missing: node".to_string()));
+}
