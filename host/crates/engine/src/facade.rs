@@ -1396,7 +1396,8 @@ fn request_download(inner: &Arc<Inner>, e: &Entry) {
         let (inner, e) = (inner.clone(), e.clone());
         move || {
             loop {
-                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause, REQUESTED_DOWNLOAD_DISK_FLOOR_GB) {
+                // No setup check stands before this one (a level chosen in the chat): the background's floor.
+                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause, DOWNLOAD_DISK_FLOOR_GB) {
                     Ok(()) => break,
                     Err(err) if err == crate::pull::PAUSED || inner.cfg.downloads.paused() => break,
                     Err(err) => eprintln!("[earendel-engine] download of {} failed: {err}; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs()),
@@ -2647,9 +2648,9 @@ fn models_changed(inner: &Inner) {
 /// three Q8_0 levels).
 pub const DOWNLOAD_DISK_FLOOR_GB: f64 = 20.0;
 
-/// GB a download the setup or the person asks for (`/api/pull`, «Scarica») leaves free: the
-/// setup's own margin beside the model (prepare_models: size + 5 GB), so the first start does not
-/// pass the setup's check and then stop at the engine's (audit 2026-11-29).
+/// GB a download through `/api/pull` (the setup's, which checks the model's size + 5 GB first in
+/// prepare_models) leaves free, so the first start does not pass the setup's check and then stop at
+/// the engine's (audit 2026-11-29). A level chosen in the chat keeps [`DOWNLOAD_DISK_FLOOR_GB`].
 pub const REQUESTED_DOWNLOAD_DISK_FLOOR_GB: f64 = 5.0;
 
 /// GB free on the disk that holds the models.
