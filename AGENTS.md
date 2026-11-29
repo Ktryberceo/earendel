@@ -3,9 +3,10 @@
 Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs open-weight
 models through Ollama on the founder's Mac. Its host (task module, developer job, tools, the
 build and tests run at finish) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
-2026-10-30 there is no Python rollback host. The frozen Python host in `scripts/` is history, not
-shipped and not run; the only Python in the app is the chat's (Open WebUI and the plug-in sources
-pinned into it) ([docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md)). Not in Rust,
+2026-10-30 there is no Python rollback host, and since 2026-11-29 its frozen sources and their tests
+are out of the repository; the only Python in the app is the chat's (Open WebUI and the plug-in
+sources pinned into it), and the few other `.py` files left in `scripts/` are listed with their
+reason in [docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md). Not in Rust,
 so not available: the Docker backend (off by default before). Subagents (`delegate`, builder parts)
 run in the Rust host. The switch runbook ([docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md))
 is history. Since 2026-11-25 the host does not judge whether a delivery is right (no acceptance
@@ -34,7 +35,7 @@ Bench results decide everything in between.
    because timings and memory become meaningless.
 5. Run `scripts/check.sh` (Python, Node and the Rust host). If it is red on `main`, making it
    green is your task. The Rust host is verified by its own tests, targeted tests and live use of
-   the app; it is never compared with the frozen Python host (founder decision 2026-10-30).
+   the app; it is never compared with the removed Python host (founder decision 2026-10-30).
 
 ## 2. Choosing what to do (never idle)
 
@@ -148,11 +149,11 @@ release builds; cleaning artifacts your own sessions created.
 | [docs/prompts/](docs/prompts/) | Session prompts: `continue.md` plus one per milestone |
 | [bench/](bench/) | Arc Bench: tasks, hidden verifiers, results |
 | `host/` | Rust host (cargo workspace): `earendel-host` serves 47321, `earendel-migrate` runs data migrations; tests via `cargo test --workspace` (in `check.sh`) |
-| `scripts/` | Setup and build/release scripts, the chat's plug-in sources (`write_file_tool.py`, `context_budget.py` and what they import) and, as history only, the frozen Python host (`task_loop.py` and its modules): not shipped, not run, not a reference |
+| `scripts/` | Setup and build/release scripts, the chat's plug-in sources (`write_file_tool.py`, `context_budget.py` and what they import), the chat bundle's files and a few modules the bench runner still imports (list and reasons: `docs/rust-migration/python-inventory.md`) |
 | [docs/rust-migration/](docs/rust-migration/) | How the host was ported (history): state, syncs, test classes, the parity evidence of the switch |
 | [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md) | History: the 0.3.0 switch procedure; the Python rollback it describes is gone |
 | `packaging/` | Native macOS app (Swift) and web loader |
-| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` keeps the Rust test runner (`cargo_tests.py`) and, as history only, the Python-vs-Rust differentials and shims: not a gate, not run |
+| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` keeps the Rust test runner (`cargo_tests.py`), the Rust bench entry (`bench/run_rust.py`), the sandbox goldens a Rust test reads and two harness files a Rust test asserts on |
 | [docs/releases/](docs/releases/) | Release notes per version |
 
 ## 9. Runtime facts
@@ -185,5 +186,4 @@ release builds; cleaning artifacts your own sessions created.
   `cargo build --release --locked` (or takes it from `EARENDEL_HOST_BIN_DIR`) and signs
   `earendel-host` and `earendel-migrate` with hardened runtime.
 - Checks need Rust (`cargo`), Python ≥ 3.11 and Node ≥ 22; `check.sh` fails if `cargo` is missing.
-  Gates are the Rust tests, the targeted tests and live use of the app; the frozen Python host is
-  never a reference to match (founder decision 2026-10-30).
+  Gates are the Rust tests, the targeted tests and live use of the app (founder decision 2026-10-30).

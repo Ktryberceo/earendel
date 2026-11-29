@@ -85,7 +85,7 @@ if command -v rustc >/dev/null 2>&1; then
   run rust-sdk "$LOG_DIR" bash -c "rustc --edition=2021 --test -o sdk-tests '$PWD/scripts/developer-support/earendel_macos.rs' && ./sdk-tests"
 fi
 # Rust host (the app's task module since 0.3.0): the workspace's tests. The Python-vs-Rust
-# differentials in tests/rust_port are history, not a gate (Giuseppe 2026-10-30): the Rust host is
+# differentials left the repository on 2026-11-29 with the frozen Python host: the Rust host is
 # verified by its own tests, the targeted tests and live use of the app.
 if [ -f host/Cargo.toml ] && ! command -v cargo >/dev/null 2>&1; then
   echo "FAIL  rust-host  (cargo not found: the app's host cannot be tested)"; FAILED=1

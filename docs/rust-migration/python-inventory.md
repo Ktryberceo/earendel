@@ -56,7 +56,26 @@ only) and the `python3` lines left in mac-setup.sh (the interpreter on PATH, the
 its location), and refuses any inline Python program there; `tests/test_backup_paths.py` refuses
 `python3` in the backup scripts.
 
-The repository still holds the frozen host's sources and their Python tests as history.
-Deleting them is a separate cleanup: the chat-side files import nothing from them at top level
-(`reasoning.progress_of` imports `runtime_diagnostics` inside the function; only the Python host
-called it).
+## The repository after the cleanup (2026-11-29, branch `claude/python-fuori-430d69`)
+
+The frozen host's sources (40 modules in `scripts/`), the Python tests whose subject was only that
+code, the Python job's evaluations and the Python-vs-Rust differentials in `tests/rust_port/` left
+the repository; the private backup of the old history keeps them. The `.py` files left in `scripts/`
+and why each stays (`tests/test_bundle_modules.py` fixes this list):
+
+| Files | Why they stay |
+|---|---|
+| write_file_tool, see_image_filter, context_budget, calculator, frontend_prototype, developer_intent, rea_intent, file_contract, reasoning | the chat plug-ins (class c above), copied by `build-mac-app.sh` |
+| earendel_tabular, earendel_media, earendel_project_reply, open_webui_serve, patch_open_webui | the chat bundle (`bundle-open-webui.sh`) |
+| bundle_bytecode, bench_shingles | build steps: the bundle's bytecode; `bench_shingles.json` (the same hashes the old `developer_skill_learning.py bench-shingles` printed) |
+| rea_job, rea_contract | bytes only: `host/crates/job/src/rea_job.rs` hashes them (`include_bytes!`); they import removed modules and are never run |
+| developer_checker, developer_acceptance, developer_workspace, developer_data, developer_memory | `bench/run.py` `delivery_label` imports developer_checker (and it the rest) on the path the Rust bench (`tests/rust_port/bench/run_rust.py`) uses |
+| runtime_diagnostics, chat_context | `reasoning.progress_of` imports it inside the function (only the Python host called it; `tests/test_reasoning.py` covers it) |
+| i18n_strings, provider_logo_layout, pin_unity_mcp_server, prepare_toolchains, build-brand, build-brand-final, check-model-library, engine-residency-probe, list-mcp-tools, measure-connector-tokens, measure-local | developer tools (localisation check, logo layout, pins, toolchain pack, brand, measurements) |
+| offline-packages/*.py, developer-support/leggi_dati.py | the offline mirror's build and the projects' helper |
+
+`bench/run.py` lost its own Python job path (`run_job`, `run_chat_job`, `--docker`, `--no-contract`):
+alone it stops with a message naming `tests/rust_port/bench/run_rust.py`, which runs the Rust job.
+`bench/tools/earendel_bridge.py`, `bench/tools/claude_actor.py` and `bench/routing/evaluate.py` drove
+the Python job or chat agent and were removed; `bench/tools/mac128_campaign.sh` keeps its speed and
+bench steps, the bench now through `run_rust.py`.
