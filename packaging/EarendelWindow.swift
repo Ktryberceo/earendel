@@ -564,7 +564,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             let frame = window.frame
             panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
         } else {
-            panel.center()
+            // On the screen the person is on, never AppKit's center() (WindowChrome.place).
+            WindowChrome.place(panel)
         }
         panel.orderFrontRegardless()
         stoppingPanel = panel
