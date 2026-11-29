@@ -259,11 +259,9 @@ pub fn bridge_mode() -> bool {
     pycompat::isolation::bridge_mode()
 }
 
-/// The engine's default port; the bridge never opens it, nor the port the person's engine recorded
-/// (other sessions' model jobs use them, earendel-address `live_ports`), unless
+/// The bridge never opens the engine's live ports: the default and the one the person's engine
+/// recorded (other sessions' model jobs use them, earendel-address `live_ports`), unless
 /// `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`, the same rule as `earendel_job::ollama`.
-pub const OLLAMA_PORT: u16 = earendel_address::DEFAULT_PORT;
-
 fn bridge_refuses(host: &str, port: u16, scheme: &str) -> bool {
     if !bridge_mode() {
         return false;
@@ -1233,7 +1231,7 @@ mod tests {
     #[test]
     fn bridge_guard_refuses_ollama_port_and_remote_hosts() {
         set_bridge_mode();
-        assert!(bridge_refuses("127.0.0.1", OLLAMA_PORT, "http"));
+        assert!(bridge_refuses("127.0.0.1", earendel_address::DEFAULT_PORT, "http"));
         assert!(bridge_refuses("registry.ollama.ai", 443, "https"));
         assert!(!bridge_refuses("127.0.0.1", 8080, "http"));
         let e = native_urlopen(&HttpRequest::get("http://127.0.0.1:11434/api/ps", 1.0)).unwrap_err();

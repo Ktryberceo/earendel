@@ -146,7 +146,8 @@ ALLOWED_LINES = {
     ('docker-compose.yml', 'RAG_OLLAMA_BASE_URL: http://host.docker.internal:${EARENDEL_ENGINE_PORT:-11434}'),
 }
 CODE = re.compile(r'\.(rs|py|sh|swift|js|cjs|yml|yaml)$')
-COMMENT = ('//', '#', '*', '/*', '--')
+# A whole-line comment, per language.
+COMMENT = {'rs': ('//',), 'swift': ('//',), 'js': ('//',), 'cjs': ('//',), 'py': ('#',), 'sh': ('#',), 'yml': ('#',), 'yaml': ('#',)}
 
 
 def code_lines(name, text):
@@ -154,8 +155,9 @@ def code_lines(name, text):
     if name.endswith('.rs'):
         at = text.find('#[cfg(test)]\nmod tests {')
         text = text[:at] if at >= 0 else text
+    comment = COMMENT[name.rsplit('.', 1)[1]]
     for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip().startswith(COMMENT):
+        if not line.strip().startswith(comment):
             yield number, line
 
 

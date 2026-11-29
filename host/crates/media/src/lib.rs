@@ -43,9 +43,6 @@ pub const MAX_OCR_PAGES: usize = 200;
 /// the compile fails every retry: the limit is about three times the slowest measured.
 pub const OCR_COLD_SECONDS: u64 = 300;
 pub const RATE: usize = 16_000;
-/// The engine's default port (Ollama's API and the speech routes); the one in use is
-/// earendel-address's `port()`.
-pub const ENGINE_PORT: u16 = earendel_address::DEFAULT_PORT;
 pub const VISION_MODEL: &str = "qwen3-vl:8b";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

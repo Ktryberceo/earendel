@@ -11,6 +11,11 @@
 //! 2. else the port the engine recorded in `<support>/engine-port`;
 //! 3. else 11434.
 //!
+//! Given to `earendel-engine serve`, `EARENDEL_ENGINE_PORT` is the first port it tries (it moves up
+//! when that one is taken, like the default); given to any other process it is the engine's port.
+//! The engine therefore hands its children the port it bound, and records it, never the one it was
+//! given.
+//!
 //! The same rule is written once per language: `engine_port` in `scripts/mac-setup.sh`,
 //! `scripts/engine_address.py`, `packaging/EngineAddress.swift`.
 
