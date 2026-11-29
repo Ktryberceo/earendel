@@ -5537,6 +5537,8 @@ fn turns_that_change_nothing_end_in_a_delivery() {
     assert!(first.contains("rifiutate o ripetute di fila"), "{first}");
 }
 
+const BOARD_GAMES_REQUEST: &str = "Set up a small Node service with Express where friends can lend each other board games: add a game, lend it to someone, give it back, and list who has what. Write jest tests that call the real routes.";
+
 /// The jest output the node checks gave in job 20261129T221332791Z-fab8adc4 (both passed, turns 25-26).
 fn jest_passed() -> Value {
     json!({"ok": true, "exit_code": 0, "stdout": "ℹ tests 20\nℹ fail 0\n",
@@ -5583,7 +5585,9 @@ fn board_games_job(ws: &MemWs, replies: Vec<Value>) -> (Value, Vec<Value>, Vec<V
     let cancel = Flag::default();
     let chat = Script::new(replies);
     let h = host(ws, &cancel, Some(&chat), None, None);
-    let job = tool_job(contract("node"));
+    let mut board_games = contract("node");
+    board_games["request"] = s(BOARD_GAMES_REQUEST);
+    let job = tool_job(board_games);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(count as i64);
     let result = block(job.run_tool_loop(&h)).unwrap();
@@ -5606,8 +5610,11 @@ fn checks_passed_and_turns_that_change_no_file_end_in_a_delivery() {
     assert_eq!(seen.len(), expected, "delivered after the quiet turns, not at the turn limit");
     assert!(history.iter().any(|r| r["phase"] == "checks_passed_quiet"), "the history says why it stopped");
     assert!(history.iter().any(|r| r["phase"] == "check" && r["origin"] == "finish"), "the delivery ran the checks on the files as they are");
-    let told = seen[9].to_string();
-    assert!(told.contains("The checks passed") && told.contains("call finish"), "told right after the checks passed: {told}");
+    // node_test first ran at turn 9 and turn 10 edited: turn 11 is the first that changed no file
+    // with both profiles the finish runs passed, and the note rides on its result (request 12).
+    let told = seen[11].to_string();
+    assert!(told.contains("Every check you ran passed") && told.contains("call finish"), "told at the first quiet turn: {told}");
+    assert_eq!(seen.iter().filter(|m| m.to_string().contains("Every check you ran passed")).count(), 3, "told once, kept in the later requests");
     let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
     assert!(first.contains("checks passed") && first.contains("changed no file"), "{first}");
 }
@@ -5622,6 +5629,19 @@ fn quiet_turns_end_a_job_only_after_its_program_is_written_and_its_checks_pass()
     assert_eq!(seen.len(), 12, "commands before any file are not cut");
     assert!(!history.iter().any(|r| r["phase"] == "checks_passed_quiet"));
 
+    // One syntax check of one file is not the project's tests: install, list and read turns after it
+    // (turns 10-17 of the same journal came before any file only by chance) are not cut.
+    let mut half: Vec<Value> = vec![
+        turn(vec![call("write_file", json!({"path": "main.js", "content": "const express = require('express');\n"}))]),
+        turn(vec![call("run_check", json!({"profile": "node_check", "path": "main.js"}))]),
+    ];
+    half.extend((0..10).map(|i| turn(vec![call("run_command", json!({"command": format!("npm ls --prefix build | head -{i}")}))])));
+    let ws = MemWs::with(&[]);
+    ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    let (_, seen, history) = board_games_job(&ws, half);
+    assert_eq!(seen.len(), 12, "a half-written program with only a syntax check is not delivered");
+    assert!(!history.iter().any(|r| r["phase"] == "checks_passed_quiet"));
+
     let ws = MemWs::with(&[]);
     ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
     ws.results.lock().unwrap().insert("node_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "ℹ tests 20\nℹ fail 3\n", "stderr": "Tests:       3 failed, 17 passed, 20 total\n"}));
@@ -5630,6 +5650,34 @@ fn quiet_turns_end_a_job_only_after_its_program_is_written_and_its_checks_pass()
     let (_, seen, history) = board_games_job(&ws, replies);
     assert!(!history.iter().any(|r| r["phase"] == "checks_passed_quiet"), "a failed check is not a passed one");
     assert!(seen.len() > 10 + crate::tool_loop::QUIET_TURNS_AFTER_PASS, "not ended by this rule: {} of {count}", seen.len());
+}
+
+/// When the delivery at quiet turns gives nothing (here no source has content), the job goes on as
+/// before, not as one stopped at a limit: the limit is cleared and the quiet turns count again.
+#[test]
+fn quiet_turns_that_deliver_nothing_leave_the_job_going() {
+    let mut replies = vec![
+        turn(vec![call("write_file", json!({"path": "main.js", "content": "\n"}))]),
+        turn(vec![call("run_check", json!({"profile": "node_check", "path": "main.js"}))]),
+        turn(vec![call("run_check", json!({"profile": "node_test"}))]),
+    ];
+    replies.extend((0..10).map(|i| turn(vec![call("run_command", json!({"command": format!("cat main.js | head -{i}")}))])));
+    let ws = MemWs::with(&[]);
+    ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    ws.results.lock().unwrap().insert("node_test".into(), jest_passed());
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let chat = Script::new(replies);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let mut board_games = contract("node");
+    board_games["request"] = s(BOARD_GAMES_REQUEST);
+    let job = tool_job(board_games);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let _ = block(job.run_tool_loop(&h));
+    let quiet: Vec<Value> = job.history().iter().filter(|r| r["phase"] == "checks_passed_quiet").map(|r| r["step"].clone()).collect();
+    assert_eq!(quiet, vec![json!(7), json!(11)], "counted again after the empty delivery: {quiet:?}");
+    assert_eq!(chat.seen.lock().unwrap().len(), 12, "the job went on to its turn limit");
 }
 
 /// collaudo ce4ad10e g1: `build/venv/bin/python bakery_analysis.py` failed on a missing library, the
