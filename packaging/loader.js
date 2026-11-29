@@ -505,11 +505,11 @@
     var row = table && table[model];
     var levels = row && Array.isArray(row.levels) ? row.levels.map(function (l) { return l && l.id; }) : null;
     if (!value.on) return !levels || levels.indexOf("spento") >= 0 ? "spento" : "acceso";
+    // A model the table does not list has the menu's own rows (Automatico, On): a named effort known
+    // from another model is never sent to it.
     var id = value.level;
-    if (levels) {
-      var own = levelsOf(model);
-      if (!own.some(function (l) { return l.id === id; })) id = nearest(own, LEVELS, id);
-    }
+    var own = levelsOf(model);
+    if (!own.some(function (l) { return l.id === id; })) id = nearest(own, LEVELS, id);
     if (id === "auto" || id === "acceso") return id;
     return "effort:" + id;
   }

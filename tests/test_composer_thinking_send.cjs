@@ -113,5 +113,8 @@ const chat = (model) => context.window.fetch('http://127.0.0.1:47321/api/chat/co
   assert.equal(thinking(), 'auto', 'On on a model with named efforts: Automatico, as its menu shows');
   await chat('not-in-the-table');
   assert.equal(thinking(), 'acceso', 'a model the table does not list: the row the menu shows');
+  storage['earendel-thinking:chat1'] = JSON.stringify({on: true, level: 'high', picked: true});
+  await chat('not-in-the-table');
+  assert.equal(thinking(), 'acceso', 'an effort known from another model is never sent to a model the table does not list');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });
