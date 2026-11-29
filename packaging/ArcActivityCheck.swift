@@ -66,6 +66,7 @@ enum ArcActivityCheck {
                "any answer that is not the health line counts as the host not answering")
         expect(chatReloadDelay(afterFailures: 1) == 2 && chatReloadDelay(afterFailures: 2) == 4 && chatReloadDelay(afterFailures: 3) == 8
                && chatReloadDelay(afterFailures: 9) == 30, "reloads back off, up to the chat supervisor's 30 s")
+        recovery()
 
         expect(quitNeedsQuestion(runningTurns: 1, relaunching: false), "work running: the quit asks")
         expect(quitNeedsQuestion(runningTurns: 3, relaunching: false), "several turns: the quit asks")
@@ -99,5 +100,123 @@ enum ArcActivityCheck {
         expect(arcJobNotice("unknown", italian: true) == nil, "unknown result")
 
         print("ok")
+    }
+
+    /// What the window does when the services behind the chat stop (work-swift-app-2: the decisions
+    /// lived in AppKit code no test ran). `ServiceRecovery` decides; the window only performs.
+    static func recovery() {
+        func restarts(_ actions: [ServiceAction]) -> [ServiceRestart] {
+            actions.compactMap { if case .restart(let kind) = $0 { return kind }; return nil }
+        }
+        func shown(_ actions: [ServiceAction]) -> (text: String, button: ServiceButton?, busy: Bool)? {
+            for case .show(let text, let button, let busy) in actions { return (text, button, busy) }
+            return nil
+        }
+        let refused = { (r: inout ServiceRecovery) -> [ServiceAction] in
+            _ = r.health(code: 0, refused: true); _ = r.health(code: 0, refused: true)
+            return r.health(code: 0, refused: true)
+        }
+
+        // The host stops: Earendel restarts it by itself, says so, and the chat loads again after.
+        var r = ServiceRecovery()
+        expect(r.health(code: 200, refused: false).isEmpty, "healthy: nothing to do")
+        var acts = refused(&r)
+        expect(restarts(acts) == [.services], "nothing listens three times: the services restart by themselves")
+        expect(shown(acts)?.busy == true && shown(acts)?.button == nil, "the banner says it is restarting, with a spinner")
+        expect(r.health(code: 0, refused: true).isEmpty && r.health(code: 200, refused: false).isEmpty,
+               "polls during the restart change nothing (the preparation decides)")
+        expect(r.pressed().isEmpty, "no button while it restarts")
+        acts = r.restartEnded(ok: true, reason: nil)
+        expect(acts.contains(.hide) && acts.contains(.reloadChat(after: 0)), "restarted: the banner goes and the chat loads again")
+        expect(r.health(code: 200, refused: false).isEmpty, "then healthy and quiet")
+
+        // It dies again later in the session: restarted by itself again.
+        expect(restarts(refused(&r)) == [.services], "a second death restarts by itself too")
+        // The restart fails: the reason is shown and Earendel tries again by itself, up to its limit.
+        acts = r.restartEnded(ok: false, reason: "La porta 47321 è usata da un altro processo.")
+        expect(shown(acts)?.text.contains("La porta 47321 è usata da un altro processo.") == true, "the failure says why: \(acts)")
+        expect(shown(acts)?.button == .retry(.services) && shown(acts)?.busy == false, "with Riprova")
+        expect(restarts(refused(&r)) == [.services], "the host still down: the second automatic restart")
+        _ = r.restartEnded(ok: false, reason: nil)
+        expect(restarts(refused(&r)) == [.services], "the third")
+        acts = r.restartEnded(ok: false, reason: nil)
+        expect(shown(acts)?.text.contains(L("Premi Riprova, o esci e riapri Earendel.")) == true, "after the last it says what to do: \(acts)")
+        expect(refused(&r).isEmpty && r.health(code: 0, refused: true).isEmpty, "no endless loop of restarts")
+        expect(restarts(r.pressed()) == [.services], "Riprova restarts once more")
+        _ = r.restartEnded(ok: false, reason: nil)
+        // The host comes back after all (started by hand): back, reloaded.
+        acts = r.health(code: 200, refused: false)
+        expect(acts.contains(.hide) && acts.contains(.reloadChat(after: 0)), "the host answers again: the banner goes")
+
+        // A host that is alive is never replaced: silent (timeouts) or chat down (503) only reload.
+        r = ServiceRecovery()
+        _ = r.health(code: 0, refused: false); _ = r.health(code: 0, refused: false)
+        acts = r.health(code: 0, refused: false)
+        expect(restarts(acts).isEmpty && shown(acts)?.button == .reloadChat, "a silent host is told, never restarted")
+        expect(r.pressed() == [.show(L("La chat non risponde. Riprovo."), button: nil, busy: true), .reloadChat(after: 0)],
+               "its button only reloads the page")
+        acts = r.health(code: 200, refused: false)
+        expect(acts == [.hide], "a host that was only slow does not reload the page under the person's work: \(acts)")
+        _ = r.health(code: 503, refused: false); _ = r.health(code: 503, refused: false)
+        acts = r.health(code: 503, refused: false)
+        expect(restarts(acts).isEmpty && shown(acts)?.text == L("La chat non risponde. Earendel la sta riavviando."),
+               "a chat that is down is restarted by the host's own supervisor: the window says so")
+        expect(r.health(code: 200, refused: false).contains(.reloadChat(after: 0)), "the chat back: reloaded")
+
+        // The engine stops (nothing listens on 11434): only the engine is started again.
+        r = ServiceRecovery()
+        expect(r.engine(answered: false, refused: true).isEmpty && r.engine(answered: false, refused: true).isEmpty, "two misses tolerated")
+        acts = r.engine(answered: false, refused: true)
+        expect(restarts(acts) == [.engine] && shown(acts)?.text == L("Il motore dei modelli si è fermato. Lo riavvio…"), "the engine alone: \(acts)")
+        acts = r.restartEnded(ok: true, reason: nil)
+        expect(acts == [.hide], "engine back: no page reload is needed")
+        // An engine busy loading a model answers late: never restarted for that.
+        for _ in 0..<5 { expect(r.engine(answered: false, refused: false).isEmpty, "a late engine is not dead") }
+        // With the host down, the preparation starts the engine too: no second restart.
+        r = ServiceRecovery()
+        _ = refused(&r)
+        for _ in 0..<3 { expect(r.engine(answered: false, refused: true).isEmpty, "the services' restart covers the engine") }
+        _ = r.restartEnded(ok: true, reason: nil)
+        // A failed engine restart says why and offers Riprova.
+        r = ServiceRecovery()
+        for _ in 0..<3 { _ = r.engine(answered: false, refused: true) }
+        acts = r.restartEnded(ok: false, reason: "Il motore integrato non risponde.")
+        expect(shown(acts)?.text.contains("Il motore integrato non risponde.") == true && shown(acts)?.button == .retry(.engine), "\(acts)")
+        expect(restarts(r.pressed()) == [.engine], "Riprova starts the engine again")
+        _ = r.restartEnded(ok: true, reason: nil)
+        expect(r.engine(answered: true, refused: false).isEmpty, "and it answers")
+
+        // The host was silent while the engine's restart had failed: when the host answers again the
+        // banner shows the engine's state again, with its Riprova, instead of nothing.
+        r = ServiceRecovery()
+        for _ in 0..<3 { _ = r.engine(answered: false, refused: true) }
+        _ = r.restartEnded(ok: false, reason: "Il motore integrato non risponde.")
+        for _ in 0..<3 { _ = r.health(code: 0, refused: false) }
+        acts = r.health(code: 200, refused: false)
+        expect(shown(acts)?.text.contains("Il motore integrato non risponde.") == true && shown(acts)?.button == .retry(.engine)
+               && !acts.contains(.hide), "the engine's failure is shown again: \(acts)")
+
+        // Failed page loads: reloaded with a back-off; after the fourth the person gets the button.
+        r = ServiceRecovery()
+        expect(r.pageFailed(cancelled: true).isEmpty, "a cancelled load is not a failure")
+        expect(r.pageFailed(cancelled: false).contains(.reloadChat(after: 2)), "first: again in 2 s")
+        expect(r.pageFailed(cancelled: false).contains(.reloadChat(after: 4)), "second: 4 s")
+        expect(r.pageFailed(cancelled: false).contains(.reloadChat(after: 8)), "third: 8 s")
+        acts = r.pageFailed(cancelled: false)
+        expect(shown(acts)?.button == .reloadChat && !acts.contains { if case .reloadChat = $0 { return true }; return false }, "fourth: the button")
+        expect(r.pageLoaded() == [.hide], "a page that loads clears it")
+
+        // Quitting stops the host on purpose: nothing restarts it.
+        r = ServiceRecovery()
+        r.quit()
+        expect(refused(&r).isEmpty && r.engine(answered: false, refused: true).isEmpty, "quitting: no restart")
+
+        // The preparation's failure line (setup-runner's EARENDEL_SETUP with phase error) is the reason.
+        expect(preparationFailure(#"EARENDEL_SETUP {"stage": "chat", "phase": "error", "message": "La chat non si è aperta: premi Riprova.", "detail": ""}"#)
+               == "La chat non si è aperta: premi Riprova.", "the failure's message")
+        expect(preparationFailure(#"EARENDEL_SETUP {"stage": "models", "phase": "error", "message": "Preparazione interrotta.", "detail": "Spazio esaurito."}"#)
+               == "Spazio esaurito.", "the detail when there is one")
+        expect(preparationFailure(#"EARENDEL_SETUP {"stage": "chat", "phase": "active", "message": "Avvio la chat."}"#) == nil, "progress is not a failure")
+        expect(preparationFailure("EARENDEL_HEARTBEAT {}") == nil && preparationFailure("not json") == nil, "other lines")
     }
 }

@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The stop below may take up to 40 s: say what Earendel is doing meanwhile.
             chat.showStopping()
         }
-        chat.quitting = true
+        chat.quit()
         chat.stopSetup()
         chat.stopProjects {}
         chat.stopShells()
@@ -279,15 +279,11 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var chatBesideFile: NSLayoutConstraint?
     private var chatAtEdge: NSLayoutConstraint?
     private let root = NSView()
-    private var navigationFailures = 0
-    /// The services behind the chat (audit 2026-11-29): what the polls say, the line over the chat,
-    /// and the one automatic restart when the host stops answering.
-    private var serviceWatch = ServiceWatch()
+    /// The services behind the chat (audit 2026-11-29): ServiceRecovery (ArcActivity.swift, run by
+    /// ArcActivityCheck) decides from the polls and the page's loads; the window shows its line over
+    /// the chat and performs its restarts.
+    private var services = ServiceRecovery()
     private let serviceBanner = ServiceBanner()
-    private var restartingServices = false
-    private var autoRestartTried = false
-    /// Set once the quit goes ahead: the host stops on purpose, nothing restarts it.
-    var quitting = false
     private var setupProcess: Process?
     private var heavyToken = ""
     /// Arc's questions and approvals as cards inside the chat (ChatCards.swift): no native window.
@@ -596,7 +592,14 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
-        arcActivity.onHealth = { [weak self] code, refused in self?.serviceHealth(code, refused: refused) }
+        arcActivity.onHealth = { [weak self] code, refused in
+            guard let self else { return }
+            self.perform(self.services.health(code: code, refused: refused))
+        }
+        arcActivity.onEngine = { [weak self] answered, refused in
+            guard let self else { return }
+            self.perform(self.services.engine(answered: answered, refused: refused))
+        }
         serviceBanner.button.target = self
         serviceBanner.button.action = #selector(restartServicesPressed(_:))
         arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }
@@ -685,14 +688,16 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         await runPreparation()
     }
 
-    private func runPreparation() async -> Int32 {
+    /// mac-setup.sh through setup-runner; `arguments` go to the script (`--engine`: only the model
+    /// engine). Its lines go to the setup screen, and a failure's reason also to `failure`.
+    private func runPreparation(_ arguments: [String] = [], failure: ((String) -> Void)? = nil) async -> Int32 {
         guard let script = Bundle.main.url(forResource: "mac-setup", withExtension: "sh"),
               let resources = Bundle.main.resourceURL else { return 1 }
         let process = Process()
         // earendel-setup setup-runner (host/crates/setup/src/setup_runner.rs): no Python script runs
         // the setup; the bundled interpreter stays on PATH for the chat and Arc's programs.
         process.executableURL = resources.appendingPathComponent("earendel-setup")
-        process.arguments = ["setup-runner", script.path]
+        process.arguments = ["setup-runner", script.path] + arguments
         setupProcess = process
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
@@ -721,26 +726,31 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                         while let end = pending.firstIndex(of: 10) {
                             let line = String(decoding: pending[..<end], as: UTF8.self)
                             pending.removeSubrange(...end)
-                            DispatchQueue.main.async { self.preparationLine(line) }
+                            DispatchQueue.main.async { self.preparationLine(line, failure: failure) }
                         }
                     }
                     if !pending.isEmpty {
                         let line = String(decoding: pending, as: UTF8.self)
-                        DispatchQueue.main.async { self.preparationLine(line) }
+                        DispatchQueue.main.async { self.preparationLine(line, failure: failure) }
                     }
                     process.waitUntilExit()
                     continuation.resume(returning: process.terminationStatus)
                 } catch {
-                    DispatchQueue.main.async { self.preparationLine(L("Non riesco ad avviare la preparazione.")) }
+                    DispatchQueue.main.async {
+                        self.preparationLine(L("Non riesco ad avviare la preparazione."))
+                        failure?(L("Non riesco ad avviare la preparazione."))
+                    }
                     continuation.resume(returning: 1)
                 }
             }
         }
     }
 
-    /// Setup's progress lines go to the setup screen.
-    private func preparationLine(_ line: String) {
+    /// Setup's progress lines go to the setup screen; once the chat is shown that screen is hidden,
+    /// so a failure's reason is also handed to `failure` (the banner over the chat).
+    private func preparationLine(_ line: String, failure: ((String) -> Void)? = nil) {
         setupView.receive(line)
+        if let failure, let reason = preparationFailure(line) { failure(setupText(reason)) }
     }
 
     private func add(_ line: String) {
@@ -1012,8 +1022,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        navigationFailures = 0
-        if webView === self.webView, serviceWatch.alarm == nil, !restartingServices { serviceBanner.hide() }
+        if webView === self.webView { perform(services.pageLoaded()) }
         // A voice the person picked stays theirs when the chat's default changes with the language
         // (Open WebUI drops a choice whose defaultVoice is not the chat's default).
         if webView === self.webView, VoiceSettings.chosenVoice() != nil { webView.evaluateJavaScript(VoiceSettings.chatScript()) }
@@ -1037,20 +1046,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     private func recover(from error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled {
-            return
-        }
-        navigationFailures += 1
-        // On the chat, where the person sees it (it went to the hidden setup view before).
-        if navigationFailures > 3 {
-            serviceBanner.show(L("La chat non risponde. Ricaricala, o esci e riapri Earendel."),
-                               action: serviceWatch.alarm == .hostDown ? L("Riavvia i servizi") : L("Ricarica la chat"))
-            return
-        }
-        if !restartingServices { serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + chatReloadDelay(afterFailures: navigationFailures)) { [weak self] in
-            self?.reloadChat()
-        }
+        perform(services.pageFailed(cancelled: (error as NSError).code == NSURLErrorCancelled))
     }
 
     /// The chat page again, with a fresh sign-in and the startup scripts.
@@ -1069,68 +1065,52 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         }
     }
 
-    /// A poll of the host's health line: say on the chat when the host or the chat stops answering,
-    /// restart the services once by itself only when nothing listens on the host's port (a slow host
-    /// with a job is never replaced), and load the chat again when they are back.
-    private func serviceHealth(_ code: Int, refused: Bool) {
-        guard !quitting, !restartingServices else { return }
-        let before = serviceWatch.alarm
-        switch serviceWatch.observe(code: code, refused: refused) {
-        case .chatDown?:
-            serviceBanner.show(L("La chat non risponde. Earendel la sta riavviando."), action: L("Ricarica la chat"))
-        case .hostSilent?:
-            serviceBanner.show(L("Il servizio di Earendel non risponde."), action: L("Ricarica la chat"))
-        case .hostDown?:
-            if autoRestartTried {
-                serviceBanner.show(L("I servizi di Earendel si sono fermati."), action: L("Riavvia i servizi"))
-            } else {
-                autoRestartTried = true
-                restartServices()
+    /// The quit goes ahead: the host and the engine stop on purpose, nothing restarts them.
+    func quit() {
+        services.quit()
+    }
+
+    /// What ServiceRecovery decided, done: the line over the chat, a restart, the page again.
+    private func perform(_ actions: [ServiceAction]) {
+        for action in actions {
+            switch action {
+            case .show(let text, let button, let busy):
+                serviceBanner.show(text, action: button.map(serviceButtonTitle), busy: busy)
+            case .hide:
+                serviceBanner.hide()
+            case .restart(let kind):
+                restart(kind)
+            case .reloadChat(let delay):
+                if delay <= 0 { reloadChat(); continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.reloadChat() }
             }
-        case .back?:
-            autoRestartTried = false
-            serviceBanner.hide()
-            // A host that was only slow left the page working: no reload under the person's work.
-            if before == .chatDown || before == .hostDown || navigationFailures > 0 { reloadChat() }
-        case nil:
-            break
         }
     }
 
-    /// The banner's button: the preparation again only when nothing listens on the host's port;
-    /// otherwise the host is alive (maybe with a job) and only the chat page loads again.
+    private func serviceButtonTitle(_ button: ServiceButton) -> String {
+        switch button {
+        case .reloadChat: return L("Ricarica la chat")
+        case .restartServices: return L("Riavvia i servizi")
+        case .retry: return L("Riprova")
+        }
+    }
+
     @objc private func restartServicesPressed(_ sender: Any?) {
-        guard serviceWatch.alarm == .hostDown else {
-            navigationFailures = 0
-            serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true)
-            reloadChat()
-            return
-        }
-        restartServices()
+        perform(services.pressed())
     }
 
-    /// The preparation again (mac-setup.sh starts only what is down and keeps a live host of the same
-    /// revision), then the chat page. `prepare()` cannot: it stops once the chat is shown.
-    private func restartServices() {
-        guard !restartingServices, !quitting, setupProcess?.isRunning != true else { return }
-        restartingServices = true
-        serviceBanner.show(L("Riavvio i servizi di Earendel…"), action: nil, busy: true)
+    /// The preparation again (`prepare()` cannot: it stops once the chat is shown), or only the
+    /// engine (`mac-setup.sh --engine`). The whole preparation runs only when nothing listens on
+    /// the host's port (ServiceRecovery): it starts only what is down, and the engine's part leaves a
+    /// live engine alone (ensure_engine returns at once when it answers).
+    private func restart(_ kind: ServiceRestart) {
+        guard setupProcess?.isRunning != true else {
+            return perform(services.restartEnded(ok: false, reason: L("un’altra preparazione è in corso.")))
+        }
+        let reason = PreparationFailure()
         Task {
-            let code = await runPreparation()
-            let up = code == 0 ? await chatIsUp() : false
-            await MainActor.run {
-                self.restartingServices = false
-                guard !self.quitting else { return }
-                if up {
-                    self.serviceWatch = ServiceWatch()
-                    self.autoRestartTried = false
-                    self.navigationFailures = 0
-                    self.serviceBanner.hide()
-                    self.reloadChat()
-                } else {
-                    self.serviceBanner.show(L("Non riesco a riavviare i servizi di Earendel. Riprova, o esci e riapri Earendel."), action: L("Riprova"))
-                }
-            }
+            let code = await runPreparation(kind == .engine ? ["--engine"] : [], failure: { reason.text = $0 })
+            await MainActor.run { self.perform(self.services.restartEnded(ok: code == 0, reason: reason.text)) }
         }
     }
 
@@ -1427,6 +1407,9 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     /// Every poll's status code (0 for no reply) and whether the connection was refused: the window
     /// watches the services with it.
     var onHealth: ((Int, Bool) -> Void)?
+    /// Every poll of the model engine's port: whether it answered and whether it was refused.
+    var onEngine: ((Bool, Bool) -> Void)?
+    private var probingEngine = false
 
     /// The turns running at the last poll, for the question before a quit.
     var runningTurns: Int { state.running }
@@ -1459,6 +1442,25 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
                 self.polling = false
                 self.onHealth?(code, refused)
                 self.apply(running)
+            }
+        }.resume()
+        probeEngine()
+    }
+
+    /// The model engine (earendel-engine, or Ollama when chosen) on 11434: any HTTP answer is alive,
+    /// a refused connection is nothing listening, a late answer is a busy engine.
+    private func probeEngine() {
+        guard !probingEngine else { return }
+        probingEngine = true
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/version")!)
+        request.timeoutInterval = 4
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+            let answered = response is HTTPURLResponse
+            let refused = (error as? URLError)?.code == .cannotConnectToHost
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.probingEngine = false
+                self.onEngine?(answered, refused)
             }
         }.resume()
     }
@@ -3091,6 +3093,11 @@ extension ChatWindow {
             }
         }
     }
+}
+
+/// The last failure sentence a preparation printed, read on the main queue after it ended.
+private final class PreparationFailure {
+    var text: String?
 }
 
 /// The line over the chat when the services behind it stop (audit 2026-11-29): what happened, a
