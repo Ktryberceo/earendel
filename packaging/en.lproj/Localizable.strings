@@ -21,6 +21,7 @@
 "Continua" = "Continue";
 "Annulla" = "Cancel";
 "Arresta il lavoro di Arc" = "Stop Arc's job";
+"Non sono riuscito a fermare il lavoro di Arc: riprova" = "Could not stop Arc's job: try again";
 "Arresto in corso…" = "Stopping…";
 "Manca il programma della copia." = "The backup program is missing.";
 "Non riesco a fare la copia." = "I cannot make the backup.";
