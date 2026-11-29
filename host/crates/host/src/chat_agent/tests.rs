@@ -669,6 +669,10 @@ fn a_text_or_advice_that_mentions_an_app_is_not_a_request_to_make_one() {
         "Scrivi in Python uno script che rinomina le foto",
         "Preparami una semplice calcolatrice per le percentuali",
         "Make me a little pomodoro timer",
+        // English puts the modifier first: «list», «text», «help» name the thing here, not a text.
+        "Build me a to-do list app",
+        "Write a text editor in Rust",
+        "Create a help page for my app",
     ] {
         assert!(asks_to_make(text), "{text}");
     }

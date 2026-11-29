@@ -837,7 +837,10 @@ pub fn asks_to_make(text: &str) -> bool {
             }
             let between = words[i].as_str();
             let polite = between == "per" && words.get(i + 1).is_some_and(|n| n == "favore");
-            if (NOT_MADE_WORDS.contains(&between) && !polite) || (desire && WHICH_WORDS.contains(&between)) {
+            // «a to-do list app», «a text editor», «a help page»: a word that names a text elsewhere
+            // is the thing's modifier when the thing follows it at once.
+            let modifier = !TIE_WORDS.contains(&between) && i + 1 < words.len() && is_thing(i + 1);
+            if (NOT_MADE_WORDS.contains(&between) && !polite && !modifier) || (desire && WHICH_WORDS.contains(&between)) {
                 return false;
             }
         }
@@ -851,6 +854,8 @@ pub fn asks_to_make(text: &str) -> bool {
     made && !answer_only && !document
 }
 
+/// Prepositions among [`NOT_MADE_WORDS`]: they tie the thing to something else even right before it.
+const TIE_WORDS: [&str; 16] = ["di", "del", "della", "dello", "dei", "degli", "delle", "dell", "per", "sul", "sulla", "su", "of", "for", "about", "on"];
 /// Verbs of a wish: they ask for a thing to make, or for advice on which one to get.
 const DESIRE_VERBS: [&str; 6] = ["voglio", "vorrei", "serve", "servirebbe", "need", "want"];
 /// Words of a wish that asks which one is good, not for one to be made.
