@@ -1587,6 +1587,22 @@ fn a_missing_tool_is_named_with_the_way_to_get_it() {
     assert!(super::broken_job_text("project_prerequisite_missing", "").contains("manca lo strumento"), "the plain reason keeps its text");
 }
 
+/// The owned job's admission check (owned.rs, the chat path): a runtime whose required tool the
+/// workspace did not find raises `project_prerequisite_missing: <tools>`, the form the chat text
+/// names the tool from (job_runner.rs raises the same). Every missing tool is named, in order.
+#[test]
+fn the_owned_admission_names_the_missing_tools() {
+    let env = ScriptedEnv { expire_below: 0.0, sets: Default::default() };
+    let rt = Rt::new(&env);
+    let message = |runtime: &str, tools: Value| rt.check_prerequisites(&json!(runtime), &tools).map_err(|e| (e.is("ValueError"), e.message()));
+    assert_eq!(message("node", json!({"python": "/usr/bin/python3", "node": null})), Err((true, "project_prerequisite_missing: node".to_string())));
+    assert_eq!(message("rust", json!({"rustc": false, "clang": null})), Err((true, "project_prerequisite_missing: rustc, clang".to_string())));
+    assert_eq!(message("rust", json!({"rustc": "/x/rustc", "clang": null})), Err((true, "project_prerequisite_missing: clang".to_string())));
+    assert_eq!(message("node", json!({"node": "/pack/node/bin/node"})), Ok(()));
+    assert_eq!(message("shell", json!({})), Ok(()));
+    assert!(rt.check_prerequisites(&json!("cobol"), &json!({})).is_err_and(|e| e.is("KeyError")));
+}
+
 /// ROADMAP Now 1: on a Mac without Node the engine downloads the pinned Node build itself
 /// (engine/src/mirror.rs, status key `node-toolchain`). While it is on its way the person is told so,
 /// not sent to nodejs.org; Rust still needs Apple's tools and keeps its guidance.
