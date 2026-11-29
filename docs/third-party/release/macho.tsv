@@ -1,0 +1,653 @@
+path	distribution	Mach-O current_version	loaded libraries
+developer-support/bin/screen_pattern-6be8cf8f85c147bc	Earendel repository / build-mac-app.sh		AppKit, CoreGraphics, Foundation, libSystem.B.dylib, libobjc.A.dylib, libswiftCore.dylib, libswiftCoreFoundation.dylib, libswiftCoreImage.dylib, libswiftDarwin.dylib, libswiftDispatch.dylib, libswiftIOKit.dylib, libswiftMetal.dylib, libswiftOSLog.dylib, libswiftObjectiveC.dylib, libswiftQuartzCore.dylib, libswiftSpatial.dylib, libswiftUniformTypeIdentifiers.dylib, libswiftXPC.dylib, libswiftos.dylib, libswiftsimd.dylib
+developer-support/bin/web_check-56e632492a6e3322	Earendel repository / build-mac-app.sh		AppKit, CFNetwork, CoreFoundation, CoreGraphics, Foundation, IOKit, Network, WebKit, libSystem.B.dylib, libobjc.A.dylib, libswiftCore.dylib, libswiftCoreFoundation.dylib, libswiftCoreImage.dylib, libswiftDarwin.dylib, libswiftDispatch.dylib, libswiftIOKit.dylib, libswiftMetal.dylib, libswiftOSLog.dylib, libswiftObjectiveC.dylib, libswiftQuartzCore.dylib, libswiftSpatial.dylib, libswiftUniformTypeIdentifiers.dylib, libswiftWebKit.dylib, libswiftXPC.dylib, libswiftos.dylib, libswiftsimd.dylib
+earendel-documents	Earendel repository / build-mac-app.sh		libSystem.B.dylib, libiconv.2.dylib
+earendel-engine	Earendel repository / build-mac-app.sh		CoreFoundation, Security, libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib, libz.1.dylib
+earendel-host	Earendel repository / build-mac-app.sh		CoreFoundation, Security, libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib, libz.1.dylib
+earendel-media	Earendel repository / build-mac-app.sh		AVFAudio, AVFoundation, CoreGraphics, CoreMedia, Foundation, ImageIO, PDFKit, Vision, libSystem.B.dylib, libobjc.A.dylib, libswiftAVFoundation.dylib, libswiftAccelerate.dylib, libswiftCompression.dylib, libswiftCore.dylib, libswiftCoreAudio.dylib, libswiftCoreFoundation.dylib, libswiftCoreGraphics.dylib, libswiftCoreImage.dylib, libswiftCoreMIDI.dylib, libswiftCoreMedia.dylib, libswiftDarwin.dylib, libswiftDispatch.dylib, libswiftIOKit.dylib, libswiftMetal.dylib, libswiftOSLog.dylib, libswiftObjectiveC.dylib, libswiftQuartzCore.dylib, libswiftSpatial.dylib, libswiftUniformTypeIdentifiers.dylib, libswiftXPC.dylib, libswift_Concurrency.dylib, libswiftos.dylib, libswiftsimd.dylib
+earendel-migrate	Earendel repository / build-mac-app.sh		libSystem.B.dylib, libiconv.2.dylib, libz.1.dylib
+earendel-setup	Earendel repository / build-mac-app.sh		CoreFoundation, Security, libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib, libz.1.dylib
+llama.cpp/libggml-base.1.dylib	bundled llama.cpp b12649	1.0.0	libSystem.B.dylib, libc++.1.dylib
+llama.cpp/libggml-blas.1.dylib	bundled llama.cpp b12649	1.0.0	Accelerate, libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib
+llama.cpp/libggml-cpu.1.dylib	bundled llama.cpp b12649	1.0.0	Accelerate, libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib
+llama.cpp/libggml-metal.1.dylib	bundled llama.cpp b12649	1.0.0	CoreFoundation, Foundation, Metal, MetalKit, libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib, libobjc.A.dylib
+llama.cpp/libggml-rpc.1.dylib	bundled llama.cpp b12649	1.0.0	libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib, librdma.dylib
+llama.cpp/libggml.1.dylib	bundled llama.cpp b12649	1.0.0	libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib, libggml-blas.1.dylib, libggml-cpu.1.dylib, libggml-metal.1.dylib, libggml-rpc.1.dylib, librdma.dylib
+llama.cpp/libllama-common.1.dylib	bundled llama.cpp b12649	0.0.0	CoreFoundation, Security, libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib, libggml-blas.1.dylib, libggml-cpu.1.dylib, libggml-metal.1.dylib, libggml-rpc.1.dylib, libggml.1.dylib, libllama.1.dylib, librdma.dylib
+llama.cpp/libllama-server-impl.dylib	bundled llama.cpp b12649	0.0.0	CoreFoundation, Security, libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib, libggml-blas.1.dylib, libggml-cpu.1.dylib, libggml-metal.1.dylib, libggml-rpc.1.dylib, libggml.1.dylib, libllama-common.1.dylib, libllama.1.dylib, libmtmd.1.dylib, librdma.dylib
+llama.cpp/libllama.1.dylib	bundled llama.cpp b12649	0.0.0	libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib, libggml-blas.1.dylib, libggml-cpu.1.dylib, libggml-metal.1.dylib, libggml-rpc.1.dylib, libggml.1.dylib, librdma.dylib
+llama.cpp/libmtmd.1.dylib	bundled llama.cpp b12649	0.0.0	libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib, libggml-blas.1.dylib, libggml-cpu.1.dylib, libggml-metal.1.dylib, libggml-rpc.1.dylib, libggml.1.dylib, libllama.1.dylib, librdma.dylib
+llama.cpp/llama-server	bundled llama.cpp b12649		CoreFoundation, Security, libSystem.B.dylib, libc++.1.dylib, libggml-base.1.dylib, libggml-blas.1.dylib, libggml-cpu.1.dylib, libggml-metal.1.dylib, libggml-rpc.1.dylib, libggml.1.dylib, libllama-common.1.dylib, libllama-server-impl.dylib, libllama.1.dylib, libmtmd.1.dylib, librdma.dylib
+open-webui/site-packages/30fcd23745efe32ce681__mypyc.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/4ef79d6367bb14396397__mypyc.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/libXau.6.dylib	wheel pillow 12.2.0	7.0.0	libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/libavif.16.4.1.dylib	wheel pillow 12.2.0	16.4.1	libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/libbrotlicommon.1.2.0.dylib	wheel pillow 12.2.0	1.2.0	libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/libbrotlidec.1.2.0.dylib	wheel pillow 12.2.0	1.2.0	libSystem.B.dylib, libbrotlicommon.1.2.0.dylib
+open-webui/site-packages/PIL/.dylibs/libfreetype.6.dylib	wheel pillow 12.2.0	27.6.0	libSystem.B.dylib, libbrotlidec.1.2.0.dylib, libbz2.1.0.dylib, libpng16.16.dylib, libz.1.3.1.zlib-ng.dylib
+open-webui/site-packages/PIL/.dylibs/libharfbuzz.0.dylib	wheel pillow 12.2.0	61321.0.0	libSystem.B.dylib, libfreetype.6.dylib
+open-webui/site-packages/PIL/.dylibs/libjpeg.62.4.0.dylib	wheel pillow 12.2.0	62.4.0	libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/liblcms2.2.dylib	wheel pillow 12.2.0	3.18.0	libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/liblzma.5.dylib	wheel pillow 12.2.0	14.3.0	libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/libopenjp2.2.5.4.dylib	wheel pillow 12.2.0	2.5.4	libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/libpng16.16.dylib	wheel pillow 12.2.0	73.0.0	libSystem.B.dylib, libz.1.3.1.zlib-ng.dylib
+open-webui/site-packages/PIL/.dylibs/libsharpyuv.0.dylib	wheel pillow 12.2.0	2.2.0	libSystem.B.dylib
+open-webui/site-packages/PIL/.dylibs/libtiff.6.dylib	wheel pillow 12.2.0	9.0.0	libSystem.B.dylib, libjpeg.62.4.0.dylib, liblzma.5.dylib, libz.1.3.1.zlib-ng.dylib
+open-webui/site-packages/PIL/.dylibs/libwebp.7.dylib	wheel pillow 12.2.0	10.0.0	libSystem.B.dylib, libsharpyuv.0.dylib
+open-webui/site-packages/PIL/.dylibs/libwebpdemux.2.dylib	wheel pillow 12.2.0	3.17.0	libSystem.B.dylib, libwebp.7.dylib
+open-webui/site-packages/PIL/.dylibs/libwebpmux.3.dylib	wheel pillow 12.2.0	5.2.0	libSystem.B.dylib, libwebp.7.dylib
+open-webui/site-packages/PIL/.dylibs/libxcb.1.1.0.dylib	wheel pillow 12.2.0	3.0.0	libSystem.B.dylib, libXau.6.dylib
+open-webui/site-packages/PIL/.dylibs/libz.1.3.1.zlib-ng.dylib	wheel pillow 12.2.0	1.3.1	libSystem.B.dylib
+open-webui/site-packages/PIL/_avif.cpython-312-darwin.so	wheel pillow 12.2.0		libSystem.B.dylib, libavif.16.4.1.dylib
+open-webui/site-packages/PIL/_imaging.cpython-312-darwin.so	wheel pillow 12.2.0		libSystem.B.dylib, libjpeg.62.4.0.dylib, libopenjp2.2.5.4.dylib, libtiff.6.dylib, libxcb.1.1.0.dylib, libz.1.3.1.zlib-ng.dylib
+open-webui/site-packages/PIL/_imagingcms.cpython-312-darwin.so	wheel pillow 12.2.0		libSystem.B.dylib, liblcms2.2.dylib
+open-webui/site-packages/PIL/_imagingft.cpython-312-darwin.so	wheel pillow 12.2.0		libSystem.B.dylib, libfreetype.6.dylib, libharfbuzz.0.dylib
+open-webui/site-packages/PIL/_imagingmath.cpython-312-darwin.so	wheel pillow 12.2.0		libSystem.B.dylib
+open-webui/site-packages/PIL/_imagingmorph.cpython-312-darwin.so	wheel pillow 12.2.0		libSystem.B.dylib
+open-webui/site-packages/PIL/_imagingtk.cpython-312-darwin.so	wheel pillow 12.2.0		libSystem.B.dylib
+open-webui/site-packages/PIL/_webp.cpython-312-darwin.so	wheel pillow 12.2.0		libSystem.B.dylib, libwebp.7.dylib, libwebpdemux.2.dylib, libwebpmux.3.dylib
+open-webui/site-packages/_argon2_cffi_bindings/_ffi.abi3.so	wheel argon2-cffi-bindings 26.1.0		libSystem.B.dylib
+open-webui/site-packages/_brotli.cpython-312-darwin.so	wheel brotli 1.2.0		libSystem.B.dylib
+open-webui/site-packages/_cffi_backend.cpython-312-darwin.so	wheel cffi 2.1.1		libSystem.B.dylib, libffi.dylib
+open-webui/site-packages/_soundfile_data/libsndfile_arm64.dylib	wheel soundfile 0.13.1	2.37.0	libSystem.B.dylib
+open-webui/site-packages/aiohttp/_http_parser.cpython-312-darwin.so	wheel aiohttp 3.13.5		libSystem.B.dylib
+open-webui/site-packages/aiohttp/_http_writer.cpython-312-darwin.so	wheel aiohttp 3.13.5		libSystem.B.dylib
+open-webui/site-packages/aiohttp/_websocket/mask.cpython-312-darwin.so	wheel aiohttp 3.13.5		libSystem.B.dylib
+open-webui/site-packages/aiohttp/_websocket/reader_c.cpython-312-darwin.so	wheel aiohttp 3.13.5		libSystem.B.dylib
+open-webui/site-packages/av/.dylibs/libSvtAv1Enc.4.2.0.dylib	wheel av 19.0.2	4.2.0	libSystem.B.dylib
+open-webui/site-packages/av/.dylibs/libavcodec.63.1.102.dylib	wheel av 19.0.2	63.1.102	AudioToolbox, CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSvtAv1Enc.4.2.0.dylib, libSystem.B.dylib, libavutil.61.1.102.dylib, libdav1d.7.dylib, libiconv.2.dylib, libopus.0.dylib, libswresample.7.1.102.dylib, libvpx.12.dylib, libwebp.7.2.0.dylib, libwebpmux.3.1.2.dylib, libx264.165.dylib, libx265.217.dylib, libz.1.dylib
+open-webui/site-packages/av/.dylibs/libavdevice.63.1.102.dylib	wheel av 19.0.2	63.1.102	AVFoundation, AppKit, AudioToolbox, CoreAudio, CoreFoundation, CoreGraphics, CoreImage, CoreMedia, CoreServices, CoreVideo, Foundation, Metal, OpenGL, Security, VideoToolbox, libSvtAv1Enc.4.2.0.dylib, libSystem.B.dylib, libavcodec.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libbz2.1.0.dylib, libdav1d.7.dylib, libiconv.2.dylib, libobjc.A.dylib, libopus.0.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib, libvmaf.3.dylib, libvpx.12.dylib, libwebp.7.2.0.dylib, libwebpmux.3.1.2.dylib, libx264.165.dylib, libx265.217.dylib, libz.1.dylib
+open-webui/site-packages/av/.dylibs/libavfilter.12.1.102.dylib	wheel av 19.0.2	12.1.102	AppKit, AudioToolbox, CoreFoundation, CoreGraphics, CoreImage, CoreMedia, CoreServices, CoreVideo, Foundation, Metal, OpenGL, Security, VideoToolbox, libSvtAv1Enc.4.2.0.dylib, libSystem.B.dylib, libavcodec.63.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libbz2.1.0.dylib, libdav1d.7.dylib, libiconv.2.dylib, libobjc.A.dylib, libopus.0.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib, libvmaf.3.dylib, libvpx.12.dylib, libwebp.7.2.0.dylib, libwebpmux.3.1.2.dylib, libx264.165.dylib, libx265.217.dylib, libz.1.dylib
+open-webui/site-packages/av/.dylibs/libavformat.63.1.102.dylib	wheel av 19.0.2	63.1.102	AudioToolbox, CoreFoundation, CoreMedia, CoreServices, CoreVideo, Security, VideoToolbox, libSvtAv1Enc.4.2.0.dylib, libSystem.B.dylib, libavcodec.63.1.102.dylib, libavutil.61.1.102.dylib, libbz2.1.0.dylib, libdav1d.7.dylib, libiconv.2.dylib, libopus.0.dylib, libswresample.7.1.102.dylib, libvpx.12.dylib, libwebp.7.2.0.dylib, libwebpmux.3.1.2.dylib, libx264.165.dylib, libx265.217.dylib, libz.1.dylib
+open-webui/site-packages/av/.dylibs/libavutil.61.1.102.dylib	wheel av 19.0.2	61.1.102	CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSystem.B.dylib, libz.1.dylib
+open-webui/site-packages/av/.dylibs/libdav1d.7.dylib	wheel av 19.0.2	7.0.0	libSystem.B.dylib
+open-webui/site-packages/av/.dylibs/libopus.0.dylib	wheel av 19.0.2	12.1.0	libSystem.B.dylib
+open-webui/site-packages/av/.dylibs/libsharpyuv.0.1.2.dylib	wheel av 19.0.2	2.2.0	libSystem.B.dylib
+open-webui/site-packages/av/.dylibs/libswresample.7.1.102.dylib	wheel av 19.0.2	7.1.102	CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSystem.B.dylib, libavutil.61.1.102.dylib, libz.1.dylib
+open-webui/site-packages/av/.dylibs/libswscale.10.1.102.dylib	wheel av 19.0.2	10.1.102	CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSystem.B.dylib, libavutil.61.1.102.dylib, libz.1.dylib
+open-webui/site-packages/av/.dylibs/libvmaf.3.dylib	wheel av 19.0.2	3.0.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/av/.dylibs/libvpx.12.dylib	wheel av 19.0.2	1.0.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/av/.dylibs/libwebp.7.2.0.dylib	wheel av 19.0.2	10.0.0	libSystem.B.dylib, libsharpyuv.0.1.2.dylib
+open-webui/site-packages/av/.dylibs/libwebpmux.3.1.2.dylib	wheel av 19.0.2	5.2.0	libSystem.B.dylib, libsharpyuv.0.1.2.dylib, libwebp.7.2.0.dylib
+open-webui/site-packages/av/.dylibs/libx264.165.dylib	wheel av 19.0.2	0.0.0	libSystem.B.dylib
+open-webui/site-packages/av/.dylibs/libx265.217.dylib	wheel av 19.0.2	217.0.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/av/_core.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/_cyutil.abi3.so	wheel av 19.0.2		libSystem.B.dylib
+open-webui/site-packages/av/audio/codeccontext.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/audio/fifo.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/audio/format.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/audio/frame.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/audio/layout.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/audio/plane.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/audio/resampler.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/audio/stream.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/bitstream.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/buffer.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/codec/codec.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/codec/context.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/codec/hwaccel.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/container/core.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/container/input.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/container/output.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/container/pyio.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/container/streams.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/device.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/dictionary.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/error.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/filter/context.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/filter/filter.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/filter/graph.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/filter/link.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/filter/loudnorm.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/format.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/frame.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/index.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/logging.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/opaque.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/packet.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/plane.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/rational.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/sidedata/encparams.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/sidedata/motionvectors.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/sidedata/sidedata.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/stream.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/subtitles/codeccontext.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/subtitles/stream.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/subtitles/subtitle.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/utils.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/video/codeccontext.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/video/format.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/video/frame.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/video/plane.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/video/reformatter.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/av/video/stream.abi3.so	wheel av 19.0.2		libSystem.B.dylib, libavcodec.63.1.102.dylib, libavdevice.63.1.102.dylib, libavfilter.12.1.102.dylib, libavformat.63.1.102.dylib, libavutil.61.1.102.dylib, libswresample.7.1.102.dylib, libswscale.10.1.102.dylib
+open-webui/site-packages/bcrypt/_bcrypt.abi3.so	wheel bcrypt 5.0.0	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/black/__init__.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/_width_table.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/brackets.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/cache.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/comments.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/const.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/handle_ipynb_magics.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/linegen.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/lines.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/mode.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/nodes.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/numerics.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/parsing.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/ranges.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/resources/__init__.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/rusty.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/schema.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/strings.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/black/trans.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pgen2/conv.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pgen2/driver.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pgen2/grammar.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pgen2/literals.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pgen2/parse.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pgen2/pgen.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pgen2/token.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pgen2/tokenize.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pygram.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/blib2to3/pytree.cpython-312-darwin.so	wheel black 26.5.1		libSystem.B.dylib
+open-webui/site-packages/brotlicffi/_brotlicffi.abi3.so	wheel brotlicffi 1.2.0.1		libSystem.B.dylib
+open-webui/site-packages/chardet/models/__init__.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/ascii.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/confusion.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/escape.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/magic.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/orchestrator.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/statistical.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/structural.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/utf1632.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/utf8.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/chardet/pipeline/validity.cpython-312-darwin.so	wheel chardet 7.4.3		libSystem.B.dylib
+open-webui/site-packages/charset_normalizer/cd.cpython-312-darwin.so	wheel charset-normalizer 3.5.2		libSystem.B.dylib
+open-webui/site-packages/charset_normalizer/md.cpython-312-darwin.so	wheel charset-normalizer 3.5.2		libSystem.B.dylib
+open-webui/site-packages/chromadb_rust_bindings/chromadb_rust_bindings.abi3.so	wheel chromadb 1.5.9	0.0.0	AppKit, CoreFoundation, CoreGraphics, CoreServices, Foundation, Security, SystemConfiguration, libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib, libobjc.A.dylib
+open-webui/site-packages/cryptography/hazmat/bindings/_rust.abi3.so	wheel cryptography 48.0.0	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/ctranslate2/.dylibs/libctranslate2.4.8.4.dylib	wheel ctranslate2 4.8.4	4.8.4	Accelerate, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/ctranslate2/_ext.cpython-312-darwin.so	wheel ctranslate2 4.8.4		libSystem.B.dylib, libc++.1.dylib, libctranslate2.4.8.4.dylib
+open-webui/site-packages/cv2/.dylibs/libIex-3_3.32.3.3.4.dylib	wheel opencv-python 5.0.0.93	32.3.3	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libIlmThread-3_3.32.3.3.4.dylib	wheel opencv-python 5.0.0.93	32.3.3	libIex-3_3.32.3.3.4.dylib, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libImath-3_1.29.11.0.dylib	wheel opencv-python 5.0.0.93	29.11.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libOpenEXR-3_3.32.3.3.4.dylib	wheel opencv-python 5.0.0.93	32.3.3	libIex-3_3.32.3.3.4.dylib, libIlmThread-3_3.32.3.3.4.dylib, libImath-3_1.29.11.0.dylib, libOpenEXRCore-3_3.32.3.3.4.dylib, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libOpenEXRCore-3_3.32.3.3.4.dylib	wheel opencv-python 5.0.0.93	32.3.3	libImath-3_1.29.11.0.dylib, libSystem.B.dylib, libdeflate.0.dylib
+open-webui/site-packages/cv2/.dylibs/libSDL2-2.0.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3201.8.0	AppKit, AudioToolbox, Carbon, Cocoa, CoreAudio, CoreFoundation, CoreGraphics, CoreHaptics, CoreServices, CoreVideo, ForceFeedback, Foundation, GameController, IOKit, Metal, QuartzCore, libSystem.B.dylib, libobjc.A.dylib
+open-webui/site-packages/cv2/.dylibs/libSvtAv1Enc.3.0.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.0.2	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libX11.6.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	11.0.0	libSystem.B.dylib, libxcb.1.1.0.dylib
+open-webui/site-packages/cv2/.dylibs/libXau.6.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	7.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libXdmcp.6.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	7.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libaom.3.12.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.12.1	libSystem.B.dylib, libc++.1.dylib, libvmaf.3.dylib
+open-webui/site-packages/cv2/.dylibs/libarchive.13.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	22.1.0	libSystem.B.dylib, libb2.1.dylib, libbz2.1.0.dylib, libexpat.1.dylib, libiconv.2.dylib, liblz4.1.10.0.dylib, liblzma.5.dylib, libz.1.dylib, libzstd.1.5.7.dylib
+open-webui/site-packages/cv2/.dylibs/libaribb24.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.0.0	libSystem.B.dylib, libpng16.16.dylib
+open-webui/site-packages/cv2/.dylibs/libass.9.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	14.1.0	ApplicationServices, CoreFoundation, CoreText, libSystem.B.dylib, libfreetype.6.dylib, libfribidi.0.dylib, libharfbuzz.0.dylib, libiconv.2.dylib, libunibreak.6.dylib
+open-webui/site-packages/cv2/.dylibs/libavcodec.61.19.101.dylib	bundled FFmpeg (OpenCV) 7.1.1_3 | wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	61.19.101	AudioToolbox, CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSvtAv1Enc.3.0.2.dylib, libSystem.B.dylib, libX11.6.dylib, libaom.3.12.1.dylib, libaribb24.0.dylib, libavutil.59.39.100.dylib, libc++.1.dylib, libdav1d.7.dylib, libiconv.2.dylib, libjxl.0.11.1.dylib, libjxl_threads.0.11.1.dylib, liblzma.5.dylib, libmp3lame.0.dylib, libogg.0.dylib, libopencore-amrnb.0.dylib, libopencore-amrwb.0.dylib, libopenjp2.2.5.3.dylib, libopus.0.dylib, librav1e.0.8.0.dylib, libsnappy.1.2.2.dylib, libsoxr.0.1.2.dylib, libspeex.1.dylib, libswresample.5.3.100.dylib, libtheoradec.1.dylib, libtheoraenc.1.dylib, libvmaf.3.dylib, libvorbis.0.dylib, libvorbisenc.2.dylib, libvpx.11.dylib, libwebp.7.1.10.dylib, libwebpmux.3.1.1.dylib, libx264.164.dylib, libx265.215.dylib, libz.1.dylib
+open-webui/site-packages/cv2/.dylibs/libavdevice.61.3.100.dylib	bundled FFmpeg (OpenCV) 7.1.1_3 | wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	61.3.100	AVFoundation, Accelerate, AppKit, AudioToolbox, CoreAudio, CoreFoundation, CoreGraphics, CoreImage, CoreMedia, CoreServices, CoreVideo, Foundation, Metal, OpenGL, VideoToolbox, libSDL2-2.0.0.dylib, libSvtAv1Enc.3.0.2.dylib, libSystem.B.dylib, libX11.6.dylib, libaom.3.12.1.dylib, libarchive.13.dylib, libaribb24.0.dylib, libass.9.dylib, libavcodec.61.19.101.dylib, libavfilter.10.4.100.dylib, libavformat.61.7.100.dylib, libavutil.59.39.100.dylib, libbluray.2.dylib, libbz2.1.0.dylib, libc++.1.dylib, libcurl.4.dylib, libdav1d.7.dylib, libfontconfig.1.dylib, libfreetype.6.dylib, libgnutls.30.dylib, libharfbuzz.0.dylib, libiconv.2.dylib, libjxl.0.11.1.dylib, libjxl_threads.0.11.1.dylib, liblzma.5.dylib, libmp3lame.0.dylib, libobjc.A.dylib, libogg.0.dylib, libopencore-amrnb.0.dylib, libopencore-amrwb.0.dylib, libopenjp2.2.5.3.dylib, libopus.0.dylib, libpostproc.58.3.100.dylib, librav1e.0.8.0.dylib, librist.4.dylib, librubberband.3.dylib, libsamplerate.0.2.2.dylib, libsnappy.1.2.2.dylib, libsoxr.0.1.2.dylib, libspeex.1.dylib, libsrt.1.5.4.dylib, libssh.4.10.1.dylib, libswresample.5.3.100.dylib, libswscale.8.3.100.dylib, libtesseract.5.dylib, libtheoradec.1.dylib, libtheoraenc.1.dylib, libvidstab.1.2.dylib, libvmaf.3.dylib, libvorbis.0.dylib, libvorbisenc.2.dylib, libvpx.11.dylib, libwebp.7.1.10.dylib, libwebpmux.3.1.1.dylib, libx264.164.dylib, libx265.215.dylib, libxcb-shape.0.0.0.dylib, libxcb-shm.0.0.0.dylib, libxcb-xfixes.0.0.0.dylib, libxcb.1.1.0.dylib, libxml2.2.dylib, libz.1.dylib, libzimg.2.dylib, libzmq.5.dylib
+open-webui/site-packages/cv2/.dylibs/libavfilter.10.4.100.dylib	bundled FFmpeg (OpenCV) 7.1.1_3 | wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	10.4.100	Accelerate, AppKit, AudioToolbox, CoreFoundation, CoreGraphics, CoreImage, CoreMedia, CoreServices, CoreVideo, Foundation, Metal, OpenGL, VideoToolbox, libSvtAv1Enc.3.0.2.dylib, libSystem.B.dylib, libX11.6.dylib, libaom.3.12.1.dylib, libarchive.13.dylib, libaribb24.0.dylib, libass.9.dylib, libavcodec.61.19.101.dylib, libavformat.61.7.100.dylib, libavutil.59.39.100.dylib, libbluray.2.dylib, libbz2.1.0.dylib, libc++.1.dylib, libcurl.4.dylib, libdav1d.7.dylib, libfontconfig.1.dylib, libfreetype.6.dylib, libgnutls.30.dylib, libharfbuzz.0.dylib, libiconv.2.dylib, libjxl.0.11.1.dylib, libjxl_threads.0.11.1.dylib, liblzma.5.dylib, libmp3lame.0.dylib, libobjc.A.dylib, libogg.0.dylib, libopencore-amrnb.0.dylib, libopencore-amrwb.0.dylib, libopenjp2.2.5.3.dylib, libopus.0.dylib, libpostproc.58.3.100.dylib, librav1e.0.8.0.dylib, librist.4.dylib, librubberband.3.dylib, libsamplerate.0.2.2.dylib, libsnappy.1.2.2.dylib, libsoxr.0.1.2.dylib, libspeex.1.dylib, libsrt.1.5.4.dylib, libssh.4.10.1.dylib, libswresample.5.3.100.dylib, libswscale.8.3.100.dylib, libtesseract.5.dylib, libtheoradec.1.dylib, libtheoraenc.1.dylib, libvidstab.1.2.dylib, libvmaf.3.dylib, libvorbis.0.dylib, libvorbisenc.2.dylib, libvpx.11.dylib, libwebp.7.1.10.dylib, libwebpmux.3.1.1.dylib, libx264.164.dylib, libx265.215.dylib, libxml2.2.dylib, libz.1.dylib, libzimg.2.dylib, libzmq.5.dylib
+open-webui/site-packages/cv2/.dylibs/libavformat.61.7.100.dylib	bundled FFmpeg (OpenCV) 7.1.1_3 | wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	61.7.100	AudioToolbox, CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSvtAv1Enc.3.0.2.dylib, libSystem.B.dylib, libX11.6.dylib, libaom.3.12.1.dylib, libaribb24.0.dylib, libavcodec.61.19.101.dylib, libavutil.59.39.100.dylib, libbluray.2.dylib, libbz2.1.0.dylib, libc++.1.dylib, libdav1d.7.dylib, libgnutls.30.dylib, libiconv.2.dylib, libjxl.0.11.1.dylib, libjxl_threads.0.11.1.dylib, liblzma.5.dylib, libmp3lame.0.dylib, libogg.0.dylib, libopencore-amrnb.0.dylib, libopencore-amrwb.0.dylib, libopenjp2.2.5.3.dylib, libopus.0.dylib, librav1e.0.8.0.dylib, librist.4.dylib, libsnappy.1.2.2.dylib, libsoxr.0.1.2.dylib, libspeex.1.dylib, libsrt.1.5.4.dylib, libssh.4.10.1.dylib, libswresample.5.3.100.dylib, libtheoradec.1.dylib, libtheoraenc.1.dylib, libvmaf.3.dylib, libvorbis.0.dylib, libvorbisenc.2.dylib, libvpx.11.dylib, libwebp.7.1.10.dylib, libwebpmux.3.1.1.dylib, libx264.164.dylib, libx265.215.dylib, libxml2.2.dylib, libz.1.dylib, libzmq.5.dylib
+open-webui/site-packages/cv2/.dylibs/libavif.16.3.0.dylib	bundled FFmpeg (OpenCV) 7.1.1_3 | wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	16.3.0	libSystem.B.dylib, libaom.3.12.1.dylib
+open-webui/site-packages/cv2/.dylibs/libavutil.59.39.100.dylib	bundled FFmpeg (OpenCV) 7.1.1_3 | wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	59.39.100	CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSystem.B.dylib, libX11.6.dylib
+open-webui/site-packages/cv2/.dylibs/libb2.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	2.4.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libbluray.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	7.3.0	CoreFoundation, DiskArbitration, libSystem.B.dylib, libfontconfig.1.dylib, libfreetype.6.dylib, libxml2.2.dylib
+open-webui/site-packages/cv2/.dylibs/libbrotlicommon.1.1.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.1.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libbrotlidec.1.1.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.1.0	libSystem.B.dylib, libbrotlicommon.1.1.0.dylib
+open-webui/site-packages/cv2/.dylibs/libbrotlienc.1.1.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.1.0	libSystem.B.dylib, libbrotlicommon.1.1.0.dylib
+open-webui/site-packages/cv2/.dylibs/libcjson.1.7.18.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.7.18	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libcrypto.3.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libdav1d.7.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	7.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libdeflate.0.dylib	wheel opencv-python 5.0.0.93	0.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libfontconfig.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	17.0.0	libSystem.B.dylib, libexpat.1.dylib, libfreetype.6.dylib
+open-webui/site-packages/cv2/.dylibs/libfreetype.6.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	27.2.0	libSystem.B.dylib, libbz2.1.0.dylib, libpng16.16.dylib, libz.1.dylib
+open-webui/site-packages/cv2/.dylibs/libfribidi.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	5.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libgif.7.2.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	7.2.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libglib-2.0.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	8401.3.0	CoreServices, Foundation, libSystem.B.dylib, libiconv.2.dylib, libintl.8.dylib, libobjc.A.dylib, libpcre2-8.0.dylib
+open-webui/site-packages/cv2/.dylibs/libgmp.10.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	16.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libgnutls.30.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	71.3.0	CoreFoundation, CoreServices, Security, libSystem.B.dylib, libgmp.10.dylib, libhogweed.6.10.dylib, libidn2.0.dylib, libintl.8.dylib, libnettle.8.10.dylib, libp11-kit.0.dylib, libtasn1.6.dylib, libunistring.5.dylib, libz.1.dylib
+open-webui/site-packages/cv2/.dylibs/libgraphite2.3.2.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.2.1	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libharfbuzz.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	61121.0.0	CoreFoundation, CoreGraphics, CoreText, libSystem.B.dylib, libfreetype.6.dylib, libglib-2.0.0.dylib, libgraphite2.3.2.1.dylib
+open-webui/site-packages/cv2/.dylibs/libhogweed.6.10.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	6.10.0	libSystem.B.dylib, libgmp.10.dylib, libnettle.8.10.dylib
+open-webui/site-packages/cv2/.dylibs/libhwy.1.2.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.2.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libidn2.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	5.0.0	CoreFoundation, libSystem.B.dylib, libiconv.2.dylib, libintl.8.dylib, libunistring.5.dylib
+open-webui/site-packages/cv2/.dylibs/libintl.8.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	13.4.0	CoreFoundation, CoreServices, libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/cv2/.dylibs/libjpeg.8.3.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	8.3.2	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libjxl.0.11.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	0.11.1	libSystem.B.dylib, libbrotlicommon.1.1.0.dylib, libbrotlidec.1.1.0.dylib, libbrotlienc.1.1.0.dylib, libc++.1.dylib, libhwy.1.2.0.dylib, libjxl_cms.0.11.1.dylib
+open-webui/site-packages/cv2/.dylibs/libjxl_cms.0.11.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	0.11.1	libSystem.B.dylib, libc++.1.dylib, libhwy.1.2.0.dylib, liblcms2.2.dylib
+open-webui/site-packages/cv2/.dylibs/libjxl_threads.0.11.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	0.11.1	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/liblcms2.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.17.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libleptonica.6.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	7.0.0	libSystem.B.dylib, libgif.7.2.0.dylib, libjpeg.8.3.2.dylib, libopenjp2.2.5.3.dylib, libpng16.16.dylib, libtiff.6.dylib, libwebp.7.1.10.dylib, libwebpmux.3.1.1.dylib, libz.1.dylib
+open-webui/site-packages/cv2/.dylibs/liblz4.1.10.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.10.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/liblzma.5.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	14.1.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libmbedcrypto.3.6.3.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.6.3	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libmp3lame.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libnettle.8.10.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	8.10.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libogg.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	9.5.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libopencore-amrnb.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.5.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libopencore-amrwb.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.5.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libopenjp2.2.5.3.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	2.5.3	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libopus.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	11.1.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libp11-kit.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	0.0.0	libSystem.B.dylib, libffi.dylib
+open-webui/site-packages/cv2/.dylibs/libpcre2-8.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	15.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libpng16.16.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	66.0.0	libSystem.B.dylib, libz.1.dylib
+open-webui/site-packages/cv2/.dylibs/libpostproc.58.3.100.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	58.3.100	CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSystem.B.dylib, libX11.6.dylib, libavutil.59.39.100.dylib
+open-webui/site-packages/cv2/.dylibs/librav1e.0.8.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	0.8.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/cv2/.dylibs/librist.4.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	4.0.0	libSystem.B.dylib, libcjson.1.7.18.dylib, libmbedcrypto.3.6.3.dylib
+open-webui/site-packages/cv2/.dylibs/librubberband.3.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.0.0	Accelerate, libSystem.B.dylib, libc++.1.dylib, libsamplerate.0.2.2.dylib
+open-webui/site-packages/cv2/.dylibs/libsamplerate.0.2.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.2.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libsharpyuv.0.1.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	2.1.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libsnappy.1.2.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.2.2	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libsodium.26.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	29.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libsoxr.0.1.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	0.1.2	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libspeex.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	7.2.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libsrt.1.5.4.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.5.4	libSystem.B.dylib, libc++.1.dylib, libcrypto.3.dylib, libssl.3.dylib
+open-webui/site-packages/cv2/.dylibs/libssh.4.10.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	4.10.1	Kerberos, libSystem.B.dylib, libcrypto.3.dylib, libz.1.dylib
+open-webui/site-packages/cv2/.dylibs/libssl.3.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.0.0	libSystem.B.dylib, libcrypto.3.dylib
+open-webui/site-packages/cv2/.dylibs/libswresample.5.3.100.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	5.3.100	CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSystem.B.dylib, libX11.6.dylib, libavutil.59.39.100.dylib, libsoxr.0.1.2.dylib
+open-webui/site-packages/cv2/.dylibs/libswscale.8.3.100.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	8.3.100	CoreFoundation, CoreMedia, CoreServices, CoreVideo, VideoToolbox, libSystem.B.dylib, libX11.6.dylib, libavutil.59.39.100.dylib
+open-webui/site-packages/cv2/.dylibs/libtasn1.6.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	13.4.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libtesseract.5.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	6.5.0	Accelerate, libSystem.B.dylib, libarchive.13.dylib, libc++.1.dylib, libcurl.4.dylib, libleptonica.6.dylib
+open-webui/site-packages/cv2/.dylibs/libtheoradec.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.4.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libtheoraenc.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.2.0	libSystem.B.dylib, libogg.0.dylib
+open-webui/site-packages/cv2/.dylibs/libtiff.6.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	8.0.0	libSystem.B.dylib, libjpeg.8.3.2.dylib, liblzma.5.dylib, libz.1.dylib, libzstd.1.5.7.dylib
+open-webui/site-packages/cv2/.dylibs/libunibreak.6.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	7.1.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libunistring.5.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	8.0.0	CoreFoundation, CoreServices, libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/cv2/.dylibs/libvidstab.1.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	0.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libvmaf.3.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.0.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libvorbis.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	5.9.0	libSystem.B.dylib, libogg.0.dylib
+open-webui/site-packages/cv2/.dylibs/libvorbisenc.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.12.0	libSystem.B.dylib, libogg.0.dylib, libvorbis.0.dylib
+open-webui/site-packages/cv2/.dylibs/libvpx.11.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.0.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libwebp.7.1.10.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	9.10.0	libSystem.B.dylib, libsharpyuv.0.1.1.dylib
+open-webui/site-packages/cv2/.dylibs/libwebpmux.3.1.1.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	5.1.0	libSystem.B.dylib, libsharpyuv.0.1.1.dylib, libwebp.7.1.10.dylib
+open-webui/site-packages/cv2/.dylibs/libx264.164.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	0.0.0	libSystem.B.dylib
+open-webui/site-packages/cv2/.dylibs/libx265.215.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	215.0.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libxcb-shape.0.0.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.0.0	libSystem.B.dylib, libXau.6.dylib, libXdmcp.6.dylib, libxcb.1.1.0.dylib
+open-webui/site-packages/cv2/.dylibs/libxcb-shm.0.0.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.0.0	libSystem.B.dylib, libXau.6.dylib, libXdmcp.6.dylib, libxcb.1.1.0.dylib
+open-webui/site-packages/cv2/.dylibs/libxcb-xfixes.0.0.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.0.0	libSystem.B.dylib, libXau.6.dylib, libXdmcp.6.dylib, libxcb.1.1.0.dylib
+open-webui/site-packages/cv2/.dylibs/libxcb.1.1.0.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.0.0	libSystem.B.dylib, libXau.6.dylib, libXdmcp.6.dylib
+open-webui/site-packages/cv2/.dylibs/libzimg.2.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	3.0.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/cv2/.dylibs/libzmq.5.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	8.5.0	libSystem.B.dylib, libc++.1.dylib, libsodium.26.dylib
+open-webui/site-packages/cv2/.dylibs/libzstd.1.5.7.dylib	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92	1.5.7	libSystem.B.dylib
+open-webui/site-packages/cv2/cv2.abi3.so	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92		AVFoundation, Accelerate, AppKit, Cocoa, CoreFoundation, CoreGraphics, CoreMedia, CoreVideo, Foundation, OpenCL, QuartzCore, libIex-3_3.32.3.3.4.dylib, libIlmThread-3_3.32.3.3.4.dylib, libImath-3_1.29.11.0.dylib, libOpenEXR-3_3.32.3.3.4.dylib, libOpenEXRCore-3_3.32.3.3.4.dylib, libSystem.B.dylib, libavcodec.61.19.101.dylib, libavdevice.61.3.100.dylib, libavformat.61.7.100.dylib, libavif.16.3.0.dylib, libavutil.59.39.100.dylib, libc++.1.dylib, libobjc.A.dylib, libswscale.8.3.100.dylib
+open-webui/site-packages/fd7dcdb10166ebd4db98__mypyc.cpython-312-darwin.so	wheel pytokens 0.4.1		libSystem.B.dylib
+open-webui/site-packages/frozenlist/_frozenlist.cpython-312-darwin.so	wheel frozenlist 1.8.0		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/google/_upb/_message.abi3.so	wheel protobuf 7.36.2	0.0.0	CoreFoundation, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/google_crc32c/.dylibs/libcrc32c.1.1.0.dylib	wheel google-crc32c 1.9.0	1.1.0	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/google_crc32c/_crc32c.cpython-312-darwin.so	wheel google-crc32c 1.9.0		libSystem.B.dylib, libcrc32c.1.1.0.dylib
+open-webui/site-packages/greenlet/_greenlet.cpython-312-darwin.so	wheel greenlet 3.5.6		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/greenlet/tests/_test_extension.cpython-312-darwin.so	wheel greenlet 3.5.6		libSystem.B.dylib
+open-webui/site-packages/greenlet/tests/_test_extension_cpp.cpython-312-darwin.so	wheel greenlet 3.5.6		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/grpc/_cython/cygrpc.cpython-312-darwin.so	wheel grpcio 1.85.0		CoreFoundation, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/hf_xet/hf_xet.abi3.so	wheel hf-xet 1.7.1	0.0.0	CoreFoundation, Foundation, IOKit, OpenDirectory, Security, SystemConfiguration, libSystem.B.dylib, libiconv.2.dylib, libobjc.A.dylib
+open-webui/site-packages/hiredis/hiredis.cpython-312-darwin.so	wheel hiredis 3.4.0		libSystem.B.dylib
+open-webui/site-packages/httptools/parser/parser.cpython-312-darwin.so	wheel httptools 0.9.0		libSystem.B.dylib
+open-webui/site-packages/httptools/parser/url_parser.cpython-312-darwin.so	wheel httptools 0.9.0		libSystem.B.dylib
+open-webui/site-packages/jiter/jiter.cpython-312-darwin.so	wheel jiter 0.18.0	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/lxml/_elementpath.cpython-312-darwin.so	wheel lxml 6.1.1		libSystem.B.dylib
+open-webui/site-packages/lxml/builder.cpython-312-darwin.so	wheel lxml 6.1.1		libSystem.B.dylib
+open-webui/site-packages/lxml/etree.cpython-312-darwin.so	wheel lxml 6.1.1		libSystem.B.dylib
+open-webui/site-packages/lxml/html/_difflib.cpython-312-darwin.so	wheel lxml 6.1.1		libSystem.B.dylib
+open-webui/site-packages/lxml/html/diff.cpython-312-darwin.so	wheel lxml 6.1.1		libSystem.B.dylib
+open-webui/site-packages/lxml/objectify.cpython-312-darwin.so	wheel lxml 6.1.1		libSystem.B.dylib
+open-webui/site-packages/lxml/sax.cpython-312-darwin.so	wheel lxml 6.1.1		libSystem.B.dylib
+open-webui/site-packages/markupsafe/_speedups.cpython-312-darwin.so	wheel markupsafe 3.0.4		libSystem.B.dylib
+open-webui/site-packages/mmh3.cpython-312-darwin.so	wheel mmh3 5.3.1		libSystem.B.dylib
+open-webui/site-packages/multidict/_multidict.cpython-312-darwin.so	wheel multidict 6.9.1		libSystem.B.dylib
+open-webui/site-packages/numpy/_core/_multiarray_tests.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/_core/_multiarray_umath.cpython-312-darwin.so	wheel numpy 2.5.4		Accelerate, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/numpy/_core/_operand_flag_tests.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/_core/_rational_tests.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/_core/_simd.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/_core/_struct_ufunc_tests.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/_core/_umath_tests.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/fft/_pocketfft_umath.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/numpy/linalg/_umath_linalg.cpython-312-darwin.so	wheel numpy 2.5.4		Accelerate, libSystem.B.dylib
+open-webui/site-packages/numpy/linalg/lapack_lite.cpython-312-darwin.so	wheel numpy 2.5.4		Accelerate, libSystem.B.dylib
+open-webui/site-packages/numpy/random/_bounded_integers.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/random/_common.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/random/_generator.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/random/_mt19937.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/random/_pcg64.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/random/_philox.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/random/_sfc64.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/random/bit_generator.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/numpy/random/mtrand.cpython-312-darwin.so	wheel numpy 2.5.4		libSystem.B.dylib
+open-webui/site-packages/onnxruntime/capi/libonnxruntime.1.26.0.dylib	wheel onnxruntime 1.26.0	1.26.0	CoreFoundation, CoreML, Foundation, libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib, libobjc.A.dylib
+open-webui/site-packages/onnxruntime/capi/onnxruntime_pybind11_state.so	wheel onnxruntime 1.26.0	0.0.0	CoreFoundation, CoreML, Foundation, libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib, libobjc.A.dylib
+open-webui/site-packages/orjson/orjson.cpython-312-darwin.so	wheel orjson 3.11.9	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/pandas/_libs/_cyutility.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/algos.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/arrays.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/byteswap.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/groupby.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/hashing.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/hashtable.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/index.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/indexing.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/internals.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/interval.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/join.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/json.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/lib.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/missing.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/ops.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/ops_dispatch.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/pandas_datetime.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/pandas_parser.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/parsers.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/properties.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/reshape.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/sas.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/sparse.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/testing.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslib.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/base.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/ccalendar.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/conversion.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/dtypes.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/fields.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/nattype.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/np_datetime.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/offsets.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/parsing.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/period.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/strptime.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/timedeltas.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/timestamps.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/timezones.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/tzconversion.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/tslibs/vectorized.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/window/aggregations.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/pandas/_libs/window/indexers.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/pandas/_libs/writers.cpython-312-darwin.so	wheel pandas 3.0.3		libSystem.B.dylib
+open-webui/site-packages/primp/primp.abi3.so	wheel primp 2.0.1	0.0.0	CoreFoundation, Security, SystemConfiguration, libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/propcache/_helpers_c.cpython-312-darwin.so	wheel propcache 0.5.4		libSystem.B.dylib
+open-webui/site-packages/psutil/_psutil_osx.abi3.so	wheel psutil 7.2.2		CoreFoundation, IOKit, libSystem.B.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libcom_err.3.0.dylib	wheel psycopg-binary 3.3.4	3.0.0	libSystem.B.dylib, libkrb5support.1.1.dylib, libresolv.9.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libcrypto.3.dylib	wheel psycopg-binary 3.3.4	3.0.0	libSystem.B.dylib, libz.1.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libgssapi_krb5.2.2.dylib	wheel psycopg-binary 3.3.4	2.2.0	libSystem.B.dylib, libcom_err.3.0.dylib, libk5crypto.3.1.dylib, libkrb5.3.3.dylib, libkrb5support.1.1.dylib, libresolv.9.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libk5crypto.3.1.dylib	wheel psycopg-binary 3.3.4	3.1.0	libSystem.B.dylib, libkrb5support.1.1.dylib, libresolv.9.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libkrb5.3.3.dylib	wheel psycopg-binary 3.3.4	3.3.0	Kerberos, libSystem.B.dylib, libcom_err.3.0.dylib, libk5crypto.3.1.dylib, libkrb5support.1.1.dylib, libresolv.9.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libkrb5support.1.1.dylib	wheel psycopg-binary 3.3.4	1.1.0	libSystem.B.dylib, libresolv.9.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/liblber.2.dylib	wheel psycopg-binary 3.3.4	3.200.0	libSystem.B.dylib, libresolv.9.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libldap.2.dylib	wheel psycopg-binary 3.3.4	3.200.0	libSystem.B.dylib, libcrypto.3.dylib, liblber.2.dylib, libresolv.9.dylib, libsasl2.2.dylib, libssl.3.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libpq.5.dylib	wheel psycopg-binary 3.3.4	5.18.0	libSystem.B.dylib, libcrypto.3.dylib, libgssapi_krb5.2.2.dylib, libldap.2.dylib, libssl.3.dylib
+open-webui/site-packages/psycopg_binary/.dylibs/libssl.3.dylib	wheel psycopg-binary 3.3.4	3.0.0	libSystem.B.dylib, libcrypto.3.dylib, libz.1.dylib
+open-webui/site-packages/psycopg_binary/_psycopg.cpython-312-darwin.so	wheel psycopg-binary 3.3.4		libSystem.B.dylib, libpq.5.dylib
+open-webui/site-packages/psycopg_binary/pq.cpython-312-darwin.so	wheel psycopg-binary 3.3.4		libSystem.B.dylib, libpq.5.dylib
+open-webui/site-packages/pyarrow/_acero.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_azurefs.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_compute.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_csv.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_dataset.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_dataset_orc.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_dataset_parquet.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_dataset_parquet_encryption.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_feather.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_flight.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_flight.2000.dylib, libarrow_python.2000.dylib, libarrow_python_flight.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_fs.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_gcsfs.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_hdfs.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_json.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_orc.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_parquet.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_parquet_encryption.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_python_parquet_encryption.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_pyarrow_cpp_tests.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_s3fs.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/_substrait.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/lib.cpython-312-darwin.so	wheel pyarrow 20.0.0		libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	CoreFoundation, CoreServices, Security, SystemConfiguration, libSystem.B.dylib, libc++.1.dylib, libcharset.1.dylib, libiconv.2.dylib
+open-webui/site-packages/pyarrow/libarrow_acero.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libc++.1.dylib
+open-webui/site-packages/pyarrow/libarrow_dataset.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_flight.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	CoreFoundation, libSystem.B.dylib, libarrow.2000.dylib, libc++.1.dylib, libresolv.9.dylib
+open-webui/site-packages/pyarrow/libarrow_python.2000.0.0.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_python.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_python.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_python_flight.2000.0.0.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_flight.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_python_flight.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_flight.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_python_flight.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_flight.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_python_parquet_encryption.2000.0.0.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_python_parquet_encryption.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_python_parquet_encryption.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libarrow_python.2000.dylib, libarrow_substrait.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libarrow_substrait.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libarrow_acero.2000.dylib, libarrow_dataset.2000.dylib, libc++.1.dylib, libparquet.2000.dylib
+open-webui/site-packages/pyarrow/libparquet.2000.dylib	wheel pyarrow 20.0.0	2000.0.0	libSystem.B.dylib, libarrow.2000.dylib, libc++.1.dylib
+open-webui/site-packages/pybase64/_pybase64.cpython-312-darwin.so	wheel pybase64 1.5.1		libSystem.B.dylib
+open-webui/site-packages/pycares/_cares.abi3.so	wheel pycares 4.11.0		libSystem.B.dylib
+open-webui/site-packages/pyclipper/_pyclipper.cpython-312-darwin.so	wheel pyclipper 1.4.0		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/pycrdt/_pycrdt.cpython-312-darwin.so	wheel pycrdt 0.13.1	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/pydantic_core/_pydantic_core.cpython-312-darwin.so	wheel pydantic_core 2.46.4	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/pytokens/__init__.cpython-312-darwin.so	wheel pytokens 0.4.1		libSystem.B.dylib
+open-webui/site-packages/pytokens/_mypyc_dummy.cpython-312-darwin.so	wheel pytokens 0.4.1		libSystem.B.dylib
+open-webui/site-packages/re2/_re2.cpython-312-darwin.so	wheel google-re2 1.1.20251105	0.0.0	CoreFoundation, Foundation, libSystem.B.dylib, libc++.1.dylib, libobjc.A.dylib
+open-webui/site-packages/regex/_regex.cpython-312-darwin.so	wheel regex 2026.5.9		libSystem.B.dylib
+open-webui/site-packages/rpds/rpds.cpython-312-darwin.so	wheel rpds-py 2026.9.1	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/safetensors/_safetensors_rust.abi3.so	wheel safetensors 0.8.0	0.0.0	CoreFoundation, Foundation, Metal, libSystem.B.dylib, libiconv.2.dylib, libobjc.A.dylib
+open-webui/site-packages/scipy/.dylibs/libgcc_s.1.1.dylib	wheel scipy 1.18.1	1.1.0	libSystem.B.dylib
+open-webui/site-packages/scipy/.dylibs/libgfortran.5.dylib	wheel scipy 1.18.1	6.0.0	libSystem.B.dylib, libgcc_s.1.1.dylib, libquadmath.0.dylib
+open-webui/site-packages/scipy/.dylibs/libquadmath.0.dylib	wheel scipy 1.18.1	1.0.0	libSystem.B.dylib
+open-webui/site-packages/scipy/_cyutility.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/_lib/_ccallback_c.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/_lib/_fpumode.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/_lib/_test_ccallback.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/_lib/_test_deprecation_call.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/_lib/_test_deprecation_def.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/_lib/_uarray/_uarray.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/_lib/messagestream.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/cluster/hierarchy/_hierarchy.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/cluster/hierarchy/_optimal_leaf_ordering.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/cluster/vq/_vq.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/fft/_duccfft/pyduccfft.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/fftpack/convolve.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/integrate/_dop.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/integrate/_odepack.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/integrate/_quadpack.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/integrate/_test_multivariate.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/integrate/_vode.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/interpolate/_dierckx.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/interpolate/_fitpack.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/interpolate/_interpnd.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/interpolate/_ppoly.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/interpolate/_rbfinterp_pythran.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/interpolate/_rgi_cython.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/io/_fast_matrix_market/_fmm_core.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/io/matlab/_mio5_utils.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/io/matlab/_mio_utils.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/io/matlab/_streams.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/_batched_linalg.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/linalg/_cythonized_array_utils.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/_decomp_interpolative.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/_decomp_update.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/_fblas.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/_flapack.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/_internal_matfuncs.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/_linalg_pythran.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/linalg/_matfuncs_sqrtm_triu.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/_solve_toeplitz.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/cython_blas.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/linalg/cython_lapack.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/ndimage/_ctest.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/ndimage/_cytest.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/ndimage/_nd_image.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/ndimage/_ni_label.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/ndimage/_rank_filter_1d.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/odr/__odrpack.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib, libgfortran.5.dylib
+open-webui/site-packages/scipy/optimize/_bglu_dense.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/_direct.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/_group_columns.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/optimize/_highspy/_core.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/optimize/_highspy/_highs_options.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/optimize/_lbfgsb.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/_lsap.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/optimize/_lsq/givens_elimination.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/_minpack.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/_moduleTNC.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/_pava_pybind.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/optimize/_slsqplib.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/_trlib/_trlib.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/_zeros.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/optimize/cython_optimize/_zeros.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/signal/_max_len_seq_inner.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/signal/_peak_finding_utils.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/signal/_sigtools.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/signal/_sosfilt.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/signal/_spline.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/signal/_upfirdn_apply.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/_csparsetools.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/_sparsetools.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/sparse/csgraph/_flow.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/csgraph/_matching.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/csgraph/_min_spanning_tree.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/csgraph/_reordering.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/csgraph/_shortest_path.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/sparse/csgraph/_tools.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/csgraph/_traversal.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/sparse/linalg/_dsolve/_superlu.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/linalg/_eigen/arpack/_arpacklib.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/sparse/linalg/_propack.cpython-312-darwin.so	wheel scipy 1.18.1		Accelerate, libSystem.B.dylib
+open-webui/site-packages/scipy/spatial/_ckdtree.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/spatial/_distance_pybind.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/spatial/_distance_wrap.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/spatial/_hausdorff.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/spatial/_qhull.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/spatial/_voronoi.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/spatial/transform/_rigid_transform_cy.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/spatial/transform/_rotation_cy.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/special/_comb.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/special/_ellip_harm_2.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/special/_gufuncs.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/special/_specfun.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/special/_special_ufuncs.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/special/_test_internal.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/special/_ufuncs.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/special/_ufuncs_cxx.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/special/cython_special.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/stats/_ansari_swilk_statistics.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/stats/_biasedurn.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/stats/_levy_stable/levyst.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/stats/_qmc_cy.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/stats/_qmvnt_cy.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/stats/_rcont/rcont.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/stats/_sobol.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/stats/_stats.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/scipy/stats/_stats_pythran.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/scipy/stats/_unuran/unuran_wrapper.cpython-312-darwin.so	wheel scipy 1.18.1		libSystem.B.dylib
+open-webui/site-packages/sentencepiece/_sentencepiece.cpython-312-darwin.so	wheel sentencepiece 0.2.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/shapely/.dylibs/libgeos.3.14.1.dylib	wheel shapely 2.2.0	3.14.1	libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/shapely/.dylibs/libgeos_c.1.20.5.dylib	wheel shapely 2.2.0	1.20.5	libSystem.B.dylib, libc++.1.dylib, libgeos.3.14.1.dylib
+open-webui/site-packages/shapely/_geometry_helpers.cpython-312-darwin.so	wheel shapely 2.2.0		libSystem.B.dylib, libgeos_c.1.20.5.dylib
+open-webui/site-packages/shapely/_geos.cpython-312-darwin.so	wheel shapely 2.2.0		libSystem.B.dylib
+open-webui/site-packages/shapely/lib.cpython-312-darwin.so	wheel shapely 2.2.0		libSystem.B.dylib, libgeos_c.1.20.5.dylib
+open-webui/site-packages/sklearn/.dylibs/libomp.dylib	wheel scikit-learn 1.9.1	5.0.0	libSystem.B.dylib
+open-webui/site-packages/sklearn/__check_build/_check_build.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/_cyutility.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/_isotonic.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/_loss/_loss.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/cluster/_dbscan_inner.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/cluster/_hdbscan/_linkage.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/cluster/_hdbscan/_reachability.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/cluster/_hdbscan/_tree.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/cluster/_hierarchical_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/cluster/_k_means_common.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/cluster/_k_means_elkan.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/cluster/_k_means_lloyd.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/cluster/_k_means_minibatch.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/datasets/_svmlight_format_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/decomposition/_cdnmf_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/decomposition/_online_lda_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/ensemble/_gradient_boosting.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/ensemble/_hist_gradient_boosting/_binning.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/ensemble/_hist_gradient_boosting/_gradient_boosting.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/ensemble/_hist_gradient_boosting/_predictor.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/ensemble/_hist_gradient_boosting/common.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/ensemble/_hist_gradient_boosting/histogram.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/ensemble/_hist_gradient_boosting/splitting.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/feature_extraction/_hashing_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/linear_model/_cd_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/linear_model/_sag_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/linear_model/_sgd_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/manifold/_barnes_hut_tsne.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/manifold/_utils.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/metrics/_dist_metrics.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/metrics/_pairwise_distances_reduction/_argkmin.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib, libomp.dylib
+open-webui/site-packages/sklearn/metrics/_pairwise_distances_reduction/_argkmin_classmode.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib, libomp.dylib
+open-webui/site-packages/sklearn/metrics/_pairwise_distances_reduction/_base.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib, libomp.dylib
+open-webui/site-packages/sklearn/metrics/_pairwise_distances_reduction/_datasets_pair.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/metrics/_pairwise_distances_reduction/_middle_term_computer.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/metrics/_pairwise_distances_reduction/_radius_neighbors.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib, libomp.dylib
+open-webui/site-packages/sklearn/metrics/_pairwise_distances_reduction/_radius_neighbors_classmode.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib, libomp.dylib
+open-webui/site-packages/sklearn/metrics/_pairwise_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/metrics/cluster/_expected_mutual_info_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/neighbors/_ball_tree.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/neighbors/_kd_tree.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/neighbors/_partition_nodes.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/neighbors/_quad_tree.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/preprocessing/_csr_polynomial_expansion.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/preprocessing/_target_encoder_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/svm/_liblinear.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/svm/_libsvm.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/svm/_libsvm_sparse.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/svm/_newrand.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/tree/_criterion.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/tree/_partitioner.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/tree/_splitter.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/tree/_tree.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/tree/_utils.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_bitset.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_cython_blas.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_fast_dict.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/utils/_heap.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_isfinite.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_openmp_helpers.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libomp.dylib
+open-webui/site-packages/sklearn/utils/_random.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_seq_dataset.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_sorting.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_typedefs.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/_vector_sentinel.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/sklearn/utils/_weight_vector.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/arrayfuncs.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/murmurhash.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sklearn/utils/sparsefuncs_fast.cpython-312-darwin.so	wheel scikit-learn 1.9.1		libSystem.B.dylib
+open-webui/site-packages/sqlalchemy/cyextension/collections.cpython-312-darwin.so	wheel sqlalchemy 2.0.50		libSystem.B.dylib
+open-webui/site-packages/sqlalchemy/cyextension/immutabledict.cpython-312-darwin.so	wheel sqlalchemy 2.0.50		libSystem.B.dylib
+open-webui/site-packages/sqlalchemy/cyextension/processors.cpython-312-darwin.so	wheel sqlalchemy 2.0.50		libSystem.B.dylib
+open-webui/site-packages/sqlalchemy/cyextension/resultproxy.cpython-312-darwin.so	wheel sqlalchemy 2.0.50		libSystem.B.dylib
+open-webui/site-packages/sqlalchemy/cyextension/util.cpython-312-darwin.so	wheel sqlalchemy 2.0.50		libSystem.B.dylib
+open-webui/site-packages/tiktoken/_tiktoken.cpython-312-darwin.so	wheel tiktoken 0.13.0	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/tokenizers/tokenizers.abi3.so	wheel tokenizers 0.22.2	0.0.0	libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib
+open-webui/site-packages/torch/_C.cpython-312-darwin.so	wheel torch 2.15.0		libSystem.B.dylib, libtorch_python.dylib
+open-webui/site-packages/torch/bin/protoc	wheel torch 2.15.0		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/torch/bin/protoc-3.21.12.0	wheel torch 2.15.0		libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/torch/bin/torch_shm_manager	wheel torch 2.15.0		libSystem.B.dylib, libc++.1.dylib, libc10.dylib, libshm.dylib
+open-webui/site-packages/torch/lib/libc10.dylib	wheel torch 2.15.0	0.0.0	Foundation, IOKit, Metal, MetalPerformanceShaders, MetalPerformanceShadersGraph, libSystem.B.dylib, libc++.1.dylib
+open-webui/site-packages/torch/lib/libomp.dylib	wheel torch 2.15.0	5.0.0	libSystem.B.dylib
+open-webui/site-packages/torch/lib/libshm.dylib	wheel torch 2.15.0	0.0.0	Foundation, IOKit, Metal, MetalPerformanceShaders, MetalPerformanceShadersGraph, libSystem.B.dylib, libc++.1.dylib, libc10.dylib, libtorch_cpu.dylib
+open-webui/site-packages/torch/lib/libtorch.dylib	wheel torch 2.15.0	0.0.0	Foundation, IOKit, Metal, MetalPerformanceShaders, MetalPerformanceShadersGraph, libSystem.B.dylib, libc++.1.dylib, libc10.dylib, libtorch_cpu.dylib
+open-webui/site-packages/torch/lib/libtorch_cpu.dylib	wheel torch 2.15.0	0.0.0	Accelerate, CoreFoundation, Foundation, IOKit, Metal, MetalPerformanceShaders, MetalPerformanceShadersGraph, libSystem.B.dylib, libc++.1.dylib, libc10.dylib, libobjc.A.dylib, libomp.dylib
+open-webui/site-packages/torch/lib/libtorch_global_deps.dylib	wheel torch 2.15.0	0.0.0	Foundation, IOKit, Metal, MetalPerformanceShaders, MetalPerformanceShadersGraph, libSystem.B.dylib
+open-webui/site-packages/torch/lib/libtorch_python.dylib	wheel torch 2.15.0	0.0.0	Foundation, IOKit, Metal, MetalPerformanceShaders, MetalPerformanceShadersGraph, libSystem.B.dylib, libc++.1.dylib, libc10.dylib, libshm.dylib, libtorch.dylib, libtorch_cpu.dylib
+open-webui/site-packages/uuid_utils/_uuid_utils.abi3.so	wheel uuid_utils 0.19.0	0.0.0	libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/uvloop/loop.cpython-312-darwin.so	wheel uvloop 0.23.0		libSystem.B.dylib
+open-webui/site-packages/watchfiles/_rust_notify.abi3.so	wheel watchfiles 1.3.0	0.0.0	CoreFoundation, CoreServices, libSystem.B.dylib, libiconv.2.dylib
+open-webui/site-packages/wcwidth/_wcwidth_c.abi3.so	wheel wcwidth 0.9.4		libSystem.B.dylib
+open-webui/site-packages/websockets/speedups.cpython-312-darwin.so	wheel websockets 17.3		libSystem.B.dylib
+open-webui/site-packages/xxhash/_xxhash.cpython-312-darwin.so	wheel xxhash 4.0.2		libSystem.B.dylib
+open-webui/site-packages/yaml/_yaml.cpython-312-darwin.so	wheel pyyaml 6.0.3		libSystem.B.dylib
+open-webui/site-packages/yarl/_quoting_c.cpython-312-darwin.so	wheel yarl 1.25.1		libSystem.B.dylib
+open-webui/site-packages/zstandard/_cffi.cpython-312-darwin.so	wheel zstandard 0.25.0		libSystem.B.dylib
+open-webui/site-packages/zstandard/backend_c.cpython-312-darwin.so	wheel zstandard 0.25.0		libSystem.B.dylib
+python/bin/python3.12	runtime CPython 3.12.14+20260901		CoreFoundation, SystemConfiguration, libSystem.B.dylib, libedit.3.dylib, libncurses.5.4.dylib, libpanel.5.4.dylib, libz.1.dylib
+python/lib/itcl4.3.8/libitcl4.3.8.dylib	runtime CPython 3.12.14+20260901	4.3.8	libSystem.B.dylib
+python/lib/itcl4.3.8/libtcl9itcl4.3.8.dylib	runtime CPython 3.12.14+20260901	4.3.8	libSystem.B.dylib
+python/lib/libpython3.12.dylib	runtime CPython 3.12.14+20260901	3.12.0	CoreFoundation, SystemConfiguration, libSystem.B.dylib, libedit.3.dylib, libncurses.5.4.dylib, libpanel.5.4.dylib, libz.1.dylib
+python/lib/libtcl9.0.dylib	runtime CPython 3.12.14+20260901	9.0.4	CoreFoundation, libSystem.B.dylib
+python/lib/libtcl9tk9.0.dylib	runtime CPython 3.12.14+20260901	9.0.4	AppKit, ApplicationServices, Carbon, Cocoa, CoreFoundation, CoreGraphics, CoreServices, CoreText, Foundation, IOKit, QuartzCore, Security, UniformTypeIdentifiers, libSystem.B.dylib, libobjc.A.dylib
+python/lib/python3.12/lib-dynload/_crypt.cpython-312-darwin.so	runtime CPython 3.12.14+20260901		libSystem.B.dylib
+python/lib/python3.12/lib-dynload/_dbm.cpython-312-darwin.so	runtime CPython 3.12.14+20260901		libSystem.B.dylib
+python/lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so	runtime CPython 3.12.14+20260901		CoreFoundation, libSystem.B.dylib, libtcl9.0.dylib, libtcl9tk9.0.dylib, libz.1.dylib
+python/lib/thread3.0.6/libtcl9thread3.0.6.dylib	runtime CPython 3.12.14+20260901	3.0.6	libSystem.B.dylib
+python/lib/thread3.0.6/libthread3.0.6.dylib	runtime CPython 3.12.14+20260901	3.0.6	libSystem.B.dylib
+voice/bin/earendel-tts	Earendel repository / build-mac-app.sh		CoreFoundation, Security, libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib, libz.1.dylib
+voice/bin/whisper-server	bundled whisper.cpp v1.9.5		Accelerate, CoreFoundation, CoreML, Foundation, libSystem.B.dylib, libc++.1.dylib, libobjc.A.dylib
+voice/lib/libonnxruntime.dylib	bundled ONNX Runtime 1.28.2	0.0.0	CoreFoundation, CoreML, Foundation, libSystem.B.dylib, libc++.1.dylib, libiconv.2.dylib, libobjc.A.dylib
+voice/lib/libsherpa-onnx-c-api.dylib	bundled sherpa-onnx v1.13.8	0.0.0	libSystem.B.dylib, libc++.1.dylib, libonnxruntime.dylib
+../MacOS/Earendel	Earendel repository / build-mac-app.sh		AVFAudio, AVFoundation, AppKit, CFNetwork, Carbon, Cocoa, CoreFoundation, CoreGraphics, CoreText, CryptoKit, Foundation, Metal, MetalKit, PDFKit, QuartzCore, QuickLookUI, Security, UserNotifications, WebKit, libSystem.B.dylib, libobjc.A.dylib, libsqlite3.dylib, libswiftAVFoundation.dylib, libswiftAppKit.dylib, libswiftCore.dylib, libswiftCoreAudio.dylib, libswiftCoreFoundation.dylib, libswiftCoreImage.dylib, libswiftCoreMIDI.dylib, libswiftDarwin.dylib, libswiftDispatch.dylib, libswiftIOKit.dylib, libswiftMetal.dylib, libswiftMetalKit.dylib, libswiftModelIO.dylib, libswiftOSLog.dylib, libswiftObjectiveC.dylib, libswiftQuartzCore.dylib, libswiftQuickLookUI.dylib, libswiftSpatial.dylib, libswiftUniformTypeIdentifiers.dylib, libswiftWebKit.dylib, libswiftXPC.dylib, libswift_Concurrency.dylib, libswiftos.dylib, libswiftsimd.dylib
