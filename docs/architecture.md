@@ -6,18 +6,18 @@ A map for orientation. When this file and the code disagree, the code wins: fix 
 
 ```
 Earendel.app (Swift: packaging/EarendelWindow.swift, Workspace*.swift, DeveloperWindow.swift, Setup*.swift)
-  └─ WKWebView ──► task module  127.0.0.1:47321   scripts/task_loop.py   (bundled Python)
-                     ├─ proxies the chat UI ──► Open WebUI 127.0.0.1:47322 (Docker) ──► Ollama
-                     ├─ intercepts /api/chat/completions: routing (reasoning.py), file
-                     │  actions (file_contract.py), developer and REA jobs
-                     └─ /earendel/* endpoints: projects, Heavy model, diagnostics, verification
-Ollama  127.0.0.1:11434  native (GPU)   models prepared by scripts/prepare_models.py
-Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user data)
+  └─ WKWebView ──► earendel-host 127.0.0.1:47321   (Rust, host/)
+                     ├─ supervises and proxies the chat ──► Open WebUI 127.0.0.1:47322 (bundled) ──► engine
+                     ├─ intercepts /api/chat/completions: routing, file actions, developer and REA jobs
+                     └─ /earendel/* endpoints: projects, models, web search, diagnostics, verification
+earendel-engine 127.0.0.1:11434 (or the next free port)   bundled llama.cpp, models in Application Support
 ```
 
-Without Docker (default when Docker's chat container is not running, docs/chat-without-docker.md):
-`earendel-host` supervises the bundled Open WebUI (`Resources/open-webui`, `chat_server.rs`) on
-47322 with SQLite and Chroma in `~/Library/Application Support/Earendel/open-webui/`.
+No Docker. The chat (Open WebUI) runs from the app bundle (`Resources/open-webui`, `chat_server.rs`)
+with SQLite and Chroma in `~/Library/Application Support/Earendel/open-webui/`; web search is the
+host's own (`host/crates/web`). How the chat runs, its web search, its license and the one-time
+upgrade of an install whose chat ran in Docker (before 0.3.1): [chat.md](chat.md).
+
 - **Embedded engine** (opt-in, `model-engine.json` `{"engine": "embedded"}`; Ollama is the default):
   `Resources/earendel-engine` (`host/crates/engine`) takes Ollama's place on 11434 with the same API
   and supervises the bundled llama.cpp `llama-server` (router mode, loopback 47323). Models are the
@@ -275,14 +275,6 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    in `build/.npm-cache` and installs into `build/node_modules` (`NODE_PATH`). Both `bin` folders come first
    on run_shell's PATH, and npm/npx are shell programs. `install_package` (`Workspace::install_offline`,
    `host/crates/sandbox/src/offline.rs`) runs the same commands in the job's sandbox. Details: `docs/offline/packages.md`.
-   **Docker backend** (2026-10-26, off by default) — `developer_docker.py`: when
-   `developer-settings.json` has `"docker": {"enabled": true}` (or bench `--docker`) and the job's
-   runtime is listed (default python, node) or the contract sets `needs_linux`, `run_command`/`run_shell`
-   lines run in a fresh Linux container from the local `earendel-toolchain:1` image, pinned by image ID,
-   `--pull never`, `--network none`, sources read-only at `/work`, only `build/` writable, no
-   capabilities, CPU/memory/process limits; same result shape plus `backend: docker`. `build/app`
-   (a macOS binary from the host's `rust_build`) and `run_check` stay in the sandbox. One-time setup:
-   `scripts/setup-docker-toolchain.sh` (Debian 13: Python 3.13, Node 20, GCC 14, make, binutils).
    **Subagents** (2026-10-26; on by default in the Rust host's developer jobs since 2026-10-30, off in
    the bench and the Python host) — `developer_subagent.py` / `.rs`: with `delegate` on (bench `--delegate`;
    the app: Capacità → Sotto-agenti, `"delegate": false` in developer-settings.json turns it off) Arc may call `delegate(task, kind)`; a subagent on the same model gets a fresh short

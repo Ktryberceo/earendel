@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The chat needs no Docker, and the Docker path left the repository (2026-11-29)
+- The chat runs only inside the app (Open WebUI from the bundle, SQLite and Chroma, the host's own web
+  search). `docker-compose.yml`, the Docker toolchain image, the Docker stack's backup, restore and
+  check scripts, the SearXNG settings template and the `earendel-setup` subcommands only those
+  scripts used are gone. `EARENDEL_CHAT=docker` now stops setup with one sentence saying the chat
+  runs inside the app.
+- An install from before 0.3.1 still gets its conversations: with Docker open they are read from the
+  running Postgres (read-only) and brought into the chat; only then is the old chat container
+  `earendel-open-webui` set not to restart and stopped, so it no longer takes the chat's port.
+  Postgres, Qdrant and SearXNG containers and every volume are never touched. Without Docker the app
+  says where the conversations are and offers to bring them over later.
+
 ### Tools download what they need from official sources (2026-11-29)
 - On a Mac without Node or Rust, Earendel downloads the pinned official builds after setup (nodejs.org
   24.19.0, 27 MB; static.rust-lang.org 1.97.1, 205 MB, only rustc, cargo and the standard library), checks
