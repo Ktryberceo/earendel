@@ -244,6 +244,11 @@ pub trait Workspace {
     fn start_shell(&self, _line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn Background>>> {
         Ok(None)
     }
+    /// What a background `line` needs before it starts (the project's venv), made off the job's
+    /// event loop: `start_shell` then starts the command alone (audit 2026-11-29).
+    fn prepare_background<'a>(&'a self, _line: &'a str) -> Fut<'a, JR<()>> {
+        Box::pin(async { Ok(()) })
+    }
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>>;
     /// `check_web(path, steps, cancel)`: open the project's page in the host's browser and run
     /// the steps (Rust workspace only; `has("check_web")` is false elsewhere).

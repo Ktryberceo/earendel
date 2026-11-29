@@ -712,6 +712,9 @@ impl Workspace for Journaled<'_> {
                 as std::sync::Arc<dyn crate::jobs_host::Background>
         }))
     }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        self.inner.prepare_background(line)
+    }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
     }

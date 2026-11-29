@@ -3679,6 +3679,8 @@ impl Job {
         }
         let stdin_bytes = if stdin.is_null() { None } else { Some(py::encode(stdin)?) };
         let limit = (dt::BACKGROUND_LIMIT_S as f64).min(self.remaining(h)?.max(1.0));
+        // The venv first, off the event loop (it may take a minute with pytest from the mirror).
+        h.workspace.prepare_background(command).await?;
         let Some(handle) = h.workspace.start_shell(command, limit, stdin_bytes)? else {
             return Ok(refuse("background_unavailable", "This workspace cannot run commands in the background: run the command without background."));
         };

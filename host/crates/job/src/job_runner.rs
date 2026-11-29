@@ -546,6 +546,17 @@ impl Workspace for RustWs {
         }
         Ok(Some(Arc::new(run)))
     }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        let (line, cancel) = (line.to_string(), self.cancel.clone());
+        Box::pin(async move {
+            self.blocking(move |ws| {
+                ws.prepare_background(&line, Some(&cancel));
+                Ok(Value::Null)
+            })
+            .await
+            .map(|_| ())
+        })
+    }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some(self.root.clone()))
     }
@@ -759,6 +770,9 @@ impl Workspace for Traced<'_> {
     }
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
         self.inner.start_shell(line, timeout, stdin)
+    }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        self.inner.prepare_background(line)
     }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
