@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the zip you send. It contains Earendel.app and ISTRUZIONI.txt.
+# Builds the zip you send. It contains Earendel.app and INSTRUCTIONS.txt.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -281,7 +281,7 @@ codesign --verify --deep --strict "$APP"
 
 mkdir -p "$STAGE"
 cp -R "$APP" "${STAGE}/Earendel.app"
-cp packaging/ISTRUZIONI.txt "${STAGE}/ISTRUZIONI.txt"
+cp packaging/INSTRUCTIONS.txt "${STAGE}/INSTRUCTIONS.txt"
 ditto -c -k --keepParent "$STAGE" "${BUILD}/Earendel-${VERSION}.zip"
 rm -rf "$STAGE"
 

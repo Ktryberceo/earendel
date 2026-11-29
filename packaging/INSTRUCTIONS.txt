@@ -1,0 +1,108 @@
+Earendel 0.3.1 — alpha
+(Italiano più sotto)
+
+WHAT IT IS
+A workshop for your Mac. Arc, its assistant, runs open-weight models on the Mac itself: it answers
+in the chat, reads your documents, and builds or changes programs in a project folder. When Arc
+delivers, it shows which commands ran and what came out. It does not grade its own work: you look,
+and you say what to change in the same chat.
+
+WHAT IT NEEDS
+- A Mac with Apple Silicon (Intel Macs are not supported) and macOS 14 or later. Tried only on
+  macOS 27, on a MacBook Pro M2 Max with 64 GB.
+- About 45 GB of free disk after the first start on a 64 GB Mac. Heavy adds about 42 GB if you
+  choose it.
+- The internet for the first start (to download the models), for web search and for cloud models.
+  Local chat and projects work without it afterwards.
+- Python projects and web pages need nothing else. Node, Rust and compiled languages need that
+  language's tools on the Mac.
+
+INSTALL
+1. Check the ZIP's SHA-256 against the one published with it.
+2. Open the ZIP and drag Earendel.app to Applications.
+3. Open Earendel. The app is signed with a Developer ID and notarized by Apple. If macOS reports a
+   problem, keep its message and do not turn off the Mac's protections.
+
+FIRST START
+The first start shows a setup screen and downloads the models. Arc Light (Qwen3.5 4B, 5.3 GB) comes
+first and the chat opens on it; the working level of a 64 GB Mac, Medium (Gemma 4 26B-A4B,
+27.3 GB), keeps downloading in the background with its progress shown. On a Mac that works on
+Medium, Heavy (Qwen3.6 35B-A3B, about 42 GB) is downloaded only when you choose it. You can quit during setup: the next start
+reuses what was finished and resumes the downloads.
+
+If a step fails, the screen says what happened and offers to try again. A diagnostic file,
+Earendel-diagnostica-<id>.zip, is saved in Downloads (or in
+~/Library/Application Support/Earendel/Diagnostics if Downloads cannot be written). It holds no
+chats, documents or passwords and is never sent by itself: send it to whoever is helping you if
+you want.
+
+YOUR DATA
+Inference, documents, chats and projects stay on the Mac, in
+~/Library/Application Support/Earendel. A web search sends its query to external search engines.
+Cloud models are off until you turn them on, and the app says when data leaves the Mac.
+
+QUIT AND UNINSTALL
+Quit Earendel (Cmd-Q): the engine and the models stop within seconds. To uninstall, move
+Earendel.app to the Trash; to remove your data too, move ~/Library/Application Support/Earendel to
+the Trash (it holds chats, projects, memory, backups and the models).
+
+LIMITS
+This is an alpha. Jobs are slow: on Medium a small program or page took two to four minutes in our
+tests. Some texts are still Italian in the English app. What is open, with its cause, is in the
+repository's ROADMAP.md, section Now. To report a problem, open an issue with what you asked, what
+you got and what you expected.
+
+------------------------------------------------------------------------------------------------
+
+Earendel 0.3.1 — alpha
+
+COS'È
+Un'officina per il tuo Mac. Arc, il suo assistente, fa girare modelli a pesi aperti sul Mac stesso:
+risponde in chat, legge i tuoi documenti e costruisce o modifica programmi nella cartella di un
+progetto. Quando consegna, mostra quali comandi ha eseguito e cosa ne è uscito. Non si dà il voto da
+solo: guardi tu, e nella stessa chat dici cosa cambiare.
+
+COSA SERVE
+- Un Mac con Apple Silicon (i Mac Intel non sono supportati) e macOS 14 o successivo. Provato solo
+  su macOS 27, su un MacBook Pro M2 Max da 64 GB.
+- Circa 45 GB di disco liberi dopo il primo avvio su un Mac da 64 GB. Heavy ne aggiunge circa 42 se
+  lo scegli.
+- Internet per il primo avvio (per scaricare i modelli), per la ricerca web e per i modelli cloud.
+  Dopo, chat e progetti locali funzionano senza.
+- I progetti Python e le pagine web non chiedono altro. Node, Rust e i linguaggi compilati
+  richiedono gli strumenti di quel linguaggio sul Mac.
+
+INSTALLAZIONE
+1. Controlla lo SHA-256 dello ZIP con quello pubblicato insieme.
+2. Apri lo ZIP e trascina Earendel.app in Applicazioni.
+3. Apri Earendel. L'app è firmata con un Developer ID e notarizzata da Apple. Se macOS segnala un
+   problema, conserva il messaggio e non disattivare le protezioni del Mac.
+
+PRIMO AVVIO
+Il primo avvio mostra una schermata di preparazione e scarica i modelli. Arriva prima Arc Light
+(Qwen3.5 4B, 5,3 GB) e la chat si apre su di lui; il livello di lavoro di un Mac da 64 GB, Medium
+(Gemma 4 26B-A4B, 27,3 GB), continua a scaricarsi in sottofondo con il suo avanzamento. Su un Mac
+che lavora su Medium, Heavy (Qwen3.6 35B-A3B, circa 42 GB) si scarica solo quando lo scegli. Puoi chiudere durante la
+preparazione: all'avvio successivo riusa quello che era finito e riprende i download.
+
+Se un passaggio fallisce, la schermata dice cosa è successo e propone di riprovare. Un file di
+diagnostica, Earendel-diagnostica-<id>.zip, viene salvato in Download (oppure in
+~/Library/Application Support/Earendel/Diagnostics se in Download non si può scrivere). Non contiene
+chat, documenti o password e non viene mai inviato da solo: se vuoi, mandalo a chi ti sta aiutando.
+
+I TUOI DATI
+Inferenza, documenti, chat e progetti restano sul Mac, in ~/Library/Application Support/Earendel.
+Una ricerca web invia la domanda a motori di ricerca esterni. I modelli cloud sono spenti finché non
+li accendi, e l'app dice quando dei dati escono dal Mac.
+
+CHIUDERE E DISINSTALLARE
+Chiudi Earendel (Cmd-Q): il motore e i modelli si fermano in pochi secondi. Per disinstallare,
+sposta Earendel.app nel Cestino; per togliere anche i tuoi dati, sposta nel Cestino
+~/Library/Application Support/Earendel (contiene chat, progetti, memoria, copie di sicurezza e
+modelli).
+
+LIMITI
+È un'alpha. I lavori sono lenti: su Medium un piccolo programma o una pagina hanno preso da due a
+quattro minuti nelle nostre prove. Alcuni testi sono ancora in italiano nell'app inglese. Cosa è
+aperto, con la sua causa, è nel ROADMAP.md del repository, sezione Now. Per segnalare un problema,
+apri una issue con cosa hai chiesto, cosa hai ottenuto e cosa ti aspettavi.
