@@ -217,6 +217,9 @@ fn valid_timeout(timeout: f64) -> bool {
 /// server or a timer it started and never closed). One that prints or computes is never stopped.
 pub const IDLE_STOP_S: f64 = 300.0;
 
+/// Present while the host makes the project's venv ([`Workspace::ensure_python`]).
+const VENV_MAKING: &str = ".earendel/venv-making";
+
 /// An owned temporary directory (`tempfile.TemporaryDirectory(prefix=...)`), removed on drop.
 struct TemporaryDirectory(PathBuf);
 
@@ -1563,7 +1566,9 @@ except (SyntaxError, ValueError) as e:
         request.cancel.extend(beside_stop.clone());
         request.sweep = sweep;
         request.cwd = (!cwd.is_empty()).then(|| self.root.path().join(cwd));
-        request.file_limit = file_limit;
+        // A normal terminal writes files of any size, as on the Mac (audit 2026-11-29: a download, a
+        // model's weights or a database stopped at 64 MB); the project folder bounds what it uses.
+        request.file_limit = if terminal.tolerant() { libc::RLIM_INFINITY } else { file_limit };
         request.stdin = stdin;
         request.test_ports = ports.as_mut();
         request.leased_listen = true;
@@ -1680,6 +1685,14 @@ except (SyntaxError, ValueError) as e:
     pub(crate) fn ensure_python(&mut self, script: &str, cancel: Option<&Event>) {
         let python = self.tools.python.clone();
         let venv = self.path_of(&format!("{}/bin/python", crate::offline::VENV));
+        // A venv the host began and did not finish (a stop, a crash) is made again: its python may be
+        // there without pip or pytest (audit 2026-11-29: it was never rebuilt). The mark is in the
+        // host's own folder, which no command writes; a venv the model made has none.
+        let making = self.path_of(VENV_MAKING);
+        if Path::new(&making).exists() && !crate::files::is_symlink(Path::new(&self.path_of(crate::offline::VENV))) {
+            let _ = std::fs::remove_dir_all(self.path_of(crate::offline::VENV));
+            let _ = std::fs::remove_file(&making);
+        }
         if python.is_empty() || Path::new(&venv).exists() || crate::files::is_symlink(Path::new(&self.path_of(crate::offline::VENV))) {
             return;
         }
@@ -1701,7 +1714,12 @@ except (SyntaxError, ValueError) as e:
         }
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
         argv.push(line);
-        let _ = self.run_command_as(&Argv::Strings(argv), cancel, 180.0, "", Some(MAX_ARCHIVE_BYTES as i128), &Input::None, true, &BTreeMap::new());
+        let _ = self.root.atomic(VENV_MAKING, b"making build/venv\n", true, 0o600);
+        // No wall clock (founder decision 2026-11-29; it had 180 s): the idle stop ends a hang.
+        let made = self.run_command_as(&Argv::Strings(argv), cancel, f64::INFINITY, "", Some(MAX_ARCHIVE_BYTES as i128), &Input::None, true, &BTreeMap::new());
+        if made.is_ok_and(|report| report.ok) {
+            let _ = std::fs::remove_file(&making);
+        }
     }
 
     /// One command line in the open terminal whatever this workspace's level (the person said yes

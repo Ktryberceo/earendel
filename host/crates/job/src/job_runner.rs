@@ -690,7 +690,9 @@ impl Workspace for RustWs {
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
         // Synchronous in the trait: the job's own stop event ends the install (pip or npm) early.
         let (name, ecosystem, cancel) = (py::str_of(name), ecosystem.as_str().unwrap_or("").to_owned(), self.cancel.clone());
-        self.with(|ws| ws.install_offline(&name, &ecosystem, Some(&cancel), 180.0)).map(tags_to_py)
+        // No wall clock (founder decision 2026-11-29; it had 180 s): the sandbox's idle stop ends a
+        // hang, and the job's stop ends it at once.
+        self.with(|ws| ws.install_offline(&name, &ecosystem, Some(&cancel), f64::INFINITY)).map(tags_to_py)
     }
     fn package_app(&self) -> JR<()> {
         self.with(|ws| ws.package_app("Progetto")).map(|_| ())

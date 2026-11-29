@@ -2029,3 +2029,42 @@ fn only_a_silent_and_idle_run_is_stopped() {
     assert!(long.ok, "an infinite limit is a valid one: {long:?}");
     assert!(workspace.run_shell(Some("echo 1"), None, 3600.0, &crate::runs::Input::None).unwrap().ok, "so is an hour");
 }
+
+/// Audit 2026-11-29: every sandboxed command had a 64 MB file-size limit and Python, which ignores
+/// SIGXFSZ, died with «File too large» and no word of the limit. The strict sandbox keeps the limit
+/// and names it; a normal terminal (protected) writes files of any size, as on the Mac.
+#[test]
+fn a_file_size_limit_is_named_and_a_normal_terminal_has_none() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("big"));
+    let line = "python3 -c \"open('build/big.bin','wb').write(b'x' * (70 << 20))\"";
+    let strict = workspace.run_shell(Some(line), None, 120.0, &crate::runs::Input::None).unwrap();
+    assert!(!strict.ok && strict.stderr.contains("file-size limit") && strict.stderr.contains("64 MB"), "{strict:?}");
+    workspace.set_terminal(crate::terminal::Terminal::Protected);
+    let protected = workspace.run_shell(Some(line), None, 120.0, &crate::runs::Input::None).unwrap();
+    assert!(protected.ok, "{protected:?}");
+    assert_eq!(std::fs::metadata(temp.0.join("big/build/big.bin")).unwrap().len(), 70 << 20);
+}
+
+/// Audit 2026-11-29: the venv the host makes before the first Python command was given 180 s, and one
+/// cut half-way was never made again (its python existed). Now it has no wall clock, and a venv the
+/// host began and did not finish is made again; a venv the model made is left alone.
+#[test]
+fn an_unfinished_venv_of_the_host_is_made_again() {
+    let temp = Temp::new();
+    let root = temp.0.join("venv");
+    let mut workspace = open(&root);
+    workspace.set_terminal(crate::terminal::Terminal::Protected);
+    workspace.write_file("main.py", "print('ok')\n").unwrap();
+    std::fs::create_dir_all(root.join("build/venv/bin")).unwrap();
+    std::fs::write(root.join("build/venv/bin/python"), "#!/bin/sh\nexit 3\n").unwrap();
+    std::fs::write(root.join(".earendel/venv-making"), "making build/venv\n").unwrap();
+    let ran = workspace.run_shell(Some("python3 main.py"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.contains("ok"), "{ran:?}");
+    assert!(!root.join(".earendel/venv-making").exists(), "made to its end");
+    assert!(root.join("build/venv/pyvenv.cfg").exists(), "a real venv now");
+    // A venv the model made (no mark) is not touched.
+    std::fs::write(root.join("build/venv/model-note.txt"), "mine\n").unwrap();
+    let again = workspace.run_shell(Some("python3 main.py"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(again.ok && root.join("build/venv/model-note.txt").exists(), "{again:?}");
+}

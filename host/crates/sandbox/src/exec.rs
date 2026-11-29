@@ -754,7 +754,7 @@ impl Sandbox {
         if idle_stopped {
             result.reason = Some(IDLE_STOPPED);
         }
-        if let Some(note) = (!request.open).then(|| limit_note(code, cpu_limit(request.timeout), request.file_limit, shell_line(&request.argv))).flatten() {
+        if let Some(note) = (!request.open).then(|| limit_note(code, cpu_limit(request.timeout), request.file_limit, shell_line(&request.argv), &result.stderr)).flatten() {
             if !result.stderr.is_empty() && !result.stderr.ends_with('\n') {
                 result.stderr.push('\n');
             }
@@ -854,8 +854,13 @@ pub fn cpu_limit(timeout: f64) -> u64 {
 /// show only as a negative exit code and empty output. A shell line (`shell`) reports a command it
 /// ran that the signal ended as 128 + the signal (152, 153): there the note says what that code
 /// usually means, since a program may also exit with it on its own.
-fn limit_note(code: i32, cpu: u64, file_limit: u64, shell: bool) -> Option<String> {
+/// Python ignores SIGXFSZ, so its write fails with EFBIG instead («OSError: [Errno 27] File too large»,
+/// audit 2026-11-29: the limit was then never named): that is said too.
+fn limit_note(code: i32, cpu: u64, file_limit: u64, shell: bool, stderr: &str) -> Option<String> {
     let size = || if file_limit >= 1 << 20 { format!("{} MB", file_limit >> 20) } else { format!("{file_limit} bytes") };
+    if code != 0 && file_limit < libc::RLIM_INFINITY && (stderr.contains("File too large") || stderr.contains("EFBIG")) {
+        return Some(format!("Earendel stopped a write of this program: a file may hold at most {} here (the file-size limit). Write smaller files, or split the data into several.", size()));
+    }
     if code == -libc::SIGXCPU {
         Some(format!("Earendel stopped this program: it used its CPU-time limit of {cpu} seconds (all threads together). Make one run do less work, or check for a loop that never ends."))
     } else if code == -libc::SIGXFSZ {
@@ -1177,17 +1182,21 @@ mod tests {
     /// any other code, and 152 from a program run directly, gets none.
     #[test]
     fn a_limit_that_stops_a_program_is_named() {
-        let cpu = limit_note(-libc::SIGXCPU, 10, 1 << 26, false).unwrap();
+        let cpu = limit_note(-libc::SIGXCPU, 10, 1 << 26, false, "").unwrap();
         assert!(cpu.contains("CPU-time limit of 10 seconds"), "{cpu}");
-        let size = limit_note(-libc::SIGXFSZ, 10, 1 << 26, false).unwrap();
+        let size = limit_note(-libc::SIGXFSZ, 10, 1 << 26, false, "").unwrap();
         assert!(size.contains("file-size limit of 64 MB"), "{size}");
-        assert_eq!(limit_note(0, 10, 1 << 26, false), None);
-        assert_eq!(limit_note(1, 10, 1 << 26, true), None);
-        let shell_cpu = limit_note(128 + libc::SIGXCPU, 10, 1 << 26, true).unwrap();
+        assert_eq!(limit_note(0, 10, 1 << 26, false, ""), None);
+        assert_eq!(limit_note(1, 10, 1 << 26, true, ""), None);
+        let shell_cpu = limit_note(128 + libc::SIGXCPU, 10, 1 << 26, true, "").unwrap();
         assert!(shell_cpu.contains("152") && shell_cpu.contains("CPU-time limit of 10 seconds"), "{shell_cpu}");
-        let shell_size = limit_note(128 + libc::SIGXFSZ, 10, 1000, true).unwrap();
+        let shell_size = limit_note(128 + libc::SIGXFSZ, 10, 1000, true, "").unwrap();
         assert!(shell_size.contains("153") && shell_size.contains("1000 bytes"), "{shell_size}");
-        assert_eq!(limit_note(128 + libc::SIGXCPU, 10, 1 << 26, false), None, "a program's own exit code");
+        assert_eq!(limit_note(128 + libc::SIGXCPU, 10, 1 << 26, false, ""), None, "a program's own exit code");
+        // Audit 2026-11-29: Python ignores SIGXFSZ, so its write fails with EFBIG and exits 1.
+        let efbig = limit_note(1, 10, 1 << 26, false, "OSError: [Errno 27] File too large\n").unwrap();
+        assert!(efbig.contains("at most 64 MB") && efbig.contains("file-size limit"), "{efbig}");
+        assert_eq!(limit_note(1, 10, libc::RLIM_INFINITY, false, "File too large"), None, "no limit of ours, no note");
         let line = |a: &[&str]| shell_line(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert!(line(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", "cd x && python3 y.py"]));
         assert!(!line(&["python3", "-c", "print(1)"]));
