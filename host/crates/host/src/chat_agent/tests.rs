@@ -697,6 +697,47 @@ fn a_correction_in_a_chat_with_a_project_reopens_that_project() {
     assert_ne!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"], json!("project_followup"));
 }
 
+/// Audit 2026-11-29: in a chat with a project, thanks («Ho provato, funziona, grazie»), a question
+/// («perché non funziona con Python 3.9?») or an unrelated request («traduci questa frase…») reopened
+/// the project job by rule. They are the classifier's; a correction or a change still reopens it.
+/// Phrasings written for this test, with the audit's traced ones.
+#[test]
+fn thanks_a_question_or_an_unrelated_request_do_not_reopen_the_project() {
+    let chat_only = json!({"route": "chat", "reply": "answer", "runtime": null, "graphical": false, "desktop": false, "file_format": "", "task": ""});
+    let first = "Scrivimi uno script Python che riassume un file di log per livello";
+    let rescued = |next: &str| {
+        let mut routes = Routes::new();
+        let mut decide = |_: Value, _: bool| Ok(chat_only.clone());
+        let mut idle = Script::new(vec![]);
+        let mut body = json!({"user_message": first, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": first}]});
+        assert_eq!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "develop");
+        let mut body = json!({"user_message": next, "model": "qwen3.6:35b-coding", "messages": [
+            {"role": "user", "content": first}, {"role": "assistant", "content": "Fatto."}, {"role": "user", "content": next}]});
+        route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"].clone()
+    };
+    for text in [
+        "Ho provato, funziona, grazie",
+        "Ho provato, va benissimo, grazie!",
+        "perché non funziona con Python 3.9?",
+        "traduci questa frase in inglese: il treno parte alle otto",
+        "I tried it, works great, thanks",
+        "Perfetto, dovrebbe bastare così. Grazie mille",
+        "why doesn't it work with an empty file?",
+    ] {
+        assert_ne!(rescued(text), json!("project_followup"), "{text}");
+    }
+    for text in [
+        "non funziona, grazie lo stesso",
+        "funziona, ma dovrebbe saltare le righe vuote",
+        "grazie, ora aggiungi il conteggio degli errori",
+        "traduci i messaggi dello script in inglese",
+        "could you make it print the totals per hour?",
+        "ho provato ma non parte: sistemalo",
+    ] {
+        assert_eq!(rescued(text), json!("project_followup"), "{text}");
+    }
+}
+
 /// Founder, 2026-11-29: no cap cuts a slow model. The route's whole call (a model load included) had 90 s;
 /// Inkling 2 Mini as the only model loads 27.8 GB, reads the classifier's 1.2K-token prompt at about 180
 /// tokens/s and may write up to 1,088 tokens at 22-24 tokens/s (its reasoning at «none» included).

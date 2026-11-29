@@ -875,14 +875,35 @@ const NOT_MADE_WORDS: [&str; 86] = [
 /// «aggiungi…»): its route, so the job reopens that project. A plain question stays the classifier's.
 fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<Option<Value>, Raise> {
     let words = plain_words(current);
-    let complaint = has_phrase(&words, &["non funziona", "non va", "non parte", "non compila", "non si apre", "non si sente", "non si vede",
-        "ho provato", "fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "doesn t work", "does not work", "make it"]);
-    let change = words.iter().take(6).any(|w| CHANGE_VERBS.contains(&w.as_str()) || matches!(w.as_str(), "aggiungi" | "togli" | "cambia" | "metti" | "sposta" | "rendi" | "add" | "remove" | "change"));
-    if !(complaint || change) || di::ends_project(current) {
+    let broken = has_phrase(&words, &["non funziona", "non va", "non parte", "non compila", "non si apre", "non si sente", "non si vede",
+        "doesn t work", "does not work", "isn t working", "is not working"]);
+    let wish = has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "make it"]);
+    // «Traduci/riscrivi» changes the project only when the message names it (a program, a thing it
+    // made, a file), not «traduci questa frase» (audit 2026-11-29).
+    let names_project = words.iter().any(|w| PROGRAM_WORDS.contains(&w.as_str()) || MADE_THINGS.contains(&w.as_str()))
+        || names_file_or_place(current);
+    let change = words.iter().take(6).any(|w| {
+        (CHANGE_VERBS.contains(&w.as_str()) && (names_project || !matches!(w.as_str(), "traduci" | "riscrivi" | "translate" | "rewrite")))
+            || matches!(w.as_str(), "aggiungi" | "togli" | "cambia" | "metti" | "sposta" | "rendi" | "add" | "remove" | "change")
+    });
+    // A question («perché non funziona con Python 3.9?») is the classifier's, unless it also asks
+    // for a change; praise or thanks alone («Ho provato, funziona, grazie») is not a correction.
+    let question = words.iter().find(|w| !QUESTION_LEADS.contains(&w.as_str())).is_some_and(|w| QUESTION_STARTS.contains(&w.as_str()));
+    let praise = words.iter().any(|w| PRAISE_WORDS.contains(&w.as_str())) || has_phrase(&words, &["va bene", "va benissimo"]);
+    let but = words.iter().any(|w| matches!(w.as_str(), "ma" | "però" | "pero" | "but" | "however"));
+    let praise_alone = praise && !broken && !change && !but;
+    let asked = change || wish || (broken && !question);
+    if !asked || praise_alone || (question && !change && !wish) || di::ends_project(current) {
         return Ok(None);
     }
     chat_project(body, current, history, routes)
 }
+
+/// Words of praise or thanks after a delivery.
+const PRAISE_WORDS: [&str; 18] = [
+    "grazie", "perfetto", "perfetta", "ottimo", "benissimo", "funziona", "funzionano", "bellissimo", "fantastico",
+    "thanks", "thank", "perfect", "works", "worked", "great", "awesome", "excellent", "nice",
+];
 
 /// The route of the latest earlier request this host remembers.
 fn nearest_route(priors: &[String], routes: &Routes) -> Option<Value> {
