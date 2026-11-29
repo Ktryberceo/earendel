@@ -117,6 +117,24 @@ const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere 
   answer = working;
   await tick();
   assert.ok(stack(), 'back with the next good answer');
+  // An answer that never comes is aborted after 4 s, so the next poll still goes out.
+  const timeouts = [];
+  context.AbortController = AbortController;
+  context.setTimeout = (f, ms) => { timeouts.push([f, ms]); return timeouts.length; };
+  context.clearTimeout = () => {};
+  context.fetch = (url, init) => { requests.push([url, 'hung']); return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))); };
+  const before = requests.length;
+  await tick();
+  await tick();
+  assert.equal(requests.length, before + 1, 'one poll in flight at a time');
+  assert.equal(timeouts.at(-1)[1], 4000);
+  timeouts.at(-1)[0]();
+  for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+  await tick();
+  assert.equal(requests.length, before + 2, 'the hung poll was aborted and the next one went out');
+  assert.ok(stack(), 'a hung answer counts as one failure, not a removal');
+  context.fetch = fetchBefore;
+  delete context.AbortController;
   // Another chat whose answer fails never shows the previous chat's stack.
   context.location.pathname = '/c/chat-2';
   answer = null;
