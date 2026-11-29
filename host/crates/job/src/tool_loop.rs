@@ -907,7 +907,7 @@ impl Generator for BriefGenerator<'_> {
                     // The project's existing files: the brief quotes their names and invents none.
                     let sources: Vec<(String, String)> = self.job.source_snapshot(self.h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
                     let (brief, metrics) =
-                        crate::developer_brief::make_brief_in(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true, &sources)
+                        crate::developer_brief::make_brief_for(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true, &sources, self.h.workspace.terminal() == "open")
                             .await
                             .map_err(JobError::from)?;
                     Ok(py::tuple(vec![brief, metrics]))
@@ -1779,7 +1779,7 @@ impl Job {
             parts.push("Start now: inspect what you need, implement the request with tests, run the checks, and call finish when it is complete.".to_string());
         }
         let system = if self.a().shell { dt::TOOL_INSTRUCTION } else { dt::NO_SHELL_INSTRUCTION };
-        let system = dt::instruction_for(system, &h.workspace.terminal());
+        let system = dt::instruction_with(system, &h.workspace.terminal(), h.web.is_some());
         Ok(json!([{"role": "system", "content": system}, {"role": "user", "content": parts.join("\n\n")}]))
     }
 

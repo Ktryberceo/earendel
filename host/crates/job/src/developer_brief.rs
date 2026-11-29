@@ -154,8 +154,17 @@ pub fn brief_messages(request: &Value, runtime: &Value, files: &Value) -> Result
 /// files: [(path, first lines)] of the files attached to the request (M1.13), or None.
 /// `written`: the value of `EARENDEL_BRIEF_LANGUAGE`.
 pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, written: Option<&str>) -> Result<Value, PyFail> {
+    brief_messages_for(request, runtime, files, written, false)
+}
+
+/// [`brief_messages_with`] for a job whose terminal is `open`: the environment says libraries missing
+/// from the mirror can be downloaded (audit 2026-11-29: it said only the offline mirror).
+pub fn brief_messages_for(request: &Value, runtime: &Value, files: &Value, written: Option<&str>, open: bool) -> Result<Value, PyFail> {
     // Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
     let mut environment = with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref());
+    if open && !environment.is_empty() {
+        environment += " This job's terminal is open: a library the offline mirror lacks can be downloaded with pip, npm or cargo.";
+    }
     let language = request_language(request);
     // The brief guides the work in English, whatever the person's language: on Italian requests it passed
     // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
@@ -674,6 +683,12 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
 /// [`make_brief`] for a project that already has `sources` (path, text).
 #[allow(clippy::too_many_arguments)]
 pub async fn make_brief_in(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool, sources: &[(String, String)]) -> Result<(Value, Value), PyFail> {
+    make_brief_for(model, request, runtime, timeout, chat, files, written, check, sources, false).await
+}
+
+/// [`make_brief_in`] for a job whose terminal is `open` (libraries can be downloaded there).
+#[allow(clippy::too_many_arguments)]
+pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool, sources: &[(String, String)], open: bool) -> Result<(Value, Value), PyFail> {
     let call = ChatCall {
         timeout: timeout.clone(),
         timeout_keyword: false,
@@ -683,7 +698,7 @@ pub async fn make_brief_in(model: &Value, request: &Value, runtime: &Value, time
         num_predict: json!(BRIEF_TOKENS),
         think_budget: None,
     };
-    let mut messages = brief_messages_with(request, runtime, files, written)?;
+    let mut messages = brief_messages_for(request, runtime, files, written, open)?;
     let block = project_block(&project_signatures(sources, 40));
     if !block.is_empty() {
         if let Some(user) = messages.get_mut(1).and_then(|m| m.get_mut("content")) {

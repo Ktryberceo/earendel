@@ -173,7 +173,34 @@ pub const TERMINAL_OPEN: &str = "The person opened this terminal for the job: it
 
 /// The system instruction for a job whose terminal is at `level` ("open" swaps the wall sentence).
 pub fn instruction_for(instruction: &str, level: &str) -> String {
-    if level == "open" { instruction.replace(TERMINAL_WALL, TERMINAL_OPEN) } else { instruction.to_string() }
+    instruction_with(instruction, level, false)
+}
+
+/// What the web tools reach, said in the opening when they are offered (audit 2026-11-29).
+pub const WEB_LINE_CLOSED: &str = "- web_search and read_web_page reach the internet, for documentation and facts; the terminal and your program stay offline.";
+pub const WEB_LINE_OPEN: &str = "- web_search and read_web_page reach the internet, for documentation and facts; this terminal does too.";
+
+/// The opening for this job: [`instruction_for`]'s terminal, and `web` when web_search and
+/// read_web_page are offered. In the open terminal the workspace and the libraries are what they are
+/// there (audit 2026-11-29: only the wall sentence changed, and «offline» stayed).
+pub fn instruction_with(instruction: &str, level: &str, web: bool) -> String {
+    let mut text = instruction.to_string();
+    let open = level == "open";
+    if open {
+        for (closed, opened) in [
+            (TERMINAL_WALL, TERMINAL_OPEN),
+            ("in a local, offline project workspace", "in a local project workspace"),
+            ("offline-packages lists them; it is a tool, not a command):", "offline-packages lists them; it is a tool, not a command) or, in this open terminal, from the internet:"),
+            ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
+            ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
+        ] {
+            text = text.replace(closed, opened);
+        }
+    }
+    if web {
+        text = text.replacen("<workspace>\n", &format!("<workspace>\n{}\n", if open { WEB_LINE_OPEN } else { WEB_LINE_CLOSED }), 1);
+    }
+    text
 }
 /// The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
 pub const NO_SHELL_INSTRUCTION: &str = include_str!("jobs_texts/tools_no_shell_instruction.txt");
@@ -1237,6 +1264,26 @@ mod environment_gap_tests {
         let stated = format!("at most {MAX_CALLS_PER_TURN} tool calls that change or run something (and up to {MAX_READS_PER_TURN} reads) per turn, and none after finish");
         assert!(TOOL_INSTRUCTION.contains(&stated), "{stated}");
         assert_eq!(ToolsConfig::default().max_calls_per_turn, MAX_CALLS_PER_TURN);
+    }
+
+    /// Audit 2026-11-29: the opening said «offline» and «libraries come from the offline mirror» while
+    /// web_search and read_web_page were offered, and the open terminal changed only its wall sentence.
+    /// With the web tools the opening says what they reach and what does not; with the open terminal
+    /// the libraries and the workspace are described as they are (downloads work).
+    #[test]
+    fn the_opening_says_what_reaches_the_internet() {
+        let web = instruction_with(TOOL_INSTRUCTION, "protected", true);
+        assert!(web.contains(WEB_LINE_CLOSED) && !web.contains(WEB_LINE_OPEN), "{web}");
+        assert_eq!(instruction_with(TOOL_INSTRUCTION, "protected", false), TOOL_INSTRUCTION, "no web tools: as before");
+        let open = instruction_with(TOOL_INSTRUCTION, "open", true);
+        assert!(open.contains(WEB_LINE_OPEN) && !open.contains("offline project workspace"), "{open}");
+        assert!(open.contains("from the internet") && open.contains("crates.io"), "the libraries as they are: {open}");
+        assert!(!open.contains("dependencies only from"), "{open}");
+        // The brief of an open terminal says downloads work.
+        let brief = crate::developer_brief::brief_messages_for(&json!("Write a CSV parser."), &json!("python"), &Value::Null, None, true).unwrap();
+        assert!(brief.to_string().contains("can be downloaded"), "{brief}");
+        let closed = crate::developer_brief::brief_messages_for(&json!("Write a CSV parser."), &json!("python"), &Value::Null, None, false).unwrap();
+        assert!(!closed.to_string().contains("can be downloaded"));
     }
 
     /// Founder decision 2026-11-26: the job is told the terminal it really has. The protected one is
