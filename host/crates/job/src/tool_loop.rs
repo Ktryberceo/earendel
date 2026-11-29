@@ -27,6 +27,8 @@ pub struct BackgroundRun {
     pub handle: std::sync::Arc<dyn crate::jobs_host::Background>,
     /// Output bytes already shown to the model.
     pub read: usize,
+    /// The last lines of an ended command were shown as `tail` (once per run).
+    pub tail_shown: bool,
 }
 
 impl std::fmt::Debug for BackgroundRun {
@@ -3558,7 +3560,7 @@ impl Job {
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0 });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false });
             id
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
@@ -3617,9 +3619,25 @@ impl Job {
         let read = next - raw.len() + shown;
         let mut out = dict(vec![("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
         py::set(&mut out, "output", s(&without_root(&s(&String::from_utf8_lossy(&raw[..shown])), &root)));
+        // Review 2026-11-29: a failed build's error is at the end of its log, many parts away. Once the
+        // command has ended, its last lines come with the first part, once; the read does not move.
+        let tail = (more && ended.is_some() && !run.tail_shown).then(|| {
+            let rest = &raw[shown..];
+            let want = (cap / 2).max(1).min(rest.len());
+            let from = rest.len() - want;
+            let from = match rest[from..].iter().position(|&b| b == b'\n') {
+                Some(line) if from > 0 && line + 1 < want / 2 => from + line + 1,
+                _ => from,
+            };
+            String::from_utf8_lossy(&rest[from..]).into_owned()
+        });
         if more {
             py::set(&mut out, "more", json!(true));
             py::set(&mut out, "detail", s("More output follows: call command_status again to read the next part."));
+        }
+        if let Some(tail) = &tail {
+            py::set(&mut out, "tail", s(&without_root(&s(tail), &root)));
+            py::set(&mut out, "detail", s("The command has ended: `tail` holds the last lines of its output. More output follows the part shown; call command_status again to read it in order if you need it."));
         }
         if missed > 0 {
             py::set(&mut out, "missed_bytes", json!(missed));
@@ -3627,6 +3645,7 @@ impl Job {
         self.tl(|t| {
             if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
                 r.read = read;
+                r.tail_shown |= tail.is_some();
             }
             if ended.is_some() && !more {
                 t.background.retain(|r| r.id != run.id);

@@ -4846,6 +4846,36 @@ fn long_output_can_be_read_in_full() {
     assert!(hint.contains("build/out.txt") && hint.contains("grep"), "says how to read the rest: {long}");
 }
 
+/// Review 2026-11-29 (6e8d8242): with paging, the end of a failed build's log (where its error is)
+/// needed up to about 21 calls, one slow model turn each. Once the command has ended, the first part
+/// comes with the last lines as `tail`, once, and the read still goes on from the part shown.
+#[test]
+fn an_ended_command_shows_its_last_lines_with_the_first_part() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let mut printed: String = (1..=600).map(|i| format!("line {i:04} of the build log\n")).collect();
+    printed.push_str("error[E0425]: cannot find value `x` in this scope\nerror: could not compile `app`\n");
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = printed.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": 101, "timed_out": false, "cancelled": false}));
+    let first = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
+    let tail = py::str_of(&first["tail"]);
+    assert!(tail.contains("error[E0425]") && tail.ends_with("could not compile `app`\n"), "{first}");
+    assert!(tail.starts_with("line ") && tail.len() < 3000, "starts at a line: {tail}");
+    assert!(!py::str_of(&first["output"]).contains("error[E0425]"), "{first}");
+    assert!(py::str_of(&first["detail"]).contains("tail"), "{first}");
+    let second = guarded(&job, &h, "command_status", json!({"id": "1"}), 3);
+    assert!(second["tail"].is_null(), "the tail is shown once: {second}");
+    let read = format!("{}{}", py::str_of(&first["output"]), py::str_of(&second["output"]));
+    assert!(printed.starts_with(&read), "the tail does not move the read");
+}
+
 /// Review 2026-11-29 (6e8d8242): command_status moved its read by the length of the decoded text,
 /// while the offsets count raw bytes; each invalid byte decodes to 3 bytes of text, so output that is
 /// not UTF-8 (binary, Latin-1) sent the read backwards and the same part came back on every call.
