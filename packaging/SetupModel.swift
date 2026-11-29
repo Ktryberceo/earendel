@@ -297,11 +297,6 @@ private func setupLine(_ line: String) -> String? {
 
 /// The lines with values, as prepare-models and the engine write them (`%@` is a value).
 private let setupPatterns: [(String, ([String]) -> String)] = [
-    // mac-setup.sh: the engine's port (11434) held by another program; the last value is how to try again.
-    ("Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e %@.",  // i18n: keep, matched, not shown
-     { L("Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e \($0[0]).") }),
-    ("La porta 11434, che serve al motore di Earendel, è usata da %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
-     { L("La porta 11434, che serve al motore di Earendel, è usata da \($0[0]) (pid \($0[1])). Chiudi quel programma e \($0[2]).") }),
     // mac-setup.sh ensure_task_loop: Earendel's own port (47321) held by another program; port, program, pid, how to try again.
     ("La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
      { L("La porta \($0[0]), che serve a Earendel, è usata da un altro processo: \($0[1]) (pid \($0[2])). Chiudi quel programma e \($0[3]).") }),

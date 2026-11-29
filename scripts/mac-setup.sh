@@ -140,9 +140,38 @@ check_memory() {
 }
 check_memory
 
+# The engine's address: one setting with one default (host/crates/address). EARENDEL_ENGINE_PORT
+# for one launch, else the port the engine recorded when it bound (it takes the next free port when
+# another program, Ollama most often, holds 11434), else 11434. Read again at each call: the engine
+# may have just recorded it.
+engine_port() {
+  local p="${EARENDEL_ENGINE_PORT:-}" default=11434
+  if [ -z "$p" ]; then
+    p="$(cat "${EARENDEL_SUPPORT_DIR:-${HOME}/Library/Application Support/Earendel}/engine-port" 2>/dev/null || true)"
+  fi
+  p="$(printf '%s' "$p" | tr -d '[:space:]')"
+  case "$p" in
+    ''|*[!0-9]*|0) p="$default" ;;
+  esac
+  [ "$p" -le 65535 ] || p="$default"
+  printf '%s\n' "$p"
+}
+
+engine_url() {
+  printf 'http://127.0.0.1:%s\n' "$(engine_port)"
+}
+
+# Ollama chosen in model-engine.json: its own port is the engine's address for every caller.
+record_engine_port() {
+  local support="${EARENDEL_SUPPORT_DIR:-${HOME}/Library/Application Support/Earendel}"
+  mkdir -p "$support"
+  printf '%s\n' "$1" > "${support}/.engine-port.$$"
+  mv -f "${support}/.engine-port.$$" "${support}/engine-port"
+}
+
 # The embedded engine answers Ollama's /api/version with an "engine" field; Ollama does not.
 engine_is_up() {
-  curl -sf --max-time 3 http://127.0.0.1:11434/api/version | grep -q '"engine"'
+  curl -sf --max-time 3 "$(engine_url)/api/version" | grep -q '"engine"'
 }
 
 ollama_is_up() {
@@ -150,7 +179,7 @@ ollama_is_up() {
     engine_is_up
     return
   fi
-  curl -sf -o /dev/null --max-time 3 http://127.0.0.1:11434/api/version
+  curl -sf -o /dev/null --max-time 3 "$(engine_url)/api/version"
 }
 
 stack_ready() {
@@ -213,7 +242,9 @@ ensure_task_loop() {
   # Same host and sources (the revision is a sha256): keep it while the chat mode is the same.
   case "$live" in
     *"\"revision\":\"${expected}\""*|*"\"revision\": \"${expected}\""*)
-      if [ "$(cat "${SUPPORT}/chat-mode" 2>/dev/null)" = "$CHAT_MODE" ]; then
+      # The chat it runs was given the engine's address at its start: a moved engine needs a new one.
+      if [ "$(cat "${SUPPORT}/chat-mode" 2>/dev/null)" = "$CHAT_MODE" ] \
+        && [ "$(cat "${SUPPORT}/task-loop.engine-port" 2>/dev/null)" = "$(engine_port)" ]; then
         return 0
       fi ;;
   esac
@@ -255,6 +286,7 @@ ensure_task_loop() {
       EARENDEL_OPENWEBUI_ENV_FILE="${ROOT}/.env"
   fi
   printf '%s\n' "$CHAT_MODE" > "${support}/chat-mode"
+  engine_port > "${support}/task-loop.engine-port"
   # A detached start in a session of its own; the host reads its plug-in sources from
   # SCRIPT_DIR and runs Arc's programs with this interpreter (EARENDEL_PYTHON).
   # EARENDEL_HOST_FOLLOW: the host (and the native chat it runs) stops once the app is gone.
@@ -371,28 +403,8 @@ ensure_engine() {
   if engine_is_up; then
     return 0
   fi
-  # The embedded engine's port is fixed at 11434, the one Ollama uses: with another program on it
-  # the engine cannot start. Say which program, what to do and how to try again, before starting an
-  # engine that could only fail to bind. An earendel-engine still starting is not another program.
-  local pid="" holder="" retry
-  pid="$(lsof -nP -t -iTCP:11434 -sTCP:LISTEN 2>/dev/null | head -n 1 || true)"
-  if [ -n "$pid" ]; then
-    holder="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
-    holder="${holder##*/}"
-  fi
-  case "$holder" in
-    earendel-engine) ;;
-    [Oo]llama*|"")
-      if [ -n "$holder" ] || curl -sf -o /dev/null --max-time 3 http://127.0.0.1:11434/api/version; then
-        retry="$(again)"
-        failure "Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e ${retry}."
-        exit 1
-      fi ;;
-    *)
-      retry="$(again)"
-      failure "La porta 11434, che serve al motore di Earendel, è usata da ${holder} (pid ${pid}). Chiudi quel programma e ${retry}."
-      exit 1 ;;
-  esac
+  # Another program on 11434 (Ollama, most often) is not in the way: the engine binds the next free
+  # port and records it (engine_port), which the wait below and every caller read.
   note "Avvio il motore integrato."
   local support="${HOME}/Library/Application Support/Earendel"
   mkdir -p "$support"
@@ -431,14 +443,16 @@ ensure_ollama() {
   export OLLAMA_CONTEXT_LENGTH="$EARENDEL_NUM_CTX"
   export OLLAMA_MAX_LOADED_MODELS="$EARENDEL_MODEL_SLOTS"
   export OLLAMA_KEEP_ALIVE=5m
-  if curl -sf --max-time 3 http://127.0.0.1:11434/api/version >/dev/null; then
+  # Ollama serves on its own port, 11434: every caller reads it as the engine's address.
+  record_engine_port 11434
+  if curl -sf --max-time 3 "$(engine_url)/api/version" >/dev/null; then
     return 0
   fi
   note "Avvio Ollama."
   open -a Ollama
   local i=0
   while [ "$i" -lt 30 ]; do
-    if curl -sf --max-time 3 http://127.0.0.1:11434/api/version >/dev/null; then
+    if curl -sf --max-time 3 "$(engine_url)/api/version" >/dev/null; then
       return 0
     fi
     i=$((i + 1))
@@ -575,7 +589,7 @@ start_existing() {
     install_brand
     install_chat_download
     install_support_scripts
-    docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
+    EARENDEL_ENGINE_PORT="$(engine_port)" docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
     ensure_task_loop
   else
     docker start earendel-postgres earendel-qdrant earendel-open-webui >/dev/null
@@ -860,7 +874,7 @@ ensure_searxng_settings
 install_brand
 install_chat_download
 install_support_scripts
-docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
+EARENDEL_ENGINE_PORT="$(engine_port)" docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
 ensure_task_loop
 ensure_resident
 ensure_database

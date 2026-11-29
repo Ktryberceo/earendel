@@ -1542,8 +1542,6 @@
 "Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel." = "earendel-setup is missing from the package. Download Earendel again.";
 "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel." = "The Earendel package is incomplete. Download Earendel again.";
 "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel." = "The Earendel package is incomplete: the chat is missing. Download Earendel again.";
-"Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e %@." = "Ollama is open and uses port 11434, which Earendel’s engine needs. Quit Ollama from its menu bar icon and %@.";
-"La porta 11434, che serve al motore di Earendel, è usata da %@ (pid %@). Chiudi quel programma e %@." = "Port 11434, which Earendel’s engine needs, is used by %@ (pid %@). Quit that program and %@.";
 "Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui." = "Earendel needs a Mac with at least %@ GB of memory; this one has %@ GB. Arc’s models cannot load here.";
 "La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@." = "Port %@, which Earendel needs, is used by another process: %@ (pid %@). Quit that program and %@.";
 "Qualcosa è andato storto: %@, riprende da dove era arrivato." = "Something went wrong: %@, it picks up where it stopped.";
