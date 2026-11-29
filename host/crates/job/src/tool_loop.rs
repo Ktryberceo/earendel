@@ -30,6 +30,8 @@ pub struct BackgroundRun {
     pub read: usize,
     /// The last lines of an ended command were shown as `tail` (once per run).
     pub tail_shown: bool,
+    /// An ended run kept only so its whole output can be read ([`Job::keep_output`]).
+    pub kept: bool,
 }
 
 impl std::fmt::Debug for BackgroundRun {
@@ -3786,14 +3788,15 @@ impl Job {
 
     /// An ended run whose output was cut, kept so command_status reads all of it: its id. Only the
     /// last [`KEPT_OUTPUTS`] such runs are kept (each holds up to 4 MiB).
-    fn keep_output(&self, command: &str, handle: std::sync::Arc<dyn crate::jobs_host::Background>) -> u64 {
+    pub(crate) fn keep_output(&self, command: &str, handle: std::sync::Arc<dyn crate::jobs_host::Background>) -> u64 {
         self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: true });
-            let ended: Vec<u64> = t.background.iter().filter(|r| r.handle.finished().is_some()).map(|r| r.id).collect();
-            if ended.len() > KEPT_OUTPUTS {
-                let drop: BTreeSet<u64> = ended[..ended.len() - KEPT_OUTPUTS].iter().copied().collect();
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: true, kept: true });
+            // Only kept outputs give way: a background command's unread end stays.
+            let kept: Vec<u64> = t.background.iter().filter(|r| r.kept).map(|r| r.id).collect();
+            if kept.len() > KEPT_OUTPUTS {
+                let drop: BTreeSet<u64> = kept[..kept.len() - KEPT_OUTPUTS].iter().copied().collect();
                 t.background.retain(|r| !drop.contains(&r.id));
             }
             id
@@ -3856,7 +3859,7 @@ impl Job {
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false });
             id
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
@@ -4070,7 +4073,7 @@ impl Job {
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false });
             id
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("moved", json!(true)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));

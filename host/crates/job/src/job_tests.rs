@@ -5917,6 +5917,25 @@ fn a_failed_command_shows_its_error_and_all_its_output_can_be_read() {
         }
     }
     assert_eq!(read, printed, "every line can be read");
+    // Only the last three kept outputs stay; a background command's unread end is never dropped for them.
+    let server = Arc::new(FakeRun::default());
+    *server.printed.lock().unwrap() = "served\n".into();
+    *server.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let server_id = {
+        let mut st = job.st();
+        st.tl.background_ids += 1;
+        let id = st.tl.background_ids;
+        st.tl.background.push(crate::tool_loop::BackgroundRun { id, command: "python3 serve.py".into(), handle: server.clone(), read: 0, tail_shown: false, kept: false });
+        id
+    };
+    let ids: Vec<u64> = (0..4).map(|_| {
+        let run = Arc::new(FakeRun::default());
+        *run.printed.lock().unwrap() = printed.clone();
+        *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0}));
+        job.keep_output("make", run)
+    }).collect();
+    let kept: Vec<u64> = job.st().tl.background.iter().map(|r| r.id).collect();
+    assert!(kept.contains(&server_id) && !kept.contains(&ids[0]) && ids[1..].iter().all(|i| kept.contains(i)), "{kept:?}");
 }
 
 /// Review 2026-11-29 (6e8d8242): with paging, the end of a failed build's log (where its error is)
