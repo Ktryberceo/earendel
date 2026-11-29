@@ -60,6 +60,39 @@ pub fn mac_fits(memory_bytes: u64, reserve_gb: Option<f64>, entries: &[Entry]) -
     Some(MacFit { fits: need_gb <= budget + 1e-9, need_gb, budget_gb: budget, min_memory_gb })
 }
 
+/// The memory sizes Apple silicon Macs are sold with, in GB (GiB): what "a Mac with at least N GB"
+/// can name.
+pub const MAC_MEMORY_GIB: [u32; 13] = [8, 16, 18, 24, 32, 36, 48, 64, 96, 128, 192, 256, 512];
+
+/// What the Mac check before any download says (`earendel-engine fits`, mac-setup.sh check_memory).
+#[derive(Debug, Clone, PartialEq)]
+pub enum MacCheck {
+    Fits,
+    /// Light fits this Mac, but macOS has less free now than Light and the engine's margin
+    /// ([`AVAILABLE_MARGIN_GB`]): it loads once apps are closed.
+    Tight { need_gb: f64, available_gb: f64 },
+    /// Light can never fit: the smallest Mac sold ([`MAC_MEMORY_GIB`]) whose budget, with the same
+    /// reserve, holds it.
+    Small { smallest_mac_gib: u32 },
+}
+
+/// [`MacCheck`] from [`mac_fits`], the same `reserve_gb` and macOS's free memory now (`None` when
+/// unknown: nothing is warned).
+pub fn mac_check(fit: &MacFit, reserve_gb: Option<f64>, available_gb: Option<f64>) -> MacCheck {
+    if !fit.fits {
+        let gib = |s: u32| u64::from(s) * 1024 * 1024 * 1024;
+        let smallest = MAC_MEMORY_GIB.iter().copied().find(|s| budget_gb(gib(*s), reserve_gb) + 1e-9 >= fit.need_gb);
+        // Past the largest Mac sold: the least memory the rule gives, rounded up.
+        let smallest_mac_gib = smallest.unwrap_or_else(|| (fit.min_memory_gb * 1e9 / 1_073_741_824.0).ceil() as u32);
+        return MacCheck::Small { smallest_mac_gib };
+    }
+    let need_gb = fit.need_gb + AVAILABLE_MARGIN_GB;
+    match available_gb {
+        Some(available_gb) if available_gb < need_gb => MacCheck::Tight { need_gb, available_gb },
+        _ => MacCheck::Fits,
+    }
+}
+
 /// Why a resident waits to load: GB it needs (with Light still to load and the margin), GB macOS has
 /// free beside the loaded models, and how much swap grew in the recent window when that stops it.
 #[derive(Debug, Clone, PartialEq)]

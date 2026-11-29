@@ -127,11 +127,24 @@ pub fn current(model: &str, models: &Models) -> bool {
 /// mandare il Mac in swap: …»): its own sentence, then what frees the memory.
 pub fn not_loaded(name: &str, reason: &str) -> String {
     let reason = reason.trim().trim_end_matches('.');
-    if reason.contains("non entra") {
-        let fit = reason.split(". Non lo carico").next().unwrap_or(reason).trim_end_matches('.');
+    // The engine writes its reasons in the app's language (engine/policy.rs, i18n en.rs).
+    if reason.contains("non entra") || reason.contains("does not fit") {
+        let fit = reason.split(". Non lo carico").next().unwrap_or(reason);
+        let fit = fit.split(". I am not loading it").next().unwrap_or(fit).trim_end_matches('.');
         return format!("{fit}. Chiudi le app che usano più memoria e premi Riprova.");
     }
     format!("{name} non si è caricato: {reason}. Premi Riprova.")
+}
+
+/// A level larger than all the memory this Mac gives the models (`need_gb` against `budget_gb`, the
+/// engine's own numbers): no app to close and no Riprova helps, a smaller model does.
+pub fn too_big(name: &str, need_gb: f64, budget_gb: f64) -> String {
+    let gb = |v: f64| format!("{v:.1}").replace('.', ",");
+    format!(
+        "{name} ha bisogno di {} GB, più dei {} che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per {name} un modello più piccolo, poi premi Riprova.",
+        gb(need_gb),
+        gb(budget_gb)
+    )
 }
 
 /// The model a level uses, as a person reads it (2026-11-26, founder: a level is always named with
@@ -154,9 +167,55 @@ pub fn named(label: &str, title: &str) -> String {
     }
 }
 
-/// How long startup waits for the engine to load a level in place of one that does not fit: the
-/// engine's reaper tries every 5 s, and Medium's 31 GB read from the SSD in well under a minute.
-pub const LEVEL_WAIT_S: f64 = 180.0;
+/// Looks at the engine (2 s apart) with nothing loading and no level loaded before startup says no
+/// level fits now: the engine's reaper tries every 5 s, so two minutes idle is the engine's own
+/// answer. While the engine says it is loading a model, startup waits with no limit (founder: a slow
+/// model is never cut by a clock, only a dead process is stopped).
+pub const LEVEL_IDLE_LOOKS: usize = 60;
+
+/// How long a model has been loading or answering, as the window says it: «40 s», «3 min».
+pub fn waited(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{} min", seconds / 60)
+    }
+}
+
+/// What the engine says while setup waits for a load or an answer (`loading`: the router is loading
+/// `model`, `Some(false)` it answers but is not loading it, `None` it does not answer).
+pub fn watch_detail(since: &str, loading: Option<bool>) -> String {
+    match loading {
+        Some(true) => format!("Da {since}: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo."),
+        Some(false) => format!("Da {since}: il motore ci sta lavorando. Aspetto la sua risposta, senza limite di tempo."),
+        None => format!("Da {since}: il motore non risponde adesso. Aspetto la sua risposta."),
+    }
+}
+
+/// The engine's `GET /earendel/slots` `loading` list (the embedded engine), or whether it answers
+/// at all (`/api/version`, Ollama): `Some(true)` when `model` is among the models loading now.
+fn engine_state(url: &str, model: &str) -> Option<bool> {
+    let read = |path: &str| http::urlopen(&Request::get(format!("{url}{path}"), 5.0)).and_then(|mut r| r.read_all());
+    if let Ok(body) = read("/earendel/slots") {
+        if let Ok(data) = pyjson::loads_bytes(&body) {
+            if let Some(Val::List(names)) = data.get("loading") {
+                return Some(names.iter().any(|n| py_eq(n, &Val::Str(model.into()))));
+            }
+        }
+    }
+    read("/api/version").ok().map(|_| false)
+}
+
+/// The watcher beside a pending load or answer: every `every` seconds until `done` closes, what the
+/// engine says and for how long ([`watch_detail`]) goes to `sink`.
+fn watch(url: &str, model: &str, every: f64, done: std::sync::mpsc::Receiver<()>, sink: Box<dyn Fn(&str, &str) + Send>) {
+    let started = std::time::Instant::now();
+    let message = format!("Carico {} in memoria…", label(model).unwrap_or(model));
+    while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = done.recv_timeout(std::time::Duration::from_secs_f64(every)) {
+        let since = waited(started.elapsed().as_secs());
+        sink(&message, &watch_detail(&since, engine_state(url, model)));
+    }
+}
 
 /// Why no level loaded at all, and the one thing to do.
 pub fn no_level(reason: &str) -> String {
@@ -164,6 +223,15 @@ pub fn no_level(reason: &str) -> String {
         "Nessun livello di Arc entra adesso nella memoria libera del Mac: {}. Chiudi le app che usano più memoria e premi Riprova.",
         reason.trim().trim_end_matches('.')
     )
+}
+
+/// `report(phase, message, detail, percent)` as the window reads it: one `EARENDEL_MODEL` line.
+fn print_report(phase: &str, message: &str, detail: &str, percent: Val) {
+    let body = py::dict(vec![("phase", py::s(phase)), ("message", py::s(message)), ("detail", py::s(detail)), ("percent", percent)]);
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "EARENDEL_MODEL {}", py::dumps(&body, false, None));
+    let _ = out.flush();
 }
 
 fn runtime(message: impl Into<String>) -> PyExc {
@@ -251,11 +319,7 @@ pub trait Prepare {
 
     /// `report(phase, message, detail="", percent=None)`
     fn report(&self, phase: &str, message: &str, detail: &str, percent: Val) {
-        let body = py::dict(vec![("phase", py::s(phase)), ("message", py::s(message)), ("detail", py::s(detail)), ("percent", percent)]);
-        use std::io::Write;
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "EARENDEL_MODEL {}", py::dumps(&body, false, None));
-        let _ = out.flush();
+        print_report(phase, message, detail, percent);
     }
 
     /// Installed model names mapped to their weight format (gguf, safetensors).
@@ -344,8 +408,9 @@ pub trait Prepare {
     }
 
     /// Light was refused because the level the engine plans does not fit now (2026-11-26 00:43):
-    /// the engine loads the largest level that fits in its place within seconds. The first level
-    /// loaded that answers, largest first; `Err` with `reason` when none does in [`LEVEL_WAIT_S`].
+    /// the engine loads the largest level that fits in its place. The first level loaded that
+    /// answers, largest first, waited for as long as the engine says it is loading one; `Err` with
+    /// `reason` once the engine has had nothing loading and no level loaded for [`LEVEL_IDLE_LOOKS`].
     fn wait_for_level(&self, reason: &str) -> PyResult<&'static str> {
         self.report(
             "loading",
@@ -353,24 +418,83 @@ pub trait Prepare {
             &format!("{}.", reason.trim().trim_end_matches('.')),
             Val::Null,
         );
-        let tries = (LEVEL_WAIT_S / 2.0).ceil() as usize;
-        for attempt in 0..=tries {
+        let mut idle = 0;
+        loop {
             let loaded = self.loaded_names()?;
             for model in [HEAVY, MEDIUM, LIGHT] {
                 if !loaded.iter().any(|u| py_eq(u, &Val::Str(model.into()))) {
                     continue;
                 }
-                match self.touch(model) {
+                match self.watched(model, || self.touch(model)) {
                     Ok(_) => return Ok(model),
                     Err(error) if error.is("Exception") => {}
                     Err(error) => return Err(error),
                 }
             }
-            if attempt < tries {
-                self.sleep(2.0);
+            // Unknown (the engine did not answer the look, or it is Ollama) is neither: only
+            // "nothing loading" counts.
+            match self.engine_loading() {
+                Some(true) => idle = 0,
+                Some(false) => idle += 1,
+                None => {}
             }
+            if idle > LEVEL_IDLE_LOOKS {
+                return Err(runtime(no_level(reason)));
+            }
+            self.sleep(2.0);
         }
-        Err(runtime(no_level(reason)))
+    }
+
+    /// Whether the engine is loading any model now (`GET /earendel/slots`, `loading`, from the
+    /// engine's memory); `None` when it does not say (no answer, or an engine without that list).
+    fn engine_loading(&self) -> Option<bool> {
+        let data = http::urlopen(&Request::get(format!("{}/earendel/slots", self.config().ollama_url), 5.0))
+            .and_then(|mut r| r.read_all())
+            .and_then(|b| pyjson::loads_bytes(&b))
+            .ok()?;
+        match data.get("loading") {
+            Some(Val::List(names)) => Some(!names.is_empty()),
+            _ => None,
+        }
+    }
+
+    /// Where the watcher's lines go (from its own thread): the window's `loading` line.
+    fn progress_sink(&self) -> Box<dyn Fn(&str, &str) + Send> {
+        Box::new(|message, detail| print_report("loading", message, detail, Val::Null))
+    }
+
+    /// Seconds between the watcher's looks at the engine.
+    fn watch_every(&self) -> f64 {
+        15.0
+    }
+
+    /// `work` (a load or an answer of `model`) with the watcher beside it: no clock ends it, the
+    /// window hears what the engine says ([`watch`]).
+    fn watched<T>(&self, model: &str, work: impl FnOnce() -> T) -> T {
+        let (url, every, sink) = (self.config().ollama_url.clone(), self.watch_every(), self.progress_sink());
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || watch(&url, model, every, wait, sink));
+            let outcome = work();
+            drop(done);
+            outcome
+        })
+    }
+
+    /// `model` loaded and answering one short known question, followed through the engine
+    /// ([`Prepare::watched`]). A request that failed without the engine's own error (a connection
+    /// closed by an engine that died) with the engine no longer answering names it, with its log.
+    fn ready(&self, model: &str) -> PyResult<()> {
+        let outcome = self.watched(model, || self.warm(model).and_then(|()| self.touch(model).map(|_| ())));
+        match outcome {
+            // Not the engine's own error (an HTTP answer, or RuntimeError for what it wrote): the
+            // connection itself failed.
+            Err(error) if error.is("Exception") && !error.is("RuntimeError") && error.http.is_none() && engine_state(&self.config().ollama_url, model).is_none() => Err(runtime(format!(
+                "il motore dei modelli si è fermato mentre caricava {} (il registro è in Application Support/Earendel/engine.log)",
+                label(model).unwrap_or(model)
+            ))),
+            other => other,
+        }
     }
 
     /// `Path.home()`
@@ -435,6 +559,36 @@ pub trait Prepare {
         }
     }
 
+    /// GB `model`'s level needs and the GB this Mac gives all models, when the first is larger
+    /// (`GET /earendel/machine`: its `roles` and `budget_gb`); `None` when it fits or nobody says.
+    fn never_fits(&self, model: &str) -> Option<(f64, f64)> {
+        let role = match model {
+            LIGHT => "light",
+            MEDIUM => "medium",
+            HEAVY => "heavy",
+            _ => return None,
+        };
+        let data = http::urlopen(&Request::get(format!("{}/earendel/machine", self.config().ollama_url), 10.0))
+            .and_then(|mut r| r.read_all())
+            .and_then(|b| pyjson::loads_bytes(&b))
+            .ok()?;
+        let number = |v: Option<&Val>| v.and_then(py::as_f64);
+        let budget = number(data.get("budget_gb"))?;
+        let Some(Val::List(rows)) = data.get("roles") else { return None };
+        let need = rows.iter().find(|r| r.get("role").is_some_and(|v| py_eq(v, &Val::Str(role.into())))).and_then(|r| number(r.get("gb")))?;
+        (need > budget + 1e-9).then_some((need, budget))
+    }
+
+    /// Why Light did not load, and the one thing to do: [`too_big`] when the engine's numbers say it
+    /// can never fit this Mac, else [`not_loaded`].
+    fn light_not_loaded(&self, reason: &str) -> PyExc {
+        let light = label(LIGHT).unwrap_or(LIGHT);
+        runtime(match self.never_fits(LIGHT) {
+            Some((need, budget)) => too_big(light, need, budget),
+            None => not_loaded(light, reason),
+        })
+    }
+
     /// Ollama is the engine only when `EARENDEL_MODEL_ENGINE` says `ollama` (mac-setup.sh passes
     /// `earendel-engine selected`, whose rule is `settings::choose`); anything else is the embedded
     /// engine, whatever answers on the model port.
@@ -466,7 +620,7 @@ pub trait Prepare {
         for model in &order {
             let name = label(model).unwrap_or(model);
             self.report("loading", &format!("Carico {name} in memoria…"), "Lo carico e controllo che risponda a una domanda breve.", Val::Null);
-            let outcome = self.warm(model).and_then(|()| self.touch(model).map(|_| ()));
+            let outcome = self.ready(model);
             match outcome {
                 Ok(()) => {}
                 Err(error) if error.is("Exception") && *model == HEAVY => heavy_error = Some(ollama_reason(&error)),
@@ -481,7 +635,7 @@ pub trait Prepare {
             let memory = ["memory", "memoria"].iter().any(|w| reason.contains(w));
             let light = label(LIGHT).unwrap_or(LIGHT);
             if !memory || reason.trim_start().starts_with(light) {
-                return Err(runtime(not_loaded(light, reason)));
+                return Err(self.light_not_loaded(reason));
             }
             // The engine loads the largest level that fits in place of the planned one: startup
             // waits for it, never ends without a chat while some level fits.
@@ -553,7 +707,7 @@ pub trait Prepare {
         let mut light_error: Option<String> = None;
         for model in &order {
             self.report("loading", &format!("Carico {} in memoria…", short(model)), "Lo carico e controllo che risponda a una domanda breve.", Val::Null);
-            match self.warm(model).and_then(|()| self.touch(model).map(|_| ())) {
+            match self.ready(model) {
                 Ok(()) => {}
                 Err(error) if error.is("Exception") && *model != LIGHT => level_error = Some(ollama_reason(&error)),
                 Err(error) if error.is("Exception") => light_error = Some(ollama_reason(&error)),
@@ -563,7 +717,7 @@ pub trait Prepare {
         if let Some(reason) = &light_error {
             let memory = ["memory", "memoria"].iter().any(|w| reason.contains(w));
             if !memory || reason.trim_start().starts_with(short(LIGHT)) {
-                return Err(runtime(not_loaded(short(LIGHT), reason)));
+                return Err(self.light_not_loaded(reason));
             }
             let level = self.wait_for_level(level_error.as_deref().unwrap_or(reason))?;
             if level != working {
@@ -787,7 +941,7 @@ pub trait Prepare {
                 "I download sono terminati. Lo carico e controllo che risponda a una domanda breve.",
                 Val::Null,
             );
-            if let Err(error) = self.warm(model) {
+            if let Err(error) = self.watched(model, || self.warm(model)) {
                 if !error.is("Exception") {
                     return Err(error);
                 }
@@ -798,7 +952,7 @@ pub trait Prepare {
                 continue;
             }
             // Loaded is not ready: one short known answer proves it generates (Hermes's rule).
-            if let Err(error) = self.touch(model) {
+            if let Err(error) = self.watched(model, || self.touch(model)) {
                 if !error.is("Exception") {
                     return Err(error);
                 }

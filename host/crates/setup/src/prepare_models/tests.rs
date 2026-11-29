@@ -46,6 +46,16 @@ struct Fake {
     states: RefCell<Vec<(String, String)>>,
     metadata: Option<Val>,
     metadata_calls: RefCell<usize>,
+    /// The engine's numbers for a level larger than this Mac's budget (`GET /earendel/machine`).
+    never: Option<(f64, f64)>,
+    /// Looks at the engine during which it says it is loading a model (`GET /earendel/slots`).
+    loading_looks: RefCell<usize>,
+    /// Looks during which the engine cannot say (its router busy), before `loading_looks`.
+    unknown_looks: RefCell<usize>,
+    /// What the watcher said while a load or answer was pending (another thread).
+    progress: Arc<Mutex<Vec<(String, String)>>>,
+    /// Seconds between the watcher's looks; `None`: the default.
+    every: Option<f64>,
     lock: Arc<Mutex<bool>>,
     sys: SetupSystem,
     over: Overrides,
@@ -173,6 +183,33 @@ impl Prepare for Fake {
 
     fn light_yields(&self) -> PyResult<bool> {
         Ok(self.yields)
+    }
+
+    fn never_fits(&self, _model: &str) -> Option<(f64, f64)> {
+        self.never
+    }
+
+    fn engine_loading(&self) -> Option<bool> {
+        let mut unknown = self.unknown_looks.borrow_mut();
+        if *unknown > 0 {
+            *unknown -= 1;
+            return None;
+        }
+        let mut left = self.loading_looks.borrow_mut();
+        if *left == 0 {
+            return Some(false);
+        }
+        *left -= 1;
+        Some(true)
+    }
+
+    fn progress_sink(&self) -> Box<dyn Fn(&str, &str) + Send> {
+        let progress = self.progress.clone();
+        Box::new(move |message, detail| progress.lock().unwrap().push((message.into(), detail.into())))
+    }
+
+    fn watch_every(&self) -> f64 {
+        self.every.unwrap_or(15.0)
     }
 
     fn ollama_chosen(&self) -> bool {
@@ -882,6 +919,46 @@ fn test_light_that_does_not_fit_says_what_to_do_once() {
     );
 }
 
+/// The same refusal in the English app: the engine writes its reasons in the app's language, and
+/// the setup said «Premi Riprova» after the whole engine sentence, «I am not loading it…» included.
+#[test]
+fn test_light_that_does_not_fit_now_in_english_says_what_to_do_once() {
+    let refusal = "Arc Light does not fit in memory with what the Mac has open now (it needs 9.4 GB including the margin, macOS has 5.1 free). I am not loading it so the Mac does not swap: it loads by itself as soon as there is room.";
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf")]))].into();
+    let body = serde_json::json!({"error": refusal}).to_string().into_bytes();
+    *fake.warm_errors.borrow_mut() = vec![Some(PyExc::http_error("http://127.0.0.1:11434/api/generate", 503, "Service Unavailable", body))].into();
+    fake.loaded = Some(vec![]);
+    let error = fake.prepare().unwrap_err();
+    assert_eq!(
+        error.message,
+        "Arc Light does not fit in memory with what the Mac has open now (it needs 9.4 GB including the margin, macOS has 5.1 free). Chiudi le app che usano più memoria e premi Riprova."
+    );
+}
+
+/// A Light larger than everything this Mac gives the models (a custom file, or the person's own
+/// reserve): closing apps and Riprova never help, and the window said they would. The engine's own
+/// numbers (`GET /earendel/machine`: the level's GB against the budget) decide it, not its sentence.
+#[test]
+fn test_light_larger_than_this_macs_budget_names_the_way_out() {
+    let refusal = "Arc Light non entra adesso in memoria accanto ai modelli che restano caricati (servono 14,2 GB, ne restano 9,2 dei 9,2 per i modelli). Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.";
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.never = Some((14.2, 9.18));
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf")]))].into();
+    *fake.warm_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", refusal))].into();
+    fake.loaded = Some(vec![]);
+    let error = fake.prepare().unwrap_err();
+    assert_eq!(
+        error.message,
+        "Arc Light ha bisogno di 14,2 GB, più dei 9,2 che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per Arc Light un modello più piccolo, poi premi Riprova."
+    );
+    assert!(!error.message.contains("Chiudi le app"));
+}
+
 /// 2026-11-26 00:43 (~/Library/Logs/Earendel/Setup/20261126-004353-9b52e7f4): Heavy (Qwen3.6 35B-A3B
 /// Q8) needed 45.2 GB with the margin and macOS had 44.7; Light's short answer was refused with
 /// Heavy's numbers and the setup stopped with exit 1, no chat, though Medium and Light fit. The engine
@@ -1013,4 +1090,84 @@ fn test_medium_not_ready_this_time_says_why_and_who_answers() {
     fake.prepare().unwrap();
     let last = fake.reports.borrow().last().cloned().unwrap();
     assert_eq!(last.2, "Arc Medium (Qwen3.8 27B) non è pronto in questo avvio: llama-server could not load qwen3.8-27b: bad file. Intanto rispondo con Arc Light (Gemma 4 E4B).", "{last:?}");
+}
+
+
+/// Founder decision: setup never gives up on a model that is still loading or answering. The level
+/// the engine loads in place of the planned one is waited for as long as the engine says it is
+/// loading one (here 300 looks, ten minutes at a look every 2 s: the old clock gave up at 180 s).
+#[test]
+fn test_a_level_the_engine_is_still_loading_is_waited_for_without_a_clock() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "gguf"), (MEDIUM, "gguf")]))].into();
+    *fake.touch_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", HEAVY_WAITS)), Some(PyExc::new("RuntimeError", HEAVY_WAITS))].into();
+    let mut seq: Vec<Vec<Val>> = (0..300).map(|_| vec![]).collect();
+    seq.push(vec![Val::Str(MEDIUM.into())]);
+    seq.push(vec![Val::Str(MEDIUM.into())]);
+    *fake.loaded_seq.borrow_mut() = seq.into();
+    *fake.loading_looks.borrow_mut() = 300;
+    fake.loaded = Some(vec![]);
+    fake.prepare().unwrap();
+    assert!(*fake.sleeps.borrow() >= 300, "it waited while the engine loaded: {}", fake.sleeps.borrow());
+    let reports = fake.reports.borrow();
+    assert_eq!(reports.last().unwrap().1, "Arc Medium (Qwen3.8 27B) pronto.", "{:?}", reports.last());
+}
+
+/// While warm or touch waits for the engine, the window hears how long it has been and what the
+/// engine says (it is loading the model), never a deadline.
+#[test]
+fn test_a_slow_load_is_followed_through_the_engine() {
+    let engine = FakeServer::start(|seen, stream| {
+        if seen.path == "/earendel/slots" {
+            respond(stream, 200, serde_json::json!({"loading": [LIGHT]}).to_string().as_bytes());
+        } else if seen.path == "/api/generate" {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            respond(stream, 200, br#"{"response": "Paris"}"#);
+        } else {
+            respond(stream, 404, b"{}");
+        }
+    });
+    let mut fake = Fake::new(&engine.url);
+    fake.warm_native = true;
+    fake.every = Some(0.1);
+    fake.ready(LIGHT).unwrap();
+    let progress = fake.progress.lock().unwrap().clone();
+    assert!(!progress.is_empty(), "nothing was said while it waited");
+    let (message, detail) = &progress[0];
+    assert_eq!(message, "Carico Arc Light in memoria…");
+    assert!(detail.starts_with("Da ") && detail.ends_with(": il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo."), "{detail}");
+}
+
+/// An engine that dies while it loads closes the connection: setup says so at once, with where its
+/// log is, instead of a socket error.
+#[test]
+fn test_an_engine_that_dies_while_loading_is_named() {
+    let engine = FakeServer::start(|_seen, stream| {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+    });
+    let mut fake = Fake::new(&engine.url);
+    fake.warm_native = true;
+    let error = fake.ready(LIGHT).unwrap_err();
+    assert_eq!(error.message, "il motore dei modelli si è fermato mentre caricava Arc Light (il registro è in Application Support/Earendel/engine.log)");
+}
+
+/// A router that does not answer while it maps a model says neither "loading" nor "nothing
+/// loading": those looks never count toward giving up.
+#[test]
+fn test_looks_the_engine_cannot_answer_are_not_idle() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "gguf"), (MEDIUM, "gguf")]))].into();
+    *fake.touch_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", HEAVY_WAITS)), Some(PyExc::new("RuntimeError", HEAVY_WAITS))].into();
+    let mut seq: Vec<Vec<Val>> = (0..200).map(|_| vec![]).collect();
+    seq.push(vec![Val::Str(MEDIUM.into())]);
+    seq.push(vec![Val::Str(MEDIUM.into())]);
+    *fake.loaded_seq.borrow_mut() = seq.into();
+    *fake.unknown_looks.borrow_mut() = 200;
+    fake.loaded = Some(vec![]);
+    fake.prepare().unwrap();
+    assert_eq!(fake.reports.borrow().last().unwrap().1, "Arc Medium (Qwen3.8 27B) pronto.");
 }

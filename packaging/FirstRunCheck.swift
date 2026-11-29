@@ -262,7 +262,25 @@ enum FirstRunCheck {
                      "Rispondo con Arc Medium (Gemma 4 26B-A4B), il livello che entra nella memoria di questo Mac. Arc Heavy (Qwen3.6 35B-A3B) è per i Mac con più memoria: lo uso quando lo scegli.",
                      "Rispondo con Arc Light (Qwen3.5 4B), il livello che entra nella memoria di questo Mac.",
                      "Arc Medium (Gemma 4 26B-A4B) non è pronto in questo avvio: bad file. Intanto rispondo con Arc Light (Qwen3.5 4B).",
-                     "Arc Medium (Gemma 4 26B-A4B) si scarica in background: intanto rispondo con Arc Light (Qwen3.5 4B), poi Arc Medium prende il suo posto da solo."]
+                     "Arc Medium (Gemma 4 26B-A4B) si scarica in background: intanto rispondo con Arc Light (Qwen3.5 4B), poi Arc Medium prende il suo posto da solo.",
+                     "Arc Light ha bisogno di 11.0 GB liberi per caricarsi; macOS ne ha liberi 6.4 adesso.",
+                     "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.",
+                     "Arc Light ha bisogno di 14,2 GB, più dei 9,2 che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per Arc Light un modello più piccolo, poi premi Riprova.",
+                     "Arc Light does not fit in memory with what the Mac has open now (it needs 9.4 GB including the margin, macOS has 5.1 free). Chiudi le app che usano più memoria e premi Riprova.",
+                     "Da 3 min: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.",
+                     "Da 40 s: il motore ci sta lavorando. Aspetto la sua risposta, senza limite di tempo.",
+                     "Da 2 min: il motore non risponde adesso. Aspetto la sua risposta.",
+                     "Arc Light non si è caricato: il motore dei modelli si è fermato mentre caricava Arc Light (il registro è in Application Support/Earendel/engine.log). Premi Riprova.",
+                     "Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.",
+                     "Questo file non è una copia di Earendel: scegli un file .earendel-backup.",
+                     "La porta 47321 è usata da un altro programma (nginx, pid 42): chiudilo e riprova il ripristino.",
+                     "La copia è danneggiata: open-webui/webui.db non corrisponde al suo elenco dei file.",
+                     "La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.",
+                     "Le conversazioni della versione precedente non sono ancora qui.",
+                     "Ho portato nella chat 12 conversazioni della versione precedente.",
+                     "Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.",
+                     "Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.",
+                     "Non sono riuscito a portarle nella chat: la chat non ha preso le conversazioni (busy). Riprovo al prossimo avvio."]
         for line in lines {
             let shown = setupText(line)
             expect(english ? shown != line : shown == line, "runner line \(english ? "translated" : "kept"): \(line) -> \(shown)")

@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 import UserNotifications
 import WebKit
 
@@ -448,6 +449,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         settings.onVerify = { [weak self] host in self?.verifyEarendel(over: host) }
         settings.onExportDiagnostics = { [weak self] host in self?.exportRuntimeDiagnostics(over: host) }
         settings.onBackup = { [weak self] in self?.makeBackup(nil) }
+        settings.onRestore = { [weak self] in self?.restoreBackup(nil) }
         settings.latestBackup = { latestBackup() }
         return settings
     }
@@ -468,6 +470,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         guard !token.isEmpty || heavyToken.isEmpty else { return }
         heavyToken = token
         client.token = token
+        // Arc's terminal tab took the token once, when the workspace was built (startWorkspace).
+        panelArc.client.token = token
         arcActivity.start(token: token)
         clientApprovals.start(token: token)
         startRoutines(token: token)
@@ -740,7 +744,69 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
 
     /// Setup's progress lines go to the setup screen.
     private func preparationLine(_ line: String) {
+        if let state = dockerChatsState(line) {
+            dockerChatsWaiting = state
+            return
+        }
         setupView.receive(line)
+    }
+
+    /// The conversations of the chat in Docker wait for Docker (setup's EARENDEL_DOCKER_CHATS): the
+    /// state, asked about once the chat opens.
+    private var dockerChatsWaiting: String?
+
+    /// Once the chat is open: the conversations of the earlier install whose chat ran in Docker are
+    /// readable only with Docker running. Without Docker Desktop the person reads where they are and
+    /// how they come over; with it stopped, Earendel offers to open it and bring them over as soon as
+    /// it answers (earendel-setup docker-chats, every 5 s for up to 10 minutes; after that, at the
+    /// next start with Docker open).
+    private func offerDockerChats() {
+        guard let state = dockerChatsWaiting else { return }
+        dockerChatsWaiting = nil
+        let alert = NSAlert()
+        alert.messageText = L("Le conversazioni della versione con Docker non sono ancora qui.")
+        if state == "docker-missing" {
+            alert.informativeText = L("Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker Desktop, che non è su questo Mac. Installalo da docker.com e aprilo: al prossimo avvio di Earendel le porto nella chat.")
+            alert.runModal()
+            return
+        }
+        alert.informativeText = L("Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker acceso. Apro Docker Desktop e le porto nella chat appena è pronto?")
+        alert.addButton(withTitle: L("Apri Docker e portale qui"))
+        alert.addButton(withTitle: L("Più tardi"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let docker = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.docker.docker") {
+            NSWorkspace.shared.openApplication(at: docker, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+        }
+        DispatchQueue.global(qos: .utility).async {
+            var answer = DockerChatsAnswer.dockerStopped
+            for _ in 0..<120 {
+                let (status, output) = runBundled("earendel-setup", ["docker-chats"]) ?? (1, "")
+                answer = dockerChatsAnswer(status: status, output: output)
+                if answer != .dockerStopped { break }
+                Thread.sleep(forTimeInterval: 5)
+            }
+            DispatchQueue.main.async {
+                let done = NSAlert()
+                switch answer {
+                case let .imported(count):
+                    done.messageText = L("Ho portato nella chat \(count) conversazioni della versione con Docker.")
+                    done.informativeText = L("Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.")
+                    self.refreshSessions()
+                case .nothing:
+                    done.messageText = L("Le conversazioni della versione con Docker sono già nella chat.")
+                case .dockerStopped:
+                    done.messageText = L("Docker non si è avviato.")
+                    done.informativeText = L("Le porto nella chat al prossimo avvio di Earendel con Docker aperto.")
+                case .dockerMissing:
+                    done.messageText = L("Docker Desktop non è su questo Mac.")
+                    done.informativeText = L("Installalo da docker.com e aprilo: al prossimo avvio di Earendel le porto nella chat.")
+                case let .failed(reason):
+                    done.messageText = L("Non sono riuscito a portare le conversazioni della versione con Docker.")
+                    done.informativeText = (reason.isEmpty ? "" : setupText(reason) + "\n\n") + L("Riprovo al prossimo avvio di Earendel.")
+                }
+                done.runModal()
+            }
+        }
     }
 
     private func add(_ line: String) {
@@ -820,7 +886,34 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
+        // No session (client.token is set above): the one the person makes on the page is taken.
+        if client.token.isEmpty { startTokenRecovery() }
+        DispatchQueue.main.async { [weak self] in self?.offerDockerChats() }
         setToken(token)
+    }
+
+    private var tokenRecovery: Timer?
+
+    /// No session at launch (the sign-in refused and none could be made on this Mac: the chat in
+    /// Docker with a changed password): the chat shows its own sign-in page, and once the person signs
+    /// in there its session reaches the sidebar, Settings and the panels (recoveredToken), checked
+    /// with the chat first. Every 2 s until the app has a token.
+    private func startTokenRecovery() {
+        guard tokenRecovery == nil else { return }
+        tokenRecovery = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            guard let self, self.client.token.isEmpty else {
+                timer.invalidate()
+                self?.tokenRecovery = nil
+                return
+            }
+            self.webView?.evaluateJavaScript("localStorage.getItem('token')") { value, _ in
+                guard let token = recoveredToken(page: value, chat: self.client.token) else { return }
+                Task {
+                    guard await sessionWorks(token) else { return }
+                    await MainActor.run { self.setToken(token) }
+                }
+            }
+        }
     }
 
     private func showFile(_ url: URL) {
@@ -1236,7 +1329,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let italian = !L10n.isEnglish
         let ask = NSAlert()
         ask.messageText = L("Faccio una copia.")
-        var detail = L("Copio la chat, i progetti e le impostazioni in un archivio cifrato in Application Support/Earendel/backups. La chat resta aperta. I modelli restano dove sono.")
+        var detail = L("Copio la chat, i progetti, la memoria di Arc e le impostazioni in un archivio cifrato in Application Support/Earendel/backups. La chat resta aperta.")
+        // What stays out on purpose, one line per kind (native_backup.rs left_out_lines, NOT_COPIED).
+        detail += L("\n\nNon copio:") + backupLeftOut().map { "\n• " + $0 }.joined()
         if let latest = latestBackup() {
             detail += L("\n\nUltima copia: \(latest)")
         }
@@ -1254,8 +1349,89 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 self.settings.backup.isEnabled = true
                 self.settings.showLatestBackup()
                 let done = NSAlert()
-                done.messageText = result
+                done.messageText = result.title
+                done.informativeText = result.detail
                 done.runModal()
+            }
+        }
+    }
+
+    /// Ripristina una copia (Impostazioni › Memoria e copia): the person picks an archive and says
+    /// yes; earendel-setup opens and checks it, stops the host and the chat, moves what is there to
+    /// backups/before-restore-… and puts the copy in place; then Earendel opens again on it. A copy
+    /// made on another Mac asks for that Mac's backup.key.
+    @objc func restoreBackup(_ sender: Any?) {
+        guard !backingUp else { return }
+        let panel = NSOpenPanel()
+        panel.message = L("Scegli la copia da ripristinare.")
+        panel.directoryURL = backupsFolder()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if let type = UTType(filenameExtension: "earendel-backup") { panel.allowedContentTypes = [type] }
+        guard panel.runModal() == .OK, let archive = panel.url else { return }
+        let ask = NSAlert()
+        ask.messageText = L("Ripristino questa copia?")
+        ask.informativeText = L("Chat, progetti, memoria di Arc e impostazioni tornano come in \(archive.lastPathComponent). Quello che c’è adesso non si cancella: lo sposto in Application Support/Earendel/backups. Earendel ferma la chat, ripristina la copia e si riapre.")
+        // The restore stops the host, so Arc's running work stops too: said first, as the quit does.
+        if quitNeedsQuestion(runningTurns: arcActivity.runningTurns, relaunching: false) {
+            ask.informativeText += L("\n\nArc sta ancora lavorando: il ripristino ferma il lavoro in corso.")
+        }
+        ask.addButton(withTitle: L("Ripristina"))
+        ask.addButton(withTitle: L("Annulla"))
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        restore(archive, key: nil)
+    }
+
+    private func restore(_ archive: URL, key: URL?) {
+        backingUp = true
+        settings.backup.isEnabled = false
+        settings.restore.isEnabled = false
+        settings.restoreRow?.say(L("Ripristino in corso…"))
+        // The host and the chat stop on purpose: nothing restarts them meanwhile (serviceHealth).
+        quitting = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let (status, output) = runRestore(archive: archive, key: key)
+            DispatchQueue.main.async {
+                self.backingUp = false
+                self.settings.backup.isEnabled = true
+                self.settings.restore.isEnabled = true
+                self.settings.restoreRow?.say("")
+                let outcome = restoreOutcome(status: status, output: output)
+                if case .restored = outcome {} else {
+                    // Nothing changed: the services come back if the restore stopped them.
+                    self.quitting = false
+                }
+                let alert = NSAlert()
+                switch outcome {
+                case let .restored(files, aside, keyInstalled):
+                    alert.messageText = L("Copia ripristinata.")
+                    var detail = L("\(files) file tornati come nella copia. Quello che c’era prima è in \(aside).")
+                    if keyInstalled { detail += L(" La chiave che hai scelto è ora la chiave delle copie di questo Mac.") }
+                    alert.informativeText = detail + L("\n\nEarendel si riapre adesso.")
+                    alert.addButton(withTitle: L("Riapri"))
+                    alert.runModal()
+                    relaunch()
+                case let .needsKey(message):
+                    alert.messageText = L("Serve la chiave di questa copia.")
+                    alert.informativeText = setupText(message)
+                    alert.addButton(withTitle: L("Scegli la chiave…"))
+                    alert.addButton(withTitle: L("Annulla"))
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    let pick = NSOpenPanel()
+                    pick.message = L("Scegli il file backup.key del Mac che ha fatto la copia.")
+                    pick.canChooseDirectories = false
+                    pick.allowsMultipleSelection = false
+                    pick.showsHiddenFiles = true
+                    guard pick.runModal() == .OK, let chosen = pick.url else { return }
+                    self.restore(archive, key: chosen)
+                case let .failed(message, servicesStopped):
+                    alert.messageText = L("Il ripristino non è riuscito.")
+                    alert.informativeText = setupText(message) + L("\n\nNon ho cambiato niente: chat, progetti e impostazioni sono come prima.")
+                        + (servicesStopped ? L(" Riavvio la chat.") : "")
+                    alert.runModal()
+                    // The restore had stopped the host and the chat: they start again now.
+                    if servicesStopped { self.restartServices() }
+                }
             }
         }
     }
@@ -2700,7 +2876,43 @@ private func jsString(_ value: String) -> String {
         .replacingOccurrences(of: "\n", with: "")
 }
 
+/// The chat's session for the app: the sign-in with .env's first-run password, else (the chat
+/// refused it: the password was changed in the chat) the session of .env's account made from this
+/// Mac's own files (`earendel-setup session-token`, host/crates/setup/src/session.rs), once the chat
+/// accepts it. Nil for the chat in Docker with a changed password: startTokenRecovery then takes the
+/// session the person makes on the chat's page.
 private func localSession() async -> LocalSession? {
+    if let signed = await signedInSession() { return signed }
+    guard localAccount() != nil, let made = runBundled("earendel-setup", ["session-token"]), made.0 == 0 else { return nil }
+    let token = made.1.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !token.isEmpty, !token.contains("\n"), await sessionWorks(token) else { return nil }
+    await keepSessionCookie(token)
+    return LocalSession(token: token, locale: preferredLocale())
+}
+
+/// The chat answers `GET /api/v1/auths/` with this session.
+private func sessionWorks(_ token: String) async -> Bool {
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/api/v1/auths/")!)
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.timeoutInterval = 10
+    guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+    return (response as? HTTPURLResponse)?.statusCode == 200
+}
+
+/// The session as the chat's own cookie, so the page opens signed in.
+private func keepSessionCookie(_ token: String) async {
+    if let cookie = HTTPCookie(properties: [
+        .domain: "127.0.0.1",
+        .path: "/",
+        .name: "token",
+        .value: token,
+        .expires: Date().addingTimeInterval(60 * 60 * 24 * 28),
+    ]) {
+        await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
+    }
+}
+
+private func signedInSession() async -> LocalSession? {
     guard let account = localAccount() else { return nil }
     var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/api/v1/auths/signin")!)
     request.httpMethod = "POST"
@@ -2716,15 +2928,7 @@ private func localSession() async -> LocalSession? {
               let token = json["token"] as? String,
               !token.isEmpty
         else { return nil }
-        if let cookie = HTTPCookie(properties: [
-            .domain: "127.0.0.1",
-            .path: "/",
-            .name: "token",
-            .value: token,
-            .expires: Date().addingTimeInterval(60 * 60 * 24 * 28),
-        ]) {
-            await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
-        }
+        await keepSessionCookie(token)
         return LocalSession(token: token, locale: preferredLocale())
     } catch {
         return nil
@@ -2818,38 +3022,53 @@ private func latestBackup() -> String? {
         .lastPathComponent
 }
 
-// The copy is made by earendel-setup (host/crates/setup/src/native_backup.rs): the chat's SQLite and
-// Chroma files, the projects and the settings, AES-256-GCM, no Docker and no gpg.
-private func runBackup() -> String {
-    let italian = !L10n.isEnglish
-    guard let resources = Bundle.main.resourceURL else {
-        return L("Manca il programma della copia.")
-    }
-    let setup = resources.appendingPathComponent("earendel-setup")
-    guard FileManager.default.isExecutableFile(atPath: setup.path) else {
-        return L("Manca il programma della copia.")
-    }
+/// What the copy leaves out on purpose, one line per kind, as native_backup.rs `left_out_lines` says
+/// it (tests/test_backup_line.py keeps the two the same).
+private func backupLeftOut() -> [String] {
+    [
+        L("i modelli e gli strumenti scaricati: si scaricano di nuovo"),
+        L("la chiave della copia, backup.key: tienila a parte, senza di lei la copia non si apre su un altro Mac"),
+        L("le chiavi e gli accessi di questo Mac (l'accesso a ChatGPT, le app approvate): si rifanno"),
+        L("i registri e le diagnosi"),
+        L("cache e file che Earendel rifà a ogni avvio"),
+        L("la vecchia chat in Docker, che l'avvio porta nella chat"),
+    ]
+}
+
+private func backupsFolder() -> URL {
+    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel/backups")
+}
+
+/// A program of the app's bundle (`earendel-setup`) with `arguments`: exit status and everything it
+/// wrote; nil when it is missing.
+private func runBundled(_ tool: String, _ arguments: [String]) -> (Int32, String)? {
+    guard let resources = Bundle.main.resourceURL else { return nil }
+    let setup = resources.appendingPathComponent(tool)
+    guard FileManager.default.isExecutableFile(atPath: setup.path) else { return nil }
     let process = Process()
     process.executableURL = setup
-    process.arguments = ["backup", "native"]
+    process.arguments = arguments
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = pipe
-    do { try process.run() } catch {
-        return L("Non riesco a fare la copia.")
-    }
+    do { try process.run() } catch { return nil }
     let output = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
-    let text = String(data: output, encoding: .utf8) ?? ""
-    if process.terminationStatus != 0 {
-        let last = text.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
-        return last.isEmpty ? L("La copia non è riuscita.") : last
+    return (process.terminationStatus, String(data: output, encoding: .utf8) ?? "")
+}
+
+// The copy is made by earendel-setup (host/crates/setup/src/native_backup.rs): the chat's SQLite and
+// Chroma files, the projects, Arc's memory and the settings, AES-256-GCM, no Docker and no gpg.
+private func runBackup() -> (title: String, detail: String) {
+    guard let (status, text) = runBundled("earendel-setup", ["backup", "native"]) else {
+        return (L("Manca il programma della copia."), "")
     }
-    if let line = text.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("backup:") }) {
-        let path = line.dropFirst("backup:".count).trimmingCharacters(in: .whitespaces)
-        return L("Copia fatta: ") + URL(fileURLWithPath: path).lastPathComponent
-    }
-    return L("Copia fatta.")
+    return backupSummary(status: status, output: text)
+}
+
+/// `earendel-setup backup restore ARCHIVE [KEYFILE]` (native_backup.rs `restore`).
+private func runRestore(archive: URL, key: URL?) -> (Int32, String) {
+    runBundled("earendel-setup", ["backup", "restore", archive.path] + (key.map { [$0.path] } ?? [])) ?? (1, L("Manca il programma della copia."))
 }
 
 private func isChat(_ url: URL) -> Bool {

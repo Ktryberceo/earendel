@@ -69,3 +69,17 @@ fn test_cancel_setup_stops_its_child_processes() {
     }
     assert!(gone, "background child {pid} survived the runner");
 }
+
+/// mac-setup.sh import_docker_chats: the app's own line about the conversations of the chat in
+/// Docker reaches the window as it is (EarendelWindow `dockerChatsState`), not as a detail line.
+#[test]
+fn the_docker_chats_line_reaches_the_window_as_it_is() {
+    let dir = scratch("runner-docker-chats");
+    let script = dir.join("setup.sh");
+    std::fs::write(&script, "echo 'EARENDEL_DOCKER_CHATS {\"state\":\"docker-stopped\"}' >&2\n").unwrap();
+    let out = runner(&dir, &script).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let value = String::from_utf8(out.stdout).unwrap();
+    assert!(value.lines().any(|l| l == "EARENDEL_DOCKER_CHATS {\"state\":\"docker-stopped\"}"), "{value}");
+    assert!(!value.contains("EARENDEL_DETAIL {\"text\": \"EARENDEL_DOCKER_CHATS"), "{value}");
+}

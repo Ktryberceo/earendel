@@ -32,6 +32,21 @@ pub const FILE_TOOL_ID: &str = "write_file";
 /// person changed it in the chat, or `.env` no longer matches webui.db): nothing could be changed,
 /// the chat keeps the previous start's menu, and mac-setup.sh opens it with a warning.
 pub const EXIT_SIGN_IN_REFUSED: i32 = 3;
+/// Done, with the session made on this Mac because the chat refused `.env`'s first-run password
+/// (the native chat): mac-setup.sh then never writes that password as the way in.
+pub const EXIT_DONE_WITH_SESSION: i32 = 4;
+/// `pin-chat-models`' exit status once it got in: 1 when something is not done, else 0, or
+/// [`EXIT_DONE_WITH_SESSION`] when it got in with the session made on this Mac.
+pub fn finished(failed: bool, with_session: bool) -> i32 {
+    if failed {
+        1
+    } else if with_session {
+        EXIT_DONE_WITH_SESSION
+    } else {
+        0
+    }
+}
+
 /// The host's session search (earendel_host::session_search), a tool server of the chat.
 pub const SESSIONS_TOOL_ID: &str = "server:mcp:earendel-sessioni";
 pub const SEE_IMAGE_ID: &str = "see_image";
@@ -431,6 +446,21 @@ impl Pins<'_> {
     fn chat_has_no_account(&self) -> PyResult<bool> {
         let (status, payload) = self.request("GET", &format!("{}/api/config", self.chat_url), None, None, 20.0)?;
         Ok(status == 200 && payload.dict().and_then(|d| d.get("onboarding")).is_some_and(|v| v.truthy()))
+    }
+
+    /// The native chat's session for .env's account, made from this Mac's own files
+    /// ([`crate::session::mint_now`]: .env's `WEBUI_SECRET_KEY`, the account in webui.db) and
+    /// accepted by the chat (`GET /api/v1/auths/`); `None` for the chat in Docker or when the chat
+    /// does not take it. `.env` is `EARENDEL_CHAT_ENV`, else the one beside `open-webui`.
+    fn session_made_here(&self) -> PyResult<Option<String>> {
+        let Some(db) = self.chat_db.as_ref().filter(|p| p.is_file()) else { return Ok(None) };
+        let env = std::env::var_os("EARENDEL_CHAT_ENV")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| db.parent().and_then(Path::parent).map(|support| support.join(".env")));
+        let Some(token) = env.and_then(|env| crate::session::mint_now(&env, db).ok()) else { return Ok(None) };
+        let (status, _) = self.get("/api/v1/auths/", &token)?;
+        Ok((status == 200).then_some(token))
     }
 
     /// The token, or the status the chat answered when it gave none.
@@ -838,19 +868,29 @@ impl Pins<'_> {
         self.run_sql(RETIRE_SAVED_MODEL_SQL, RETIRE_SAVED_MODEL_SQLITE, "Non sono riuscito a togliere il modello ritirato dal profilo.")
     }
 
-    /// 0 done; [`EXIT_SIGN_IN_REFUSED`] when the chat refuses the first-run password; 1 anything
+    /// 0 done; [`EXIT_DONE_WITH_SESSION`] done with the session made on this Mac;
+    /// [`EXIT_SIGN_IN_REFUSED`] when the chat refuses the first-run password and no session can be
+    /// made here (the chat in Docker); 1 anything
     /// else that is not done (no chat model installed, a filter not saved, the chat not answering).
     pub fn main(&self) -> PyResult<i32> {
         if self.email.is_empty() || self.password.is_empty() {
             return Ok(0);
         }
+        let mut with_session = false;
         let token = match self.sign_in_status()? {
             Ok(token) => token,
             Err(400 | 401 | 403) if self.chat_has_no_account()? => {
                 self.say("La chat non ha ancora un account: riprovo al prossimo avvio.");
                 return Ok(1);
             }
-            Err(400 | 401 | 403) => return Ok(EXIT_SIGN_IN_REFUSED),
+            Err(400 | 401 | 403) => match self.session_made_here()? {
+                Some(token) => {
+                    self.say("La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.");
+                    with_session = true;
+                    token
+                }
+                None => return Ok(EXIT_SIGN_IN_REFUSED),
+            },
             Err(_) => return Ok(1),
         };
         let mut failed = false;
@@ -956,7 +996,7 @@ impl Pins<'_> {
             }
             None => failed = true,
         }
-        Ok(if failed { 1 } else { 0 })
+        Ok(finished(failed, with_session))
     }
 }
 
@@ -1162,6 +1202,51 @@ mod tests {
             let paths: Vec<String> = server.requests().iter().map(|r| r.path.clone()).collect();
             assert!(paths.iter().all(|p| p == "/api/v1/auths/signin" || p == "/api/config"), "nothing else is tried: {paths:?}");
         }
+    }
+
+    /// The native chat refuses the first-run password (changed in the chat): setup makes the
+    /// session of .env's account from this Mac's own files (.env's key, webui.db's account) and
+    /// configures the chat with it, instead of leaving the menu and filters of the last start.
+    #[test]
+    fn a_refused_password_on_the_native_chat_configures_it_with_the_session_made_here() {
+        use crate::testing::{respond, FakeServer, TempDir};
+        let temp = TempDir::new("pins-session");
+        std::fs::create_dir_all(temp.path().join("open-webui")).unwrap();
+        std::fs::write(temp.path().join(".env"), "WEBUI_SECRET_KEY=k\nWEBUI_ADMIN_EMAIL=test@earendel.local\nWEBUI_ADMIN_PASSWORD=old\n").unwrap();
+        let db = rusqlite::Connection::open(temp.path().join("open-webui/webui.db")).unwrap();
+        db.execute_batch("CREATE TABLE user (id TEXT, email TEXT, role TEXT, created_at INTEGER); INSERT INTO user VALUES ('u-1', 'test@earendel.local', 'admin', 1);").unwrap();
+        drop(db);
+        let server = FakeServer::start(move |seen, stream| match seen.path.as_str() {
+            "/api/v1/auths/signin" => respond(stream, 400, b"{\"detail\": \"The email or password provided is incorrect.\"}"),
+            "/api/tags" => respond(stream, 200, b"{\"models\": [{\"name\": \"qwen3.5:9b\"}]}"),
+            "/api/v1/auths/" => {
+                let minted = seen.header("Authorization").is_some_and(|a| a.starts_with("Bearer ey") && a.matches('.').count() == 2);
+                if minted { respond(stream, 200, b"{\"id\": \"u-1\", \"role\": \"admin\"}") } else { respond(stream, 401, b"{}") }
+            }
+            "/api/v1/models/all" => respond(stream, 200, b"[]"),
+            "/api/v1/models/create" => respond(stream, 200, b"{\"is_active\": true}"),
+            _ => respond(stream, 200, b"{\"data\": [{\"id\": \"qwen3.5:9b\"}], \"RAG_FULL_CONTEXT\": true, \"BYPASS_EMBEDDING_AND_RETRIEVAL\": true}"),
+        });
+        let docker = OkDocker;
+        let pins = Pins {
+            chat_url: server.url.clone(),
+            ollama_url: server.url.clone(),
+            email: "test@earendel.local".into(),
+            password: "old".into(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: Some(temp.path().join("open-webui/webui.db")),
+        };
+        assert_ne!(pins.main().unwrap(), EXIT_SIGN_IN_REFUSED, "{:?}", pins.messages.borrow());
+        assert_eq!((finished(false, true), finished(false, false), finished(true, true)), (EXIT_DONE_WITH_SESSION, 0, 1));
+        let requests = server.requests();
+        let config = requests.iter().find(|r| r.path.ends_with("/configs/models")).expect("the menu is configured");
+        let bearer = config.header("Authorization").unwrap_or("").to_string();
+        assert!(bearer.starts_with("Bearer ey"), "{bearer}");
+        assert!(pins.messages.borrow().iter().any(|m| m == "La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac."), "{:?}", pins.messages.borrow());
     }
 
     /// A first start whose admin was never made (Open WebUI creates it from .env only while it has

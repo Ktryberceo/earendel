@@ -278,6 +278,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "apps", title: L("App collegate"), detail: L("Le app e gli editor che possono usare Arc."), keywords: "mcp acp editor app collegate zed", section: .connections, sub: 1),
     SettingsItem(id: "memory", title: L("Memoria"), detail: L("Cosa Arc ricorda di te: leggi, correggi, togli."), keywords: "memoria ricorda profilo personale", section: .memory, sub: 0),
     SettingsItem(id: "backup", title: L("Copia di sicurezza"), detail: L("Chat, progetti e impostazioni in un archivio cifrato."), keywords: "backup copia sicurezza archivio", section: .memory, sub: 1),
+    SettingsItem(id: "restore", title: L("Ripristina una copia"), detail: L("Riporta chat, progetti, memoria e impostazioni come in una copia. Quello che c’è adesso va da parte, non si cancella."), keywords: L("ripristina copia backup archivio recupera chiave"), section: .memory, sub: 1),
     SettingsItem(id: "verify", title: L("Verifica Earendel"), detail: L("Prova chat, modelli e servizi e scrive un rapporto."), keywords: "verifica test controllo rapporto", section: .diagnostics, sub: 0),
     SettingsItem(id: "export", title: L("Diagnostica runtime"), detail: L("Le ultime 24 ore in un archivio, senza conversazioni."), keywords: "diagnostica log esporta errori", section: .diagnostics, sub: 1),
     SettingsItem(id: "onePlan", title: L("Sviluppo con un piano per giro"), detail: L("Il motore precedente: tutto il progetto in un piano a ogni giro."), keywords: "motore piano revisione sviluppo", section: .advanced, sub: 0),

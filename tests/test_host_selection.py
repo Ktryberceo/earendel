@@ -673,11 +673,16 @@ class MemoryCheck(unittest.TestCase):
     """mac-setup.sh check_memory, before any download: a Mac whose memory can never hold Arc Light
     (8 GB) is told so at once, with the engine's own numbers; anything unclear lets setup go on."""
 
-    def run_check(self, fits_output, fits_code=1, engine='embedded', binary=True):
+    def run_check(self, fits_output, fits_code=1, engine='embedded', binary=True, engine_up=False):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             scripts = temp / 'Resources'
             scripts.mkdir()
+            # curl: the engine's /api/version, never the live engine of this Mac.
+            fake_bin = temp / 'bin'
+            fake_bin.mkdir()
+            (fake_bin / 'curl').write_text('#!/bin/sh\n' + ('echo \'{"version":"0.12","engine":"llama.cpp"}\'\n' if engine_up else 'exit 7\n'))
+            (fake_bin / 'curl').chmod(0o755)
             if binary:
                 (scripts / 'earendel-engine').write_text(
                     '#!/bin/sh\ncase "$1" in\n'
@@ -685,9 +690,9 @@ class MemoryCheck(unittest.TestCase):
                     f'  fits) printf "%s\\n" "{fits_output}"; exit {fits_code} ;;\n'
                     '  *) exit 9 ;;\nesac\n')
                 (scripts / 'earendel-engine').chmod(0o755)
-            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('failure'),
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('failure'), function('note'),
                                  function('model_engine'), function('check_memory'), 'check_memory', 'echo went-on'])
-            return subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+            return subprocess.run(['/bin/bash', '-c', script], env={'PATH': f'{fake_bin}:/usr/bin:/bin', 'HOME': str(temp)},
                                   capture_output=True, text=True, timeout=30)
 
     def test_a_mac_too_small_stops_before_any_download(self):
@@ -708,6 +713,17 @@ class MemoryCheck(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), (output, result.stderr))
         self.assertEqual(self.run_check('small 8 14', engine='ollama').stdout.strip(), 'went-on')
         self.assertEqual(self.run_check('small 8 14', binary=False).stdout.strip(), 'went-on')
+
+    def test_a_mac_that_fits_with_too_little_free_now_is_warned_and_goes_on(self):
+        result = self.run_check('tight 11.0 6.4', fits_code=0)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertIn('EARENDEL_SETUP {"stage":"check","phase":"warning",', result.stderr)
+        self.assertIn('Arc Light ha bisogno di 11.0 GB liberi per caricarsi; macOS ne ha liberi 6.4 adesso.', result.stderr)
+        self.assertIn('Chiudi le app che non ti servono', result.stderr)
+        # The engine already up (Riprova, a relaunch): Arc's own models take that memory, nothing is said.
+        again = self.run_check('tight 11.0 6.4', fits_code=0, engine_up=True)
+        self.assertEqual((again.returncode, again.stdout.strip()), (0, 'went-on'), again.stderr)
+        self.assertNotIn('EARENDEL_SETUP', again.stderr)
 
     def test_it_runs_before_the_engine_or_any_download(self):
         call = SETUP.index('\ncheck_memory\n')
@@ -771,6 +787,47 @@ class ChatMenuStep(unittest.TestCase):
             self.assertFalse((temp / 'calls').exists(), 'no dialog with the refused password')
             self.assertNotIn('refused', result.stdout + result.stderr)
 
+    def test_done_with_the_session_made_here_goes_on_and_never_writes_the_refused_password(self):
+        # pin-chat-models exit 4: the native chat refused .env's password and was configured with
+        # the session made from this Mac's files. Nothing is a failure; the refused password is
+        # never written as the way in; pin-chat-models is told where .env is.
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            (scripts / 'earendel-setup').write_text(f'#!/bin/sh\necho "$EARENDEL_CHAT_ENV" > {temp}/env-seen\nexit 4\n')
+            (scripts / 'earendel-setup').chmod(0o755)
+            (temp / '.env').write_text('WEBUI_ADMIN_EMAIL=a@b.c\nWEBUI_ADMIN_PASSWORD=refused\n')
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'SUPPORT={temp}',
+                                 'CHAT_URL=http://127.0.0.1:9', 'CHAT_MODE=native', 'email=""', 'admin=""', 'EARENDEL_WINDOW=1',
+                                 function('note'), function('phase'), function('failure'), function('load_login'),
+                                 function('pin_chat_models'), function('show_login'), 'pin_chat_models', 'show_login',
+                                 'echo went-on'])
+            result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+            self.assertNotIn('EARENDEL_FAILURE', result.stderr)
+            self.assertFalse((temp / 'primo-accesso.txt').exists(), 'the refused password is not written as the way in')
+            self.assertEqual((temp / 'env-seen').read_text().strip(), str(temp / '.env'))
+
+    def test_the_app_never_runs_on_an_empty_token_after_a_refused_sign_in(self):
+        # The window's own sign-in uses the same password: refused, it takes the session made on this
+        # Mac (earendel-setup session-token) once the chat accepts it; with none (the chat in Docker)
+        # it takes the one the person makes on the chat's page, and every native call gets it.
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        local = re.search(r'private func localSession\(\) async -> LocalSession\? \{.*?\n\}\n', swift, re.S).group(0)
+        self.assertLess(local.index('signedInSession()'), local.index('runBundled("earendel-setup", ["session-token"])'))
+        self.assertIn('await sessionWorks(token)', local)
+        show = re.search(r'    private func showChat\(session: LocalSession\?\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertLess(show.index('if client.token.isEmpty { startTokenRecovery() }'), show.rindex('setToken(token)'))
+        self.assertLess(show.index('offerDockerChats()'), show.rindex('setToken(token)'))
+        recovery = re.search(r'    private func startTokenRecovery\(\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn("localStorage.getItem('token')", recovery)
+        self.assertIn('recoveredToken(page: value, chat: self.client.token)', recovery)
+        self.assertIn('self.setToken(token)', recovery)
+        token = re.search(r'    private func setToken\(_ token: String\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('panelArc.client.token = token', token, "Arc's tab took the token once")
+
     def test_any_other_failure_still_stops(self):
         for code in (1, 2):
             result = self.run_step(code)
@@ -782,3 +839,82 @@ class ChatMenuStep(unittest.TestCase):
         result = self.run_step(0)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
         self.assertNotIn('EARENDEL_SETUP', result.stderr)
+
+
+class DockerChatsStep(unittest.TestCase):
+    """mac-setup.sh import_docker_chats: an install whose chat ran in Docker is upgraded with its
+    conversations (earendel-setup docker-chats); without Docker running the window says where they
+    are and how they come over; nothing here ever stops the start."""
+
+    def run_step(self, answer, code=0, postgres=True, mode='native'):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            if postgres:
+                (temp / 'data/postgres').mkdir(parents=True)
+                (temp / 'data/postgres/PG_VERSION').write_text('16\n')
+            (scripts / 'earendel-setup').write_text(
+                f'#!/bin/sh\n[ "$1" = docker-chats ] || exit 9\necho "$EARENDEL_ROOT" > {temp}/root-seen\nprintf "%s\\n" "{answer}"\nexit {code}\n')
+            (scripts / 'earendel-setup').chmod(0o755)
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'CHAT_MODE={mode}',
+                                 'CHAT_URL=http://127.0.0.1:9', function('note'), function('failure'),
+                                 function('import_docker_chats'), 'import_docker_chats', 'echo went-on'])
+            result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+                                    capture_output=True, text=True, timeout=30)
+            seen = (temp / 'root-seen').read_text().strip() if (temp / 'root-seen').exists() else None
+            return result, seen, str(temp)
+
+    def events(self, result):
+        return [json.loads(l.split(' ', 1)[1]) for l in result.stderr.splitlines() if l.startswith('EARENDEL_SETUP ')]
+
+    def test_conversations_brought_over_are_said(self):
+        result, seen, root = self.run_step('docker-chats: imported 12')
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertEqual(seen, root)
+        events = self.events(result)
+        self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'done')])
+        self.assertEqual(events[0]['message'], 'Ho portato nella chat 12 conversazioni della versione precedente.')
+        self.assertIn('allegati', events[0]['detail'])
+
+    def test_without_docker_running_the_window_says_where_they_are_and_how(self):
+        for answer, words in (('docker-chats: docker-stopped', 'ti dico come portarle qui'), ('docker-chats: docker-missing', 'ti dico come portarle qui')):
+            result, _, _ = self.run_step(answer)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+            events = self.events(result)
+            self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'warning')], answer)
+            self.assertIn('data/postgres', events[0]['detail'])
+            self.assertIn(words, events[0]['detail'])
+            state = answer.split(': ')[1]
+            self.assertIn('EARENDEL_DOCKER_CHATS {"state":"%s"}' % state, result.stderr, 'the app offers to do it once the chat opens')
+
+    def test_a_failure_is_a_warning_with_its_reason_never_a_stop(self):
+        result, _, _ = self.run_step('la chat non ha preso le conversazioni (busy)', code=1)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertNotIn('EARENDEL_FAILURE', result.stderr)
+        events = self.events(result)
+        self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'warning')])
+        self.assertIn('la chat non ha preso le conversazioni (busy)', events[0]['detail'])
+        self.assertIn('Riprovo al prossimo avvio', events[0]['detail'])
+
+    def test_nothing_to_do_is_quiet_and_docker_is_never_asked_without_its_data(self):
+        result, _, _ = self.run_step('docker-chats: nothing')
+        self.assertEqual(self.events(result), [])
+        result, seen, _ = self.run_step('docker-chats: imported 1', postgres=False)
+        self.assertIsNone(seen)
+        result, seen, _ = self.run_step('docker-chats: imported 1', mode='docker')
+        self.assertIsNone(seen)
+
+    def test_the_app_offers_to_bring_them_over_once_the_chat_opens(self):
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        line = re.search(r'    private func preparationLine\(_ line: String\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('dockerChatsState(line)', line)
+        offer = re.search(r'    private func offerDockerChats\(\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('withBundleIdentifier: "com.docker.docker"', offer)
+        self.assertIn('runBundled("earendel-setup", ["docker-chats"])', offer)
+        self.assertIn('if answer != .dockerStopped { break }', offer)
+
+    def test_it_runs_once_the_native_chat_is_signed_in(self):
+        for branch in (SETUP.split('\nif stack_ready; then\n', 1)[1].split('\nfi\n', 1)[0],
+                       SETUP.split('\nif [ "$CHAT_MODE" = native ]; then\n', 1)[1].split('\nfi\n', 1)[0]):
+            self.assertLess(branch.index('pin_chat_models'), branch.index('import_docker_chats'), branch)

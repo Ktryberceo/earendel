@@ -608,16 +608,29 @@ fn main() {
             }
             i32::from(!bad.is_empty())
         }
-        // mac-setup.sh before any download: «ok», or «small <GiB this Mac has> <GiB it needs>» and
-        // exit 1 when Arc Light can never load here (plan::mac_fits). Unknown memory: «ok».
+        // mac-setup.sh before any download: «ok»; «tight <GB Light needs with the margin> <GB macOS has
+        // free now>» when Light fits this Mac but not what is free now; «small <GiB this Mac has>
+        // <GiB of the smallest Mac sold that fits>» and exit 1 when Arc Light can never load here
+        // (plan::mac_check). Light is the one this Mac would load: the catalog with the person's
+        // «Usa per» file and the level the budget picks, as `serve` builds it. Unknown memory: «ok».
         Some("fits") => {
             let s = Settings::read(&settings_file());
             let bytes = memory_bytes();
-            match earendel_engine::plan::mac_fits(bytes, s.memory_reserve_gb, &Catalog::pinned().entries) {
-                Some(fit) if bytes > 0 && !fit.fits => {
-                    let gib = |b: f64| b / 1_073_741_824.0;
-                    println!("small {} {}", gib(bytes as f64).round(), gib(fit.min_memory_gb * 1e9).ceil());
+            let free = match (earendel_engine::memory::available_gb(), earendel_engine::memory::macos_available_gb()) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            let check = earendel_engine::plan::mac_fits(bytes, s.memory_reserve_gb, &catalog(&s).entries)
+                .filter(|_| bytes > 0)
+                .map(|fit| earendel_engine::plan::mac_check(&fit, s.memory_reserve_gb, free));
+            match check {
+                Some(earendel_engine::plan::MacCheck::Small { smallest_mac_gib }) => {
+                    println!("small {} {smallest_mac_gib}", (bytes as f64 / 1_073_741_824.0).round());
                     1
+                }
+                Some(earendel_engine::plan::MacCheck::Tight { need_gb, available_gb }) => {
+                    println!("tight {need_gb:.1} {available_gb:.1}");
+                    0
                 }
                 _ => {
                     println!("ok");

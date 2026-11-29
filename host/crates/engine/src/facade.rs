@@ -42,7 +42,8 @@ pub struct FacadeConfig {
     pub reaper_interval: Duration,
     /// Where `/api/pull` downloads from; empty turns downloads off.
     pub registry: String,
-    /// How long a preload waits for the router to report the model loaded.
+    /// How long a load waits while the router lists nothing loading (it accepted the load and
+    /// never started it). A model the router is loading is waited for however long it takes.
     pub load_timeout: Duration,
     /// The supervisor's state, for `GET /earendel/engine`.
     pub status: Option<StatusFn>,
@@ -283,6 +284,13 @@ struct Inner {
     calm_since: Mutex<Option<Instant>>,
     /// When a model last started or finished loading.
     last_load: Mutex<Option<Instant>>,
+    /// The router ids [`load_once`] is waiting for now, with how many waits each: what
+    /// `GET /earendel/slots` names as `loading`, from memory (never a look at the router).
+    loads_now: Mutex<HashMap<String, usize>>,
+    /// The router ids the router itself listed `loading` at its last answered look (the reaper's
+    /// every tick, any `/models` look), and when: a load the router started on its own (a `/v1/`
+    /// request for a model not loaded) is named too.
+    router_loading: Mutex<Option<(Instant, Vec<String>)>>,
     /// Developer jobs open now (`POST /earendel/job/open`).
     jobs: Mutex<Vec<JobOpen>>,
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
@@ -359,6 +367,8 @@ impl Facade {
             stand_in: Mutex::new(None),
             calm_since: Mutex::new(None),
             last_load: Mutex::new(None),
+            loads_now: Mutex::new(HashMap::new()),
+            router_loading: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
             light_leave_retry: Mutex::new(None),
@@ -545,7 +555,15 @@ fn router_post_within(inner: &Inner, path: &str, body: &Value, timeout: Duration
 
 /// The router's model ids with their status (`loaded`, `loading`, `unloaded`, …).
 fn router_models(inner: &Inner) -> Result<Vec<(String, String)>, String> {
-    Ok(models_in(&router_get(inner, "/models")?))
+    let models = models_in(&router_get(inner, "/models")?);
+    remember_router(inner, &models);
+    Ok(models)
+}
+
+/// Keeps what the router listed `loading` at this look ([`Inner::router_loading`]).
+fn remember_router(inner: &Inner, models: &[(String, String)]) {
+    let loading = models.iter().filter(|(_, s)| s == "loading").map(|(id, _)| id.clone()).collect();
+    *inner.router_loading.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), loading));
 }
 
 fn models_in(v: &Value) -> Vec<(String, String)> {
@@ -564,6 +582,49 @@ fn models_in(v: &Value) -> Vec<(String, String)> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The catalog names of the models whose router ids are being loaded now.
+fn loading_in(entries: &[Entry], loading: &[String]) -> Vec<String> {
+    entries.iter().filter(|e| loading.contains(&e.router_id())).map(|e| e.name.clone()).collect()
+}
+
+/// `id` among [`Inner::loads_now`] while one [`load_once`] waits for it, whatever way it ends.
+struct LoadingNow<'a> {
+    inner: &'a Inner,
+    id: String,
+}
+
+impl<'a> LoadingNow<'a> {
+    fn start(inner: &'a Inner, id: &str) -> LoadingNow<'a> {
+        *inner.loads_now.lock().unwrap_or_else(|e| e.into_inner()).entry(id.to_string()).or_insert(0) += 1;
+        LoadingNow { inner, id: id.to_string() }
+    }
+}
+
+impl Drop for LoadingNow<'_> {
+    fn drop(&mut self) {
+        let mut loads = self.inner.loads_now.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = loads.get_mut(&self.id) {
+            *n -= 1;
+            if *n == 0 {
+                loads.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// The router ids being loaded now, from memory only: the loads [`load_once`] waits for, and what
+/// the router listed `loading` at its last look, while that look is recent (a router too busy to
+/// answer the next looks is still at the load it was at).
+fn loading_now(inner: &Inner) -> Vec<String> {
+    let mut ids: Vec<String> = inner.loads_now.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+    if let Some((at, listed)) = inner.router_loading.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed() < LOAD_POLLS_MISSED {
+            ids.extend(listed.iter().filter(|id| !ids.contains(id)).cloned().collect::<Vec<_>>());
+        }
+    }
+    ids
 }
 
 /// `id` leaves memory with its chats' slots saved first, so a later question restores them
@@ -876,7 +937,9 @@ fn loaded_now(inner: &Inner, models: &[(String, String)], id: &str) -> bool {
 
 /// The router's models from one short look, never a wait for a router that is starting.
 fn models_at_a_glance(inner: &Inner) -> Option<Vec<(String, String)>> {
-    Some(models_in(&models_at_a_glance_raw(inner)?))
+    let models = models_in(&models_at_a_glance_raw(inner)?);
+    remember_router(inner, &models);
+    Some(models)
 }
 
 /// [`models_at_a_glance`] as the router answered it.
@@ -1950,6 +2013,7 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
     if let Some(c) = &inner.cfg.slots {
         c.forget(id);
     }
+    let _named = LoadingNow::start(inner, id);
     loading(inner);
     // A failure still listed from an earlier load is not this one's ([`LoadWatch`]).
     let failed_before = models_at_a_glance_raw(inner).and_then(|v| load_status(&v, id)).is_some_and(|(_, failed, _)| failed);
@@ -1962,8 +2026,12 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
     }
     let mut watch = LoadWatch { failed_before, loading_seen: false };
     let mut missed: Option<Instant> = None;
-    let t = Instant::now();
-    while t.elapsed() < inner.cfg.load_timeout {
+    // No clock ends a load the router is working on (founder: a slow model is never cut, only a
+    // dead process). The load ends when it is loaded, when its server stops ([`LoadWatch`]), when
+    // the router stays silent ([`LOAD_POLLS_MISSED`]), or when nothing at all has been loading for
+    // `load_timeout`: a load the router accepted and never started.
+    let mut busy = Instant::now();
+    loop {
         // One look that does not answer (the router busy while the model maps) is not a failed load;
         // a router that stays silent for [`LOAD_POLLS_MISSED`] is.
         let asked = Instant::now();
@@ -1976,16 +2044,28 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
             }
         };
         missed = None;
-        match watch.step(id, load_status(&listed, id)) {
+        let status = load_status(&listed, id);
+        let models = models_in(&listed);
+        remember_router(inner, &models);
+        // This model, or one it waits behind in the router's queue, is loading: the router works.
+        if models.iter().any(|(_, s)| s == "loading") {
+            busy = Instant::now();
+        }
+        match watch.step(id, status) {
             Some(Ok(())) => {
                 loading(inner);
                 return Ok(());
             }
             Some(Err(why)) => return Err(why),
+            None if busy.elapsed() >= inner.cfg.load_timeout => {
+                return Err(format!(
+                    "llama-server never started loading {id}: nothing was loading for {}s after it was asked. Restart Earendel and try again; llama-server.log has the reason.",
+                    inner.cfg.load_timeout.as_secs()
+                ))
+            }
             None => std::thread::sleep(Duration::from_millis(250)),
         }
     }
-    Err(format!("{id} not loaded after {:?}", inner.cfg.load_timeout))
 }
 
 /// How long the looks at `/models` may go unanswered while a model loads, from the first one that
@@ -4328,7 +4408,12 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             let cat = catalog_now(inner);
             let limited: Vec<&str> = cat.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
             // Light yielded its room to Heavy (memory plan): Heavy routes and answers until both fit.
-            Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner)}))
+            // `loading`: the models the engine is loading now, so setup follows a slow load (and
+            // knows the engine is still at work) instead of a clock of its own. From memory: a look
+            // at the router can wait 10 s while it maps a model, and this answer must come at once
+            // (the host asks with a 1 s limit, then runs jobs on one slot).
+            let loading = loading_in(&cat.entries, &loading_now(inner));
+            Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner), "loading": loading}))
         }
         ("POST", "/earendel/job/open") => {
             job_open(inner, short_name(&body["id"]), short_name(&body["owner"]));
@@ -4427,6 +4512,22 @@ mod load_watch_tests {
         let mut w = LoadWatch { failed_before: false, loading_seen: false };
         assert!(w.step("m", listed(json!({"value": "loading"}))).is_none());
         assert!(w.step("m", listed(json!({"value": "unloaded"}))).is_some_and(|r| r.is_err()));
+    }
+}
+
+#[cfg(test)]
+mod loading_tests {
+    use super::loading_in;
+    use crate::catalog::{Catalog, Role};
+
+    /// `GET /earendel/slots` lists what the engine is loading, by the names setup asks for.
+    #[test]
+    fn the_slots_answer_names_the_models_loading_now() {
+        let c = Catalog::pinned();
+        let light = c.entries.iter().find(|e| e.role == Role::Light).unwrap();
+        let router = vec![light.router_id(), "other".to_string()];
+        assert_eq!(loading_in(&c.entries, &router), vec![light.name.clone()]);
+        assert!(loading_in(&c.entries, &[]).is_empty());
     }
 }
 

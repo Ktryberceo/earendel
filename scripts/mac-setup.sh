@@ -137,6 +137,18 @@ check_memory() {
     failure "Earendel ha bisogno di un Mac con almeno ${need} GB di memoria; questo ne ha ${have} GB. I modelli di Arc non possono caricarsi qui."
     exit 1
   fi
+  # Light fits this Mac but not the memory free now (the engine's own reading and margin): said
+  # before the download, which goes on; the engine loads Light once the apps leave it room.
+  if [[ "$answer" =~ ^tight\ ([0-9.]+)\ ([0-9.]+)$ ]]; then
+    # A start with the engine already up (Riprova, a relaunch): Arc's own loaded models take that
+    # memory, so the apps are not to blame and nothing is said.
+    if curl -sf --max-time 2 http://127.0.0.1:11434/api/version 2>/dev/null | grep -q '"engine"'; then
+      return 0
+    fi
+    need="${BASH_REMATCH[1]}"
+    have="${BASH_REMATCH[2]}"
+    note "EARENDEL_SETUP {\"stage\":\"check\",\"phase\":\"warning\",\"message\":\"Arc Light ha bisogno di ${need} GB liberi per caricarsi; macOS ne ha liberi ${have} adesso.\",\"detail\":\"Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.\"}"
+  fi
 }
 check_memory
 
@@ -691,10 +703,15 @@ pin_chat_models() {
     database="${SUPPORT}/open-webui/webui.db"
   fi
   local code=0
+  # EARENDEL_CHAT_ENV: where the native chat's key is, so pin-chat-models can make the session of
+  # .env's account on this Mac when the chat refuses the first-run password (session.rs).
   CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" EARENDEL_CHAT_DB="$database" \
-    "${SCRIPT_DIR}/earendel-setup" pin-chat-models || code=$?
+    EARENDEL_CHAT_ENV="${ROOT}/.env" "${SCRIPT_DIR}/earendel-setup" pin-chat-models || code=$?
   case "$code" in
     0) ;;
+    # EXIT_DONE_WITH_SESSION: done, with the session made on this Mac because the chat refused the
+    # first-run password (changed in the chat). That password is never written as the way in.
+    4) SIGN_IN_REFUSED=1 ;;
     # EXIT_SIGN_IN_REFUSED: the chat refuses the first-run password (changed in the chat, or a .env
     # that no longer matches webui.db). Retrying never helps, so the chat opens with the previous
     # start's menu and its own sign-in page, instead of this step stopping every launch.
@@ -705,6 +722,39 @@ pin_chat_models() {
     *)
       failure "La configurazione della chat non è completa. Riapri Earendel per riprovare."
       return 1
+      ;;
+  esac
+}
+
+# The conversations of an earlier install whose chat ran in Docker (earendel-setup docker-chats,
+# host/crates/setup/src/docker_chats.rs): their Postgres files are in ${ROOT}/data/postgres and only
+# Postgres reads them, so they come into this chat when Docker runs. Without Docker the window says
+# where they are, and once the chat opens the app says how they come over and offers to do it
+# (EARENDEL_DOCKER_CHATS; the setup screen itself never names Docker). Never a stop.
+import_docker_chats() {
+  [ "$CHAT_MODE" = native ] || return 0
+  [ -f "${ROOT}/data/postgres/PG_VERSION" ] || return 0
+  [ -x "${SCRIPT_DIR}/earendel-setup" ] || return 0
+  local answer code=0 count reason
+  answer="$(EARENDEL_ROOT="$ROOT" CHAT_URL="$CHAT_URL" "${SCRIPT_DIR}/earendel-setup" docker-chats 2>&1)" || code=$?
+  answer="$(printf '%s\n' "$answer" | tail -n 1)"
+  if [ "$code" -ne 0 ]; then
+    reason="$(printf '%s' "$answer" | tr -d '"\\')"
+    note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Non sono riuscito a portarle nella chat: ${reason}. Riprovo al prossimo avvio.\"}"
+    return 0
+  fi
+  case "$answer" in
+    "docker-chats: imported "*)
+      count="${answer#docker-chats: imported }"
+      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"done\",\"message\":\"Ho portato nella chat ${count} conversazioni della versione precedente.\",\"detail\":\"Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.\"}"
+      ;;
+    "docker-chats: docker-stopped")
+      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.\"}"
+      note 'EARENDEL_DOCKER_CHATS {"state":"docker-stopped"}'
+      ;;
+    "docker-chats: docker-missing")
+      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.\"}"
+      note 'EARENDEL_DOCKER_CHATS {"state":"docker-missing"}'
       ;;
   esac
 }
@@ -782,6 +832,7 @@ if stack_ready; then
   ensure_task_loop
   ensure_resident
   pin_chat_models
+  import_docker_chats
   chat_ready
   exit 0
 fi
@@ -816,6 +867,7 @@ if [ "$CHAT_MODE" = native ]; then
   ensure_resident
   wait_for_chat
   pin_chat_models
+  import_docker_chats
   if [ "$CREATED_ENV" -eq 1 ] || [ ! -f "${ROOT}/primo-accesso.txt" ]; then
     show_login
   fi
