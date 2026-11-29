@@ -223,6 +223,36 @@ pub fn environment(packages: &Path, root: &str, python: &str) -> Vec<(String, St
     env
 }
 
+/// The variables of a run whose pip, npm and cargo download from the official registries through
+/// the host's proxy on `port` ([`crate::registry_proxy`]): nothing forces them offline, each names
+/// its registry and the proxy, and the mirror (`packages`) stays beside them where the tool can use
+/// both: pip also looks in the wheelhouse, npm prefers what the cache clone already holds.
+pub fn registry_environment(packages: Option<&Path>, root: &str, python: &str, port: u16) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = vec![
+        ("PIP_INDEX_URL".into(), "https://pypi.org/simple".into()),
+        ("PIP_DISABLE_PIP_VERSION_CHECK".into(), "1".into()),
+        ("PIP_NO_CACHE_DIR".into(), "1".into()),
+    ];
+    if let Some(wheels) = packages.and_then(|p| wheelhouse(p, python)) {
+        env.push(("PIP_FIND_LINKS".into(), file_url(&wheels)));
+    }
+    let url = crate::registry_proxy::url(port);
+    env.extend([
+        ("npm_config_registry".into(), "https://registry.npmjs.org/".into()),
+        ("npm_config_prefer_offline".into(), "true".into()),
+        ("npm_config_cache".into(), format!("{root}/{NPM_CACHE}")),
+        ("npm_config_update_notifier".into(), "false".into()),
+        ("npm_config_audit".into(), "false".into()),
+        ("npm_config_fund".into(), "false".into()),
+        ("npm_config_proxy".into(), url.clone()),
+        ("npm_config_https_proxy".into(), url),
+        ("NODE_PATH".into(), format!("{root}/{NODE_PREFIX}/node_modules")),
+        ("CARGO_HTTP_PROXY".into(), format!("127.0.0.1:{port}")),
+    ]);
+    env.extend(crate::registry_proxy::environment(port));
+    env
+}
+
 /// The folders put first on run_shell's PATH: the venv's and the node packages' programs
 /// (`pip`, `pytest`, `vitest`, `tsc`), once they exist. Both are inside `build/`.
 pub fn shell_path_prefix(root: &str) -> String {

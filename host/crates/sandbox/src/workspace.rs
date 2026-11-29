@@ -382,6 +382,9 @@ pub struct Workspace {
     /// Listings skip what they cannot hold instead of failing: once commands may write in the
     /// project (or ever did: [`TOLERANT_MARK`]), a picture, a node_modules/ or a link is expected.
     pub(crate) tolerant: bool,
+    /// Where packages come from in a tolerant level's commands and cargo checks: the official
+    /// registries through the host's proxy, or the offline mirror ([`crate::registry_proxy`]).
+    pub(crate) registries: crate::registry_proxy::Reach,
     /// What Python tests reach with `patch.object` (crate unit tests only).
     #[cfg(test)]
     pub(crate) hooks: Mutex<Hooks>,
@@ -700,6 +703,7 @@ impl Workspace {
             live: None,
             terminal: crate::terminal::Terminal::Strict,
             tolerant: false,
+            registries: crate::registry_proxy::Reach::Auto,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -751,6 +755,7 @@ impl Workspace {
             live: Some(live),
             terminal: self.terminal,
             tolerant: self.tolerant,
+            registries: self.registries,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -769,6 +774,13 @@ impl Workspace {
 
     pub fn terminal(&self) -> crate::terminal::Terminal {
         self.terminal
+    }
+
+    /// Where packages come from at a tolerant level ([`crate::registry_proxy::Reach`]); `Auto`, the
+    /// default, is the official registries when the Mac is online, else the offline mirror. The
+    /// strict level always uses the mirror.
+    pub fn set_registries(&mut self, reach: crate::registry_proxy::Reach) {
+        self.registries = reach;
     }
 
     /// `self.root`
