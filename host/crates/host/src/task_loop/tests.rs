@@ -2021,3 +2021,12 @@ fn test_the_chat_stop_over_tcp_ends_a_chat_answer_without_a_job() {
     assert!(lock(&stopped).is_empty(), "no job to stop");
     assert!(paths(&calls).contains(&"/api/tasks/chat/a3/stop".to_string()), "Open WebUI stops its own task: {:?}", paths(&calls));
 }
+
+/// The chat page reads each model's levels and each answer's level from the engine through the host
+/// (2026-11-29): both routes are read-only passes for the person signed in.
+#[test]
+fn the_page_reads_the_levels_and_the_applied_level_through_the_host() {
+    for route in ["/earendel/reasoning", "/earendel/reasoning/applied"] {
+        assert!(super::handle::ENGINE_READS.contains(&route), "{route}");
+    }
+}

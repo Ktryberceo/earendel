@@ -17,6 +17,9 @@
 "Accurato" = "Careful";
 "pensa di più · fino a 768 token" = "thinks more · up to 768 tokens";
 "Profondo" = "Deep";
+"Acceso" = "On";
+"ragionamento: {{level}}" = "thinking: {{level}}";
+"{{model}}, ragionamento: {{level}}" = "{{model}}, thinking: {{level}}";
 "pensa a fondo · fino a 1536 token, il tetto della chat" = "thinks in depth · up to 1536 tokens, the chat’s ceiling";
 "Ragionamento" = "Reasoning";
 "Normale" = "Normal";

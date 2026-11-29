@@ -770,6 +770,16 @@ THINKING_KEY = "earendel_thinking"
 THINKING_OFF = "spento"
 THINKING_LEVELS = {"minimo": 128, "basso": 384, "medio": 768, "alto": CHAT_THINKING}
 THINKING_DEFAULT = "alto"
+# Above the chat's measured ceiling, only when the person chooses it (2026-11-29, founder): «Massimo»
+# is the engine's own cap, 12,288 of the 16,384 output tokens, so 4,096 stay for the answer and the
+# closing message still makes it come. The host derives the turn's silence limit from it
+# (reasoning::thinking_s), so a long reasoning is not cut at the 120 s analysis limit (LEARNINGS
+# 2026-11-01). A model's named effort comes as "effort:<value>" and goes to the engine as `think`,
+# which sends it only to a template that reads it (earendel_core::thinking).
+LONGEST_LEVEL = "massimo"
+LONGEST_THINKING = 12288
+EFFORT_PREFIX = "effort:"
+EFFORT_VALUE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,15}$")
 
 
 def cap_chat_thinking(body):
@@ -788,9 +798,17 @@ def cap_chat_thinking(body):
         options.pop("thinking_budget_tokens", None)
         options.pop("reasoning_budget_message", None)
         return True
-    ceiling = THINKING_LEVELS.get(level if isinstance(level, str) else THINKING_DEFAULT, CHAT_THINKING)
+    effort = level[len(EFFORT_PREFIX):] if isinstance(level, str) and level.startswith(EFFORT_PREFIX) else None
+    if effort is not None and not EFFORT_VALUE.match(effort):
+        effort = None
+    if effort is not None or level == LONGEST_LEVEL:
+        ceiling = LONGEST_THINKING
+    else:
+        ceiling = THINKING_LEVELS.get(level if isinstance(level, str) else THINKING_DEFAULT, CHAT_THINKING)
     if body.get("think") is not True or not ceiling:
         return False
+    if effort is not None:
+        body["think"] = options["think"] = effort
     tighter = options.get("thinking_budget_tokens")
     if isinstance(tighter, int) and tighter <= ceiling:
         return False
@@ -1045,6 +1063,11 @@ class Filter:
         decision = apply_request(body)
         cap_follow_up_thinking(body)
         cap_chat_thinking(body)
+        # The engine keeps the level this turn ran at under its message id: the page shows it beside
+        # the answer's model (GET /earendel/reasoning/applied). Only the engine reads it.
+        turn = __message_id__ or ((__metadata__ or {}).get("message_id") if isinstance(__metadata__, dict) else None)
+        if isinstance(turn, str) and 0 < len(turn) <= 80 and isinstance(body.get("options"), dict):
+            body["options"]["earendel_turn"] = turn
         messages = body['messages']
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))

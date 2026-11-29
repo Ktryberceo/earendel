@@ -180,6 +180,12 @@ fn chat_agent_models_and_project_header() {
     for bad in [json!({"x-earendel-thinking": "4096"}), json!({"x-earendel-thinking": "à"}), json!({"x-earendel-thinking": 1}), Value::Null] {
         assert_eq!(thinking_level(&bad), None, "{bad}");
     }
+    // A model's named effort (earendel_core::thinking), and the level above the old ceiling.
+    assert_eq!(thinking_level(&json!({"x-earendel-thinking": "effort:high"})).as_deref(), Some("effort:high"));
+    assert_eq!(thinking_level(&json!({"x-earendel-thinking": "massimo"})).as_deref(), Some("massimo"));
+    for bad in ["effort:", "effort:a b", "effort:../x", "effort:abcdefghijklmnopq", "x:high"] {
+        assert_eq!(thinking_level(&json!({"x-earendel-thinking": bad})), None, "{bad}");
+    }
 }
 
 /// The HTTP transport against a local fake: urllib's request bytes, a chunked reply, and the

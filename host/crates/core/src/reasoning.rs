@@ -363,6 +363,26 @@ pub fn read_s(body: &Value) -> u64 {
     (attachment_bytes(body) as f64 / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
 }
 
+/// The chat's thinking cap that the plain limits already fit (context_budget.CHAT_THINKING): 1,536
+/// tokens at Heavy's slowest measured chat reasoning, ~16 tokens/s, is 96 s of the 120 s analysis limit
+/// (LEARNINGS 2026-11-01).
+pub const CHAT_THINKING_TOKENS: u64 = 1536;
+pub const THINK_TOKENS_PER_S: u64 = 16;
+
+/// Seconds of silence a level above the chat's ceiling adds to the turn's limit: the thinking past
+/// 1,536 tokens at the slowest measured chat reasoning. «Massimo» and a model's named effort think
+/// up to the engine's cap (earendel_core::thinking::LONGEST_TOKENS); every other level 0, so nothing
+/// changes for a person who never opens the menu (2026-11-29).
+pub fn thinking_s(body: &Value) -> u64 {
+    let level = get(body, "earendel_thinking").as_str().unwrap_or("");
+    let tokens = if level == "massimo" || level.starts_with("effort:") {
+        u64::from(crate::thinking::LONGEST_TOKENS)
+    } else {
+        crate::thinking::BUDGET_LEVELS.iter().find(|l| l.id == level).and_then(|l| l.tokens).map_or(0, u64::from)
+    };
+    tokens.saturating_sub(CHAT_THINKING_TOKENS).div_ceil(THINK_TOKENS_PER_S)
+}
+
 /// `_ensure_system`.
 /// `Err` is the `AttributeError` Python raises when a non-dict message is reached in the second loop.
 pub fn ensure_system(body: &mut Value, text: &str) -> Result<(), String> {
@@ -525,7 +545,7 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     turn["tools_extended"] = json!(tools.max(counted) as i64);
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
-    let read = num(get(turn, "read_s")).unwrap_or(0.0);
+    let read = num(get(turn, "read_s")).unwrap_or(0.0) + num(get(turn, "think_s")).unwrap_or(0.0);
     let new_deadline = (started + CEILING_S + read).min(deadline.max(now + limit_s(&kind) as f64));
     turn["deadline"] = pycompat::json::float(new_deadline);
     turn["limit_s"] = pycompat::json::float(new_deadline - started);
@@ -652,8 +672,12 @@ pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes
             .unwrap_or_else(|| Value::String(String::new()))
     };
     let read = if STREAMING.contains(&decision.kind) { read_s(body) } else { 0 };
-    let limit = decision.limit_s() + read;
+    let think = thinking_s(body);
+    let limit = decision.limit_s() + read + think;
     turn["read_s"] = json!(read);
+    if think > 0 {
+        turn["think_s"] = json!(think);
+    }
     turn["developer_contract"] = developer.unwrap_or(Value::Null);
     turn["file_contract"] = contract.unwrap_or(Value::Null);
     turn["route"] = field("route");
@@ -809,6 +833,27 @@ mod tests {
         let mut plain = json!({});
         let kind = attach_decision(&mut plain, &json!({"messages": [{"role": "user", "content": "ciao"}]}), 100.0, &Routes::new()).kind;
         assert_eq!((plain["read_s"].clone(), plain["limit_s"].clone()), (json!(0), json!(limit_s(kind))));
+    }
+
+    /// 2026-11-29: «Massimo» thinks past the chat's old ceiling (LEARNINGS 2026-11-01: «a higher level
+    /// needs the silence limit derived from the level first»). Its turn gets the thinking's time; the
+    /// levels up to Profondo keep the plain limit.
+    #[test]
+    fn a_level_above_the_chat_ceiling_gets_its_thinking_time() {
+        let ask = |level: &str| json!({"earendel_thinking": level, "messages": [{"role": "user", "content": "confronta Rust e Go per un server"}]});
+        for level in ["minimo", "basso", "medio", "alto", "spento", "auto"] {
+            assert_eq!(thinking_s(&ask(level)), 0, "{level}");
+        }
+        let longest = (12_288 - 1536) / 16;
+        assert_eq!(thinking_s(&ask("massimo")), longest);
+        assert_eq!(thinking_s(&ask("effort:high")), longest);
+        let mut turn = json!({});
+        let decision = attach_decision(&mut turn, &ask("massimo"), 0.0, &Routes::new());
+        assert_eq!(turn["limit_s"], json!(decision.limit_s() + longest), "{turn}");
+        // A growing answer is still bounded, but past the reasoning's own time.
+        turn["kind"] = json!(ANALYSIS);
+        extend(&mut turn, "x".repeat(10).as_str(), 700.0);
+        assert!(turn["deadline"].as_f64().unwrap() > 700.0, "{turn}");
     }
 
     // S4 row 7 (2026-10-29): a calculation asked with words and "show me the steps" was refused

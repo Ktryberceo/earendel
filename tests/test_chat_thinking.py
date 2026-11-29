@@ -114,5 +114,44 @@ class ChatThinking(unittest.TestCase):
             self.assertEqual(out['options'].get('thinking_budget_tokens'), budget.CHAT_THINKING)
 
 
+
+class ChatThinkingAboveTheOldCeiling(unittest.TestCase):
+    """2026-11-29 (founder): the person chooses any level the model really has. «Massimo» reaches the
+    model with the engine's own cap (12,288 tokens, 4,096 left for the answer of 16,384); a model's
+    named effort goes to the engine as `think`, which sends it only to a template that reads it."""
+
+    def test_massimo_reaches_the_engine_above_the_chat_ceiling(self):
+        b = body([{'role': 'user', 'content': 'Dimostra che la radice di 2 è irrazionale.'}])
+        b[budget.THINKING_KEY] = 'massimo'
+        self.assertTrue(budget.cap_chat_thinking(b))
+        self.assertEqual(b['options']['thinking_budget_tokens'], budget.LONGEST_THINKING)
+        self.assertGreater(budget.LONGEST_THINKING, budget.CHAT_THINKING)
+        self.assertEqual(b['options']['reasoning_budget_message'], budget.CHAT_CLOSE, 'the answer still comes')
+        self.assertIs(b['think'], True)
+
+    def test_a_named_effort_goes_as_think_with_the_longest_cap(self):
+        b = body([{'role': 'user', 'content': 'Dimostra che la radice di 2 è irrazionale.'}])
+        b[budget.THINKING_KEY] = 'effort:high'
+        self.assertTrue(budget.cap_chat_thinking(b))
+        self.assertEqual((b['think'], b['options']['think']), ('high', 'high'))
+        self.assertEqual(b['options']['thinking_budget_tokens'], budget.LONGEST_THINKING)
+        # Never turns thinking on for a request that does not think.
+        plain = body([{'role': 'user', 'content': 'Ciao'}], think=False)
+        plain[budget.THINKING_KEY] = 'effort:high'
+        budget.cap_chat_thinking(plain)
+        self.assertIs(plain['think'], False)
+        for bad in ('effort:', 'effort:Hi gh', 'effort:' + 'x' * 40):
+            b = body([{'role': 'user', 'content': 'x'}])
+            b[budget.THINKING_KEY] = bad
+            budget.cap_chat_thinking(b)
+            self.assertIs(b['think'], True, bad)
+            self.assertEqual(b['options']['thinking_budget_tokens'], budget.CHAT_THINKING, bad)
+
+    def test_the_turn_id_reaches_the_engine_in_the_options(self):
+        b = body([{'role': 'user', 'content': 'Ciao'}])
+        out = asyncio.run(budget.Filter().inlet(b, __metadata__={'message_id': 'm-1'}, __message_id__='m-1'))
+        self.assertEqual(out['options'].get('earendel_turn'), 'm-1')
+
+
 if __name__ == '__main__':
     unittest.main()

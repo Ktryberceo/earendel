@@ -1779,9 +1779,16 @@ pub fn project_mode_requested(headers: &Value) -> Result<bool, Raise> {
     Ok(text::strip(&py_str(&value)) == "1")
 }
 
-/// The level named by THINKING_HEADER, lower-cased: one plain word of at most 16 letters, else None.
+/// The level named by THINKING_HEADER, lower-cased: one plain word of at most 16 letters, or a
+/// model's named effort as `effort:<value>` (a value of at most 16 of `a-z 0-9 . _ -`,
+/// earendel_core::thinking), else None.
 pub fn thinking_level(headers: &Value) -> Option<String> {
     let level = text::strip(headers.get(THINKING_HEADER)?.as_str()?).to_lowercase();
+    if let Some(value) = level.strip_prefix("effort:") {
+        let ok = !value.is_empty() && value.len() <= 16 && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+            && value.as_bytes()[0].is_ascii_alphanumeric();
+        return ok.then_some(level);
+    }
     (!level.is_empty() && level.len() <= 16 && level.bytes().all(|b| b.is_ascii_lowercase())).then_some(level)
 }
 

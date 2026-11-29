@@ -289,20 +289,61 @@
 // answering. Saved per chat (a new chat starts from the last choice). Every chat request carries the
 // choice in X-Earendel-Thinking; the host copies it into the body and the chat filter turns it into
 // the engine's thinking budget (context_budget.THINKING_LEVELS, where the token counts are derived).
+// The levels are the selected model's own (2026-11-29): the engine's table (GET /earendel/reasoning,
+// earendel_core::thinking) lists what its template really has, from the least to the most; a model
+// with named efforts sends "effort:<value>". Before the table arrives, the four chat levels.
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
-  var LEVELS = [
+  var english = (typeof window !== "undefined" && window.__earendelEnglish) || function () { return false; };
+  var AUTO = { id: "auto", name: t("Automatico"), hint: t("pensa quanto serve alla domanda") };
+  var FALLBACK = [
     // Automatico: the person has not chosen, the host picks the level from the message
     // (chat_agent::adaptive_thinking_level). Names in words, the token budget as the detail (final26).
-    { id: "auto", name: t("Automatico"), hint: t("pensa quanto serve alla domanda") },
+    AUTO,
     { id: "minimo", name: t("Rapido"), hint: t("risponde quasi subito · fino a 128 token") },
     { id: "basso", name: t("Equilibrato"), hint: t("pensa un poco · fino a 384 token") },
     { id: "medio", name: t("Accurato"), hint: t("pensa di più · fino a 768 token") },
     { id: "alto", name: t("Profondo"), hint: t("pensa a fondo · fino a 1536 token, il tetto della chat") },
   ];
+  // The chat filter's token levels: any other id of the table is a model's named effort.
+  var BUDGET = ["minimo", "basso", "medio", "alto", "massimo"];
+  var table = null;  // {model id: {levels: [...]}} from the engine
+  var LEVELS = FALLBACK;
   var DEFAULT = { on: true, level: "auto" };
   var PREFIX = "earendel-thinking:";
   var NEXT = "earendel-thinking-next";
+
+  function selectedModel() {
+    try {
+      var list = JSON.parse(sessionStorage.getItem("selectedModels") || "[]");
+      return Array.isArray(list) && typeof list[0] === "string" ? list[0] : "";
+    } catch (error) { return ""; }
+  }
+  // The selected model's levels in words, off left to the switch; the old four when it is not known.
+  function levelsOf(model) {
+    var row = table && table[model];
+    if (!row || !Array.isArray(row.levels)) return FALLBACK;
+    var en = english();
+    return [AUTO].concat(row.levels.filter(function (l) { return l && l.id && l.id !== "spento"; }).map(function (l) {
+      return { id: String(l.id), name: en ? l.en : l.it, hint: en ? l.hint_en : l.hint_it };
+    }));
+  }
+  function known(id) {
+    if (FALLBACK.some(function (l) { return l.id === id; })) return true;
+    return !!table && Object.keys(table).some(function (m) { return levelsOf(m).some(function (l) { return l.id === id; }); });
+  }
+  // The nearest level `to` has for a level of `from` (a chat that changes model): the same id when it
+  // has it, else the one at the same share of the way from its least to its most (thinking.rs `nearest`).
+  function nearest(to, from, id) {
+    if (id === "auto" || to.some(function (l) { return l.id === id; })) return id;
+    var mine = from.filter(function (l) { return l.id !== "auto"; });
+    var theirs = to.filter(function (l) { return l.id !== "auto"; });
+    var at = mine.map(function (l) { return l.id; }).indexOf(id);
+    if (at < 0 || !theirs.length) return "auto";
+    var share = mine.length <= 1 ? 1 : at / (mine.length - 1);
+    return theirs[Math.round(share * (theirs.length - 1))].id;
+  }
+  window.__earendelThinkingNearest = nearest;
 
   function chatId() {
     var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
@@ -311,7 +352,7 @@
   function read(key) {
     try {
       var value = JSON.parse(localStorage.getItem(key) || "null");
-      if (value && typeof value.on === "boolean" && LEVELS.some(function (l) { return l.id === value.level; })) {
+      if (value && typeof value.on === "boolean" && typeof value.level === "string" && known(value.level)) {
         // final26 saved its default (alto) for every chat it opened: only a picked level is a choice.
         if (value.level === "alto" && value.picked !== true) return { on: value.on, level: "auto" };
         return value;
@@ -338,7 +379,41 @@
   }
   function header() {
     var value = current();
-    return value.on ? value.level : "spento";
+    if (!value.on) return "spento";
+    if (value.level === "auto" || BUDGET.indexOf(value.level) >= 0) return value.level;
+    return "effort:" + value.level;
+  }
+
+  // The engine's table, once and then every minute (a model downloaded or chosen with «Usa per»).
+  var tableAt = 0;
+  function loadTable() {
+    if (Date.now() - tableAt < 60000) return;
+    tableAt = Date.now();
+    var token = "";
+    try { token = localStorage.getItem("token") || ""; } catch (e) { /* none */ }
+    try {
+      Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
+        .then(function (r) { return r && r.ok && typeof r.json === "function" ? r.json() : null; })
+        .then(function (body) { if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); } })
+        .catch(function () { /* the four chat levels */ });
+    } catch (e) { /* the four chat levels */ }
+  }
+  // The menu follows the selected model; a level it does not have becomes its nearest.
+  var shownModel = null;
+  function follow(force) {
+    var model = selectedModel();
+    if (!force && model === shownModel) return;
+    var before = LEVELS;
+    LEVELS = levelsOf(model);
+    shownModel = model;
+    var value = current();
+    if (value.level !== "auto" && !LEVELS.some(function (l) { return l.id === value.level; })) {
+      var id = chatId();
+      var moved = { on: value.on, level: nearest(LEVELS, before, value.level), picked: true };
+      if (id) write(PREFIX + id, moved);
+      write(NEXT, moved);
+    }
+    if (menu) rebuild();
   }
 
   var original = window.fetch;
@@ -477,6 +552,19 @@
     menu.appendChild(toggle);
     menu.appendChild(node("hr"));
     menu.appendChild(node("div", "label", t("QUANTO RAGIONA")));
+    rebuild();
+    root.appendChild(trigger);
+    (document.body || root).appendChild(menu);
+    document.addEventListener("click", function () { if (isOpen()) open(false); });
+    window.addEventListener("resize", function () { if (isOpen()) place(); });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && isOpen()) { open(false); trigger.focus(); }
+    });
+  }
+
+  // One row per level of the selected model.
+  function rebuild() {
+    rows.forEach(function (row) { if (row.parentElement) row.parentElement.removeChild(row); });
     rows = LEVELS.map(function (l) {
       var row = node("button", "row");
       row.type = "button";
@@ -493,13 +581,7 @@
       menu.appendChild(row);
       return row;
     });
-    root.appendChild(trigger);
-    (document.body || root).appendChild(menu);
-    document.addEventListener("click", function () { if (isOpen()) open(false); });
-    window.addEventListener("resize", function () { if (isOpen()) place(); });
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && isOpen()) { open(false); trigger.focus(); }
-    });
+    paint();
   }
 
   function paint() {
@@ -533,11 +615,77 @@
     var id = chatId();
     if (id && !read(PREFIX + id)) write(PREFIX + id, current());
     if (root.parentElement !== group || root.previousElementSibling !== model) group.insertBefore(root, model.nextSibling);
+    loadTable();
+    follow(false);
     paint();
   }
   setInterval(ensure, 1000);
   if (document.readyState !== "loading") ensure();
   else document.addEventListener("DOMContentLoaded", ensure);
+
+  // Beside each answer's model name, the level it really thought at: the engine keeps it per message
+  // (GET /earendel/reasoning/applied, the chat filter's earendel_turn), as applied, not as asked.
+  // Kept in localStorage once known, since the engine keeps only its last 200 turns.
+  var SAID = "earendel-level:";
+  var asked = {};
+  function levelName(id) {
+    var en = english();
+    var rows = [];
+    if (table) Object.keys(table).forEach(function (m) { rows = rows.concat(table[m].levels || []); });
+    var found = rows.filter(function (l) { return l && l.id === id; })[0];
+    if (found) return en ? found.en : found.it;
+    var fixed = { spento: t("Spento"), acceso: t("Acceso"), auto: t("Automatico") };
+    var old = FALLBACK.filter(function (l) { return l.id === id; })[0];
+    return fixed[id] || (old && old.name) || id;
+  }
+  function label(box, record) {
+    var answer = box.getElementsByClassName("chat-assistant")[0];
+    var name = answer && answer.previousElementSibling;
+    if (!name) return;
+    var mark = name.getElementsByClassName("earendel-level")[0];
+    if (!mark) {
+      mark = document.createElement("span");
+      mark.className = "earendel-level";
+      mark.style.cssText = "font-weight:400;opacity:.6;font-size:.85em;margin-left:.35em";
+      name.appendChild(mark);
+    }
+    var text = t("ragionamento: {{level}}", {level: levelName(record.level)});
+    if (mark.textContent !== text) mark.textContent = text;
+    mark.title = record.model ? t("{{model}}, ragionamento: {{level}}", {model: record.model, level: levelName(record.level)}) : text;
+  }
+  function answers() {
+    var boxes = document.querySelectorAll ? document.querySelectorAll("[id^='message-']") : [];
+    var wanted = [];
+    Array.prototype.forEach.call(boxes, function (box) {
+      if (!box.getElementsByClassName || !box.getElementsByClassName("chat-assistant")[0]) return;
+      var id = String(box.id).slice("message-".length);
+      var saved = null;
+      try { saved = JSON.parse(localStorage.getItem(SAID + id) || "null"); } catch (e) { saved = null; }
+      if (saved && saved.level) return label(box, saved);
+      if (!asked[id] || Date.now() - asked[id] > 15000) wanted.push(id);
+    });
+    if (!wanted.length) return;
+    wanted = wanted.slice(0, 50);
+    wanted.forEach(function (id) { asked[id] = Date.now(); });
+    var token = "";
+    try { token = localStorage.getItem("token") || ""; } catch (e) { /* none */ }
+    try {
+      Promise.resolve(original.call(window, "/earendel/reasoning/applied?turn=" + wanted.map(encodeURIComponent).join(","), { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
+        .then(function (r) { return r && r.ok && typeof r.json === "function" ? r.json() : null; })
+        .then(function (body) {
+          var turns = (body && body.turns) || {};
+          Object.keys(turns).forEach(function (id) {
+            if (!turns[id] || !turns[id].level) return;
+            write(SAID + id, { model: turns[id].model || "", level: turns[id].level });
+            var box = document.getElementById("message-" + id);
+            if (box) label(box, turns[id]);
+          });
+        })
+        .catch(function () { /* said later */ });
+    } catch (e) { /* said later */ }
+  }
+  window.__earendelThinkingAnswers = answers;
+  setInterval(answers, 2000);
 })();
 
 // "Progetto" mode: the next messages go to the developer job, with no interpretation.
