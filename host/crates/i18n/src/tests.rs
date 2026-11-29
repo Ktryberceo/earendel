@@ -550,6 +550,9 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/personal_memory.rs", "[earendel] memoria:"),
     ("host/src/developer_runtime/owned.rs", "cannot unpack non-iterable"),
     ("engine/src/policy.rs", "{} was waiting for memory"),
+    // facade.rs `network_failure`: matches the download error the pull writes (its own text is
+    // translated where it is written); never shown.
+    ("engine/src/facade.rs", " non raggiungibile ("),
     // What Arc's chat model reads about an @file (it tells the person in the person's language).
     ("host/src/at_references.rs", "[@{path}: non letto"),
     ("host/src/at_references.rs", "[Testo di @{path}"),
