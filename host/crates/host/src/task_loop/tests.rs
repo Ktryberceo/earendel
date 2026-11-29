@@ -1263,6 +1263,29 @@ fn test_a_waiting_answer_shows_its_line_once_per_change_and_loses_it_when_text_a
     assert_eq!(lock(&calls).len(), count);
 }
 
+/// Audit 2026-11-29: an answer queued behind a job's turn on the one model, or whose prompt the engine
+/// is still reading, expired at its 45 / 120 s silence limit. The status tick's reading moves its
+/// deadline, with the attribution the status line uses; an empty reading moves nothing.
+#[test]
+fn test_an_answer_the_engine_still_holds_keeps_its_deadline_moving() {
+    use super::handle::keep_engine_waits;
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    let auth = json!({"authorization": "Bearer t"});
+    let turn = Turn::new(json!({"chat_id": "c1", "auth": auth, "started_at": 100.0, "deadline": 145.0, "plain_limit_s": 45, "limit_s": 45,
+                                "phase": "attesa", "kind": "extraction", "notice": ""}), true);
+    host.active_set("m1", turn.clone());
+    // Queued since about when it started (elapsed 140 s, waited 139.5 s): alive with its limit from now.
+    keep_engine_waits(&host, 240.0, &json!({"queued_ms": [139_500]}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(285.0));
+    // The one answer waiting, while the engine reads its prompt.
+    keep_engine_waits(&host, 280.0, &json!({"total": 60_000, "processed": 20_000}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(325.0));
+    // A dead engine, or a job's request queued long after this answer: nothing moves.
+    keep_engine_waits(&host, 320.0, &json!({}));
+    keep_engine_waits(&host, 320.0, &json!({"queued_ms": [4_000]}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(325.0));
+}
+
 #[test]
 fn test_a_project_live_view_and_a_finished_turn_take_the_line_away() {
     use super::handle::status_tick;

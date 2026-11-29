@@ -341,6 +341,28 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
     targets
 }
 
+/// Waiting for the engine is not silence (audit 2026-11-29): each active answer still waiting for its
+/// first text that the engine holds, queued behind other work or reading its prompt, gets its limit
+/// again ([`reasoning::engine_holds`]). The same attribution as the status line ([`reading_for`],
+/// [`with_queue`]), so another chat's reading keeps no unrelated answer alive; `{}` moves nothing.
+pub fn keep_engine_waits(host: &Host, now: f64, reading: &Value) {
+    if !truthy(reading) {
+        return;
+    }
+    let waiting = host.active_values().iter().filter(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars")).count();
+    for (_, turn) in host.active_items() {
+        let progress = host.services.runtime.progress(&turn, now);
+        let mut data = lock(&turn.data);
+        let mut live = progress_of(&data, now, progress);
+        if !matches!(get(&live, "phase").as_str(), Some("inoltro" | "attesa")) || !get(&live, "developer_progress").is_null() {
+            continue;
+        }
+        with_queue(&mut live, reading);
+        let mine = reading_for(reading, get(&data, "auth"), waiting, super::prewarm::started_by);
+        earendel_core::reasoning::engine_holds(&mut data, &mine, get(&live, "queued") == &json!(true), now);
+    }
+}
+
 async fn post_status(host: &Host, chat_id: &str, message_id: &str, auth: &Value, data: Value) {
     let mut headers = auth.as_object().cloned().unwrap_or_default();
     headers.insert("content-type".into(), json!("application/json"));
@@ -355,6 +377,7 @@ pub async fn status_tick(host: &Host, shown: &mut Vec<(String, (String, Value, S
     // Asked only while some answer waits for its first text.
     let waiting = host.active_values().iter().any(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars"));
     let reading = if waiting { engine_reading().await } else { json!({}) };
+    keep_engine_waits(host, now, &reading);
     let targets = status_targets_reading(host, now, &reading);
     let wanted = |id: &str| targets.iter().find(|(k, _)| k == id).and_then(|(_, t)| t.clone());
     let gone: Vec<(String, (String, Value, String))> = shown.iter().filter(|(id, _)| wanted(id).is_none()).cloned().collect();

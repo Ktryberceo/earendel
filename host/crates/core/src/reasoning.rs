@@ -365,9 +365,32 @@ pub fn attachment_bytes(body: &Value) -> u64 {
     total
 }
 
-/// Seconds the model may spend reading the attachments before its first word.
+/// A prompt this short is read in a few seconds: its messages add no reading time.
+pub const READ_FREE_TOKENS: u64 = 4096;
+
+/// Bytes of the request's message text (strings and text parts): a text pasted into the message and
+/// the earlier turns are read again before the first word, like an attachment.
+pub fn message_bytes(body: &Value) -> u64 {
+    let mut total = 0u64;
+    for message in py::list(get(body, "messages")) {
+        match get(message, "content") {
+            Value::String(text) => total += text.len() as u64,
+            Value::Array(parts) => {
+                total += parts.iter().filter_map(|p| get(p, "text").as_str()).map(|t| t.len() as u64).sum::<u64>();
+            }
+            _ => {}
+        }
+    }
+    total
+}
+
+/// Seconds the model may spend reading the attachments and a long prompt before its first word
+/// (audit 2026-11-29: a long pasted text or conversation had none). Attached text the chat already
+/// inlined may count twice: that only lengthens the allowance before the first word.
 pub fn read_s(body: &Value) -> u64 {
-    (attachment_bytes(body) as f64 / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
+    let free = READ_FREE_TOKENS as f64 * BYTES_PER_TOKEN;
+    let prompt = (message_bytes(body) as f64 - free).max(0.0);
+    ((attachment_bytes(body) as f64 + prompt) / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
 }
 
 
@@ -554,6 +577,27 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     turn["shown_chars"] = json!(chars.max(shown as usize));
     turn["tools_extended"] = json!(tools.max(counted) as i64);
     turn["streamed_extended"] = json!(streamed.max(streamed_seen) as i64);
+    let started = num(get(turn, "started_at")).unwrap_or(now);
+    let deadline = num(get(turn, "deadline")).unwrap_or(now);
+    let read = num(get(turn, "read_s")).unwrap_or(0.0);
+    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + plain_limit(turn, &kind)));
+    turn["deadline"] = pycompat::json::float(new_deadline);
+    turn["limit_s"] = pycompat::json::float(new_deadline - started);
+}
+
+/// The engine still holds this turn: it is queued behind other work on a busy model (`queued`), or
+/// the engine is reading its prompt (`reading`, already attributed to this turn, has processed <
+/// total). Waiting for the engine is not silence (audit 2026-11-29: a question beside a running job
+/// expired at 45 / 120 s «Questa richiesta è scaduta»): before the first streamed text the turn gets
+/// its limit again, up to the same ceiling as [`extend`]. An empty reading moves nothing, so a turn
+/// of a dead engine still expires at its limit.
+pub fn engine_holds(turn: &mut Value, reading: &Value, queued: bool, now: f64) {
+    let Some(kind) = kind_of(turn).map(str::to_string) else { return };
+    let started_streaming = num(get(turn, "shown_chars")).unwrap_or(0.0) > 0.0 || num(get(turn, "streamed_chars")).unwrap_or(0.0) > 0.0;
+    let reads = matches!((get(reading, "total").as_i64(), get(reading, "processed").as_i64()), (Some(total), Some(done)) if done < total);
+    if started_streaming || !(queued || reads) {
+        return;
+    }
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
     let read = num(get(turn, "read_s")).unwrap_or(0.0);
@@ -895,6 +939,65 @@ mod tests {
         let mut plain = json!({});
         let kind = attach_decision(&mut plain, &json!({"messages": [{"role": "user", "content": "ciao"}]}), 100.0, &Routes::new()).kind;
         assert_eq!((plain["read_s"].clone(), plain["limit_s"].clone()), (json!(0), json!(limit_s(kind))));
+    }
+
+    /// Audit 2026-11-29: a long text pasted into the message, or a long conversation read again, had
+    /// no reading time: only attachments counted, and the watcher expired the turn before its first word.
+    #[test]
+    fn a_long_pasted_text_gets_its_reading_time() {
+        let pasted = "riga di un registro lungo, ".repeat(20_000);
+        let body = json!({"messages": [{"role": "user", "content": "Riassumi questo testo"},
+                                       {"role": "assistant", "content": "Va bene."},
+                                       {"role": "user", "content": [{"type": "text", "text": pasted}]}]});
+        let free = READ_FREE_TOKENS as f64 * BYTES_PER_TOKEN;
+        let expected = ((pasted.len() as f64 + 29.0 - free) / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64;
+        assert_eq!(read_s(&body), expected);
+        assert!(expected > 2000, "{expected}");
+        // A short conversation is read in a few seconds: nothing added.
+        assert_eq!(read_s(&json!({"messages": [{"role": "user", "content": "ciao, come va?"}]})), 0);
+    }
+
+    /// Audit 2026-11-29: an answer queued behind a job's turn on the one model, or a prompt still being
+    /// read, was silence to the watcher and expired at 45 / 120 s («Questa richiesta è scaduta») though
+    /// nothing was wrong. While the engine holds the turn the deadline moves; an empty reading (a dead
+    /// engine, or nothing for this turn) moves nothing, so a really silent turn still expires.
+    #[test]
+    fn a_turn_the_engine_still_holds_is_not_silent() {
+        let routes = Routes::new();
+        let fresh = || {
+            let mut turn = json!({});
+            attach_decision(&mut turn, &json!({"messages": [{"role": "user", "content": "Riassumi in una riga la trama di Amleto"}]}), 100.0, &routes);
+            turn
+        };
+        let first = fresh();
+        let limit = first["plain_limit_s"].as_f64().unwrap();
+        assert_eq!(first["deadline"].as_f64(), Some(100.0 + limit));
+        // Queued for 200 s: still alive at its limit, with its whole limit from now.
+        let mut queued = fresh();
+        let now = 100.0 + limit + 150.0;
+        engine_holds(&mut queued, &json!({}), true, now);
+        assert_eq!(queued["deadline"].as_f64(), Some(now + limit));
+        assert_eq!(queued["limit_s"].as_f64(), Some(now + limit - 100.0));
+        assert!(expired_at(&queued, 100.0 + limit + 1.0) == false);
+        // Reading the prompt (processed < total) is the same.
+        let mut reading = fresh();
+        engine_holds(&mut reading, &json!({"total": 90_000, "processed": 40_000}), false, 140.0);
+        assert_eq!(reading["deadline"].as_f64(), Some(140.0 + limit));
+        // A finished read, an empty reading or text already streaming: nothing moves.
+        for (reading, streamed) in [(json!({"total": 90_000, "processed": 90_000}), 0), (json!({}), 0), (json!({"total": 9, "processed": 1}), 12)] {
+            let mut turn = fresh();
+            turn["streamed_chars"] = json!(streamed);
+            engine_holds(&mut turn, &reading, false, 140.0);
+            assert_eq!(turn["deadline"].as_f64(), Some(100.0 + limit), "{reading}");
+        }
+        // Never past the ceiling.
+        let mut late = fresh();
+        engine_holds(&mut late, &json!({}), true, 100.0 + CEILING_S);
+        assert_eq!(late["deadline"].as_f64(), Some(100.0 + CEILING_S));
+    }
+
+    fn expired_at(turn: &Value, now: f64) -> bool {
+        now >= turn["deadline"].as_f64().unwrap()
     }
 
     // S4 row 7 (2026-10-29): a calculation asked with words and "show me the steps" was refused
