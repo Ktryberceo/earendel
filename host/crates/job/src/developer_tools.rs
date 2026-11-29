@@ -194,7 +194,7 @@ pub fn tools() -> &'static Value {
         if let Value::Array(list) = &mut table {
             if let Some(run) = list.iter_mut().find(|t| t["function"]["name"] == "run_command") {
                 run["function"]["parameters"]["properties"]["background"] = json!({"type": "string", "enum": ["true", "false"],
-                    "description": "true: start it and return at once with an id and its ports, for a long build, test or server (no trailing &); read it with command_status. One runs at a time; run_command can run beside it, and files can be written, edited and deleted while it runs (it sees them when it next reads them)."});
+                    "description": "true: start it and return at once with an id and its ports, for a long build, test or server (no trailing &); read it with command_status. One runs at a time; run_command and file edits can go on beside it."});
             }
             let at = list.iter().position(|t| t["function"]["name"] == "run_command").map_or(list.len(), |i| i + 1);
             list.insert(at, command_status_tool());
