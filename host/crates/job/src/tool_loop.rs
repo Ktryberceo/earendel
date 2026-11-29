@@ -3803,6 +3803,13 @@ impl Job {
         })
     }
 
+    /// Whether this job changed the project's files (a delivery made at an engine failure or an error
+    /// carries only what the job did; an unchanged project keeps the failure's own words).
+    pub fn changed_since_start(&self, h: &Host<'_>) -> JR<bool> {
+        let start = self.st().tl.start_state.clone();
+        Ok(start.is_none() || start.as_deref() != Some(self.source_state(h)?.as_str()))
+    }
+
     /// The id of a background command that has not ended yet.
     pub fn background_running(&self) -> Option<u64> {
         self.st().tl.background.iter().find(|r| r.handle.finished().is_none()).map(|r| r.id)
@@ -5456,7 +5463,7 @@ impl Job {
                     Err(later) => outcome = Err(later),
                 }
                 self.stop_background();
-            } else if error.is_exception() && !at_time_limit && !h.cancel.is_set() && !self.run_only() {
+            } else if error.is_exception() && !at_time_limit && !h.cancel.is_set() && !self.run_only() && self.changed_since_start(h).unwrap_or(false) {
                 // Audit 2026-11-29: an error that ended the turns (the engine, the project's size, the
                 // host) ended the job failed with the files in the folder. They go out with the facts
                 // and the error in the history; if that fails too, the job fails as before.
@@ -5745,8 +5752,12 @@ impl Job {
                                     return Ok(self.with_summary(final_));
                                 }
                             }
-                        } else if let Some(final_) = self.finish_at_limit(h, turn + 1, "model_failed").await? {
-                            return Ok(self.with_summary(final_));
+                        } else if self.changed_since_start(h)? {
+                            // Only what this job changed: an unchanged project goes back with the
+                            // engine's cause and what to do next (review 2026-11-29).
+                            if let Some(final_) = self.finish_at_limit(h, turn + 1, "model_failed").await? {
+                                return Ok(self.with_summary(final_));
+                            }
                         }
                         return Ok(self.with_summary(self.stop_result(&reason)));
                     }

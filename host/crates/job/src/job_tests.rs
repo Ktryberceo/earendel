@@ -5749,6 +5749,20 @@ fn every_stop_with_a_project_delivers_it_with_the_facts() {
     let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
     assert!(first.contains("stopped on an error"), "{first}");
 
+    // A project from before the job that the job never changed (the engine never answered): no
+    // delivery of the unchanged files, the stop keeps its cause and its next step.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let failing = json!({"raise": "local_model_failed"});
+    let chat = Script::new(vec![failing; 8]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["reason"].clone()), (json!(false), json!("local_model_failed")), "{:?}", result["history"]);
+
     // Nothing written: the stop carries the model's last words.
     let ws = MemWs::with(&[]);
     let chat = Script::new(vec![prose("2 + 3 is 5."), prose("The answer is 5."), prose("It is 5.")]);
