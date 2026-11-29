@@ -1490,14 +1490,13 @@ except (SyntaxError, ValueError) as e:
                     env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, Some(&shims), &rest)));
                     let rustc = self.tool_path("rustc");
                     let linker = self.tool_path("clang").filter(|_| self.sdk.as_deref().is_some_and(|s| !s.is_empty()));
-                    cargo_config = Some(match registries {
-                        Some(port) => crate::terminal::cargo_config_online(port, rustc.as_deref(), linker.as_deref()),
-                        None => {
-                            let vendor = crate::toolchains::offline_packages()
-                                .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
-                                .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
-                            crate::terminal::cargo_config(vendor.as_deref(), rustc.as_deref(), linker.as_deref())
-                        }
+                    // Online, cargo's settings come from the environment (exec.rs, with the project's own
+                    // CARGO_HOME): no file of the host's in a folder commands may write.
+                    cargo_config = registries.is_none().then(|| {
+                        let vendor = crate::toolchains::offline_packages()
+                            .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
+                            .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
+                        crate::terminal::cargo_config(vendor.as_deref(), rustc.as_deref(), linker.as_deref())
                     });
                     let host = self.sandbox().host;
                     let listed: Vec<&String> = real.iter().collect();

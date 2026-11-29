@@ -476,6 +476,14 @@ impl Sandbox {
             // mirror beside them where pip and npm can use it (crate::offline::registry_environment).
             (Some(port), _) => {
                 set(&mut environment, "CARGO_NET_OFFLINE", "false".into());
+                // The project's own CARGO_HOME, the same for every command and check: the crates are
+                // downloaded and compiled once, not again at each run's private home (a second
+                // `cargo build` took 2.1 s instead of 0.2 s, and recompiled every dependency). Cargo's
+                // settings are variables, which a config file there cannot override.
+                set(&mut environment, "CARGO_HOME", format!("{}/build/.cargo-home", self.host.root));
+                if let Some(rustc) = self.host.tools.rustc.as_deref().filter(|r| !r.is_empty()) {
+                    set(&mut environment, "CARGO_BUILD_RUSTC", rustc.to_owned());
+                }
                 environment.extend(crate::offline::registry_environment(packages.as_deref(), &self.host.root, &self.host.tools.python, port));
             }
             // pip and npm read only the wheelhouse and a clone of the npm cache (crate::offline).

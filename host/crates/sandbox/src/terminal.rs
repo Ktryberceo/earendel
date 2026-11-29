@@ -222,17 +222,6 @@ pub fn cargo_config(vendor: Option<&str>, rustc: Option<&str>, linker: Option<&s
             toml_string(vendor)
         ));
     }
-    text + &cargo_tools(rustc, linker)
-}
-
-/// `$CARGO_HOME/config.toml` of a `Protected` command whose cargo downloads from crates.io through
-/// the registry proxy on `port` ([`crate::registry_proxy`]), with the host's rustc and linker.
-pub fn cargo_config_online(port: u16, rustc: Option<&str>, linker: Option<&str>) -> String {
-    format!("[net]\noffline = false\n[http]\nproxy = {}\n", toml_string(&format!("127.0.0.1:{port}"))) + &cargo_tools(rustc, linker)
-}
-
-fn cargo_tools(rustc: Option<&str>, linker: Option<&str>) -> String {
-    let mut text = String::new();
     if let Some(rustc) = rustc {
         text.push_str(&format!("[build]\nrustc = {}\n", toml_string(rustc)));
     }
@@ -322,15 +311,6 @@ mod tests {
         assert!(text.contains("[source.crates-io]\nreplace-with = \"earendel-offline\"\n[source.earendel-offline]\ndirectory = \"/m/cargo/vendor\"\n"));
         assert!(text.contains("[build]\nrustc = \"/tc/bin/rustc\"\n") && text.contains("linker = \"/usr/bin/clang\"\n"));
         assert_eq!(cargo_config(None, None, None), "[net]\noffline = true\n");
-    }
-
-    /// Online, cargo downloads from crates.io through the proxy: never forced offline, no mirror
-    /// replacement, the same rustc and linker.
-    #[test]
-    fn cargo_reaches_crates_io_through_the_proxy_when_online() {
-        let text = cargo_config_online(41234, Some("/tc/bin/rustc"), Some("/usr/bin/clang"));
-        assert!(text.starts_with("[net]\noffline = false\n[http]\nproxy = \"127.0.0.1:41234\"\n"), "{text}");
-        assert!(!text.contains("replace-with") && text.contains("rustc = \"/tc/bin/rustc\"") && text.contains("linker = \"/usr/bin/clang\""), "{text}");
     }
 
     /// With the registry proxy the protected profile adds exactly one outgoing loopback port (no

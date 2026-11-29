@@ -29,6 +29,9 @@ fn project(level: Terminal) -> (Temp, PathBuf, Workspace) {
     let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string();
     let mut workspace = Workspace::new(&top.join("project"), &HostConfig { python, support_dir: None }).expect("workspace");
     workspace.set_terminal(level);
+    // These tests prove the levels with the offline mirror, as before the registry proxy (2026-11-29):
+    // they never depend on this Mac being online. tests/registry_access.rs covers the registries.
+    workspace.set_registries(earendel_sandbox::registry_proxy::Reach::Offline);
     (Temp(top.clone()), top, workspace)
 }
 
@@ -383,6 +386,7 @@ fn npm_installs_a_version_the_mirror_lacks_when_online() {
     }
     let has_cache = earendel_sandbox::toolchains::offline_packages().is_some_and(|p| p.join("npm/cache").is_dir());
     let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    workspace.set_registries(earendel_sandbox::registry_proxy::Reach::Auto);
     if !has_cache || !workspace.terminal_programs().contains_key("npm") {
         eprintln!("no npm or no npm cache in the mirror: skipped");
         return;

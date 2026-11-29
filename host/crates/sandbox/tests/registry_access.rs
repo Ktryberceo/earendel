@@ -21,7 +21,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 
+/// `EARENDEL_TEST_PYTHON` (another interpreter, e.g. the app's 3.12), else Homebrew's or the system's.
 fn python() -> String {
+    if let Some(chosen) = std::env::var_os("EARENDEL_TEST_PYTHON").filter(|v| !v.is_empty()) {
+        return chosen.to_string_lossy().into_owned();
+    }
     ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string()
 }
 
@@ -278,6 +282,10 @@ fn a_real_crate_from_crates_io_builds_in_the_terminal_and_in_the_checks() {
     workspace.write_file("src/main.rs", "fn roll(seed: u64) -> u32 { oorandom::Rand32::new(seed).rand_range(1..7) }\nfn main() { println!(\"{}\", roll(7)); }\n#[cfg(test)]\nmod tests { #[test] fn in_range() { assert!((1..7).contains(&super::roll(3))); } }\n").unwrap();
     let report = sh(&mut workspace, "cargo build --quiet && cargo run --quiet");
     assert!(report.ok && report.stdout.trim().parse::<u32>().is_ok_and(|n| (1..7).contains(&n)), "{report:?}");
+    // Online, every command and check shares the project's CARGO_HOME (build/.cargo-home): the next
+    // command neither downloads nor compiles the crates again.
+    let again = sh(&mut workspace, "touch src/main.rs && cargo build");
+    assert!(again.ok && !again.stderr.contains("Downloaded") && !again.stderr.contains("Compiling oorandom"), "{again:?}");
     let built = workspace.run("cargo_build", "", None, 600.0).unwrap();
     assert!(built.ok, "the finish check builds what the terminal built: {built:?}");
     let tested = workspace.run("cargo_test", "", None, 600.0).unwrap();
