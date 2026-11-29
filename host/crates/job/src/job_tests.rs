@@ -1742,8 +1742,8 @@ fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     assert_eq!(started["ports"], json!([40001, 40002, 40003]), "{started}");
     assert!(started["detail"].as_str().unwrap().contains("EARENDEL_TEST_PORTS"), "{started}");
 
-    // Reading, writing and one command beside it go on (it may talk to a server the background
-    // command started); a check or a second background command waits for it.
+    // Reading and one command beside it go on (it may talk to a server the background command
+    // started); a check or a second background command waits for it, and so does a write.
     assert_eq!(call("read_file", json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
     let beside = call("run_command", json!({"command": "python3 client.py 40001"}));
     assert_eq!((beside["ok"].clone(), beside["stdout"].clone()), (json!(true), json!("pong\n")), "{beside}");

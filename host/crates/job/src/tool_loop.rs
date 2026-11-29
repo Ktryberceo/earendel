@@ -3000,11 +3000,11 @@ impl Job {
         match outcome {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
-                if let Some(answer) = self.held_by_background(error.message()) {
-                    return Ok(answer);
-                }
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
+                if let Some(answer) = self.held_by_background(&reason) {
+                    return Ok(answer);
+                }
                 return Ok(dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]));
             }
             Err(error) => return Err(error),
