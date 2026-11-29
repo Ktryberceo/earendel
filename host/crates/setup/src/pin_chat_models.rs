@@ -594,6 +594,15 @@ impl Pins<'_> {
         // Never the sessions search: its results (other chats, journals of projects without cloud
         // consent) would leave the Mac (security review 2026-11-02, S1; cloud_gate::cloud_tool_ids).
         meta.set("toolIds", Val::List(if with_files { vec![s(FILE_TOOL_ID)] } else { vec![] }));
+        // Never a built-in tool that reads what the person keeps (their uploads through `files`,
+        // knowledge, past chats…): its results would leave the Mac (cloud_gate::cloud_builtin_tools).
+        let mut builtins = meta.get("builtinTools").cloned().unwrap_or(Val::Dict(vec![]));
+        for category in earendel_host::cloud_gate::BUILTIN_CATEGORIES {
+            if !earendel_host::cloud_gate::CLOUD_BUILTINS.contains(&category) {
+                builtins.set(category, Val::Bool(false));
+            }
+        }
+        meta.set("builtinTools", builtins);
         body.set("meta", meta);
         body
     }
@@ -1490,6 +1499,7 @@ mod tests {
         assert_eq!(after["params"]["function_calling"], at_start["params"]["function_calling"]);
         assert_eq!((FILE_TOOL_ID, SESSIONS_TOOL_ID), (earendel_host::cloud_gate::FILE_TOOL_ID, earendel_host::cloud_gate::SESSIONS_TOOL_ID));
         assert_eq!(at_start["meta"]["toolIds"], serde_json::json!([FILE_TOOL_ID]), "a cloud model never gets the sessions search");
+        assert_eq!(at_start["meta"]["builtinTools"]["files"], false, "nor Open WebUI's tools over the person's uploads");
         let without_files: serde_json::Value = serde_json::from_str(&py::dumps(&pins.cloud_model_body("cloud/xai/grok-4.3", "Grok 4.3", "xai", false), false, None)).unwrap();
         assert_eq!(without_files["meta"]["toolIds"], serde_json::json!([]));
     }
