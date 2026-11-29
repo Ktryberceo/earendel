@@ -52,7 +52,8 @@ class ArcActivityTests(unittest.TestCase):
                      'perform(services.pageLoaded())', 'perform(services.pageFailed(cancelled:', 'self.services.restartEnded(ok: code == 0, reason: reason.text)',
                      'perform(services.pressed())', 'services.quit()'):
             self.assertIn(feed, swift)
-        self.assertIn('URL(string: "http://127.0.0.1:11434/api/version")', swift)
+        # The engine's version at its address (fix/engine-port: 11434 unless another program held it).
+        self.assertIn('URLRequest(url: EngineAddress.url("/api/version"))', swift)
         self.assertIn('runPreparation(kind == .engine ? ["--engine"] : [], failure:', swift)
         self.assertIn('if let failure, let reason = preparationFailure(line) { failure(setupText(reason)) }', swift)
         # No decision is left in the window: the old flags are gone.
