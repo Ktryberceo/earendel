@@ -73,6 +73,8 @@ struct FakeRun {
     result: Mutex<Option<Value>>,
     stopped: AtomicBool,
     ports: Vec<u16>,
+    /// `finished` answers None this many times first (a run that ends while it is asked).
+    unfinished_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl crate::jobs_host::Background for FakeRun {
@@ -87,6 +89,10 @@ impl crate::jobs_host::Background for FakeRun {
         (all[from.min(all.len())..].to_vec(), all.len(), 0)
     }
     fn finished(&self) -> Option<Value> {
+        if self.unfinished_reads.load(Ordering::SeqCst) > 0 {
+            self.unfinished_reads.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
         self.result.lock().unwrap().clone()
     }
     fn ports(&self) -> Vec<u16> {
@@ -5452,6 +5458,15 @@ fn a_long_command_is_moved_to_the_background_not_stopped() {
     let read = guarded(&job, &h, "command_status", json!({"id": moved_test["id"].to_string()}), 11);
     assert!(py::str_of(&read["still_open"]).contains("51358") && py::str_of(&read["still_open"]).contains("no CPU"), "{read}");
 
+    // One that ends just as the window closes is a result, not a moved run.
+    let edge = Arc::new(FakeRun::default());
+    *edge.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "edge\n", "stderr": ""}));
+    edge.unfinished_reads.store(1, Ordering::SeqCst);
+    *ws.background.lock().unwrap() = Some(edge);
+    job.st().tl.cfg.command_wait_s = 0.0;
+    let ended = guarded(&job, &h, "run_command", json!({"command": "python3 edge.py"}), 9);
+    assert_eq!((ended["stdout"].clone(), ended["moved_to_background"].clone()), (json!("edge\n"), Value::Null), "{ended}");
+    job.st().tl.cfg.command_wait_s = 0.2;
     // A command that ends within the window answers with its result, as before.
     let quick = Arc::new(FakeRun::default());
     *quick.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "ok\n", "stderr": ""}));

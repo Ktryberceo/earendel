@@ -4062,6 +4062,10 @@ impl Job {
                 return Err(JobError::cancelled());
             }
             if monotonic() - started >= wait {
+                // It may have ended right now: then it is a result, not a run to move.
+                if let Some(result) = handle.finished() {
+                    return Ok(Ran::Done(result, Some(handle)));
+                }
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
