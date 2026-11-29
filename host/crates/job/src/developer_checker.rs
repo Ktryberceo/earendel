@@ -262,7 +262,7 @@ pub fn headline(_verification: &str, concerns: &Value, acceptance: &Value) -> JR
 }
 
 /// The first sentence of a delivery made at a limit («turn_limit», «time_limit», «no_progress»,
-/// «no_tool_calls», «model_failed», «error», «cut_off»): the
+/// «checks_passed_quiet», «no_tool_calls», «model_failed», «error», «cut_off»): the
 /// files are delivered as they are, with what ran below.
 pub fn limit_headline(limit: &str) -> &'static str {
     match limit {
@@ -285,6 +285,10 @@ pub fn limit_headline(limit: &str) -> &'static str {
         "cut_off" => earendel_i18n::pick(
             "Mi sono fermato perché tre risposte di fila sono state troncate prima della fine: ti consegno i file come sono, con quello che è stato eseguito.",
             "I stopped because three replies in a row were cut off before their end: here are the files as they are, with what ran.",
+        ),
+        "checks_passed_quiet" => earendel_i18n::pick(
+            "Mi sono fermato perché i controlli erano passati e i miei turni successivi non hanno cambiato nessun file: ti consegno i file come sono, con quello che è stato eseguito.",
+            "I stopped because the checks passed and my next turns changed no file: here are the files as they are, with what ran.",
         ),
         "no_progress" => earendel_i18n::pick(
             "Mi sono fermato perché le mie ultime chiamate venivano rifiutate o ripetute di fila: ti consegno i file come sono, con quello che è stato eseguito.",
