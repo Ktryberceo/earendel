@@ -34,7 +34,7 @@ enum L10n {
     }
 
     /// "it" or "en": the choice, or for «Come il Mac» the first of the Mac's languages that is
-    /// Italian or English, Italian when neither is.
+    /// Italian or English, English when neither is (a German or French Mac reads English).
     static func resolve(_ choice: AppLanguage, preferred: [String] = macLanguages()) -> String {
         switch choice {
         case .it: return "it"
@@ -44,7 +44,7 @@ enum L10n {
                 let code = tag.lowercased().prefix(2)
                 if code == "it" || code == "en" { return String(code) }
             }
-            return "it"
+            return "en"
         }
     }
 

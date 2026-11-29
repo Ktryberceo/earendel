@@ -64,8 +64,9 @@ cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-li
 cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
 cp packaging/loader.js "${APP}/Contents/Resources/loader.js"
 cp packaging/chat-cards.js "${APP}/Contents/Resources/chat-cards.js"
-# English (docs/i18n.md): texts keyed by their Italian; Italian is the development region, its
-# folder only marks the app as Italian for macOS.
+# English (docs/i18n.md): texts keyed by their Italian. English is the development region (the
+# fallback on a Mac in another language); it.lproj marks the app as Italian too and holds the
+# Italian Info.plist texts.
 mkdir -p "${APP}/Contents/Resources/en.lproj" "${APP}/Contents/Resources/it.lproj"
 cp packaging/en.lproj/*.strings "${APP}/Contents/Resources/en.lproj/"
 cp packaging/it.lproj/*.strings "${APP}/Contents/Resources/it.lproj/"

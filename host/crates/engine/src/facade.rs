@@ -799,8 +799,12 @@ fn loaded_now(inner: &Inner, models: &[(String, String)], id: &str) -> bool {
 
 /// The router's models from one short look, never a wait for a router that is starting.
 fn models_at_a_glance(inner: &Inner) -> Option<Vec<(String, String)>> {
-    let listed = http::call(inner.cfg.router_port, "GET", "/models", None, Some(Duration::from_secs(2))).ok().filter(|r| r.status == 200).and_then(|r| r.read_all().ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok())?;
-    Some(models_in(&listed))
+    Some(models_in(&models_at_a_glance_raw(inner)?))
+}
+
+/// [`models_at_a_glance`] as the router answered it.
+fn models_at_a_glance_raw(inner: &Inner) -> Option<Value> {
+    http::call(inner.cfg.router_port, "GET", "/models", None, Some(Duration::from_secs(2))).ok().filter(|r| r.status == 200).and_then(|r| r.read_all().ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok())
 }
 
 /// What macOS reads now, recorded with the GB the engine's own models hold, and the lowest of the
@@ -1614,6 +1618,8 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
         c.forget(id);
     }
     loading(inner);
+    // A failure still listed from an earlier load is not this one's ([`LoadWatch`]).
+    let failed_before = models_at_a_glance_raw(inner).and_then(|v| load_status(&v, id)).is_some_and(|(_, failed, _)| failed);
     let (status, body) = router_post(inner, "/models/load", &json!({"model": id}))?;
     if status != 200 {
         let text = String::from_utf8_lossy(&body).to_string();
@@ -1621,18 +1627,78 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
             return Err(format!("llama-server could not load {id}: {text}"));
         }
     }
+    let mut watch = LoadWatch { failed_before, loading_seen: false };
+    let mut missed: Option<Instant> = None;
     let t = Instant::now();
     while t.elapsed() < inner.cfg.load_timeout {
-        match router_models(inner)?.into_iter().find(|(m, _)| m == id).map(|(_, s)| s) {
-            Some(s) if s == "loaded" => {
+        // One look that does not answer (the router busy while the model maps) is not a failed load;
+        // a router that stays silent for [`LOAD_POLLS_MISSED`] is.
+        let asked = Instant::now();
+        let listed = match router_get(inner, "/models") {
+            Ok(v) => v,
+            Err(e) if missed.get_or_insert(asked).elapsed() >= LOAD_POLLS_MISSED => return Err(e),
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+        };
+        missed = None;
+        match watch.step(id, load_status(&listed, id)) {
+            Some(Ok(())) => {
                 loading(inner);
                 return Ok(());
             }
-            Some(s) if s == "failed" || s == "error" => return Err(format!("llama-server failed to load {id}")),
-            _ => std::thread::sleep(Duration::from_millis(250)),
+            Some(Err(why)) => return Err(why),
+            None => std::thread::sleep(Duration::from_millis(250)),
         }
     }
     Err(format!("{id} not loaded after {:?}", inner.cfg.load_timeout))
+}
+
+/// How long the looks at `/models` may go unanswered while a model loads, from the first one that
+/// did, before the load fails (each look waits 10 s at most; a router that is gone fails the first).
+const LOAD_POLLS_MISSED: Duration = Duration::from_secs(30);
+
+/// `id`'s status as the router lists it: its value (`loaded`, `loading`, `unloaded`, …), whether its
+/// last load failed, and the exit code of its server. llama-server's router lists a child that
+/// exited while loading as `{"value": "unloaded", "failed": true, "exit_code": N}`, never as "failed".
+fn load_status(listed: &Value, id: &str) -> Option<(String, bool, Option<i64>)> {
+    let m = listed["data"].as_array()?.iter().find(|m| m["id"] == id)?;
+    Some(match &m["status"] {
+        Value::Object(s) => (s.get("value").and_then(Value::as_str).unwrap_or("").to_string(), s.get("failed").and_then(Value::as_bool).unwrap_or(false), s.get("exit_code").and_then(Value::as_i64)),
+        Value::String(s) => (s.clone(), false, None),
+        _ => (String::new(), false, None),
+    })
+}
+
+/// One load as its looks at `/models` show it ([`load_once`]).
+struct LoadWatch {
+    /// The router listed a failure before this load was asked: not this load's until it is seen loading.
+    failed_before: bool,
+    loading_seen: bool,
+}
+
+impl LoadWatch {
+    /// `Some` when the load ended: loaded, or failed with what happened and what to do. `None` while
+    /// it loads, or waits its turn in the router's queue (listed `unloaded`, with no time limit here).
+    fn step(&mut self, id: &str, status: Option<(String, bool, Option<i64>)>) -> Option<Result<(), String>> {
+        const NEXT: &str = "Free memory or choose a smaller model, then try again; llama-server.log has the reason.";
+        let (value, failed, exit_code) = status?;
+        match value.as_str() {
+            "loaded" => Some(Ok(())),
+            "loading" => {
+                self.loading_seen = true;
+                None
+            }
+            "failed" | "error" => Some(Err(format!("llama-server could not load {id}: its server stopped while loading. {NEXT}"))),
+            _ if failed && (self.loading_seen || !self.failed_before) => {
+                let code = exit_code.map_or(String::new(), |c| format!(" (exit code {c})"));
+                Some(Err(format!("llama-server could not load {id}: its server stopped while loading{code}. {NEXT}")))
+            }
+            "unloaded" if self.loading_seen => Some(Err(format!("llama-server could not load {id}: it was loading and is no longer in memory. Try again; llama-server.log has the reason."))),
+            _ => None,
+        }
+    }
 }
 
 /// Reloads of one model whose server died, within [`RELOAD_WINDOW`]: then the error stands.
@@ -3482,6 +3548,47 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         (_, p) if p.starts_with("/v1/") => passthrough(inner, &req),
         (_, p) if p.starts_with("/api/") => Response::error(501, &format!("{p} is not served by Earendel's embedded engine")),
         _ => Response::error(404, "not found"),
+    }
+}
+
+#[cfg(test)]
+mod load_watch_tests {
+    use super::{load_status, LoadWatch};
+    use serde_json::json;
+
+    fn listed(status: serde_json::Value) -> Option<(String, bool, Option<i64>)> {
+        load_status(&json!({"data": [{"id": "other", "status": {"value": "loaded"}}, {"id": "m", "status": status}]}), "m")
+    }
+
+    #[test]
+    fn a_server_that_exits_while_loading_ends_the_load_with_its_exit_code() {
+        let mut w = LoadWatch { failed_before: false, loading_seen: false };
+        assert!(w.step("m", listed(json!({"value": "loading"}))).is_none());
+        let why = w.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 134}))).unwrap().unwrap_err();
+        assert!(why.contains("exit code 134") && why.contains("try again"), "{why}");
+        // Too quick to be seen loading: the failure is new, so it is this load's.
+        let mut quick = LoadWatch { failed_before: false, loading_seen: false };
+        assert!(quick.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 1}))).is_some_and(|r| r.is_err()));
+    }
+
+    #[test]
+    fn an_earlier_failure_and_a_queued_load_keep_waiting() {
+        let mut w = LoadWatch { failed_before: true, loading_seen: false };
+        assert!(w.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 1}))).is_none(), "the earlier load's failure");
+        assert!(w.step("m", listed(json!({"value": "loading"}))).is_none());
+        assert!(w.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 1}))).is_some_and(|r| r.is_err()), "seen loading: this load's");
+        let mut queued = LoadWatch { failed_before: false, loading_seen: false };
+        assert!(queued.step("m", listed(json!({"value": "unloaded"}))).is_none(), "waiting its turn");
+        assert!(queued.step("m", None).is_none(), "not listed yet");
+        assert!(queued.step("m", listed(json!("loading"))).is_none(), "the status as a plain string");
+        assert!(queued.step("m", listed(json!({"value": "loaded"}))).is_some_and(|r| r.is_ok()));
+    }
+
+    #[test]
+    fn a_model_that_stops_loading_without_a_failure_ends_the_load_too() {
+        let mut w = LoadWatch { failed_before: false, loading_seen: false };
+        assert!(w.step("m", listed(json!({"value": "loading"}))).is_none());
+        assert!(w.step("m", listed(json!({"value": "unloaded"}))).is_some_and(|r| r.is_err()));
     }
 }
 

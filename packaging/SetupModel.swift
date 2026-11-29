@@ -226,8 +226,9 @@ private func setupLine(_ line: String) -> String? {
     case "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.")
     case "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.")
     case "Il giro del compito non risponde.": return L("Il giro del compito non risponde.")
-    case "Ollama è aperto e usa la porta del motore integrato. Chiudi Ollama e fai di nuovo doppio clic su Earendel.":
-        return L("Ollama è aperto e usa la porta del motore integrato. Chiudi Ollama e fai di nuovo doppio clic su Earendel.")
+    // How a failure says to try again (mac-setup.sh `again`): a value of the templates below.
+    case "premi Riprova": return L("premi Riprova")
+    case "avvia di nuovo Earendel": return L("avvia di nuovo Earendel")
     case "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.":
         return L("Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.")
     case "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato.":
@@ -301,6 +302,11 @@ private func setupLine(_ line: String) -> String? {
 
 /// The lines with values, as prepare-models and the engine write them (`%@` is a value).
 private let setupPatterns: [(String, ([String]) -> String)] = [
+    // mac-setup.sh: the engine's port (11434) held by another program; the last value is how to try again.
+    ("Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e %@.",  // i18n: keep, matched, not shown
+     { L("Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e \($0[0]).") }),
+    ("La porta 11434, che serve al motore di Earendel, è usata da %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
+     { L("La porta 11434, che serve al motore di Earendel, è usata da \($0[0]) (pid \($0[1])). Chiudi quel programma e \($0[2]).") }),
     ("Scarico %@…", { L("Scarico \($0[0])…") }),  // i18n: keep, matched, not shown
     ("Carico %@ in memoria…", { L("Carico \($0[0]) in memoria…") }),  // i18n: keep, matched, not shown
     ("Download completato: %@.", { L("Download completato: \($0[0]).") }),  // i18n: keep, matched, not shown

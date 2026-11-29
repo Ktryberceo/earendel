@@ -51,10 +51,12 @@ enum L10nCheck {
         expect(text.key == "Elimina «%@» al %@ %%" && text.italian == "Elimina «Blender» al 3 %" && text.values == ["Blender", "3"], "key: \(text.key)")
         expect(L10n.fill("%2$@ before %1$@, %@ and %%", ["a", "b"]) == "b before a, a and %", "positional values")
 
-        // «Come il Mac»: the first of the Mac's languages that is Italian or English, else Italian.
+        // «Come il Mac»: the first of the Mac's languages that is Italian or English, else English
+        // (audit 2026-11-29: a German or French Mac started the whole app in Italian).
         expect(L10n.resolve(.system, preferred: ["en-IT", "it-IT"]) == "en", "en-IT first")
         expect(L10n.resolve(.system, preferred: ["de-DE", "it-IT", "en-US"]) == "it", "German then Italian")
-        expect(L10n.resolve(.system, preferred: ["fr-FR", "de-DE"]) == "it", "neither: Italian")
+        expect(L10n.resolve(.system, preferred: ["fr-FR", "de-DE"]) == "en", "neither: English")
+        expect(L10n.resolve(.system, preferred: []) == "en", "no language known: English")
         expect(L10n.resolve(.en, preferred: ["it-IT"]) == "en" && L10n.resolve(.it, preferred: ["en-US"]) == "it", "an explicit choice")
 
         // The choice, and the chat language chosen before the setting existed.
