@@ -812,20 +812,64 @@ const ANSWER_ONLY: [&str; 16] = [
 pub fn asks_to_make(text: &str) -> bool {
     let words = plain_words(text);
     let lead: Vec<&String> = words.iter().take(12).collect();
-    let verb = lead.iter().any(|w| MAKE_VERBS.contains(&w.as_str())) || has_phrase(&words, &["mi fai", "mi crei", "mi scrivi", "mi prepari", "mi serve", "mi servirebbe", "ho bisogno di", "i need", "i want"]);
     // «programma di allenamento», «pagina di diario»: these nouns name software only when not followed
     // by «di/del/della…» something else (unless that is a language or the web).
-    let thing = words.iter().take(16).enumerate().any(|(i, w)| {
-        MADE_THINGS.contains(&w.as_str()) && !(matches!(w.as_str(), "programma" | "pagina" | "programmi" | "page" | "program")
+    let is_thing = |i: usize| {
+        let w = words[i].as_str();
+        MADE_THINGS.contains(&w) && !(matches!(w, "programma" | "pagina" | "programmi" | "page" | "program")
             && words.get(i + 1).is_some_and(|n| matches!(n.as_str(), "di" | "del" | "della" | "dei" | "delle" | "dello" | "of"))
             && !words.get(i + 2).is_some_and(|n| matches!(n.as_str(), "calcolo" | "python" | "rust" | "javascript" | "node")))
+    };
+    // The thing must be what the verb makes (audit 2026-11-29: «Scrivi una recensione del gioco…»,
+    // «Voglio sapere quale app usare…» started a project job): it follows the verb within a few words,
+    // with no text, advice or knowing word, and no «of/for/del…», in between. A wish («voglio», «I
+    // need») is a make request only when it does not ask which one is good.
+    let asks_which = words.iter().any(|w| WHICH_WORDS.contains(&w.as_str()));
+    let made = lead.iter().enumerate().any(|(v, w)| {
+        let desire = DESIRE_VERBS.contains(&w.as_str()) || (w.as_str() == "bisogno" && words.get(v + 1).is_some_and(|n| n == "di"));
+        if !(MAKE_VERBS.contains(&w.as_str()) || desire) || (desire && asks_which) {
+            return false;
+        }
+        let start = if w.as_str() == "bisogno" { v + 2 } else { v + 1 };
+        for i in start..words.len().min(start + 8) {
+            if is_thing(i) {
+                return true;
+            }
+            let between = words[i].as_str();
+            let polite = between == "per" && words.get(i + 1).is_some_and(|n| n == "favore");
+            if (NOT_MADE_WORDS.contains(&between) && !polite) || (desire && WHICH_WORDS.contains(&between)) {
+                return false;
+            }
+        }
+        false
     });
-    let answer_only = lead.iter().take(3).any(|w| ANSWER_ONLY.contains(&w.as_str())) || words.iter().any(|w| matches!(w.as_str(), "snippet" | "frammento"));
+    let question = question_form(text.trim()) && !has_phrase(&words, &ASKS_FOR_WORK);
+    let answer_only = question || lead.iter().take(3).any(|w| ANSWER_ONLY.contains(&w.as_str())) || words.iter().any(|w| matches!(w.as_str(), "snippet" | "frammento"));
     // A document asked for (a PDF, a spreadsheet) is a file, not a program.
     let document = words.iter().any(|w| matches!(w.as_str(), "pdf" | "xlsx" | "excel" | "docx" | "word" | "pptx" | "csv" | "foglio"))
         && !words.iter().any(|w| matches!(w.as_str(), "script" | "programma" | "app" | "applicazione" | "program" | "tool" | "strumento"));
-    verb && thing && !answer_only && !document
+    made && !answer_only && !document
 }
+
+/// Verbs of a wish: they ask for a thing to make, or for advice on which one to get.
+const DESIRE_VERBS: [&str; 6] = ["voglio", "vorrei", "serve", "servirebbe", "need", "want"];
+/// Words of a wish that asks which one is good, not for one to be made.
+const WHICH_WORDS: [&str; 18] = [
+    "quale", "quali", "qual", "consigli", "consigliami", "consiglieresti", "buona", "buono", "buon", "migliore", "migliori",
+    "which", "recommend", "good", "best", "decent", "suggest", "suggestions",
+];
+/// Words that, between a make verb and a thing, show the thing is not what is made: a text about it
+/// («una recensione del gioco»), advice, a verb of knowing or using, or a preposition that ties the
+/// thing to something else («per la pagina», «for my website»).
+const NOT_MADE_WORDS: [&str; 86] = [
+    "recensione", "riassunto", "sintesi", "post", "bio", "biografia", "descrizione", "articolo", "mail", "email", "lettera", "testo",
+    "righe", "riga", "presentazione", "consiglio", "consigli", "idea", "idee", "aiuto", "commento", "slogan", "poesia", "storia",
+    "guida", "elenco", "lista", "nome", "nomi", "review", "summary", "description", "article", "letter", "text", "lines", "advice",
+    "help", "ideas", "comment", "wording", "name", "names", "tagline", "essay", "poem", "story", "guide", "list", "copy",
+    "sapere", "capire", "conoscere", "vedere", "provare", "usare", "scegliere", "trovare", "cercare", "imparare", "leggere",
+    "know", "understand", "see", "try", "use", "choose", "find", "learn", "read",
+    "di", "del", "della", "dello", "dei", "degli", "delle", "dell", "per", "sul", "sulla", "su", "of", "for", "about", "on",
+];
 
 /// A turn that asks to change or fix the project this chat already has («non funziona…», «fai che…»,
 /// «aggiungi…»): its route, so the job reopens that project. A plain question stays the classifier's.

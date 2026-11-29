@@ -632,6 +632,48 @@ fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_i
     }
 }
 
+/// Audit 2026-11-29: a make verb and a made thing anywhere in the first words was a project, so a
+/// text, a summary or advice that mentions an app, a game or a site started a developer job with no
+/// classifier. The thing must be what the verb makes. Phrasings written for this test, with the
+/// audit's six traced ones.
+#[test]
+fn a_text_or_advice_that_mentions_an_app_is_not_a_request_to_make_one() {
+    for text in [
+        "Scrivi una recensione del gioco Zelda",
+        "Voglio sapere quale app usare per prendere appunti",
+        "Write a short bio for my website",
+        "I need a good website to learn Spanish",
+        "Scrivimi un post per il lancio della mia app",
+        "Fai un riassunto del sito repubblica.it",
+        "Scrivi due righe di presentazione per la pagina del mio negozio",
+        "Mi serve un consiglio su quale editor usare per scrivere un romanzo",
+        "Fammi vedere com'è fatto il sito del comune",
+        "Vorrei provare un gioco da tavolo nuovo, hai idee?",
+        "Write a description of the app for the store listing",
+        "I want to know which game engine is easier to learn",
+        "I need help with the wording on my page",
+        "Is it hard to build a game on your own?",
+        "Mi serve una buona app per le note, quale mi consigli",
+    ] {
+        assert!(!asks_to_make(text), "{text}");
+    }
+    // The thing is what the verb makes, with its article, adjectives or «mi/me» in between.
+    for text in [
+        "Mi fai un gioco di carte?",
+        "Can you build me a timer app?",
+        "Vorrei creare un piccolo sito per il mio negozio di fiori",
+        "I want to build a small command-line to-do app",
+        "Create a clean, minimal landing page for a bakery",
+        "Ho bisogno di un convertitore di valute",
+        "I need a website for my bakery",
+        "Scrivi in Python uno script che rinomina le foto",
+        "Preparami una semplice calcolatrice per le percentuali",
+        "Make me a little pomodoro timer",
+    ] {
+        assert!(asks_to_make(text), "{text}");
+    }
+}
+
 /// Build 22, m1: «non funziona bene: …fai che dica solo…» in a chat that had a project went to chat,
 /// and the chat changed a copy the person never saw. A correction reopens the chat's project.
 #[test]
