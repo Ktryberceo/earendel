@@ -79,6 +79,21 @@ vm.runInNewContext(src, context);
   const download=body.children.at(-1);
   assert.equal(download.href,'/api/v1/files/second-file/content?attachment=true');
   assert.equal(download.textContent,'Scarica nota.txt');
+  // A PDF whose first bytes look like text is still not shown as text.
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:true,headers:{get:()=> 'application/pdf'},text:async()=>'%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj'});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.match(body.textContent,/non si può mostrare qui/);
+  // A text file stays text even with an undecodable byte (a Latin-1 CSV with accented letters).
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:true,headers:{get:()=> 'text/csv'},text:async()=>'citt\uFFFD;totale\nRoma;12'});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.equal(body.textContent,'citt\uFFFD;totale\nRoma;12');
+  // A source file served without a text type stays text too.
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:true,headers:{get:()=> 'application/octet-stream'},text:async()=>'fn main() {}\n'});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.equal(body.textContent,'fn main() {}\n');
   // A failure says which answer came back.
   click(nodes[1]);
   pending.get('/api/v1/files/second-file/content')({ok:false,status:404,headers:{get:()=> ''},text:async()=>''});

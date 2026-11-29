@@ -157,6 +157,18 @@
     showFile(target.url, target.name);
   }
 
+  function textType(type) {
+    return /^text\/|[/+](json|xml|javascript|ecmascript|x-sh|x-yaml|yaml|toml)\b/i.test(type || "");
+  }
+  function binaryType(type) {
+    return /^(audio|video|font)\/|^application\/(pdf|zip|gzip|x-gzip|x-tar|x-7z-compressed|x-rar-compressed|x-bzip2|vnd\.)/i.test(type || "");
+  }
+  function binary(head) {
+    if (head.indexOf("\u0000") !== -1) return true;
+    var bad = head.split("\uFFFD").length - 1;
+    return head.length > 0 && bad / head.length > 0.1;
+  }
+
   function showFile(url, name) {
     var pane = document.getElementById("earendel-file");
     if (!pane) {
@@ -225,9 +237,11 @@
         }
         return response.text().then(function (text) {
           if (!current()) return;
-          // Bytes that are not text (a PDF, an archive: NUL or undecodable bytes) are not dumped
-          // into the pane; the person gets a short sentence and the file's download.
-          if (/[\u0000\uFFFD]/.test(text.slice(0, 4096))) {
+          // Bytes that are not text (a PDF, an archive) are not dumped into the pane; the person
+          // gets a short sentence and the file's download. A known binary type (PDF, archives,
+          // office files, media) never is text; a text type always is (a Latin-1 CSV decodes with a
+          // few U+FFFD); any other type is text unless it has a NUL or is over a tenth undecodable.
+          if (binaryType(type) || (!textType(type) && binary(text.slice(0, 4096)))) {
             body.textContent = t("Questo file non si può mostrare qui.") + "\n\n";
             var link = document.createElement("a");
             link.href = url + (url.indexOf("?") === -1 ? "?" : "&") + "attachment=true";
