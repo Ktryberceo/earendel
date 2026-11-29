@@ -372,3 +372,22 @@ fn a_write_onto_a_file_listed_apart_is_rolled_back_to_it() {
     assert_eq!(workspace.write_file("big.csv", "a,b\n").unwrap_err().to_string(), "previous_version_too_large");
     assert_eq!(std::fs::read_to_string(top.join("project/big.csv")).unwrap(), table, "left as it was");
 }
+
+/// Audit 2026-11-29: /dev/stdout, /dev/stderr, /dev/stdin, /dev/fd/N and /dev/zero were closed in
+/// the protected terminal, so `tee /dev/stderr`, `cat /dev/stdin`, process substitution and
+/// `head -c N /dev/zero` failed with "Operation not permitted". They reach only what the process
+/// already has; /dev/tty, with no terminal behind a job, fails as on any Mac without one.
+#[test]
+fn protected_commands_reach_their_own_standard_streams_and_dev_zero() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let report = workspace
+        .run_shell(
+            Some("echo out > /dev/stdout; echo err > /dev/stderr; cat /dev/stdin; echo viafd > /dev/fd/1; head -c 3 /dev/zero | od -An -tx1 | tr -d ' \\n'; echo; cat <(echo substituted); (echo x > /dev/tty) 2>&1 | grep -c 'not permitted'"),
+            None,
+            60.0,
+            &Input::Bytes(b"in\n".to_vec()),
+        )
+        .unwrap();
+    assert_eq!(report.stdout, "out\nin\nviafd\n000000\nsubstituted\n0\n", "{report:?}");
+    assert_eq!(report.stderr, "err\n", "{report:?}");
+}

@@ -134,10 +134,21 @@ pub fn protected_policy<S: AsRef<str>>(
     named.sort_unstable();
     named.dedup();
     lines.push(format!("(allow process-exec {} {})", subpaths(&exec), literals(&named)));
+    lines.extend(PROTECTED_DEVICES.iter().map(|line| (*line).to_owned()));
     lines.extend(PROTECTED_IPC.iter().map(|line| (*line).to_owned()));
     lines.push(format!("(deny process-exec {})", literals(CLOSED_PROGRAMS)));
     Ok(lines.join("\n"))
 }
+
+/// The devices that name what a process already holds (its standard streams, its descriptors, its
+/// terminal if it has one) and the zero device: `tee /dev/stderr`, `cat /dev/stdin`, process
+/// substitution (`<(…)`, /dev/fd/N) and `head -c N /dev/zero` failed with «Operation not
+/// permitted» (audit 2026-11-29). None of them reaches a file of the Mac. /dev/tty fails as on any
+/// Mac when the job has no terminal («Device not configured»).
+const PROTECTED_DEVICES: &[&str] = &[
+    "(allow file-read* file-write* (literal \"/dev/stdin\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (subpath \"/dev/fd\"))",
+    "(allow file-read* (literal \"/dev/zero\"))",
+];
 
 /// POSIX semaphores and shared memory, by the names Python's multiprocessing (`/mp-` semaphores,
 /// `/psm_` segments) and joblib's loky (`/loky-`) give them: without them a Lock, Pool, Queue or
