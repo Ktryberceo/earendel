@@ -904,12 +904,14 @@ impl Job {
         };
         let mut attempt = 0;
         let mut waited = 0.0;
+        // The wait for a loading model follows the job's time when it began (its time is given back).
+        let mut budget: Option<f64> = None;
         loop {
         match self.generation_once(h, generator, messages.clone()).await {
             Ok(value) => return Ok(value),
             // The engine is loading the model (503 while it waits for memory): asked again, not a
             // retry (live final27t, 2026-11-03: a job ended in 1.9 s while Heavy reloaded for it).
-            Err(error) if waits_for_model(&error) && waited + poll <= wait_limit && self.remaining(h)? - 60.0 > poll => {
+            Err(error) if waits_for_model(&error) && waited + poll <= wait_limit.min(*budget.get_or_insert((self.remaining(h)? - 60.0).max(0.0))) => {
                 self.history_push(dict(vec![
                     ("phase", s("model_wait")),
                     ("upstream_error", get(&error.metrics(), "upstream_error").clone()),

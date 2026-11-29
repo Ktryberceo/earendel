@@ -780,6 +780,46 @@ fn a_model_waiting_for_memory_is_waited_for() {
     assert_eq!(waits, 3, "{:?}", job.st().history);
 }
 
+/// Audit 2026-11-29 (other fixed caps after «no cap cuts a slow model»): a model waiting for memory was
+/// waited for at most 600 s whatever time the job had. The wait follows the job's remaining time (its
+/// time is given back to the job), and the actor's stream and a failed check's output have no cap
+/// below what a turn or the excerpt can hold.
+#[test]
+fn a_waiting_model_is_waited_for_as_long_as_the_job_has() {
+    let cfg = crate::developer_tools::ToolsConfig::default();
+    assert!(cfg.model_wait_limit_s.is_infinite(), "no fixed 600 s");
+    assert!(crate::developer_tools::TURN_STREAM_BYTES >= 4 * crate::developer_tools::ACTOR_OUTPUT_TOKENS as usize, "a whole context of output fits a turn's stream");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let waiting = json!({"raise": "local_model_failed", "metrics": {"upstream_status": 503, "upstream_error": "Arc Heavy aspetta che il Mac liberi memoria"}});
+    let chat = Script::new(vec![waiting; 40]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.st().tl.cfg.model_wait_poll_s = 1.0;
+    // About two and a half seconds of the job's time are left past the 60 s kept for what follows (and
+    // the 8% reserve of the limit pass): two polls a turn, where 600 s allowed every one of the 40.
+    job.st().deadline = monotonic() + 68.0;
+    let started = std::time::Instant::now();
+    let _ = block(job.run_tool_loop(&h));
+    let waits = job.st().history.iter().filter(|r| r["phase"] == "model_wait").count();
+    assert!((2..=12).contains(&waits), "bounded by the job's time, not by 600 s of polls: {waits}");
+    assert!(started.elapsed().as_secs_f64() < 30.0);
+    // A failed check shows the part that names its error, at the excerpt's size.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let mut noise: String = (1..=900).map(|i| format!("collecting fixture {i:04}\n")).collect();
+    noise.push_str("E   AssertionError: expected 42, got 41\n");
+    noise.extend((1..=900).map(|i| format!("teardown {i:04}\n")));
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": noise, "stderr": ""}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 1);
+    assert!(py::str_of(&check["stdout"]).contains("AssertionError: expected 42, got 41"), "{}", py::str_of(&check["stdout"]).len());
+}
+
 /// The newest tool result the model saw in one request.
 fn last_result(messages: &Value) -> Value {
     let content = py::list(messages).iter().rev().find(|m| m["role"] == "tool").expect("a tool result")["content"].clone();

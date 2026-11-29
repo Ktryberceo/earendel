@@ -142,7 +142,14 @@ pub fn prefill_allowance_s(context_bytes: usize) -> i64 {
 /// The engine loads a waiting model by itself once macOS gives the memory back (engine.log, live
 /// final27t: Heavy reloaded for a job waited for memory, then loaded); a job asks again meanwhile.
 pub const MODEL_WAIT_POLL_S: f64 = 10.0;
-pub const MODEL_WAIT_LIMIT_S: f64 = 600.0;
+/// No fixed bound (audit 2026-11-29: 600 s whatever time the job had): a model the engine is loading
+/// is waited for as long as the job had left when the wait began, and that time is given back to the
+/// job (pause_clock). A Stop ends it at once.
+pub const MODEL_WAIT_LIMIT_S: f64 = f64::INFINITY;
+/// The bytes one actor turn's stream may carry: 16 per token of a whole context, more than any token
+/// takes, so it never cuts a model before its context does (audit 2026-11-29: the 1 MiB of
+/// MAX_PLAN_BYTES could, for output of many bytes per token).
+pub const TURN_STREAM_BYTES: usize = 16 * ACTOR_OUTPUT_TOKENS as usize;
 pub const ELIDE_TARGET: f64 = 0.6;
 pub const KEEP_RECENT_EXCHANGES: usize = 6;
 pub const READ_LIMIT_BYTES: usize = 32 * 1024;

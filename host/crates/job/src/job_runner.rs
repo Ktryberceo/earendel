@@ -1136,7 +1136,7 @@ impl Callable for ChatFn<'_> {
                 actor_num_ctx: json!(crate::developer_tools::actor_num_ctx()),
                 keep_alive: s(crate::ollama::KEEP_ALIVE),
                 stream_limit: crate::developer_tools::STREAM_LIMIT_BYTES,
-                max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
+                max_plan_bytes: crate::developer_tools::TURN_STREAM_BYTES,
                 silence_s: None,
             };
             let observers = *self.observers.lock().unwrap_or_else(|e| e.into_inner());

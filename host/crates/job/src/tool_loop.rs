@@ -2032,7 +2032,13 @@ impl Job {
         for stream in ["stdout", "stderr"] {
             if py::truthy(get(result, stream)) {
                 let t = clean(get(result, stream));
-                let shown = if py::truthy(get(result, "ok")) || py::has(&feedback, "compiler_errors") { dt::excerpt(&t, cap) } else { dt::failure_focus(&t) };
+                // A failed check: passing lines out, the part that names the error, at the excerpt's size
+                // (audit 2026-11-29: a fixed 6 KiB head and tail, under what a passing check showed).
+                let shown = if py::truthy(get(result, "ok")) || py::has(&feedback, "compiler_errors") {
+                    dt::excerpt(&t, cap)
+                } else {
+                    dt::error_excerpt(&dt::without_passing(&t), cap.max(dt::FAILURE_FOCUS_BYTES))
+                };
                 py::set(&mut feedback, stream, s(&shown));
             }
         }
