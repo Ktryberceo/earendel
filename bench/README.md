@@ -1,22 +1,20 @@
 # Arc Bench
 
 Arc Bench measures whether Arc turns a request into working, verified software, offline.
-Every change to Earendel's harness, prompts, models or training is judged by it
-(AGENTS.md §3). The north-star metric in ROADMAP.md is its pass rate.
+The project uses it to compare changes to the harness, prompts and models. The north-star metric in ROADMAP.md is its pass rate.
 
 ## Rules
 
-1. **Hidden verifiers stay hidden.** A task's verifier is never shown to the model under test
+1. **Hidden verifiers stay hidden.** A task's verifier must never be shown to the model under test
    and never copied into prompts, tool descriptions or host instructions.
 2. **No tailoring.** Do not change Earendel to recognise a specific task. If a fix only helps
    one task, it is not a fix.
-3. **A PASS is executed evidence:** the job finished, the host's build and tests passed, and
-   the task's verifier passed (or, for `audited` tasks, the recorded source audit passed).
+3. **A PASS is executed evidence:** the job succeeded and the independent verifier passed. The runner skips audited tasks without a runnable verifier.
 4. **False PASS is the worst outcome.** If a task is later found broken after a PASS, record a
    new line with `"outcome": "false_pass"`; it counts against the run and its cause goes to
    docs/LEARNINGS.md.
 5. **Tasks are versioned, never edited in place** once results exist. Change → new task id.
-6. **Model-written code is untrusted.** Verifiers build and run it under `sandbox-exec` (no
+6. **Model-written code is untrusted.** Use confinement when building and running untrusted code. For example, the screen-color verifier uses `sandbox-exec` (no
    network, writes only in their work directory), with a minimal environment and resource
    limits — see `sandboxed()` in `bench/tasks/u04-kohonen-screen-colors/verify_real.py`.
 
@@ -110,8 +108,7 @@ turn), or `null` when the engine did not say.
 
 Since 2026-10-28 runner lines also carry:
 
-- `labelled_verified` (bool): whether the app would have opened the delivery with "Progetto
-  verificato", computed by `labelled_verified` in `bench/run.py` (the old chat's rule: job ok, no
+- `labelled_verified` (bool): whether the app would have opened the delivery with a verified label, computed by `labelled_verified` in `bench/run.py` (the old chat's rule: job ok, no
   open review concern, acceptance state `observed_pass`; always false since 2026-11-25);
 - `acceptance`: `{"state": "observed_pass" | "reserved", "reason": <code or null>}` from the job's
   acceptance checker, or `null` when the job carried none;
@@ -131,42 +128,16 @@ instead.
 
 ## Running
 
-```bash
-/opt/homebrew/bin/python3 -B tests/rust_port/bench/run_rust.py --task <id|id,id|quick|all> --model qwen3.8:27b --loop tool --offline
-/opt/homebrew/bin/python3 bench/report.py            # pass rate + frontier per domain x model x loop
+From a source checkout with Python 3.11 or newer, inspect the recorded historical results or select the Rust result file explicitly:
+
+```sh
+python3 -B bench/report.py
+python3 -B bench/report.py --results docs/rust-migration/bench/rust-results.jsonl
 ```
 
-The job runs in Rust: `run_rust.py` builds `earendel-job-runner` from the checkout (or takes
-`EARENDEL_JOB_RUNNER`) and hands it to `bench/run.py`'s `run_task`, which does everything around
-the job (task loading, locks, verifier, classification, evidence). Lines go to
-`docs/rust-migration/bench/rust-results.jsonl` with `"host": "rust"`, evidence to
-`output/rust-migration/bench-rust/`. Since 2026-11-29 `bench/run.py` runs no job by itself: the
-Python job, its chat-task path, `--docker` and `--no-contract` left the repository with the frozen
-Python host, and `python3 bench/run.py` alone stops with a message naming `run_rust.py`. Chat-kind
-tasks are skipped: the Rust runner runs developer jobs only.
+To run a new measurement, prepare the local engine and requested model first. The [Rust entry point](../tests/rust_port/bench/run_rust.py) takes `--task` (a task ID, comma-separated IDs, quick or all), `--model` (the installed engine tag), `--loop` and `--offline`. It builds the job runner and migration helper, or uses an existing binary supplied in `EARENDEL_JOB_RUNNER`. A model benchmark must run alone, against committed code unless the dirty override is explicitly recorded. The offline option rejects a non-loopback inference endpoint.
 
-- Use Python ≥ 3.11 (LEARNINGS: `python3` can be Xcode's 3.9). Run in the background with a log
-  file: one task costs 20–60 minutes on Medium.
-- The job is the app's own Rust job (`host/crates/job`, `job_runner.rs`) with the engine forced to the
-  loop, the same workspace sandbox, time limit and prerequisites.
-- After the job, the hidden verifier runs on `project/` from outside the model's view — also after
-  a failed job when sources exist, for diagnosis; that never turns a failure into a pass.
-- Evidence: `output/rust-migration/bench-rust/<date>/<task>-<model>-<loop>[-N]/` in the primary checkout (`run.json`,
-  `job.json`, `history.json`, `transcript.json`, `progress.log`, `project/`, `verifier/`,
-  `engine-errors.json` with the Ollama `server.log` error lines written during the run).
-- The runner refuses to start while another inference run is active (process check and a lock in
-  `output/bench/.lock`), and refuses uncommitted `scripts/`, `bench/`, `tests/` code unless
-  `--allow-dirty` (then `git` is recorded as `<sha>-dirty`).
-- `--offline` refuses a non-loopback inference endpoint. Job commands and verifiers are already
-  network-denied by `sandbox-exec`; blocking the whole host's network is M2. (`sandbox-exec`
-  cannot be nested, so the runner cannot wrap itself.)
-- Audited tasks are skipped: without a hidden verifier they cannot produce a bench PASS.
-
-The Claude-actor runner (`bench/tools/claude_actor.py` and `earendel_bridge.py`), the chat routing
-evaluator (`bench/routing/evaluate.py`) and the legacy `tests/developer_evaluation.py` drove the
-Python job or chat agent and left with them (2026-11-29). Their past lines and the routing request
-sets in `bench/routing/` stay as data; `bench/tools/claude_matrix.py` still tabulates the recorded
-Claude-actor lines.
+The [benchmark harness](run.py) controls task selection, locking, verifier execution and classification. The Rust entry point skips chat tasks. A verifier may run on surviving sources after a failed job for diagnosis. The result still records the job failure. Evidence goes into the primary checkout's ignored output directory. New Rust rows go to [rust-results.jsonl](../docs/rust-migration/bench/rust-results.jsonl). The [reporter](report.py) reads [results.jsonl](results.jsonl) by default.
 
 ## Versions
 
