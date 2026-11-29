@@ -27,14 +27,14 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::Poll;
 
-/// A builder's turns, or the helpers' steps from Settings when the person set more.
+/// A builder's turns, or the helpers' steps from Settings when the person set more. No wall clock: a
+/// builder is bounded by its turns, its conversation and the person's Stop, never by time (founder,
+/// 2026-11-29: no time cap cuts a slow model; a fixed 30 minutes, then an hour, forced a part to report
+/// on a 10 tokens/s model). What a builder wrote when it stops stays in the project.
 pub const BUILD_TURNS: i64 = 24;
 /// A builder reads and writes a part's code: twice an explorer's conversation, for a 64K context;
 /// it grows with the served context and never exceeds Arc's own view (`Subagent::budget`).
 pub const BUILD_CONTEXT_BYTES: usize = 160 * 1024;
-// No wall clock: a builder is bounded by its turns, its conversation and the person's Stop, never by
-// time (founder, 2026-11-29: no time cap cuts a slow model; a fixed 30 minutes, then an hour, forced
-// a part to report on a 10 tokens/s model). What a builder wrote when it stops stays in the project.
 pub const PARTS_DIR: &str = ".earendel/parts";
 pub const MAX_PART_FILES: usize = 20;
 /// Times a failed part check goes back to its builder before the part is given up.
