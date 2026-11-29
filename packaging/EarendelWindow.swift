@@ -554,8 +554,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         spinner.startAnimation(nil)
         let line = NSStackView(views: [spinner, NSTextField(labelWithString: L("Fermo Arc…"))])
         line.spacing = 8
-        line.edgeInsets = NSEdgeInsets(top: 18, left: 24, bottom: 18, right: 24)
-        let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        // The title bar is see-through (WindowChrome): the line starts below it.
+        line.edgeInsets = NSEdgeInsets(top: 32, left: 24, bottom: 18, right: 24)
+        let panel = WindowChrome.panel(.zero, style: [.titled])
         panel.title = L("Earendel")
         panel.isReleasedWhenClosed = false
         panel.contentView = line
