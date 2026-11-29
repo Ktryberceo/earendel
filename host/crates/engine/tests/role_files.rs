@@ -18,9 +18,15 @@ fn scratch(name: &str) -> PathBuf {
 
 /// A GGUF v3 with no tensors and these metadata (u32 numbers and strings), then `pad` bytes.
 fn gguf(path: &Path, meta: &[(&str, Value)], pad: usize) {
+    gguf_tensors(path, meta, &[], pad)
+}
+
+/// [`gguf`] with these tensors listed in the header (one dimension of 1, type F32): what tells a
+/// separate MTP head (only the last block) from a model.
+fn gguf_tensors(path: &Path, meta: &[(&str, Value)], tensors: &[&str], pad: usize) {
     let mut b = b"GGUF".to_vec();
     b.extend(3u32.to_le_bytes());
-    b.extend(0u64.to_le_bytes());
+    b.extend((tensors.len() as u64).to_le_bytes());
     b.extend((meta.len() as u64).to_le_bytes());
     for (k, v) in meta {
         b.extend((k.len() as u64).to_le_bytes());
@@ -37,6 +43,14 @@ fn gguf(path: &Path, meta: &[(&str, Value)], pad: usize) {
             }
             _ => unreachable!(),
         }
+    }
+    for (i, name) in tensors.iter().enumerate() {
+        b.extend((name.len() as u64).to_le_bytes());
+        b.extend(name.as_bytes());
+        b.extend(1u32.to_le_bytes());
+        b.extend(1u64.to_le_bytes());
+        b.extend(0u32.to_le_bytes());
+        b.extend((i as u64 * 32).to_le_bytes());
     }
     b.extend(vec![0u8; pad]);
     std::fs::write(path, b).unwrap();
@@ -263,4 +277,96 @@ fn a_role_file_runs_with_its_separate_mtp_head() {
     role_files::save(&settings, Role::Light, Some(&light)).unwrap();
     assert_eq!(earendel_engine::settings::Settings::read(&settings).roles[0].1.draft.as_deref(), Some(head.as_path()), "saved and read back");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 2026-11-29, llama-server crashed twice (SIGSEGV in `llama_model_qwen35::graph::build_qkvz` under
+/// `common_measure_memory`): Settings › Models measured `mtp-Qwen3.5-4B-Q8_0.gguf`, ggml-org's separate
+/// MTP head (architecture `qwen35`, `block_count` 33, `nextn_predict_layers` 1, tensors of block 32
+/// only), as if it were a model; llama.cpp b12649 builds a whole qwen35 graph from it and reads
+/// layer 0's missing attention. Gemma 4's heads (`gemma4-assistant`) fail cleanly instead. A head is
+/// refused before any llama-server starts; a whole model that declares its own MTP layer is not.
+#[test]
+fn a_separate_mtp_head_is_never_measured_or_used_as_a_model() {
+    let dir = scratch("head-as-model");
+    let qwen_head = dir.join("mtp-Qwen3.5-4B-Q8_0.gguf");
+    gguf_tensors(&qwen_head, &[("general.architecture", json!("qwen35")), ("qwen35.context_length", json!(262_144)), ("qwen35.block_count", json!(33)),
+                               ("qwen35.attention.head_count_kv", json!(4)), ("qwen35.attention.key_length", json!(256)), ("qwen35.nextn_predict_layers", json!(1))],
+                 &["token_embd.weight", "output_norm.weight", "blk.32.attn_q.weight", "blk.32.nextn.eh_proj.weight"], 4096);
+    let gemma_head = dir.join("mtp-gemma-4-E4B-it-Q8_0.gguf");
+    gguf_tensors(&gemma_head, &[("general.architecture", json!("gemma4-assistant")), ("gemma4-assistant.context_length", json!(131_072)), ("gemma4-assistant.block_count", json!(4)),
+                                ("gemma4-assistant.attention.head_count_kv", json!(1)), ("gemma4-assistant.attention.key_length", json!(256)), ("gemma4-assistant.nextn_predict_layers", json!(4))],
+                 &["blk.0.attn_q.weight", "blk.3.attn_q.weight", "nextn.pre_projection.weight"], 1024);
+    let measured = std::cell::Cell::new(0);
+    let measure = |_: &RoleFile, _: &str, c: &[(u32, u32)]| -> Result<Vec<role_files::Measured>, String> {
+        measured.set(measured.get() + 1);
+        Ok(c.iter().map(|&(ctx, ubatch)| role_files::Measured { ctx, ubatch, gb: 1.0, context_gb: 0.1 }).collect())
+    };
+    for head in [&qwen_head, &gemma_head] {
+        let file = RoleFile { gguf: head.clone(), mmproj: None, mtp: false, draft: None };
+        let err = role_files::check_measured(&file, "q8_0", 262_144, None, Some(&measure)).unwrap_err();
+        assert!(err.contains("MTP"), "{err}");
+        assert!(role_files::check(&file, "q8_0", 1, 262_144).unwrap_err().contains("MTP"), "{}", head.display());
+    }
+    assert_eq!(measured.get(), 0, "no llama-server is started for a head");
+    // Qwen3.6 35B-A3B's own file declares its MTP layer and holds every block: a model.
+    let whole = dir.join("qwen3.6-35b-mtp.gguf");
+    let names: Vec<String> = (0..41).map(|i| format!("blk.{i}.attn_norm.weight")).collect();
+    gguf_tensors(&whole, &[("general.architecture", json!("qwen35moe")), ("qwen35moe.context_length", json!(262_144)), ("qwen35moe.block_count", json!(41)),
+                           ("qwen35moe.attention.head_count_kv", json!(2)), ("qwen35moe.attention.key_length", json!(256)), ("qwen35moe.nextn_predict_layers", json!(1))],
+                 &names.iter().map(String::as_str).collect::<Vec<_>>(), 4096);
+    let file = RoleFile { gguf: whole, mmproj: None, mtp: true, draft: None };
+    assert_eq!(role_files::check_measured(&file, "q8_0", 262_144, None, Some(&measure)).unwrap().mtp_layers, 1);
+    assert!(measured.get() > 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A measuring llama-server that dies is reported at once with the file it was measuring and how it
+/// ended, not after the 120 s wait as «non ha misurato il file in tempo» (2026-11-29: SIGSEGV).
+#[test]
+fn a_measuring_server_that_crashes_is_reported_with_the_file_at_once() {
+    let dir = scratch("measure-crash");
+    let server = dir.join("llama-server");
+    std::fs::write(&server, "#!/bin/sh\nkill -SEGV $$\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let file = RoleFile { gguf: dir.join("Some-Q8_0.gguf"), mmproj: None, mtp: false, draft: None };
+    model(&file.gguf, 4096);
+    let started = std::time::Instant::now();
+    let err = role_files::measure_with_server(&server, &file, "q8_0", &[(4096, 512)]).unwrap_err();
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+    assert!(err.contains("Some-Q8_0.gguf") && err.contains("11"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every catalog model (the levels and their alternatives) gets in the router's preset only the
+/// companions it has: a draft head only with its own head file, `spec-type` only with MTP, a
+/// projector only when it sees images. Medium (Qwen3.8 27B) and Heavy (Inkling 2 Mini) have no head.
+#[test]
+fn each_catalog_model_runs_only_with_the_companions_it_has() {
+    use earendel_engine::store::Resolved;
+    let catalog = Catalog::pinned();
+    let all: Vec<_> = catalog.entries.iter().chain(catalog.alternatives.iter()).collect();
+    assert!(all.len() >= 8);
+    for e in all {
+        let draft = e.draft.as_ref().map(|d| PathBuf::from(format!("/m/{}", d.file)));
+        let projector = e.needs_projector.then(|| PathBuf::from("/m/mmproj.gguf"));
+        let r = Resolved { entry: e.clone(), model: PathBuf::from("/m/model.gguf"), model_hex: String::new(), projector, params: Default::default(),
+                           origin: Origin::Own, size: 0, draft: draft.clone() };
+        let ini = earendel_engine::preset::preset_ini(&[r]);
+        let who = format!("{} ({})", e.display.clone().unwrap_or_else(|| e.name.clone()), e.role.as_str());
+        assert_eq!(ini.contains("spec-draft-model = "), draft.is_some(), "{who}: {ini}");
+        if let Some(d) = &draft {
+            assert!(d.file_name().unwrap().to_string_lossy().starts_with("mtp-") && e.mtp, "{who}");
+        }
+        assert_eq!(ini.contains("spec-type = draft-mtp"), e.mtp, "{who}: {ini}");
+        assert_eq!(ini.contains("mmproj = "), e.needs_projector, "{who}: {ini}");
+        if e.mtp && draft.is_none() {
+            // Its own MTP layer: only the registry's Qwen3.6 35B-A3B, whose file declares one.
+            assert_eq!(e.source(), "qwen3.6:35b-a3b-mtp-q8_0", "{who}");
+        }
+    }
+    for (name, role) in [("qwen3.8:27b", Role::Medium), ("qwen3.6:35b-coding", Role::Heavy)] {
+        let e = catalog.entries.iter().find(|e| e.name == name && e.role == role).unwrap();
+        assert!(!e.mtp && e.draft.is_none() && !e.needs_projector, "{name}");
+    }
 }

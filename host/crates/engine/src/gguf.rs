@@ -59,22 +59,64 @@ fn value(r: &mut impl Read, t: u32) -> std::io::Result<Value> {
 /// The scalar metadata of a GGUF file.
 pub fn metadata(path: &Path) -> std::io::Result<Map<String, Value>> {
     let mut r = BufReader::with_capacity(1 << 20, std::fs::File::open(path)?);
-    if &read::<4>(&mut r)? != b"GGUF" {
+    header(&mut r).map(|(_, meta)| meta)
+}
+
+/// The tensor count and the scalar metadata; `r` is left at the first tensor's description.
+fn header(r: &mut impl Read) -> std::io::Result<(u64, Map<String, Value>)> {
+    if &read::<4>(r)? != b"GGUF" {
         return Err(std::io::Error::other("not a GGUF file"));
     }
-    let _version = u32_(&mut r)?;
-    let _tensors = u64_(&mut r)?;
-    let keys = u64_(&mut r)?;
+    let _version = u32_(r)?;
+    let tensors = u64_(r)?;
+    let keys = u64_(r)?;
     let mut out = Map::new();
     for _ in 0..keys {
-        let k = string(&mut r)?;
-        let t = u32_(&mut r)?;
-        let v = value(&mut r, t)?;
+        let k = string(r)?;
+        let t = u32_(r)?;
+        let v = value(r, t)?;
         if !v.is_null() {
             out.insert(k, v);
         }
     }
-    Ok(out)
+    Ok((tensors, out))
+}
+
+/// Whether the GGUF is a separate MTP head (ggml-org's `mtp-<model>.gguf`, run beside its model
+/// with `spec-draft-model`), not a model: an `<arch>-assistant` architecture (Gemma 4's heads), or
+/// a file that declares MTP layers (`<arch>.nextn_predict_layers`) and holds only those last blocks
+/// (Qwen3.5's heads: block 32 of 33). A whole model with its own MTP layer holds every block.
+/// llama.cpp b12649 builds a whole qwen35 graph from such a head and crashes on layer 0's missing
+/// attention (SIGSEGV in `build_qkvz`, 2026-11-29), so a head is never started as a model.
+pub fn is_mtp_head(path: &Path) -> std::io::Result<bool> {
+    let mut r = BufReader::with_capacity(1 << 20, std::fs::File::open(path)?);
+    let (tensors, meta) = header(&mut r)?;
+    let Some(arch) = meta.get("general.architecture").and_then(Value::as_str) else { return Ok(false) };
+    if arch.ends_with("-assistant") {
+        return Ok(true);
+    }
+    let g = |k: &str| meta.get(&format!("{arch}.{k}")).and_then(Value::as_u64);
+    let (Some(nextn), Some(blocks)) = (g("nextn_predict_layers").filter(|&n| n > 0), g("block_count")) else { return Ok(false) };
+    if tensors > 1 << 20 {
+        return Err(std::io::Error::other("GGUF tensor count implausible"));
+    }
+    let mut lowest: Option<u64> = None;
+    for _ in 0..tensors {
+        let name = string(&mut r)?;
+        let dims = u32_(&mut r)?;
+        if dims > 8 {
+            return Err(std::io::Error::other("GGUF tensor with too many dimensions"));
+        }
+        for _ in 0..dims {
+            u64_(&mut r)?;
+        }
+        let _type = u32_(&mut r)?;
+        let _offset = u64_(&mut r)?;
+        if let Some(i) = name.strip_prefix("blk.").and_then(|s| s.split('.').next()).and_then(|i| i.parse::<u64>().ok()) {
+            lowest = Some(lowest.map_or(i, |l| l.min(i)));
+        }
+    }
+    Ok(lowest.is_some_and(|l| l + nextn >= blocks))
 }
 
 /// KV cache bytes per token at f16, from the attention shape (hybrid models count only their

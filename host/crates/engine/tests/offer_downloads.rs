@@ -120,3 +120,54 @@ fn a_found_model_is_downloaded_checked_and_listed() {
     assert!(downloads.start_found(&bad, &models, &base).is_err(), "a bad repository name never reaches a URL");
     let _ = std::fs::remove_dir_all(&models);
 }
+
+/// A GGUF v3 header with an architecture, its block count, its MTP layers and these tensors.
+fn gguf_header(path: &std::path::Path, arch: &str, blocks: u32, nextn: u32, tensors: &[String]) {
+    let mut b = b"GGUF".to_vec();
+    b.extend(3u32.to_le_bytes());
+    b.extend((tensors.len() as u64).to_le_bytes());
+    b.extend(3u64.to_le_bytes());
+    let key = |b: &mut Vec<u8>, k: &str| {
+        b.extend((k.len() as u64).to_le_bytes());
+        b.extend(k.as_bytes());
+    };
+    key(&mut b, "general.architecture");
+    b.extend(8u32.to_le_bytes());
+    b.extend((arch.len() as u64).to_le_bytes());
+    b.extend(arch.as_bytes());
+    for (k, v) in [("block_count", blocks), ("nextn_predict_layers", nextn)] {
+        key(&mut b, &format!("{arch}.{k}"));
+        b.extend(4u32.to_le_bytes());
+        b.extend(v.to_le_bytes());
+    }
+    for (i, name) in tensors.iter().enumerate() {
+        key(&mut b, name);
+        b.extend(1u32.to_le_bytes());
+        b.extend(1u64.to_le_bytes());
+        b.extend(0u32.to_le_bytes());
+        b.extend((i as u64 * 32).to_le_bytes());
+    }
+    b.extend(vec![0u8; 256]);
+    std::fs::write(path, &b).unwrap();
+    std::fs::write(path.with_extension("gguf.sha256"), sha(&b)).unwrap();
+}
+
+/// 2026-11-29: the found models listed ggml-org's separate MTP heads beside their models (the
+/// catalog names only the models' files), and Settings › Models measured each «model»; measuring
+/// `mtp-Qwen3.5-4B-Q8_0.gguf` crashed llama-server. A head is not a model to list.
+#[test]
+fn the_found_models_never_list_a_separate_mtp_head() {
+    let models = scratch("found-heads");
+    let dir = models.join("offers").join("org--Some-GGUF");
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocks = |range: std::ops::Range<u32>| range.map(|i| format!("blk.{i}.attn_norm.weight")).collect::<Vec<_>>();
+    gguf_header(&dir.join("Some-Q8_0.gguf"), "qwen35", 32, 0, &blocks(0..32));
+    gguf_header(&dir.join("mtp-Some-Q8_0.gguf"), "qwen35", 33, 1, &[vec!["token_embd.weight".to_string()], blocks(32..33)].concat());
+    gguf_header(&dir.join("mtp-gemma-Q8_0.gguf"), "gemma4-assistant", 4, 4, &blocks(0..4));
+    // A whole model with its own MTP layer stays.
+    gguf_header(&dir.join("Whole-MTP-Q8_0.gguf"), "qwen35moe", 41, 1, &blocks(0..41));
+    let mut files: Vec<String> = earendel_engine::offer_downloads::found(&models).iter().map(|f| f["file"].as_str().unwrap().to_string()).collect();
+    files.sort();
+    assert_eq!(files, vec!["Some-Q8_0.gguf", "Whole-MTP-Q8_0.gguf"]);
+    let _ = std::fs::remove_dir_all(&models);
+}

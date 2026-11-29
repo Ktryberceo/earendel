@@ -293,6 +293,28 @@ extension WindowChromeCheck {
         let empty = NSPoint(x: inWindow(tabs).maxX - 4, y: first.midY)
         expect(inWindow(tabs.newTab).maxX < empty.x, "room after +")
         expect(root.hitTest(root.convert(empty, from: nil)) is TitlebarDragArea, "an empty part of the tab bar moves the window")
+        // 2026-11-29 20:54 crash: the pointer over a tab's ✕ (or +) recursed until the stack ran out.
+        // A view's cursorUpdate goes to what the sibling below it hit-tests: the tabs bar, above the
+        // strip, reached the strip, which returned the bar's own button, whose chain reached the bar.
+        let closeButton = tabs.tabViews[1].close
+        let points: [(String, NSPoint)] = [
+            ("a tab's close button", closeButton.convert(NSPoint(x: closeButton.bounds.midX, y: closeButton.bounds.midY), to: nil)),
+            ("+", inWindow(tabs.newTab).center), ("a tab", middle), ("the empty strip", empty),
+            ("a toggle", frames[0].center),
+        ]
+        for (name, point) in points {
+            for view in [root.hitTest(root.convert(point, from: nil)), tabs, drag(root)].compactMap({ $0 }) {
+                expect(cursorUpdateStaysFinite(view, at: point, in: window), "a cursor update at \(name) from \(type(of: view)) ends")
+            }
+        }
+        // A control under the strip (Settings' ✕) still gets the pointer, without a loop either.
+        let under = NSButton(title: "✕", target: nil, action: nil)
+        under.frame = NSRect(origin: root.convert(empty, from: nil), size: .zero).insetBy(dx: -6, dy: -6)
+        root.addSubview(under, positioned: .below, relativeTo: nil)
+        expect(root.hitTest(root.convert(empty, from: nil)) === under, "a control under the strip gets its click")
+        expect(cursorUpdateStaysFinite(under, at: empty, in: window) && cursorUpdateStaysFinite(tabs, at: empty, in: window)
+               && cursorUpdateStaysFinite(drag(root)!, at: empty, in: window), "a cursor update over a control under the strip ends")
+        under.removeFromSuperview()
         // Many tabs: they shrink to their minimum and the shown one stays in sight.
         tabs.show((0..<10).map { .init(title: "Sessione \($0)", state: "idle") }, active: 9)
         root.layoutSubtreeIfNeeded()
@@ -352,6 +374,42 @@ extension WindowChromeCheck {
         tabs.show([], active: -1)
         root.layoutSubtreeIfNeeded()
     }
+}
+
+extension NSRect {
+    var center: NSPoint { NSPoint(x: midX, y: midY) }
+}
+
+func drag(_ root: NSView) -> TitlebarDragArea? { root.subviews.compactMap { $0 as? TitlebarDragArea }.first }
+
+/// How deep cursorUpdate(with:) is nested; past `cursorLimit` the forwarding is a loop and the
+/// check stops it (the app ran out of stack at 37,308 levels).
+var cursorDepth = 0
+var cursorLooped = false
+let cursorLimit = 64
+
+extension NSView {
+    @objc func countedCursorUpdate(with event: NSEvent) {
+        cursorDepth += 1
+        defer { cursorDepth -= 1 }
+        if cursorDepth > cursorLimit { cursorLooped = true; return }
+        countedCursorUpdate(with: event)  // the original, after the exchange
+    }
+}
+
+/// Delivers a cursor update at `point` (window coordinates) to `view`, as AppKit's tracking-area
+/// manager does when the pointer moves or the display cycle refreshes the cursor.
+func cursorUpdateStaysFinite(_ view: NSView, at point: NSPoint, in window: NSWindow) -> Bool {
+    struct Once { static let exchanged: Void = {
+        method_exchangeImplementations(class_getInstanceMethod(NSView.self, #selector(NSView.cursorUpdate(with:)))!,
+                                       class_getInstanceMethod(NSView.self, #selector(NSView.countedCursorUpdate(with:)))!)
+    }() }
+    _ = Once.exchanged
+    let event = NSEvent.enterExitEvent(with: .cursorUpdate, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                       context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+    cursorLooped = false
+    view.cursorUpdate(with: event)
+    return !cursorLooped
 }
 
 /// A target for checking that a control sends its action.

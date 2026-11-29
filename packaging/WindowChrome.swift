@@ -91,9 +91,13 @@ final class TitlebarDragArea: NSView {
 
     /// A control placed under the strip (Impostazioni's ✕ at the top right) gets its own click: the
     /// strip lay above it and moved the window instead (prova guidata 2026-11-27).
+    /// Only the siblings below the strip: those above it (the session tabs, the toggles) are reached
+    /// before it. Returning one of them made AppKit's cursor-update forwarding loop, since a view's
+    /// cursorUpdate goes to what the sibling below it hit-tests: tabs bar → strip → the bar's ✕ →
+    /// the bar → strip… until the stack ran out (crash 2026-11-29 20:54).
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let parent = superview, frame.contains(point) else { return nil }
-        for sibling in parent.subviews.reversed() where sibling !== self && !sibling.isHidden {
+        guard let parent = superview, frame.contains(point), let index = parent.subviews.firstIndex(where: { $0 === self }) else { return nil }
+        for sibling in parent.subviews[..<index].reversed() where !sibling.isHidden {
             guard let view = sibling.hitTest(point), view is NSControl else { continue }
             // A plain label still moves the window.
             if let label = view as? NSTextField, !label.isEditable, !label.isSelectable { continue }
