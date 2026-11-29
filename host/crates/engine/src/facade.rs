@@ -68,7 +68,11 @@ pub struct FacadeConfig {
     /// How long the model's server may send nothing once it has sent a piece of an answer ([`SILENCE_BETWEEN`]);
     /// before the first piece it may stay silent for a model load too (`load_timeout` + this). Past it
     /// the server is stuck, never slow: the request is stopped ([`http::Silence`]), whoever bounds it.
+    /// A slot that llama-server reports decoding counts as a piece ([`slot_working`]).
     pub silence_between: Duration,
+    /// How long a streamed answer may send nothing before the relay looks whether llama-server still
+    /// works on it ([`HEARTBEAT`]; tests shorten it).
+    pub heartbeat: Duration,
     /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
     pub cloud: Option<Arc<crate::cloud::Cloud>>,
     /// GB all loaded models may take together ([`crate::catalog::models_budget_gb`]); `None` leaves
@@ -177,6 +181,7 @@ impl FacadeConfig {
             retry_after: Duration::from_secs(60),
             pull_retry: Duration::from_secs(5),
             silence_between: SILENCE_BETWEEN,
+            heartbeat: HEARTBEAT,
             cloud: None,
             memory_budget_gb: None,
             memory_bytes: None,
@@ -2464,8 +2469,53 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             let mut usage = slots::Usage::default();
             let _reading = ReadingEnd(&inner, &id);
             let mut stalled = false;
+            // While llama-server works with nothing to send (a long prompt, a tool call's arguments),
+            // an empty frame now and then: a caller that hears nothing at all for long knows the engine
+            // stopped working (audit 2026-11-29, the job's dead-engine detection).
+            let mut last_sent = Instant::now();
+            let heartbeat = inner.cfg.heartbeat;
+            // llama-server's lines are read on a thread of their own, so the relay can look at the
+            // engine while nothing arrives: an empty frame goes out only while llama-server says it
+            // works (a line of any kind, or its slot's decoded count growing), never on a timer alone,
+            // so a caller that hears nothing for long knows the engine stopped working.
+            let (lines, read_lines) = std::sync::mpsc::channel();
+            let reader = std::thread::Builder::new().name("earendel-relay-read".into()).spawn(move || loop {
+                let line = up.line();
+                let end = !matches!(line, Ok(Some(_)));
+                if lines.send(line).is_err() || end {
+                    break;
+                }
+            });
+            if let Err(e) = reader {
+                return out.send(format!("{}\n", json!({"error": format!("llama-server stream: {e}")})).as_bytes());
+            }
+            let mut decoded: Option<i64> = None;
             loop {
-                let read = up.line();
+                let read = match read_lines.recv_timeout(heartbeat) {
+                    Ok(read) => read,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        match ended(&watch) {
+                            http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
+                            http::Ended::TimeLimit => {
+                                s.stall();
+                                stalled = true;
+                                break;
+                            }
+                            http::Ended::Running => {}
+                        }
+                        if slot_working(&inner, &id, &mut decoded) {
+                            // A slot still decoding is a server at work, not a stuck one: its silence
+                            // starts again (a long tool call's arguments may arrive in one piece).
+                            if let Some(w) = &watch {
+                                w.touch();
+                            }
+                            out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                            last_sent = Instant::now();
+                        }
+                        continue;
+                    }
+                };
                 if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
                     w.touch();
                 }
@@ -2498,6 +2548,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 if let Some(p) = crate::prewarm::progress_of(&v) {
                     inner.reading.set(&id, p, false);
+                    if last_sent.elapsed() >= heartbeat {
+                        out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                        last_sent = Instant::now();
+                    }
                     continue;
                 }
                 usage = usage.merge(slots::Usage::of(&v));
@@ -2505,9 +2559,15 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
                     return out.send(format!("{}\n", json!({"error": msg})).as_bytes());
                 }
-                for f in s.push(&v) {
+                let frames = s.push(&v);
+                if frames.is_empty() && last_sent.elapsed() >= heartbeat {
+                    out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                    last_sent = Instant::now();
+                }
+                for f in frames {
                     inner.reading.clear(&id);
                     out.send(format!("{f}\n").as_bytes())?;
+                    last_sent = Instant::now();
                 }
             }
             drop(watch);
@@ -2523,6 +2583,46 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(())
         }),
     )
+}
+
+/// How often an answer that has nothing to send yet, while llama-server works on it, sends an empty
+/// frame ([`FacadeConfig::heartbeat`]; see the relay loop).
+pub const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// Whether llama-server's slot for `router_id` is decoding now: some slot is processing and the slots'
+/// decoded count changed since the last look (`last`). A tool call's arguments may come in one piece
+/// at the end; this is the sign that the model is still writing them.
+///
+/// Only a router that does not answer at all, or slots that say nothing is decoding, read as stopped.
+/// A /slots that answers in a shape the relay does not know (an HTTP error, no `is_processing`, a busy
+/// slot without `n_decoded`) leaves the relay unable to tell, and then it counts as working: a slow
+/// model is never cut because the engine's report could not be read (founder decision 2026-11-29;
+/// review 2026-11-29: the router's /slots?model= had not been seen on a running model).
+fn slot_working(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> bool {
+    let Ok(answer) = router_call(inner, "GET", &format!("/slots?model={router_id}"), None, Some(Duration::from_secs(10))) else { return false };
+    let status = answer.status;
+    let Ok(body) = answer.read_all() else { return false };
+    if status != 200 {
+        return true;
+    }
+    let Ok(slots) = serde_json::from_slice::<Value>(&body) else { return true };
+    let Some(all) = slots.as_array().filter(|all| all.iter().any(|s| s["is_processing"].is_boolean())) else { return true };
+    let busy: Vec<&Value> = all.iter().filter(|s| s["is_processing"] == true).collect();
+    if busy.is_empty() {
+        return false;
+    }
+    let decoded = |slot: &Value| -> Option<i64> {
+        let next = &slot["next_token"];
+        let one = |v: &Value| v["n_decoded"].as_i64();
+        match next.as_array() {
+            Some(each) => each.iter().map(one).sum(),
+            None => one(next),
+        }
+    };
+    let Some(now) = busy.iter().map(|s| decoded(s)).sum::<Option<i64>>() else { return true };
+    let moved = *last != Some(now);
+    *last = Some(now);
+    moved
 }
 
 /// How long a question waits for the prewarm of its start (≤160 KB of text: ≈55K tokens at ≈400

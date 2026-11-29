@@ -348,6 +348,24 @@ struct Call {
     id: Option<String>,
     name: String,
     arguments: String,
+    /// Named to the caller already ([`Stream::push`]'s `earendel_call` frame).
+    announced: bool,
+}
+
+/// The `"path"` of a tool call's arguments while they are still coming: the JSON string's value once
+/// it is complete, else None.
+fn path_so_far(arguments: &str) -> Option<String> {
+    let at = arguments.find("\"path\"")? + 6;
+    let rest = arguments[at..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let mut escaped = false;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            '"' if !escaped => return serde_json::from_str::<String>(&format!("\"{}\"", &rest[..i])).ok(),
+            _ => escaped = false,
+        }
+    }
+    None
 }
 
 /// An OpenAI-style stream (`/v1/chat/completions` or `/v1/completions`) gathered into the whole answer
@@ -630,6 +648,24 @@ impl Stream {
                 out.push(f);
             }
         }
+        // A tool call is named as soon as its name and path are known, before its arguments end
+        // (audit 2026-11-29: the host can refuse a whole-file rewrite before the model writes it).
+        if self.mode == Mode::Chat && !self.calls_sent {
+            for i in 0..self.calls.len() {
+                let call = &self.calls[i];
+                if call.announced || call.name.is_empty() {
+                    continue;
+                }
+                let path = path_so_far(&call.arguments);
+                if path.is_none() && call.arguments.len() < 256 {
+                    continue;
+                }
+                let mut f = self.frame("", "", None, false);
+                f["earendel_call"] = json!({"index": i, "name": call.name, "path": path.unwrap_or_default()});
+                self.calls[i].announced = true;
+                out.push(f);
+            }
+        }
         if let Some(reason) = choice["finish_reason"].as_str() {
             self.finish = Some(reason.into());
             if !self.calls.is_empty() && !self.calls_sent && self.mode == Mode::Chat {
@@ -638,6 +674,12 @@ impl Stream {
             }
         }
         out
+    }
+
+    /// A frame with nothing in it: the engine is still working (reading the prompt, writing a tool
+    /// call's arguments) though it has nothing to send yet. Callers ignore its empty content.
+    pub fn heartbeat(&self) -> Value {
+        self.frame("", "", None, false)
     }
 
     /// The answer stopped at its bound (llama-server's "length").

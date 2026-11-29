@@ -154,7 +154,9 @@ its output.
   returns new output and the exit status, `stop: true` stops it. The sandbox's existing process
   runner and policy apply unchanged.
 - Safety: the same approval gate as `run_command` (Impostazioni › Sicurezza); at most two at a
-  time; each stops at the job's end and after 10 minutes; network stays off.
+  time; each stops at the job's end (since 2026-11-29 no longer after 10 minutes: no wall clock
+  cuts a command, and a foreground run still going after 10 minutes moves to the background);
+  network stays off.
 - Cost: ≈ 100 tokens. Needs a sandbox method that returns a handle, so it is the largest of the four.
 - Found while building G1–G3: a run holds the workspace's mutex for its whole duration
   (`job/src/job_runner.rs:417-423` locks inside `spawn_blocking`; `sandbox/src/runs.rs:1111`

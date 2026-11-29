@@ -239,6 +239,34 @@ fn a_background_command_gets_its_own_stream_under_the_call_that_started_it() {
     }
 }
 
+/// Review of fe04552d: Arc's foreground commands now run as runs the job may hand over
+/// (`start_shell_idle`), not through `run_shell`. The journal records them as before: one command record
+/// under the call that ran them, not marked background, with its stream and exit code (`command` is
+/// `command_of` the current call, which the run captured when it started).
+#[test]
+fn a_foreground_command_run_to_hand_over_is_journaled_as_a_command() {
+    let t = Temp::new("handover");
+    write(&t.0, "main.py", "print('ok')\n");
+    let ws = RustWs::open(&t.0, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let opened = journal::begin(&ws, json!({"model": "m", "request": "r", "route": "developer"})).unwrap();
+    let journaled = journal::Journaled::new(&ws, opened.clone());
+    let call = opened.intent(1, "run_command", &json!({"command": "python3 main.py && echo made > build/out.txt"}));
+    let run = journaled.start_shell_idle("python3 main.py && echo made > build/out.txt", 60.0, None, 300.0).unwrap().expect("a run");
+    let started = std::time::Instant::now();
+    while run.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(20) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(run.finished().unwrap()["exit_code"], json!(0));
+    opened.result(&call, &json!({"ok": true}), None, None);
+    journal::finish_job(&opened, &Ok(json!({"ok": true})), &ws);
+    let rows = records(&t.0, opened.job_id());
+    let commands: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "command").collect();
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!((commands[0]["call_id"].clone(), commands[0]["background"].clone(), commands[0]["exit_code"].clone()), (json!(call.call_id), json!(false), json!(0)));
+    let stream = std::fs::read_to_string(t.0.join(journal::DIR).join(opened.job_id()).join("streams").join(format!("{}.log", commands[0]["stream"]))).unwrap();
+    assert!(stream.contains("ok\n") && journal::stream_exit(&stream) == Some(0), "{stream}");
+}
+
 /// H-047 (final28r): the person's answer to ask_person never reached the journal, so nobody could
 /// tell afterwards what the job was told. The answer (or «left to Arc») is kept, cut short.
 #[test]

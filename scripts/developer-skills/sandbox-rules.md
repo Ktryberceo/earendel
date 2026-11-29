@@ -39,17 +39,22 @@ project: that limit is not a bug in your code, so work with it instead of retryi
 - A program that serves requests is verified only by starting it and sending it real
   requests: a test starts it on a leased port, as the user would, and stops it at the end
   (see "Testing a server" below and the node-http-server skill).
-- `run_command` has a time limit of at most 120 s (600 s for a build or an install: cargo, npm, pip, make); `stdin` at most 1 MB. A program that waits
-  for input that never comes is killed at the limit: pass `stdin` or a file.
-- Feedback is shortened: about 3 KB of stdout/stderr per run, 32 KB per `read_file`. Print
-  summaries, not megabytes.
+- `run_command` has no time limit: a run still going after 10 minutes moves to the background
+  (read it with `command_status`), and a run that prints nothing and uses no CPU for 5 minutes is
+  stopped, such as a program waiting for input that never comes: pass `stdin` (at most 1 MB) or a
+  file. A command started with `background="true"` runs until it ends, until finish, or until you
+  stop it.
+- Feedback is shortened: 16 KB of stdout and of stderr per run (a failed run around its error;
+  the answer says how to read the rest, often with `command_status`), 32 KB per `read_file`.
+  Print summaries, not megabytes.
 
 ## Project files (write_file / apply_edit)
 - Paths are relative to the project root. write_file does not write into `build/`,
   `node_modules/`, `target/`, `__pycache__/`, hidden files (`.env`, `.gitignore`) or
   secret-looking names (`*.pem`, `*.key`, `credentials`); a command can create a hidden file.
-- Up to 128 KB per file, 128 files, 1 MB in total. A file that exists is changed with
-  `apply_edit` on the lines that change.
+- Up to 128 KB per file, 128 files, 1 MB in total: split a larger program into modules. A file
+  the project already had, or any file once the work came back for a problem, is changed with
+  `apply_edit` on the lines that change; a file you created in this job you may rewrite.
 - Sample inputs that the user should keep go in the project (`samples/`); throwaway inputs go
   in `build/` or `$TMPDIR`.
 

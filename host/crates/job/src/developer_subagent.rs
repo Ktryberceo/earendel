@@ -351,6 +351,7 @@ impl<'a> Subagent<'a> {
         let system = INSTRUCTION
             .replace("{rule}", rule(&self.kind))
             .replace("{calls}", &MAX_CALLS_PER_TURN.to_string())
+            .replace("{reads}", &crate::developer_tools::MAX_READS_PER_TURN.to_string())
             .replace("{turns}", &self.budget().0.to_string())
             .replace("{chars}", &RESULT_CHARS.to_string());
         let mut files = Vec::new();
@@ -397,6 +398,8 @@ impl<'a> Subagent<'a> {
         };
         let (max_turns, context_bytes) = self.budget();
         let mut budget: Option<&str> = None;
+        // Replies in a row with neither a tool call nor a word (developer_tools::NO_TOOL_STREAK_LIMIT).
+        let mut empty_streak = 0;
         loop {
             if self.agent.stop_asked() {
                 return Ok(stopped(job, h));
@@ -492,11 +495,21 @@ impl<'a> Subagent<'a> {
                     return Ok(answer(&dict(vec![("result", s(content))]), budget));
                 }
                 if forced {
-                    return Ok(refusal("subagent_no_report", vec![]));
+                    return Ok(refusal("subagent_no_report", vec![("detail", s("The helper stopped without a report or a word."))]));
+                }
+                // Audit 2026-11-29: empty replies went on until the turns ran out. After the job's own
+                // streak limit the helper is asked for its report at once, as at a budget; a builder's
+                // files then go to its part's check either way.
+                empty_streak += 1;
+                if empty_streak >= job.tcfg_no_tool_streak() {
+                    budget = Some("no_tool_calls");
+                    messages.push(dict(vec![("role", s("user")), ("content", s(&format!("You replied {empty_streak} times without a tool call or a word. Call report now with what you found and what you could not establish.")))]));
+                    continue;
                 }
                 messages.push(dict(vec![("role", s("user")), ("content", s("No tool was called. Continue, or call report."))]));
                 continue;
             }
+            empty_streak = 0;
             if forced {
                 return Ok(refusal("subagent_no_report", vec![]));
             }
@@ -510,24 +523,32 @@ impl<'a> Subagent<'a> {
                 py::set(&mut assistant, "thinking", reply["thinking"].clone());
             }
             messages.push(assistant);
-            for (index, item) in calls.iter().enumerate() {
+            let (mut reads, mut actions) = (0, 0);
+            for item in calls.iter() {
                 if self.agent.stop_asked() {
                     return Ok(stopped(job, h));
                 }
                 // (item.get('function') or {}).get('name', '')
                 let function = get(item, "function");
                 let tool_name = if py::truthy(function) && py::has(function, "name") { function["name"].clone() } else { s("") };
-                let result = self.execute(item, index).await?;
+                let read = tool_name.as_str().is_some_and(crate::developer_tools::is_read_tool);
+                let (count, cap) = if read { (&mut reads, crate::developer_tools::MAX_READS_PER_TURN) } else { (&mut actions, MAX_CALLS_PER_TURN) };
+                *count += 1;
+                let result = self.execute(item, *count <= cap).await?;
                 messages.push(dict(vec![("role", s("tool")), ("tool_name", tool_name), ("content", s(&crate::developer_tools::capped_tool_result(&py::dumps_utf8(&result)?)))]));
             }
         }
     }
 
-    pub(crate) async fn execute(&self, item: &Value, index: usize) -> JR<Value> {
+    /// `runs`: whether this call is among those a turn runs (reads beside the actions, as in Arc's turn).
+    pub(crate) async fn execute(&self, item: &Value, runs: bool) -> JR<Value> {
         let function = if py::is_dict(item) { get(item, "function").clone() } else { Value::Null };
         let name = if py::is_dict(&function) { get(&function, "name").clone() } else { s("") };
-        if index >= MAX_CALLS_PER_TURN {
-            return Ok(refusal("not_executed", vec![("detail", s(&format!("at most {MAX_CALLS_PER_TURN} calls per turn")))]));
+        if !runs {
+            return Ok(refusal("not_executed", vec![("detail", s(&format!(
+                "Not run: a turn runs at most {MAX_CALLS_PER_TURN} calls that change or run something and {} reads. Send it again next turn if you still need it.",
+                crate::developer_tools::MAX_READS_PER_TURN
+            )))]));
         }
         let name = match name.as_str() {
             Some(n) if self.allowed().contains(&n) => n.to_string(),
@@ -540,7 +561,12 @@ impl<'a> Subagent<'a> {
         let raw = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
         let arguments = match self.job.tool_arguments(&name, &raw) {
             Ok(arguments) => arguments,
-            Err(error) if error.is("ValueError") => return Ok(refusal(error.message(), vec![])),
+            Err(error) if error.is("ValueError") => {
+                // The same result the job's own turn reads: what was wrong and what to send.
+                let mut refused = self.job.argument_refusal(&name, &error);
+                py::set(&mut refused, "tools", Value::Array(self.allowed().iter().map(|n| s(n)).collect()));
+                return Ok(refused);
+            }
             Err(error) => return Err(error),
         };
         // A background command belongs to Arc's own turns: a helper's would outlive its report.

@@ -244,6 +244,12 @@ pub trait Workspace {
     fn start_shell(&self, _line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn Background>>> {
         Ok(None)
     }
+    /// [`Self::start_shell`] for a foreground command the job waits for and may move to the
+    /// background (`developer_tools::HANDOVER`): the run is stopped once it printed nothing and used
+    /// no CPU for `idle_s` seconds. A background command started by the model has no such stop.
+    fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, _idle_s: f64) -> JR<Option<std::sync::Arc<dyn Background>>> {
+        self.start_shell(line, timeout, stdin)
+    }
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>>;
     /// `check_web(path, steps, cancel)`: open the project's page in the host's browser and run
     /// the steps (Rust workspace only; `has("check_web")` is false elsewhere).

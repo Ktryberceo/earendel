@@ -446,11 +446,15 @@ fn test_shell_expands_globs_and_sh_is_the_same_shell() {
 #[test]
 fn test_shell_input_is_validated() {
     let (_temp, _root, mut workspace) = project();
-    let long = "x".repeat(9000);
-    for script in [Some(""), Some(long.as_str()), Some("echo a\0b"), None, None] {
+    for script in [Some(""), Some("echo a\0b"), None, None] {
         let result = workspace.run_shell(script, None, 120.0, &Input::None).unwrap();
         assert_eq!(result.reason.as_deref(), Some("invalid_command"), "{:?}: {result:?}", script.map(|s| s.chars().take(20).collect::<String>()));
     }
+    // A line over the limit has its own reason (audit 2026-11-29: 9,000 characters were a bare
+    // invalid_command; the limit is 64 KiB now).
+    let long = "x".repeat(earendel_sandbox::workspace::MAX_SHELL_CHARS + 1);
+    let result = workspace.run_shell(Some(&long), None, 120.0, &Input::None).unwrap();
+    assert_eq!(result.reason.as_deref(), Some("command_too_long"), "{result:?}");
 }
 
 /// Ports `HostExecution.test_tests_may_call_ffmpeg_as_a_child`.

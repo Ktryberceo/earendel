@@ -436,6 +436,7 @@ async fn native_chat(model: &Value, messages: Value, tools: Value, call: &ChatCa
         keep_alive: s(ollama::KEEP_ALIVE),
         stream_limit: crate::developer_tools::STREAM_LIMIT_BYTES,
         max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
+        silence_s: None,
     };
     let mut sink = earendel_core::ollama_stream::NoSink;
     match ollama::chat_turn(&turn, &mut sink, std::future::pending::<()>()).await {
@@ -1166,7 +1167,7 @@ impl JobObject {
             }
             "run_command" => {
                 let rebuild = !py::has(&p["args"], "rebuild") || py::truthy(arg(p, "rebuild"));
-                job.run_command_with(h, &py::str_of(arg(p, "command")), int_of(arg(p, "turn"), 0), arg(p, "stdin"), rebuild).await?
+                job.run_command_with(h, &py::str_of(arg(p, "command")), int_of(arg(p, "turn"), 0), arg(p, "stdin"), rebuild, false).await?
             }
             "try_input_variants" => {
                 job.try_input_variants(h, &py::str_of(arg(p, "command")), arg(p, "path"), &py::str_of(arg(p, "how")), int_of(arg(p, "turn"), 0)).await?

@@ -1382,7 +1382,10 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
         "local_model_timeout" => (tr("la generazione locale non è finita nel tempo disponibile").to_string(), None),
         "developer_deadline" => (tr("è finito il tempo totale del lavoro").to_string(), None),
         "turn_limit" => (tr("ha usato tutti i passi che un lavoro può fare").to_string(), None),
-        "no_tool_calls" => (tr("il modello ha risposto più volte senza lavorare sul progetto").to_string(), None),
+        "no_tool_calls" => (
+            tr("il modello ha risposto più volte senza lavorare sul progetto").to_string(),
+            Some(tr("Riprova la domanda; se si ripete, scrivila con altre parole.")),
+        ),
         "project_context_too_large" => (
             tr("il progetto è troppo grande da leggere in una volta").to_string(),
             Some(tr("Chiedimi una parte alla volta, nominando i file che contano.")),
@@ -1403,6 +1406,12 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
     if let Some(next) = next {
         text.push(' ');
         text.push_str(next);
+    }
+    // The model's own last words when nothing was written (tool_loop.rs `last_words`): the only answer
+    // the person can get from the job (audit 2026-11-29).
+    if let Some(words) = result.get("last_words").and_then(Value::as_str).map(str::trim).filter(|w| !w.is_empty()) {
+        text.push_str("\n\n");
+        text.push_str(&trf!("Le ultime parole del modello: «{}»", words));
     }
     // The last run of each check, as the delivery lists them.
     let mut last: Vec<Value> = Vec::new();

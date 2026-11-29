@@ -911,12 +911,14 @@ impl Job {
         };
         let mut attempt = 0;
         let mut waited = 0.0;
+        // The wait for a loading model follows the job's time when it began (its time is given back).
+        let mut budget: Option<f64> = None;
         loop {
         match self.generation_once(h, generator, messages.clone()).await {
             Ok(value) => return Ok(value),
             // The engine is loading the model (503 while it waits for memory): asked again, not a
             // retry (live final27t, 2026-11-03: a job ended in 1.9 s while Heavy reloaded for it).
-            Err(error) if waits_for_model(&error) && waited + poll <= wait_limit && self.remaining(h)? - 60.0 > poll => {
+            Err(error) if waits_for_model(&error) && waited + poll <= wait_limit.min(*budget.get_or_insert((self.remaining(h)? - 60.0).max(0.0))) => {
                 self.history_push(dict(vec![
                     ("phase", s("model_wait")),
                     ("upstream_error", get(&error.metrics(), "upstream_error").clone()),
@@ -924,6 +926,8 @@ impl Job {
                 ]));
                 tokio::time::sleep(std::time::Duration::from_secs_f64(poll)).await;
                 waited += poll;
+                // The engine loading the model is not the job's work: its time is given back.
+                self.pause_clock(poll, "model_wait");
                 continue;
             }
             // TimeoutError is an OSError subclass, with its own handling (act-now turn, deadline).
@@ -962,11 +966,10 @@ impl Job {
         if remaining <= 1.0 {
             return Err(JobError::timeout("developer_deadline"));
         }
-        let limit = self.st().generation_limit_s.clone().unwrap_or_else(|| {
-            let g = self.cfg().generation_limit_s;
-            if g.fract() == 0.0 { json!(g as i64) } else { py::float(g) }
-        });
-        let generation_timeout = py_min(limit.clone(), py::float(remaining - 1.0));
+        // No clock on a turn (founder decision 2026-11-29): a turn that degenerates is stopped by what it
+        // produces (the stream's repetition stop, the engine's silence), and only the job's own end
+        // bounds it. `generation_limit_s` stays a measure in the history, not a cap.
+        let generation_timeout = py::float(remaining - 1.0);
         self.st().stream_previous = (0, 0);
         let scope = Scope { deadline: Some(monotonic() + remaining), stream: true, live: self.st().live_active };
         let model = self.st().model.clone();
@@ -984,12 +987,12 @@ impl Job {
         self.progress_event(h, None, true, vec![]);
         let result = match outcome {
             Ok(result) => result,
-            Err(error) if error.is("TimeoutError") => {
-                if py::num(&generation_timeout) < py::num(&limit) {
-                    let metrics = error.metrics_or_cause();
-                    return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
-                }
-                return Err(error);
+            // The job's own end (the outer timeout above, or a generator's at the deadline) is the
+            // deadline; a turn's own timeout (a socket that timed out) while the job still has time is
+            // that turn's, and the caller goes on (review 2026-11-29).
+            Err(error) if error.is("TimeoutError") && (error.message().is_empty() || { let st = self.st(); monotonic() >= st.deadline - st.reserve_s - 1.5 }) => {
+                let metrics = error.metrics_or_cause();
+                return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
             }
             Err(error) => return Err(error),
         };
@@ -1171,14 +1174,14 @@ impl Job {
             _ => {}
         }
         if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
-            // Real builds of imported projects take longer than a single-file check.
-            let timeout = py_min(py::float(crate::developer_tools::check_limit_s(RECIPE_PROFILE)), py::float(remaining));
+            // No wall-clock limit of its own (founder decision 2026-11-29): the job's remaining time;
+            // the sandbox stops a run only when it printed nothing and used no CPU for a while.
+            let timeout = py::float(remaining);
             let result = h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
             return Ok(with_limit_had(result, &timeout));
         }
         if get(check, "profile").as_str() != Some("sqlite_migrate") {
-            let profile = py::str_of(get(check, "profile"));
-            let timeout = py_min(py::float(crate::developer_tools::check_limit_s(&profile)), py::float(remaining));
+            let timeout = py::float(remaining);
             let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
             return Ok(with_limit_had(result, &timeout));
         }
