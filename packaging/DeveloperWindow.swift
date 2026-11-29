@@ -58,8 +58,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let name: String
         let files: Int
         let excluded: Int
-        /// Files left out of the import because they are over 128 KB (only in the import reply).
-        let tooLarge: [String]
+        /// What the import left out, each path with its reason (only in the import reply).
+        let leftOut: [(path: String, reason: String)]
         /// "web", "node", "python", "rust" or "other", from the copy's files (host project_kind).
         let kind: String
         var selectedData: SelectedData?
@@ -71,7 +71,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                   let files = SelectedData.integer(value["file_count"]),
                   let excluded = SelectedData.integer(value["excluded_count"]) else { return nil }
             self.id = id; self.name = name; self.files = files; self.excluded = excluded
-            tooLarge = (value["too_large"] as? [Any] ?? []).compactMap { $0 as? String }
+            leftOut = (value["excluded"] as? [Any] ?? []).compactMap { row in
+                guard let row = row as? [String: Any], let path = row["path"] as? String, let reason = row["reason"] as? String else { return nil }
+                return (path, reason)
+            }
             kind = value["kind"] as? String ?? "other"
             if let raw = value["selected_data"], !(raw is NSNull) {
                 guard let data = raw as? [String: Any], let selected = SelectedData(data) else { return nil }
@@ -392,13 +395,51 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 var list = self.projects.filter { $0.id != project.id }; list.append(project)
                 self.replaceProjects(list, selectedID: project.id)
                 self.status.stringValue = L("Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato.")
-                if !project.tooLarge.isEmpty {
-                    let names = project.tooLarge.prefix(3).joined(separator: ", ") + (project.tooLarge.count > 3 ? "…" : "")
-                    self.status.stringValue += " " + L("Lasciati fuori perché oltre 128 KB: \(names).")
-                }
+                let (summary, full) = self.leftOutText(project.leftOut)
+                if !summary.isEmpty { self.status.stringValue += " " + L("Lasciati fuori: \(summary).") }
+                // Every path by name, for the person who wants the whole list.
+                self.status.toolTip = full.isEmpty ? nil : full
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
             if thenRefresh && (200...201).contains(code) { self.refreshProjects() }
+        }
+    }
+
+    /// What an import left out, grouped by reason: a line for the status (the first names of each
+    /// reason, then how many more) and every path by name for its tooltip.
+    private func leftOutText(_ rows: [(path: String, reason: String)]) -> (String, String) {
+        let order = ["secret", "binary", "too_large", "link", "hard_link", "not_a_file", "name_clash", "unsupported_name",
+                     "hidden", "reserved_name", "dependencies", "build_output", "version_control"]
+        var groups: [String: [String]] = [:]
+        for row in rows { groups[row.reason, default: []].append(row.path) }
+        var short: [String] = []
+        var long: [String] = []
+        for reason in order + groups.keys.filter({ !order.contains($0) }).sorted() {
+            guard let paths = groups[reason], !paths.isEmpty else { continue }
+            let label = leftOutReason(reason)
+            let first = paths.prefix(5).joined(separator: ", ")
+            short.append(label + ": " + first + (paths.count > 5 ? " " + L("e altri \(paths.count - 5)") : ""))
+            long.append(label + ":\n" + paths.map { "  " + $0 }.joined(separator: "\n"))
+        }
+        return (short.joined(separator: "; "), long.joined(separator: "\n"))
+    }
+
+    private func leftOutReason(_ reason: String) -> String {
+        switch reason {
+        case "secret": return L("file riservati (.env, chiavi, credenziali)")
+        case "binary": return L("file non di testo")
+        case "too_large": return L("testo oltre 8 MB")
+        case "link": return L("collegamenti")
+        case "hard_link": return L("file con un secondo nome altrove")
+        case "not_a_file": return L("file speciali")
+        case "name_clash": return L("nomi che differiscono solo per le maiuscole")
+        case "unsupported_name": return L("nomi che un progetto non può avere")
+        case "hidden": return L("file nascosti")
+        case "reserved_name": return L("nomi riservati a Earendel")
+        case "dependencies": return L("dipendenze installate")
+        case "build_output": return L("file generati dalla build")
+        case "version_control": return L("cronologia di versione")
+        default: return reason
         }
     }
 
@@ -750,12 +791,9 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                        "api_stop_pending": L("Arresto dell’API ancora da confermare. Riprova Stop."),
                        "project_not_found": L("La copia del progetto non è disponibile. Aggiorna l’elenco."),
                        "preview_prerequisite": L("Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali."),
-                       "unsafe_project": L("Cartella non ammessa. Scegli un progetto Frontend o Backend senza collegamenti o file sensibili."),
-                       "source_limit": L("Progetto oltre i limiti di importazione: al massimo 128 file sorgente e 1 MB di testo. Scegli una cartella più piccola o sposta fuori i file generati."),
-                       "file_too_large": L("Un file è cresciuto oltre 128 KB durante la copia. Riprova quando il progetto non cambia."),
-                       "scan_limit": L("La cartella ha più di 2048 voci da esaminare. Scegli la cartella del progetto, non una che ne contiene molti."),
+                       "unsafe_project": L("Una cartella del progetto è stata sostituita da un collegamento durante la copia. Riprova quando il progetto non cambia."),
+                       "file_too_large": L("Un file è cresciuto oltre 8 MB durante la copia. Riprova quando il progetto non cambia."),
                        "no_sources": L("In questa cartella non ci sono file sorgente di testo da importare."),
-                       "binary_source": L("Un file sorgente non è testo UTF-8. Sposta fuori i file binari e riprova."),
                        "source_changed": L("Il progetto è cambiato durante la copia. Riprova quando non lo stai modificando."),
                        "project_operation_failed": L("Operazione sul progetto non completata. Seleziona un progetto locale valido e riprova."),
                        "workspace_busy": L("Il progetto è in lavorazione o ha un’anteprima attiva. Arrestala e attendi prima di modificare la copia dati."),

@@ -473,42 +473,45 @@ fn imported_cargo_project_gets_its_cargo_commands() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Review 2026-11-29: a file over 128 KiB is left out of the import instead of refusing the folder,
-/// but the panel showed only a count of exclusions, so a real source left out went unseen. The
-/// reply names the files left out for their size (only when there are some: the shape is otherwise
-/// unchanged), and the panel says so.
+/// Review 2026-11-29: what an import leaves out was shown as a bare count, so a real source left out
+/// went unseen. The reply names every path left out with its reason; a lock file is copied.
 #[test]
-fn an_import_names_the_files_left_out_for_their_size() {
+fn an_import_names_what_it_left_out_and_why() {
     let base = std::env::temp_dir().join(format!("earendel-sessions-too-large-{}", crate::resident_model::io::uuid4_hex()));
     let original = base.join("web");
-    std::fs::create_dir_all(&original).unwrap();
+    std::fs::create_dir_all(original.join("node_modules/x")).unwrap();
     std::fs::write(original.join("app.js"), "export const x = 1;\n").unwrap();
     std::fs::write(original.join("package-lock.json"), vec![b'a'; 200 * 1024]).unwrap();
+    std::fs::write(original.join("logo.png"), b"\x89PNG").unwrap();
+    std::fs::write(original.join("node_modules/x/index.js"), "x").unwrap();
     let base = base.canonicalize().unwrap();
     let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
     let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host, PathBuf::from("earendel-migrate"));
     controller.prepare().unwrap();
     let project = controller.import_selected(&s("account"), &s(WINDOW), &s(&base.join("web").to_string_lossy())).unwrap();
-    assert_eq!((&project["file_count"], &project["excluded_count"]), (&json!(1), &json!(1)), "{project}");
-    assert_eq!(project["too_large"], json!(["package-lock.json"]), "{project}");
+    assert_eq!((&project["file_count"], &project["excluded_count"]), (&json!(2), &json!(2)), "{project}");
+    assert_eq!(project["excluded"], json!([{"path": "logo.png", "reason": "binary"}, {"path": "node_modules", "reason": "dependencies"}]), "{project}");
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Audit 2026-11-29: an import over the limits reached the panel as `project_operation_failed`. The
-/// controller raises the import's own reason, which the control route passes on.
+/// Audit 2026-11-29: an import of more than 128 files was refused (`source_limit`), and the copy
+/// opened right after it was strict. Thousands of files import, and every later opening of the copy
+/// (the preview, the undo, the recipe: strict level) lists all of them.
 #[test]
-fn an_import_over_the_file_limit_answers_source_limit() {
+fn an_import_of_thousands_of_files_opens_with_all_of_them() {
     let base = std::env::temp_dir().join(format!("earendel-sessions-limit-{}", crate::resident_model::io::uuid4_hex()));
     let original = base.join("big");
     std::fs::create_dir_all(&original).unwrap();
-    for i in 0..129 {
-        std::fs::write(original.join(format!("f{i:03}.js")), "export const x = 1;\n").unwrap();
+    for i in 0..2500 {
+        std::fs::write(original.join(format!("f{i:04}.js")), "export const x = 1;\n").unwrap();
     }
     let base = base.canonicalize().unwrap();
     let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
-    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host, PathBuf::from("earendel-migrate"));
+    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host.clone(), PathBuf::from("earendel-migrate"));
     controller.prepare().unwrap();
-    let error = controller.import_selected(&s("account"), &s(WINDOW), &s(&base.join("big").to_string_lossy())).unwrap_err();
-    assert!(error.is("ProjectImportError") && error.message == "source_limit", "{error:?}");
+    let project = controller.import_selected(&s("account"), &s(WINDOW), &s(&base.join("big").to_string_lossy())).unwrap();
+    assert_eq!(project["file_count"], json!(2500), "{project}");
+    let (workspace, _) = controller.project(&s("account"), &project["project_id"]).unwrap();
+    assert_eq!(workspace.list_files().unwrap().len(), 2500);
     let _ = std::fs::remove_dir_all(&base);
 }

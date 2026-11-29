@@ -578,7 +578,9 @@ impl ProjectSessions {
         }
         let workspace = self.workspace(&root)?;
         let read = (|| -> Res<Value> {
-            let raw = workspace.bytes(".earendel/import.json", true, earendel_sandbox::MAX_FILE_BYTES)?;
+            // It holds one row per copied file, so a repository of thousands of files makes it
+            // larger than one source (audit 2026-11-29: 2,500 files read as project_not_found).
+            let raw = workspace.bytes(".earendel/import.json", true, earendel_sandbox::MAX_ARCHIVE_BYTES)?;
             let value = pyobj::loads_bytes(&raw, &pyobj::Loads::default()).map_err(|e| SessError::new(e.kind, e.msg))?;
             let owner = owner_hash(user)?;
             if !pyobj::is_dict(&value)
@@ -819,7 +821,18 @@ impl ProjectSessions {
             &Probes::default(),
         )
         .map_err(import_error)?;
-        let mut workspace = self.workspace(&destination)?;
+        // Listed as a project whose files may be many and need not all be sources (the mark the
+        // protected terminal leaves), whatever level it is opened at later: an ordinary repository
+        // holds more than the strict listing admits (audit 2026-11-29). A copy that cannot be
+        // opened is removed: it was made just now and is nobody's yet.
+        let mut workspace = match Workspace::new_at(&destination, &self.host, earendel_sandbox::terminal::Terminal::Protected) {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&destination);
+                return Err(error.into());
+            }
+        };
+        workspace.set_data_store_factory(earendel_data::WorkspaceStore::factory(self.runner.clone()));
         // How to build, test and run the copy, from its own files. Best effort: without a recipe
         // the job keeps its default checks, and Ricetta detects it again on demand.
         let _ = workspace.write_recipe();
@@ -838,16 +851,13 @@ impl ProjectSessions {
             "import_receipt": receipt,
         });
         private_json(&destination.join(".earendel/import.json"), &value)?;
+        // What was left out, each by name with its reason (a folder once, not its contents): the
+        // panel names them, since one may be a real source (audit 2026-11-29: a bare count).
+        // Only when there is something: the reply otherwise keeps its shape.
         let mut reply = json!({"project_id": value["project_id"], "name": value["name"], "file_count": value["file_count"],
                   "excluded_count": value["excluded_count"]});
-        // A file over the per-file limit is left out, not refused: the panel names it, since it
-        // may be a real source (review 2026-11-29). Only when there is one: the shape is unchanged.
-        let too_large: Vec<Value> = receipt["excluded"]["rows"]
-            .as_array()
-            .map(|rows| rows.iter().filter(|row| row["reason"] == "too_large").map(|row| row["path"].clone()).collect())
-            .unwrap_or_default();
-        if !too_large.is_empty() {
-            reply["too_large"] = Value::Array(too_large);
+        if receipt["excluded"]["rows"].as_array().is_some_and(|rows| !rows.is_empty()) {
+            reply["excluded"] = receipt["excluded"]["rows"].clone();
         }
         Ok(reply)
     }
