@@ -103,7 +103,13 @@ test('Transcript view: the «…» menu under another class still gets the level
   const other = new Node('div', 'dropdown-panel');
   other.setAttribute('role', 'menu');
   other.appendChild(new Node('button', 'flex rounded-xl'));
-  let menus = [other];
+  // Earendel's own Ragionamento menu stays on <body>, hidden, with role="menu": never a fallback.
+  const ours = new Node('div');
+  ours.id = 'earendel-thinking-menu';
+  ours.setAttribute('role', 'menu');
+  ours.hasAttribute = (k) => k === 'hidden';
+  other.hasAttribute = () => false;
+  let menus = [ours];
   const html = {};
   const document = {
     documentElement: {getAttribute: (k) => (k in html ? html[k] : null), setAttribute: (k, v) => { html[k] = v; }},
@@ -115,14 +121,23 @@ test('Transcript view: the «…» menu under another class still gets the level
     setInterval() {}, setTimeout: (f) => timers.push(f)});
   const trigger = {closest: (s) => (s === '#chat-context-menu-button' ? {} : null)};
   const run = () => { while (timers.length) timers.shift()(); };
+  // The click that only closes a menu already open (no new menu appears): nothing said, nothing drawn,
+  // and Earendel's own hidden menu is never filled.
   listener({target: trigger});
   run();
+  assert.equal(warnings.length, 0, 'a click that opened no menu says nothing');
+  assert.equal(ours.querySelectorAll('.earendel-transcript-item').length, 0);
+  // The «…» click opens a menu Open WebUI no longer marks as before.
+  listener({target: trigger});
+  menus = [ours, other];
+  run();
   assert.equal(other.querySelectorAll('.earendel-transcript-item').length, 3, 'the three levels are in the menu that opened');
+  assert.equal(ours.querySelectorAll('.earendel-transcript-item').length, 0, 'never in Earendel\'s own menu');
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /Transcript view/);
-  // The click that closes the menu finds no menu at all: nothing to say, nothing drawn.
-  menus = [];
+  // Closing it: the menu was there before the click, so it is not taken again.
   listener({target: trigger});
+  menus = [ours];
   run();
   assert.equal(warnings.length, 1, 'said once, and never for a menu just closed');
 });

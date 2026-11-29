@@ -2585,19 +2585,27 @@
     warned[control] = true;
     if (typeof console !== "undefined" && console.warn) console.warn("earendel: " + control + ": Open WebUI's " + selector + " not found; shown in a fallback place");
   }
-  // The menu that the «…» button opened when Open WebUI's 12.5rem DropdownMenu is not found: the
-  // last menu on the page.
-  function anyMenu() {
-    var all = document.querySelectorAll('.app-dropdown-menu, [role="menu"]');
-    return all.length ? all[all.length - 1] : null;
+  // The menu that the «…» button opened when Open WebUI's 12.5rem DropdownMenu is not found: a menu
+  // that was not on the page before the click, shown, and not one of Earendel's own (the Ragionamento
+  // menu stays on <body>, hidden).
+  function menus() {
+    return Array.prototype.slice.call(document.querySelectorAll('.app-dropdown-menu, [role="menu"]'));
   }
-  function wait(tries) {
+  function anyMenu(before) {
+    var fresh = menus().filter(function (m) {
+      var own = String(m.id || "").indexOf("earendel") === 0 || (typeof m.closest === "function" && m.closest("[id^='earendel']"));
+      var hidden = typeof m.hasAttribute === "function" && m.hasAttribute("hidden");
+      return before.indexOf(m) < 0 && !own && !hidden;
+    });
+    return fresh.length ? fresh[fresh.length - 1] : null;
+  }
+  function wait(tries, before) {
     setTimeout(function () {
       var box = menu();
       if (box) return fill(box);
-      if (tries > 0) return wait(tries - 1);
-      // No menu at all: the click closed it. A menu that is not the one expected: Open WebUI changed.
-      var other = anyMenu();
+      if (tries > 0) return wait(tries - 1, before);
+      // No new menu: the click closed it. A new menu that is not the one expected: Open WebUI changed.
+      var other = anyMenu(before);
       if (!other) return;
       missing("Transcript view", ".app-dropdown-menu.max-w-[12.5rem] (the chat's «…» menu)");
       fill(other);
@@ -2605,7 +2613,7 @@
   }
   document.addEventListener("click", function (event) {
     var target = event.target;
-    if (target && target.closest && target.closest("#chat-context-menu-button")) wait(20);
+    if (target && target.closest && target.closest("#chat-context-menu-button")) wait(20, menus());
   }, true);
 
   document.addEventListener("earendel-appearance", function () { apply(); });
