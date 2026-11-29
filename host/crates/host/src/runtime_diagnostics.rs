@@ -1278,7 +1278,7 @@ mod tests {
             .collect()
     }
 
-    fn entry_json(archive: &Path, name: &str) -> Value {
+    fn entry_json(archive: &Path, name: &str) -> serde_json::Value {
         let (_, bytes) = entries(archive).into_iter().find(|(n, _)| n == name).unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
