@@ -280,16 +280,17 @@ impl Note {
         Wait { need_gb: self.need_gb + margin, available_gb: self.left_gb + margin, swap_growth_gb: self.swap_growth_gb }
     }
 
-    /// A resident chat level, named, that fits at none of its windows while swap is steady: the wait is
-    /// told with the model, the GB its smallest window needs, and what the person can do (live use
-    /// 2026-11-29: Arc Light answered for ten minutes with only the numbers).
+    /// A chat level the person uses, named (the planned one or one chosen outside the plan), that fits at
+    /// none of its windows while swap is steady: the wait is told with the model, the GB its smallest
+    /// window needs, and what the person can do (live use 2026-11-29: Arc Light answered for ten minutes
+    /// with only the numbers). «Left» is what the budget or macOS leaves, whichever is smaller.
     fn waits_for_memory(&self) -> Option<String> {
-        let model = self.model.as_ref().filter(|_| self.resident && self.asked.chat() && self.swap_growth_gb.is_none())?;
+        let model = self.model.as_ref().filter(|_| self.asked.chat() && self.swap_growth_gb.is_none())?;
         let w = self.wait();
         let (need, free) = crate::plan::need_and_free(w.need_gb, w.available_gb);
         Some(match self.min_ctx {
-            Some(ctx) => trf!("{} aspetta che il Mac liberi memoria per {}: anche alla finestra più piccola ({}) servono {} GB liberi e macOS ne ha {}. Chiudi un'app o scegli un modello più leggero", self.asked.label(), model, window_label(ctx), need, free),
-            None => trf!("{} aspetta che il Mac liberi memoria per {}: servono {} GB liberi e macOS ne ha {}. Chiudi un'app o scegli un modello più leggero", self.asked.label(), model, need, free),
+            Some(ctx) => trf!("{} aspetta che il Mac liberi memoria per {}: anche alla finestra più piccola ({}) servono {} GB liberi e ne restano {}. Chiudi un'app o scegli un modello più leggero", self.asked.label(), model, window_label(ctx), need, free),
+            None => trf!("{} aspetta che il Mac liberi memoria per {}: servono {} GB liberi e ne restano {}. Chiudi un'app o scegli un modello più leggero", self.asked.label(), model, need, free),
         })
     }
 

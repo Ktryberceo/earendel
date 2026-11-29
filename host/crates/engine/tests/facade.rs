@@ -2849,7 +2849,7 @@ fn medium_that_cannot_fit_even_alone_is_answered_by_a_resident_that_says_so() {
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let v: Value = serde_json::from_slice(&body).unwrap();
     let text = v["message"]["content"].as_str().unwrap();
-    assert!(text.starts_with("_Arc Medium non entra adesso in memoria") && text.contains("rispondo con Arc Light"), "{text}");
+    assert!(text.starts_with("_Arc Medium aspetta che il Mac liberi memoria per Qwen3.8 27B") && text.contains("Chiudi un'app") && text.contains("rispondo con Arc Light"), "{text}");
     let seen = w.seen.lock().unwrap();
     assert!(!seen.iter().any(|(_, p, _)| p == "/models/unload"), "nothing unloaded");
     assert!(!seen.iter().any(|(_, p, b)| p == "/models/load" && b["model"] == "qwen3.8-27b"));
@@ -2911,7 +2911,9 @@ fn the_note_for_medium_gives_the_numbers_that_refused_it() {
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let v: Value = serde_json::from_slice(&body).unwrap();
     let text = v["message"]["content"].as_str().unwrap();
-    assert!(text.starts_with("_Arc Medium non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,6 GB, ne restano 15,0 dei 41,2 per i modelli): rispondo con Arc Light._"), "{text}");
+    // Since 2026-11-29 the wait sentence of every level the person uses, with the load figure in both
+    // numbers (26.56 + 2.0 needed, 15.0 + 2.0 left).
+    assert!(text.starts_with("_Arc Medium aspetta che il Mac liberi memoria per Qwen3.8 27B: servono 28,6 GB liberi e ne restano 17,0. Chiudi un'app o scegli un modello più leggero. Intanto rispondo con Arc Light._"), "{text}");
 }
 
 #[test]
@@ -3168,8 +3170,10 @@ fn a_preload_of_medium_that_does_not_fit_is_refused_and_nothing_loads() {
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.8:27b", "keep_alive": "5m"})));
     assert_eq!(status, 503, "{}", String::from_utf8_lossy(&body));
-    // 20 GB free less the load figure (2.0; the 5 GB planning margin before 2026-11-29 left 15,0).
-    assert!(String::from_utf8_lossy(&body).contains("servono 26,6 GB, ne restano 18,0"), "{}", String::from_utf8_lossy(&body));
+    // Medium's 26.56 and the load figure (2.0) against the 20 GB free: the wait sentence every level the
+    // person uses gets (2026-11-29), with the model's name and what to do.
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert!(text.contains("Arc Medium aspetta che il Mac liberi memoria per Qwen3.8 27B: servono 28,6 GB liberi e ne restano 20,0") && text.contains("Chiudi un'app"), "{text}");
     assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/models/load" && b["model"] == "qwen3.8-27b"));
 }
 
@@ -4029,7 +4033,7 @@ fn heavy_short_of_memory_for_every_window_says_what_it_waits_for_and_what_to_do(
     let text = String::from_utf8_lossy(&body).to_string();
     assert_eq!(status, 503, "{text}");
     assert!(text.contains("Arc Heavy aspetta che il Mac liberi memoria per Qwen3.6 35B-A3B coding"), "the model: {text}");
-    assert!(text.contains("finestra più piccola (128K)") && text.contains("35,2 GB liberi") && text.contains("ne ha 34,0"), "what it waits for: {text}");
+    assert!(text.contains("finestra più piccola (128K)") && text.contains("35,2 GB liberi") && text.contains("ne restano 34,0"), "what it waits for: {text}");
     assert!(text.contains("Chiudi un'app o scegli un modello più leggero"), "what the person can do: {text}");
     assert!(set.lock().unwrap().is_empty());
     assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/models/load" && b["model"] == "qwen3.6-35b-coding"));

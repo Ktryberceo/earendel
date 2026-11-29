@@ -227,3 +227,26 @@ fn a_stand_in_never_keeps_the_smaller_window_of_an_earlier_load() {
     assert_eq!(p2.tick(&at(30.0), now), Some(Action::Load { id: "medium".into(), unload: vec![] }));
     assert!(p2.window("medium").is_none(), "{:?}", p2.window("medium"));
 }
+
+/// The same wait sentence for any level the person uses: a Medium picked by hand, outside the plan,
+/// that fits at none of its windows names the model, what it needs and what the person can do.
+#[test]
+fn a_level_chosen_outside_the_plan_gets_the_same_wait_sentence() {
+    let medium = Model { id: "medium".into(), name: "Qwen3.8 27B".into(), role: Role::Medium, gb: 38.0, ctx: K256, windows: vec![(K128, 32.7)], cpu_gb: 0.0, loaded: false, busy: false, resident: false, kept: false, projector: false, last_used: None };
+    // Heavy loaded and busy (a running answer): it cannot leave, and nothing of Medium fits beside it.
+    let heavy = Model { busy: true, ..inkling(true) };
+    let v = View { budget_gb: Some(45.0), models: vec![heavy, medium], reading: Reading { strict_gb: Some(0.0), macos_gb: Some(0.0), swap_growth_gb: None }, light_held: true };
+    let mut p = Policy::with_mode(Duration::from_secs(600), false);
+    let d = p.admit_level(&v, "medium", true, true, false, Instant::now());
+    let n = match &d {
+        Decision::Use { note: Some(n), .. } | Decision::Refuse(n) => n.clone(),
+        d => panic!("{d:?}"),
+    };
+    let text = earendel_i18n::in_english(|| n.text(45.0, Role::Heavy));
+    let need = format!("{:.1}", 32.7 + LOAD_HEADROOM_GB);
+    assert!(text.contains("Arc Medium") && text.contains("Qwen3.8 27B"), "{text}");
+    assert!(text.contains("128K") && text.contains(&need), "what it waits for: {text}");
+    assert!(text.contains("Close an app") && text.contains("lighter model"), "what to do: {text}");
+    let refusal = earendel_i18n::in_english(|| n.refusal(45.0));
+    assert!(refusal.contains("Qwen3.8 27B") && refusal.contains("Close an app"), "{refusal}");
+}
