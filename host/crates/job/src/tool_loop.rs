@@ -6117,10 +6117,14 @@ impl Job {
                     // The next view is shorter: earlier steps give way first.
                     self.tl(|t| t.squeeze = (if t.squeeze > 0.0 { t.squeeze } else { 1.0 } * 0.75).max(0.3));
                 }
+                // The turn's output bound is the served context unless a setting made it smaller (no
+                // output cap of Earendel's since 2026-11-29): only then is it named as a limit.
                 let cause = if context_full {
                     format!("the context is full ({} of {} tokens): the host has shortened earlier steps, so read again what you need", used as i64, num_ctx as i64)
+                } else if (cfg.actor_output_tokens as f64) < num_ctx {
+                    format!("it reached the output limit of {} tokens set for this job", cfg.actor_output_tokens)
                 } else {
-                    format!("it reached the output limit of {} tokens", cfg.actor_output_tokens)
+                    "it filled the model's context before it ended".to_string()
                 };
                 if cut_streak >= 3 && !run_only {
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("cut_off")), ("turns", json!(cut_streak))]));
