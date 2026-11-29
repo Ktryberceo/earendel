@@ -424,6 +424,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Sotto-agenti: {}, {}: {}.", "Subagents: {}, {}: {}."),
     ("verifica superata, unita al progetto", "check passed, merged into the project"),
     ("verifica non superata, non unita", "check failed, not merged"),
+    ("verifica non superata, file lasciati nel progetto", "check failed, files left in the project"),
+    ("non finita, file lasciati nel progetto", "not finished, files left in the project"),
     ("in conflitto con il progetto, non unita", "in conflict with the project, not merged"),
     ("ragionamento troppo lungo, non unita", "reasoning too long, not merged"),
     ("costruzione di {} ({})", "building {} ({})"),

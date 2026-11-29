@@ -7,8 +7,10 @@
 //! subagent loop of developer_subagent.rs and a larger budget. When it reports, the host runs the
 //! part's check in that copy; only a passing part is merged back, and only when none of its files
 //! changed in the project since the copy was taken. Otherwise Arc gets a clear refusal:
-//! `part_check_failed` with the check's output, or `merge_conflict` with the paths. The copy is
-//! removed either way.
+//! `part_check_failed` with the check's output, `merge_conflict` with the paths, or the reason the
+//! builder stopped. A part that is not merged is not thrown away (2026-11-29): the files the builder
+//! wrote inside its part, and nobody changed in the project meanwhile, are left in the project and
+//! named in `kept`, so Arc finishes from them. The copy is removed either way.
 //!
 //! Several build calls in one turn run at the same time, up to the job's `parallel` cap, which the
 //! host sets from the engine's free slots and memory ([`run_bounded`], tool_loop.rs).
@@ -28,8 +30,10 @@ use std::task::Poll;
 pub const BUILD_TURNS: i64 = 24;
 /// A builder reads and writes a part's code: twice an explorer's conversation.
 pub const BUILD_CONTEXT_BYTES: usize = 160 * 1024;
-/// Wall clock per part: two dozen turns of the dense Medium model (~8-10 tokens/s, M1.15).
-pub const BUILD_WALL_S: f64 = 1800.0;
+/// Wall clock per part before the builder is asked to report: never less than an explorer's default
+/// (founder, 2026-11-29: no wall clock cuts a slow model; 30 minutes is 18K tokens at 10 tokens/s).
+/// What the builder wrote by then is kept in the project, not thrown away.
+pub const BUILD_WALL_S: f64 = crate::developer_subagent::WALL_LIMIT_S;
 pub const PARTS_DIR: &str = ".earendel/parts";
 pub const MAX_PART_FILES: usize = 20;
 /// Times a failed part check goes back to its builder before the part is given up.
@@ -277,7 +281,7 @@ pub fn parts_note_for(brief: &Value, host_builds: bool) -> Option<String> {
         })
         .collect();
     let what = if host_builds {
-        "Subagents build these pieces now, at the same time; their results come back to you as delegate results. Then you integrate: write the entry point, connect the pieces, run the checks and finish. A piece whose subagent failed you build yourself."
+        "Subagents build these pieces now, at the same time; their results come back to you as delegate results. Then you integrate: write the entry point, connect the pieces, run the checks and finish. A piece whose subagent did not finish you finish yourself: its result says which of its files are already in the project."
     } else {
         "Build them at the same time: in your next turn call delegate with kind build once per piece (task, files, check), then integrate the pieces, run the checks and finish. If you see that they do depend on each other, build them yourself."
     };
@@ -378,12 +382,23 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
     let mut second = build_once(job, h, retry, smaller.clone(), turn, true).await?;
     py::set(&mut second, "retried_smaller", json!(true));
     py::set(&mut second, "left_to_arc", json!(left));
+    // What either builder left in the project without a passed check (the second started from the
+    // first's files): Arc finishes from there instead of writing the part again.
+    let mut kept: Vec<Value> = [&first, &second].iter().flat_map(|r| get(r, "kept").as_array().cloned().unwrap_or_default()).collect();
+    kept.sort_by_key(py::str_of);
+    kept.dedup();
+    let names = kept.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
     let detail = if second.get("ok") == Some(&json!(true)) {
         format!("The first builder ran out of thinking budget; a second one built only {} and it is merged. Write {} yourself.",
                 smaller.files.join(", "), left.join(", "))
-    } else {
+    } else if kept.is_empty() {
         format!("The first builder ran out of thinking budget, and a second one on {} did not finish it either. Write the part yourself.", smaller.files.join(", "))
+    } else {
+        format!("The first builder ran out of thinking budget, and a second one on {} did not finish it either. Their files are in the project as they left them ({names}): finish the part from there.", smaller.files.join(", "))
     };
+    if !kept.is_empty() {
+        py::set(&mut second, "kept", Value::Array(kept));
+    }
     py::set(&mut second, "detail", s(&detail));
     Ok(second)
 }
@@ -418,14 +433,20 @@ async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64
             "Unito: {} \u{b7} verifica superata",
             paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
         ),
-        _ => match result.get("reason").and_then(Value::as_str) {
-            Some("part_check_failed") => "Verifica della parte non superata: non unito".to_string(),
-            Some("merge_conflict") => "In conflitto con il progetto: non unito".to_string(),
-            Some(crate::agent_board::STOPPED_REASON) => "Fermato dalla persona".to_string(),
-            Some(BUDGET_REASON) => "Ragionamento troppo lungo: non unito".to_string(),
-            Some(other) => other.to_string(),
-            None => String::new(),
-        },
+        // Not merged: the panel says whether the part's files were left in the project all the same.
+        _ => {
+            let kept = get(&result, "kept").as_array().is_some_and(|k| !k.is_empty());
+            let fate = if kept { "file lasciati nel progetto" } else { "non unito" };
+            match result.get("reason").and_then(Value::as_str) {
+                Some("part_check_failed") => format!("Verifica della parte non superata: {fate}"),
+                Some("merge_conflict") => format!("In conflitto con il progetto: {fate}"),
+                Some(crate::agent_board::STOPPED_REASON) => "Fermato dalla persona".to_string(),
+                Some(BUDGET_REASON) => format!("Ragionamento troppo lungo: {fate}"),
+                Some(other) if kept => format!("{other}: {fate}"),
+                Some(other) => other.to_string(),
+                None => String::new(),
+            }
+        }
     });
     let mut row = dict(vec![
         ("step", json!(turn)),
@@ -438,7 +459,7 @@ async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64
         ("started_at", json!(started_at)),
         ("ended_at", json!(crate::journal::now_s())),
     ]);
-    for key in ["reason", "budget_reached", "merged", "conflicts"] {
+    for key in ["reason", "budget_reached", "merged", "conflicts", "kept"] {
         if py::has(&result, key) {
             py::set(&mut row, key, result[key].clone());
         }
@@ -476,11 +497,18 @@ async fn build_in_copy(
     let mut run = Subagent::new(job, &child, task.to_string(), "build", turn, agent.clone()).with_part(part.clone());
     let report = run.work().await?;
     let turns = run.turns;
-    if report.get("ok") != Some(&json!(true)) {
+    let reported = report.get("ok") == Some(&json!(true));
+    let now = snapshot(copy.as_ref())?;
+    let changes = sorted_changes(part, &base, &now, &snapshot(h.workspace)?);
+    // A part the person stopped stays as it was left, and a builder that changed nothing has nothing
+    // to hand back.
+    let stopped = report.get("reason").and_then(Value::as_str) == Some(crate::agent_board::STOPPED_REASON);
+    if !reported && (stopped || changes.is_empty()) {
         return Ok((report, turns));
     }
     // The part's own check, in the copy, before anything reaches the project: as the subagent ran it
-    // when the builder reported (and sent a failure back to it), or now for a report given as text.
+    // when the builder reported (and sent a failure back to it), or now for a report given as text
+    // and for a builder that stopped without one.
     let (name, arguments) = part.call();
     let checked = match run.checked.take() {
         Some(checked) => checked,
@@ -491,49 +519,131 @@ async fn build_in_copy(
     };
     let check_ok = checked.get("ok") == Some(&json!(true));
     let check = json!({"call": name, "arguments": arguments, "ok": check_ok, "exit_code": get(&checked, "exit_code")});
-    let now = snapshot(copy.as_ref())?;
-    let mut changed: Vec<String> = now.iter().filter(|(p, c)| base.get(*p) != Some(c)).map(|(p, _)| p.clone()).collect();
-    changed.extend(base.keys().filter(|p| !now.contains_key(*p)).cloned());
-    changed.sort();
+    // Merge: a reported part whose check passed, with nothing outside it and only files nobody changed
+    // in the project since the copy was taken.
+    if reported && check_ok && changes.outside.is_empty() && changes.conflicts.is_empty() {
+        for path in &changes.clean {
+            h.workspace.write_file(&s(path), &now[path])?;
+        }
+        for path in &changes.deleted {
+            h.workspace.delete_file(&s(path))?;
+        }
+        job.current_review(h)?;
+        let mut out = report;
+        py::set(&mut out, "merged", json!(changes.all()));
+        py::set(&mut out, "check", check);
+        return Ok((out, turns));
+    }
+    // Not merged, and not thrown away (revisione 2026-11-29: a helper's half hour of files was deleted
+    // one failing test away): what the builder wrote inside its part goes into the project, never
+    // over a file changed there meanwhile, and Arc reads that the part is unfinished and why. A file
+    // the builder deleted stays in the project.
+    for path in &changes.clean {
+        h.workspace.write_file(&s(path), &now[path])?;
+    }
+    if !changes.clean.is_empty() {
+        job.current_review(h)?;
+    }
+    let reason = if !reported {
+        report.get("reason").and_then(Value::as_str).unwrap_or("subagent_failed").to_string()
+    } else if !check_ok {
+        "part_check_failed".to_string()
+    } else if !changes.outside.is_empty() {
+        "outside_part".to_string()
+    } else {
+        "merge_conflict".to_string()
+    };
+    let mut out = refusal(&reason, vec![("check", check), ("kept", json!(changes.clean)), ("changed", json!(changes.all()))]);
+    py::set(&mut out, "detail", s(&handed_back_detail(&reason, &changes, check_ok)));
     if !check_ok {
-        let mut out = refusal("part_check_failed", vec![("check", check), ("output", s(&excerpt(&checked))), ("changed", json!(changed))]);
-        py::set(&mut out, "result", get(&report, "result").clone());
-        return Ok((out, turns));
+        py::set(&mut out, "output", s(&excerpt(&checked)));
     }
-    if let Some(outside) = changed.iter().find(|p| !part.allows(p)) {
-        return Ok((refusal("outside_part", vec![("path", s(outside)), ("files", json!(part.files))]), turns));
+    if let Some(outside) = changes.outside.first() {
+        py::set(&mut out, "path", s(outside));
+        py::set(&mut out, "files", json!(part.files));
     }
-    // Merge: only files nobody changed in the project since the copy was taken.
-    let current = snapshot(h.workspace)?;
-    let conflicts: Vec<&String> = changed.iter().filter(|p| current.get(*p) != base.get(*p)).collect();
-    if !conflicts.is_empty() {
-        let mut out = refusal(
-            "merge_conflict",
-            vec![
-                ("conflicts", json!(conflicts)),
-                ("detail", s("These files changed in the project while the part was built: read them and merge the part's version yourself.")),
-                ("check", check),
-            ],
-        );
+    if !changes.conflicts.is_empty() {
+        py::set(&mut out, "conflicts", json!(changes.conflicts));
         let theirs: serde_json::Map<String, Value> =
-            conflicts.iter().filter_map(|p| now.get(*p).map(|c| (p.to_string(), json!(text::head(&py::str_of(c), 4000))))).collect();
+            changes.conflicts.iter().filter_map(|p| now.get(p).map(|c| (p.to_string(), json!(text::head(&py::str_of(c), 4000))))).collect();
         py::set(&mut out, "part_version", Value::Object(theirs));
-        py::set(&mut out, "result", get(&report, "result").clone());
-        return Ok((out, turns));
     }
-    for path in &changed {
-        match now.get(path) {
-            Some(content) => h.workspace.write_file(&s(path), content)?,
-            None => {
-                h.workspace.delete_file(&s(path))?;
-            }
+    for key in ["result", "budget_reached"] {
+        if py::has(&report, key) {
+            py::set(&mut out, key, report[key].clone());
         }
     }
-    job.current_review(h)?;
-    let mut out = report;
-    py::set(&mut out, "merged", json!(changed));
-    py::set(&mut out, "check", check);
     Ok((out, turns))
+}
+
+/// The files a builder changed in its copy, sorted by what may become of them in the project.
+#[derive(Debug, Default, PartialEq)]
+pub struct Changes {
+    /// Written in the copy, inside the part, and untouched in the project since the copy was taken.
+    pub clean: Vec<String>,
+    /// Changed in the copy but outside the part (a command wrote them): they never reach the project.
+    pub outside: Vec<String>,
+    /// Inside the part, but changed in the project while the part was built.
+    pub conflicts: Vec<String>,
+    /// Inside the part and deleted in the copy; only a merge deletes them in the project.
+    pub deleted: Vec<String>,
+}
+
+impl Changes {
+    fn is_empty(&self) -> bool {
+        self.clean.is_empty() && self.outside.is_empty() && self.conflicts.is_empty() && self.deleted.is_empty()
+    }
+
+    /// Every changed path, in order.
+    fn all(&self) -> Vec<String> {
+        let mut all: Vec<String> = [&self.clean, &self.outside, &self.conflicts, &self.deleted].into_iter().flatten().cloned().collect();
+        all.sort();
+        all
+    }
+}
+
+/// [`Changes`] of a part: `base` is the project when the copy was taken, `copy` the builder's copy
+/// now, `project` the project now (other parts may have merged meanwhile).
+pub fn sorted_changes(part: &Part, base: &BTreeMap<String, Value>, copy: &BTreeMap<String, Value>, project: &BTreeMap<String, Value>) -> Changes {
+    let mut out = Changes::default();
+    let written = copy.iter().filter(|(p, c)| base.get(*p) != Some(c)).map(|(p, _)| p);
+    let gone = base.keys().filter(|p| !copy.contains_key(*p));
+    for path in written.chain(gone) {
+        let list = if !part.allows(path) {
+            &mut out.outside
+        } else if project.get(path) != base.get(path) {
+            &mut out.conflicts
+        } else if copy.contains_key(path) {
+            &mut out.clean
+        } else {
+            &mut out.deleted
+        };
+        list.push(path.clone());
+    }
+    for list in [&mut out.clean, &mut out.outside, &mut out.conflicts, &mut out.deleted] {
+        list.sort();
+    }
+    out
+}
+
+/// What Arc reads about a part that was not merged: what happened, where its files are and what to
+/// do next.
+fn handed_back_detail(reason: &str, changes: &Changes, check_ok: bool) -> String {
+    let what = match reason {
+        "part_check_failed" => "The part's check still fails (see output), so the part is not merged as passed.".to_string(),
+        "outside_part" => format!("The builder also changed {}, outside its part, so the part is not merged as passed.", changes.outside.join(", ")),
+        "merge_conflict" => "These files changed in the project while the part was built: read them and merge the part's version yourself.".to_string(),
+        other => format!("The builder stopped before finishing its part ({other})."),
+    };
+    if changes.clean.is_empty() {
+        return format!("{what} It left no other file you can use: finish the part yourself.");
+    }
+    let kept = changes.clean.join(", ");
+    match (reason, check_ok) {
+        ("part_check_failed", _) => format!("{what} Its files are in the project as it left them ({kept}): fix them there and run the check again."),
+        (_, true) => format!("{what} Its files are in the project as it left them ({kept}) and the part's check passes on them: finish the part from there."),
+        (_, false) => format!("{what} Its files are in the project as it left them ({kept}) and the part's check fails on them (see output): fix them there and run the check again."),
+    }
 }
 
 /// Run `futures` with at most `cap` at a time, results in their order. The job's runtime has one

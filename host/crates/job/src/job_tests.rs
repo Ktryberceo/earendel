@@ -2492,6 +2492,18 @@ fn run_builders(ws: &MemWs, chat: &Parts, job: &Job, turns: i64) {
     let _ = block(job.run_tool_loop(&h));
 }
 
+/// One build part run as the delegate tool runs it; the result is what Arc reads.
+fn build_directly(ws: &MemWs, chat: &Parts, task: &str, files: &[&str]) -> Value {
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let h = host(ws, &cancel, Some(chat), Some(&reviewer), None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let part = crate::developer_builder::Part { files: files.iter().map(|f| f.to_string()).collect(), check: json!({"profile": "python_test", "path": ""}) };
+    block(crate::developer_builder::build(&job, &h, task.to_string(), part, 1)).unwrap()
+}
+
 fn delegate_rows(job: &Job) -> Vec<Value> {
     job.history().into_iter().filter(|r| r["phase"] == "delegate").collect()
 }
@@ -2543,9 +2555,11 @@ fn a_write_outside_the_part_is_refused_and_never_merged() {
     assert_eq!(delegate_rows(&job)[0]["merged"], json!(["parser.py"]));
 }
 
-/// A part whose check fails is not merged; Arc reads the check's output.
+/// A part whose check fails is not merged as passed, and its work is not thrown away either: the
+/// files stay in the project and Arc reads where they are and the check's output (revisione
+/// 2026-11-29: a slow model's helper wrote for half an hour and every file was deleted).
 #[test]
-fn a_part_whose_check_fails_is_not_merged() {
+fn a_part_whose_check_fails_leaves_its_files_in_the_project() {
     let ws = builder_ws(&[]);
     ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError: 2 != 3"}));
     let chat = Parts::new(
@@ -2557,10 +2571,85 @@ fn a_part_whose_check_fails_is_not_merged() {
     );
     let job = builder_job(1);
     run_builders(&ws, &chat, &job, 3);
-    assert!(!ws.files.lock().unwrap().contains_key("sums.py"), "never merged");
+    assert_eq!(ws.files.lock().unwrap().get("sums.py").map(String::as_str), Some("def total(x):\n    return 2\n"), "the builder's work is kept");
     let rows = delegate_rows(&job);
     assert_eq!((rows[0]["ok"].clone(), rows[0]["reason"].clone(), rows[0]["check_ok"].clone()), (json!(false), json!("part_check_failed"), json!(false)));
-    assert_eq!(job.board().snapshot(monotonic())["agents"][0]["summary"], "Verifica della parte non superata: non unito");
+    assert_eq!((rows[0]["kept"].clone(), rows[0].get("merged")), (json!(["sums.py"]), None), "kept, never reported as merged: {rows:?}");
+    assert_eq!(job.board().snapshot(monotonic())["agents"][0]["summary"], "Verifica della parte non superata: file lasciati nel progetto");
+}
+
+/// What Arc reads for a part that was not merged: where its files are, what the check said and what
+/// to do next.
+#[test]
+fn a_part_that_is_not_merged_tells_arc_where_its_files_are() {
+    let ws = builder_ws(&[]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError: 2 != 3"}));
+    let chat = Parts::new(vec![], vec![("Write sums.py", vec![
+        turn(vec![call("write_file", json!({"path": "sums.py", "content": "def total(x):\n    return 2\n"}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write sums.py.", &["sums.py"]);
+    assert_eq!((result["ok"].clone(), result["reason"].clone(), result["kept"].clone()), (json!(false), json!("part_check_failed"), json!(["sums.py"])), "{result}");
+    assert!(result["output"].as_str().unwrap().contains("AssertionError: 2 != 3"), "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("in the project") && detail.contains("fix") && detail.contains("check"), "{detail}");
+}
+
+/// A builder forced to report by its budget (here the conversation's size) gets no second try:
+/// its files stay in the project when the check fails, and are merged when it passes.
+#[test]
+fn a_builder_out_of_budget_keeps_what_it_wrote() {
+    // Under write_file's 128 KB limit; written twice, it fills the builder's conversation.
+    let long = format!("X = 1\n# {}\n", "x".repeat(crate::developer_builder::BUILD_CONTEXT_BYTES * 2 / 3));
+    let script = || vec![
+        turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
+        turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
+        turn(vec![call("report", json!({"result": "table.py, not finished."}))]),
+    ];
+    let failing = builder_ws(&[]);
+    *failing.pass_when.lock().unwrap() = Some("never written".into());
+    let result = build_directly(&failing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
+    assert_eq!((result["reason"].clone(), result["budget_reached"].clone(), result["kept"].clone()), (json!("part_check_failed"), json!("context"), json!(["table.py"])), "{}", result["detail"]);
+    assert_eq!(failing.files.lock().unwrap().get("table.py"), Some(&long));
+    let passing = builder_ws(&[]);
+    let result = build_directly(&passing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
+    assert_eq!((result["ok"].clone(), result["merged"].clone(), result["budget_reached"].clone()), (json!(true), json!(["table.py"]), json!("context")), "{}", result["detail"]);
+}
+
+/// A builder that stops without a report (out of budget and still calling tools): the files it wrote
+/// stay in the project, and Arc reads what the part's check says of them.
+#[test]
+fn a_builder_that_never_reports_keeps_what_it_wrote() {
+    // Under write_file's 128 KB limit; written twice, it fills the builder's conversation.
+    let long = format!("X = 1\n# {}\n", "x".repeat(crate::developer_builder::BUILD_CONTEXT_BYTES * 2 / 3));
+    let ws = builder_ws(&[]);
+    let chat = Parts::new(vec![], vec![("Write table.py", vec![
+        turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
+        turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
+        turn(vec![call("read_file", json!({"path": "table.py"}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write table.py.", &["table.py"]);
+    assert_eq!((result["ok"].clone(), result["reason"].clone(), result["kept"].clone()), (json!(false), json!("subagent_no_report"), json!(["table.py"])), "{}", result["detail"]);
+    assert_eq!(result["check"]["ok"], json!(true), "the check ran on what it left: {}", result["check"]);
+    assert!(result["detail"].as_str().unwrap().contains("in the project"), "{}", result["detail"]);
+    assert_eq!(ws.files.lock().unwrap().get("table.py"), Some(&long));
+    assert!(result.get("merged").is_none());
+}
+
+/// What goes into the project from a part that is not merged: only its own files, and only those
+/// nobody changed in the project meanwhile; a file it deleted stays.
+#[test]
+fn only_a_parts_own_unchanged_files_are_kept() {
+    use crate::developer_builder::{sorted_changes, Part};
+    let part = Part { files: vec!["a.py".into(), "tests/".into(), "old.py".into()], check: json!({"command": "python3 a.py"}) };
+    let map = |rows: &[(&str, &str)]| rows.iter().map(|(p, c)| (p.to_string(), json!(c))).collect::<BTreeMap<String, Value>>();
+    let base = map(&[("a.py", "base"), ("main.py", "main"), ("old.py", "old"), ("tests/test_a.py", "t0")]);
+    let copy = map(&[("a.py", "new"), ("main.py", "touched"), ("tests/test_a.py", "t1"), ("tests/test_b.py", "t2")]);
+    let project = map(&[("a.py", "base"), ("main.py", "main"), ("old.py", "old"), ("tests/test_a.py", "someone else")]);
+    let sorted = sorted_changes(&part, &base, &copy, &project);
+    assert_eq!(sorted.clean, vec!["a.py".to_string(), "tests/test_b.py".to_string()]);
+    assert_eq!(sorted.outside, vec!["main.py".to_string()]);
+    assert_eq!(sorted.conflicts, vec!["tests/test_a.py".to_string()]);
+    assert_eq!(sorted.deleted, vec!["old.py".to_string()]);
 }
 
 /// Two parts that change the same file: one is merged, the other comes back as a conflict with
@@ -2701,7 +2790,8 @@ fn a_failed_part_check_goes_back_to_the_builder_which_fixes_its_part() {
     assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the builder made both reports");
 }
 
-/// A part that still fails after the retries comes back to Arc as part_check_failed, never merged.
+/// A part that still fails after the retries comes back to Arc as part_check_failed, never merged as
+/// passed; its files are left in the project for Arc to fix.
 #[test]
 fn a_part_that_keeps_failing_its_check_is_given_up_after_the_retries() {
     let ws = builder_ws(&[]);
@@ -2712,9 +2802,10 @@ fn a_part_that_keeps_failing_its_check_is_given_up_after_the_retries() {
     let chat = Parts::new(vec![turn(vec![build_call("Write counter.py.", &["counter.py"])])], vec![("Write counter.py", script)]);
     let job = builder_job(1);
     run_builders(&ws, &chat, &job, 3);
-    assert!(!ws.files.lock().unwrap().contains_key("counter.py"));
+    assert_eq!(ws.files.lock().unwrap().get("counter.py").map(String::as_str), Some("X = 0\n"), "left in the project for Arc to fix");
     let rows = delegate_rows(&job);
-    assert_eq!((rows[0]["reason"].clone(), rows[0]["check_ok"].clone()), (json!("part_check_failed"), json!(false)));
+    assert_eq!((rows[0]["reason"].clone(), rows[0]["check_ok"].clone(), rows[0]["kept"].clone()), (json!("part_check_failed"), json!(false), json!(["counter.py"])));
+    assert!(rows[0].get("merged").is_none(), "never reported as merged: {rows:?}");
     assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the builder reported once more per retry");
 }
 
@@ -3067,6 +3158,9 @@ fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
     let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
     let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part).budget();
     assert_eq!(builder.0, crate::developer_builder::BUILD_TURNS, "a builder keeps its budget");
+    // Founder, 2026-11-29: no wall clock cuts a slow model. A builder had 30 minutes, half of what an
+    // explorer gets by default, and was forced to report one failing test away (revisione 2026-11-29).
+    assert!(builder.2 >= crate::developer_subagent::WALL_LIMIT_S, "a builder has at least an explorer's time: {}", builder.2);
 }
 
 /// Every turn of every model rereads the tool table (AGENTS.md §6: keep prompts short). Before the
