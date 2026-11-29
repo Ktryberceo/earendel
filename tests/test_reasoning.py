@@ -52,8 +52,26 @@ class PolicyTests(unittest.TestCase):
         for text in ("Nel progetto trova in quali file e in quali righe si calcola la media dei voti, e mostrami quelle righe senza cambiare nulla.",
                      "In quale funzione si calcola il totale?", "Which function computes the average in the script?"):
             self.assertNotEqual(choose(text, routed=True).kind, reasoning.CALCULATION, text)
-        for text in ("Calcola la media di 4, 6 e 8", "calcola 17 * 23", "Calcola quanto spendo in un anno a 40 euro al mese"):
-            self.assertEqual(choose(text, routed=True).kind, reasoning.CALCULATION, text)
+        self.assertEqual(choose("calcola 17 * 23", routed=True).kind, reasoning.CALCULATION)
+
+    def test_a_request_to_compute_with_no_arithmetic_is_the_models_to_answer(self):
+        """Audit 2026-11-29: «calcola / calculate / quanto vale» with nothing the calculator can work out
+        was still a calculation, and the model's answer was replaced by «Non ho un calcolo verificato»."""
+        for text in ("Calcola l'area di un cerchio di raggio 5", "Quanto vale un Bitcoin oggi?",
+                     "Calculate the monthly payment on a 200,000 loan at 3% over 20 years",
+                     "Compute how many litres a tank of 3 by 2 by 1.5 metres holds", "Quanto fa 10 diviso 0?",
+                     "Calcola la media di 4, 6 e 8", "Calcola quanto spendo in un anno a 40 euro al mese"):
+            decided = choose(text, routed=True)
+            self.assertEqual((decided.kind, decided.think, decided.verified), (reasoning.ANALYSIS, True, ""), text)
+            body = {"messages": [{"role": "user", "content": text}], "tool_ids": ["web_search"],
+                    "features": {"web_search": True, "memory": True}}
+            reasoning.apply_request(body)
+            self.assertEqual(body["tool_ids"], ["web_search"], text)
+            self.assertEqual(body["features"], {"web_search": True, "memory": True}, text)
+            self.assertNotIn(reasoning.UNVERIFIED_MARK, str(body["messages"]), text)
+        for text, value in (("Quanto fa 6 × 7?", "42"), ("calcola 17 * 23", "391")):
+            decided = choose(text, routed=True)
+            self.assertEqual((decided.kind, decided.verified), (reasoning.CALCULATION, value), text)
 
     def test_an_explicit_web_search_thinks(self):
         # Live final27 (2026-11-02): a request to look something up on the web was an extraction,
@@ -127,6 +145,7 @@ class PolicyTests(unittest.TestCase):
         for text in ("Calcola quanti giorni mancano al 2026-12-25", "Come si calcola l'IVA su 100 euro?",
                      "Calcola 3 per 4 e poi 5 per 6"):
             self.assertEqual(choose(text).verified, "", text)
+            self.assertNotEqual(choose(text).kind, reasoning.CALCULATION, text)
 
     def test_unverified_calculation_is_a_failure(self):
         turn = {"kind": "calculation", "verified": "", "deadline": time.monotonic() + 20}

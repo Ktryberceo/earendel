@@ -218,8 +218,12 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
         }
         return Decision::with(TOOL, verified, expression);
     }
+    // A calculation is a value the calculator produced. A request to compute that it cannot work out
+    // (an area, a loan instalment, a price, a division by zero) is the model's to answer, with its
+    // tools and thinking: as a calculation it lost them and its answer was replaced by «Non ho un
+    // calcolo verificato» (audit 2026-11-29; LEARNINGS 2026-11-03, CHANGELOG H-008).
     if let Some(found) = found {
-        return if found.ok { Decision::calculation(&found) } else { Decision::with(CALCULATION, "", &found.expression) };
+        return if found.ok { Decision::calculation(&found) } else { Decision::new(ANALYSIS) };
     }
     if let Some(e) = embedded.as_ref() {
         if e.ok && calc_words().is_search(text) && !date().is_search(text) {
@@ -227,7 +231,7 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
         }
     }
     if calc_intent().is_search(text) && !names_code().is_search(text) {
-        return Decision::new(CALCULATION);
+        return Decision::new(ANALYSIS);
     }
     if analysis_request().is_search(text) {
         return Decision::new(ANALYSIS);
@@ -780,8 +784,38 @@ mod tests {
                      "In quale funzione si calcola il totale?", "Which function computes the average in the script?"] {
             assert_ne!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
         }
-        for text in ["Calcola la media di 4, 6 e 8", "calcola 17 * 23", "Calcola quanto spendo in un anno a 40 euro al mese"] {
-            assert_eq!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
+        assert_eq!(choose("calcola 17 * 23", false, true, &routes).kind, CALCULATION);
+    }
+
+    /// Audit 2026-11-29: «calcola / calculate / compute / quanto fa / quanto vale» with nothing the
+    /// calculator can work out was still a calculation: tools and web search went off, the limit was
+    /// 20 s and the model's answer was replaced by «Non ho un calcolo verificato». Only a value the
+    /// calculator produced is a calculation; any other such request is the model's to answer, thinking.
+    #[test]
+    fn a_request_to_compute_with_no_arithmetic_is_the_models_to_answer() {
+        let routes = Routes::default();
+        for text in ["Calcola l'area di un cerchio di raggio 5", "Quanto vale un Bitcoin oggi?",
+                     "Calculate the monthly payment on a 200,000 loan at 3% over 20 years",
+                     "Compute how many litres a tank of 3 by 2 by 1.5 metres holds", "Quanto fa 10 diviso 0?",
+                     "Calcola la media di 4, 6 e 8", "Calcola quanto spendo in un anno a 40 euro al mese"] {
+            let decision = choose(text, false, true, &routes);
+            assert_eq!((decision.kind, decision.think(), decision.verified.as_str()), (ANALYSIS, true, ""), "{text}");
+            let mut body = json!({"messages": [{"role": "user", "content": text}], "tool_ids": ["web_search"],
+                                  "features": {"web_search": true, "memory": true}});
+            apply_request(&mut body, &routes).unwrap();
+            assert_eq!(body["tool_ids"], json!(["web_search"]), "{text}");
+            assert_eq!(body["features"], json!({"web_search": true, "memory": true}), "{text}");
+            assert!(!body["messages"].to_string().contains(UNVERIFIED_MARK), "{text}: {body}");
+            let mut turn = json!({});
+            attach_decision(&mut turn, &json!({"messages": [{"role": "user", "content": text}]}), 0.0, &routes);
+            let answer = "The model's own answer, with its steps.";
+            let decided = resolution(&turn, answer, true, 5.0);
+            assert_eq!((decided["outcome"].clone(), decided["text"].clone(), decided["accept"].clone()), (json!("risposta"), json!(answer), json!(true)), "{text}");
+        }
+        // What the calculator works out stays verified.
+        for (text, value) in [("Quanto fa 6 × 7?", "42"), ("calcola 17 * 23", "391")] {
+            let decision = choose(text, false, true, &routes);
+            assert_eq!((decision.kind, decision.verified.as_str()), (CALCULATION, value), "{text}");
         }
     }
 
@@ -885,7 +919,9 @@ mod tests {
     fn words_around_a_number_that_is_not_arithmetic_stay_unverified() {
         let routes = Routes::default();
         for text in ["Calcola quanti giorni mancano al 2026-12-25", "Come si calcola l'IVA su 100 euro?", "Calcola 3 per 4 e poi 5 per 6"] {
-            assert_eq!(choose(text, false, false, &routes).verified, "", "{text}");
+            let decision = choose(text, false, false, &routes);
+            assert_eq!(decision.verified, "", "{text}");
+            assert_ne!(decision.kind, CALCULATION, "{text}: nothing verified, so not a calculation");
         }
     }
 }
