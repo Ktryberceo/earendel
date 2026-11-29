@@ -2489,17 +2489,17 @@ rules applied, and removing the motion rule fixed it. Transitions are now `0s` (
   indexing time on the GPU and how often it fits beside Heavy and Light.
 
 
-## 2026-11-01 — Approvazione dei comandi: sicuro per elenco, mai per esclusione
+## 2026-11-01 — Command approval: safe by list, never by exclusion
 
-Il classificatore dei comandi (`earendel-sandbox/src/command_risk.rs`) è passato da sei revisioni di
-sicurezza di fila, e ognuna ha trovato una forma pericolosa che l'elenco dei «rischiosi» non conosceva:
-sostituzioni tra virgolette, `>&file`, opzioni prima dello script, `/dev/stdin`, `sort -o`,
-`find -fprint`, `sed w`, `tar` in creazione. Inseguire i casi non finisce mai. Ora la regola è
-fail-closed: è sicuro solo un elenco esplicito di programmi e forme (lettura, `find` senza azioni,
-`python3 file.py`, `-m pytest/unittest`, `node file.js` relativi, `echo`/`printf` senza redirezione);
-ogni redirezione verso file, ogni opzione o programma fuori elenco è rischioso. Vale per ogni
-validatore di sicurezza: si elenca cosa è permesso, non cosa è vietato. Prova: i test
-`each_listed_program_has_a_safe_form_and_a_risky_variant` e `programs_off_the_list_are_asked`.
+The command classifier (`earendel-sandbox/src/command_risk.rs`) went through six security reviews in
+a row, and each one found a dangerous form the list of «risky» ones did not know: substitutions
+inside quotes, `>&file`, options before the script, `/dev/stdin`, `sort -o`, `find -fprint`, `sed w`,
+`tar` in create mode. Chasing cases never ends. Now the rule is fail-closed: only an explicit list of
+programs and forms is safe (reading, `find` without actions, `python3 file.py`, `-m pytest/unittest`,
+relative `node file.js`, `echo`/`printf` without redirection); every redirection to a file, every
+option or program off the list is risky. This holds for every security validator: list what is
+allowed, not what is forbidden. Evidence: the tests
+`each_listed_program_has_a_safe_form_and_a_risky_variant` and `programs_off_the_list_are_asked`.
 
 
 ## 2026-11-01 — The app cannot tell which chat a finished job belongs to
