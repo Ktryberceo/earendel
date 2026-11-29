@@ -506,6 +506,9 @@ pub struct ToolState {
     /// The job reached a limit («turn_limit», «time_limit», «no_progress») and its final pass runs:
     /// nothing is sent back for rework, what is there is delivered with its facts.
     pub limit_reached: Option<String>,
+    /// The last reply the model wrote without a tool call (cut to the summary's size): the summary of
+    /// a delivery made at the no-tool-call limit.
+    pub last_prose: Option<String>,
     /// `finish` calls refused because no source had content ([`SOURCE_REFUSALS`] end the job).
     pub source_refusals: usize,
     /// Turns in a row that changed nothing (every call refused or repeated, files unchanged).
@@ -4396,7 +4399,8 @@ impl Job {
     /// Collaudo-02b1e52a n1 (2026-11-26): a script right from minute 4 ended «failed» at the turn limit
     /// because the final checks sent it back for rework. At a limit nothing is sent back (founder rule
     /// 2026-11-25: the host delivers the facts, the person decides): the files go out with what ran and a
-    /// note that the job stopped at the limit. `limit`: «turn_limit», «time_limit» or «no_progress».
+    /// note that the job stopped at the limit. `limit`: «turn_limit», «time_limit», «no_progress» or
+    /// «no_tool_calls» (replies without a tool call, audit 2026-11-29).
     pub async fn finish_at_limit(&self, h: &Host<'_>, turn: i64, limit: &str) -> JR<Option<Value>> {
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
             return Ok(None);
@@ -5225,10 +5229,35 @@ impl Job {
                 no_tool_streak += 1;
                 let t = dt::excerpt(&content, 2048);
                 self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
+                let said = text::strip(&content).to_string();
+                if !said.is_empty() {
+                    // The model's own words for the person, kept for a delivery made at the streak limit.
+                    let units: usize = said.chars().map(char::len_utf16).sum();
+                    let cut = if units > dt::SUMMARY_MAX_CHARS { cut_summary(&said, dt::SUMMARY_MAX_CHARS) } else { said.clone() };
+                    self.tl(|t| t.last_prose = Some(cut));
+                } else {
+                    // Reasoning and no word, no call: the next turn acts without thinking, as the
+                    // constant's rule says (developer_tools.rs, NO_TOOL_STREAK_LIMIT).
+                    self.tl(|t| t.act_now = true);
+                }
                 if no_tool_streak >= self.tcfg().no_tool_streak_limit {
+                    // Audit 2026-11-29: «Done, the program is complete» in prose three times ended the
+                    // job failed with the files in the folder. They go out with the facts, as at the
+                    // turn limit, with the model's last words as the summary.
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("no_tool_calls")), ("turns", json!(no_tool_streak))]));
+                    if !run_only {
+                        self.tl(|t| {
+                            if let Some(words) = t.last_prose.clone() {
+                                t.finish_summary = s(&words);
+                            }
+                        });
+                        if let Some(final_) = self.finish_at_limit(h, turn + 1, "no_tool_calls").await? {
+                            return Ok(self.with_summary(final_));
+                        }
+                    }
                     return Ok(self.with_summary(self.stop_result("no_tool_calls")));
                 }
-                self.host_note("No tool was called. Continue with tool calls; call finish when the complete request is implemented and verified by your checks.");
+                self.host_note("No tool was called. Continue with tool calls. If the work is complete, call finish with this text as its summary.");
                 continue;
             }
             no_tool_streak = 0;

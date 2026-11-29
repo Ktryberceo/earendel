@@ -261,13 +261,18 @@ pub fn headline(_verification: &str, concerns: &Value, acceptance: &Value) -> JR
     }
 }
 
-/// The first sentence of a delivery made at a limit («turn_limit», «time_limit», «no_progress»): the
+/// The first sentence of a delivery made at a limit («turn_limit», «time_limit», «no_progress»,
+/// «no_tool_calls»): the
 /// files are delivered as they are, with what ran below.
 pub fn limit_headline(limit: &str) -> &'static str {
     match limit {
         "time_limit" => earendel_i18n::pick(
             "Mi sono fermato al limite di tempo del lavoro prima di finire: ti consegno i file come sono, con quello che è stato eseguito.",
             "I stopped at the job's time limit before finishing: here are the files as they are, with what ran.",
+        ),
+        "no_tool_calls" => earendel_i18n::pick(
+            "Mi sono fermato perché ho risposto più volte senza chiamare uno strumento: ti consegno i file come sono, con quello che è stato eseguito.",
+            "I stopped because I replied several times without calling a tool: here are the files as they are, with what ran.",
         ),
         "no_progress" => earendel_i18n::pick(
             "Mi sono fermato perché le mie ultime chiamate venivano rifiutate o ripetute di fila: ti consegno i file come sono, con quello che è stato eseguito.",

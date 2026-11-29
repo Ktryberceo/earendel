@@ -4709,3 +4709,48 @@ fn only_a_path_outside_the_project_is_the_folder_wall() {
     }
     assert_eq!(wall_sign_in("curl: (6) Could not resolve host: example.com", root), Some("network"));
 }
+
+fn prose(text: &str) -> Value {
+    json!({"content": text, "tool_calls": [], "done_reason": "stop"})
+}
+
+/// Audit 2026-11-29: three replies without a tool call ended the job as `no_tool_calls`, failed, with
+/// no checks and no delivery, although the program was written («Done, the program is complete» in
+/// prose instead of a finish call). The files now go out with the facts, as at the turn limit, with the
+/// model's last words as the summary; with no source the job still stops as before.
+#[test]
+fn replies_without_tool_calls_deliver_the_files_with_the_facts() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        prose("Done: main.py prints 2."),
+        prose("The program is complete."),
+        prose("The program is complete and prints 2."),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "delivered, not failed: {} {:?}", result["reason"], result["history"]);
+    assert_eq!(result["finish_summary"], json!("The program is complete and prints 2."), "{result}");
+    let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(!first.contains("limite dei turni"), "not a turn-limit sentence: {first}");
+    let seen = chat.seen.lock().unwrap();
+    assert!(seen[2].to_string().contains("call finish with"), "the nudge says how to deliver: {}", seen[2]);
+
+    // Nothing written: the job still stops as before.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![prose("I will write it."), prose("Writing it now."), prose("Here it is.")]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["reason"].clone()), (json!(false), json!("no_tool_calls")));
+}
