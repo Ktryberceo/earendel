@@ -5835,6 +5835,26 @@ fn a_turns_own_timeout_is_not_the_jobs_deadline() {
     assert!(job.history().iter().any(|r| r["reason"] == "turn_timeout"));
 }
 
+/// Audit 2026-11-29 (caps on a job's commands): the host's own run of the program after an edit is a
+/// preview bounded at 60 s, so a slow program is not run to its end after every edit; when the preview
+/// stops, the model is told it was the host's preview and how to run the program fully.
+#[test]
+fn the_hosts_preview_after_an_edit_says_it_is_a_preview() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "reason": "timeout", "stdout": "Epoch 1/50\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    job.st().tl.program_run = Some(json!({"argv": ["python3", "main.py"], "stdin": null}));
+    let edited = guarded(&job, &h, "apply_edit", json!({"path": "main.py", "old": "print(1)", "new": "print(2)"}), 1);
+    let preview = &edited["program_after_edit"];
+    assert_eq!(preview["timed_out"], json!(true), "{edited}");
+    let note = py::str_of(&preview["note"]);
+    assert!(note.contains("preview") && note.contains("run_command"), "{edited}");
+}
+
 /// Audit 2026-11-29: a helper that replied with neither a tool call nor a word went on until its turns
 /// ran out. After the job's streak limit it is asked for its report at once, and its report then says
 /// the streak was its budget.

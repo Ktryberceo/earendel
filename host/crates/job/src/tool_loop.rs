@@ -281,6 +281,11 @@ pub enum Ran {
 /// ([`Job::refuse_rewrite_early`]).
 pub const EARLY_REFUSAL: &str = "rewrite_refused_early";
 
+/// The host's own previews of the program (its earlier output on the person's file, its run after an
+/// edit): bounded, so a slow program is not run to its end automatically; the model's own commands
+/// have no such bound.
+pub const PREVIEW_S: i64 = 60;
+
 /// Ended runs whose whole output command_status can still read ([`Job::keep_output`]).
 pub const KEPT_OUTPUTS: usize = 3;
 
@@ -1322,7 +1327,8 @@ impl Job {
         if argv.is_empty() || !on_file {
             return Ok(());
         }
-        let timeout = py_min(json!(60), py::float(self.remaining(h)?));
+        // A preview of the person's program on their file, bounded like the one after an edit.
+        let timeout = py_min(json!(PREVIEW_S), py::float(self.remaining(h)?));
         let result = self.run_argv(h, &argv, timeout, Value::Null).await?;
         let printed = py::str_or_empty(get(&result, "stdout"));
         let ok = py::truthy(get(&result, "ok")) && !text::strip(&printed).is_empty();
@@ -1402,7 +1408,7 @@ impl Job {
             None => stdin_field,
         };
         let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(&stdin)?) };
-        let timeout = py_min(json!(60), py::float(self.remaining(h)?));
+        let timeout = py_min(json!(PREVIEW_S), py::float(self.remaining(h)?));
         let result = self.run_argv(h, &argv, timeout, stdin_bytes).await?;
         if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
             return Err(JobError::cancelled());
@@ -1419,6 +1425,13 @@ impl Job {
         }
         if py::truthy(get(&result, "stderr")) {
             py::set(&mut shown, "stderr", s(&tail(&dt::failure_focus(&without_root(get(&result, "stderr"), &root)), 1200)));
+        }
+        if py::truthy(get(&result, "timed_out")) {
+            // The host's own preview, bounded so a slow program is not run to its end after every edit
+            // (it is no limit on the model's commands, which have none: audit 2026-11-29).
+            py::set(&mut shown, "note", s(&format!(
+                "This is the host's own preview after your edit, stopped at its {PREVIEW_S} s; it is not a limit of your program. To see the program run to its end, run it with run_command."
+            )));
         }
         if py::truthy(get(&result, "ok")) {
             if let Some(change) = self.output_change(get(&result, "stdout")) {
