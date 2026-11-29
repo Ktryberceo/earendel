@@ -210,11 +210,12 @@ pub const BACKGROUND_LIMIT_S: u64 = 600;
 
 /// The time limit of one check, by profile (audit 2026-11-29: 120 s for every profile failed cold
 /// Cargo builds and suites that needed a few minutes, the mandatory checks at finish included). Cargo
-/// and Rust builds and tests 600 s, other test suites 300 s, single-file checks 120 s; always bounded
+/// and Rust builds and tests and an imported project's recipe 600 s, other test suites 300 s,
+/// single-file checks 120 s; always bounded
 /// by the job's remaining time and the sandbox's 600 s ceiling.
 pub fn check_limit_s(profile: &str) -> f64 {
     match profile {
-        "cargo_build" | "cargo_test" | "rust_build" | "rust_test" => 600.0,
+        "cargo_build" | "cargo_test" | "rust_build" | "rust_test" | "recipe" => 600.0,
         p if p.ends_with("_test") => 300.0,
         _ => 120.0,
     }

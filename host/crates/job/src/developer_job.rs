@@ -1122,7 +1122,7 @@ impl Job {
         }
         if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
             // Real builds of imported projects take longer than a single-file check.
-            let timeout = py_min(json!(600), py::float(remaining));
+            let timeout = py_min(py::float(crate::developer_tools::check_limit_s(RECIPE_PROFILE)), py::float(remaining));
             return h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
         }
         if get(check, "profile").as_str() != Some("sqlite_migrate") {

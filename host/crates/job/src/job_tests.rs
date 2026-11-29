@@ -4614,8 +4614,8 @@ fn a_run_stopped_at_its_limit_names_the_limit_and_may_be_tried_once_more() {
     }
     assert!(!builds_or_installs("python3 tests.py") && !builds_or_installs("node test.js") && !builds_or_installs("python3 main.py --test"));
     assert_eq!(
-        ["cargo_test", "rust_build", "python_test", "node_test", "python_check"].map(crate::developer_tools::check_limit_s),
-        [600.0, 600.0, 300.0, 300.0, 120.0]
+        ["cargo_test", "rust_build", "recipe", "python_test", "node_test", "python_check"].map(crate::developer_tools::check_limit_s),
+        [600.0, 600.0, 600.0, 300.0, 300.0, 120.0]
     );
 
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
@@ -4699,6 +4699,8 @@ fn only_a_path_outside_the_project_is_the_folder_wall() {
     assert_eq!(wall_sign_in("zsh:1: operation not permitted: /Users/p/notes.txt", root), Some("folder"));
     assert_eq!(wall_sign_in("PermissionError: [Errno 1] Operation not permitted: '/Users/p/.config/x'", root), Some("folder"));
     for not_folder in [
+        "touch: build/x: Operation not permitted",
+        "PermissionError: [Errno 1] Operation not permitted: 'data/out.txt'",
         "Error: listen EPERM: operation not permitted 127.0.0.1:5000",
         "PermissionError: [Errno 1] Operation not permitted",
         "OSError: [Errno 1] Operation not permitted: '/dev/stderr'",
@@ -4771,7 +4773,7 @@ fn a_request_for_tests_keeps_the_test_check_and_drops_the_ban() {
     ] {
         assert!(asks_for_tests(asked), "{asked}");
     }
-    for plain in ["A script that tests whether a URL is up", "Convert this file using the test data in data.csv", "Scrivi un testo di prova", "Make a CLI that counts words"] {
+    for plain in ["A script that reads a URL list and tests whether each is up", "Parse the test cases in cases.txt and print the totals", "A script that tests whether a URL is up", "Convert this file using the test data in data.csv", "Scrivi un testo di prova", "Make a CLI that counts words"] {
         assert!(!asks_for_tests(plain), "{plain}");
     }
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
@@ -4817,13 +4819,14 @@ fn long_output_can_be_read_in_full() {
     for turn in 2..20 {
         let part = guarded(&job, &h, "command_status", json!({"id": "1"}), turn);
         assert_eq!(part["ok"], json!(true), "{part}");
+        assert_eq!((part["running"].clone(), part["exit_code"].clone()), (json!(false), json!(0)), "the end is known from the first part: {part}");
         let text = py::str_of(&part["output"]);
         assert!(!text.contains("bytes omitted"), "nothing is skipped: {text}");
         read.push_str(&text);
         if part["more"] != json!(true) {
-            assert_eq!(part["exit_code"], json!(0), "the end is reported with the last part: {part}");
             break;
         }
+        assert!(part["remaining_bytes"].as_u64().is_some_and(|n| n > 0), "{part}");
     }
     assert_eq!(read, printed, "every line was read");
 

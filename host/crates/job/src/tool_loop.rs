@@ -342,11 +342,12 @@ pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
     if listen_note(output).is_some() {
         return None;
     }
-    let path = pycompat::pyre!(r"/[^\s'\x22:,)]+");
+    // An absolute path that starts a word: «build/x» or «data/out.txt» is inside the project.
+    let path = pycompat::pyre!(r"(?:^|[\s'\x22(=])(/[^\s'\x22:,)]+)");
     let outside = output
         .lines()
         .filter(|line| line.to_lowercase().contains("operation not permitted"))
-        .flat_map(|line| path.finditer(line).into_iter().map(|m| m.as_str().to_string()).collect::<Vec<_>>())
+        .flat_map(|line| path.finditer(line).into_iter().filter_map(|m| m.group(1).map(str::to_string)).collect::<Vec<_>>())
         .any(|p| !p.starts_with("/dev/") && (root.is_empty() || root == "/" || !(p.starts_with(root) || p == root.trim_end_matches('/'))));
     outside.then_some("folder")
 }
@@ -631,7 +632,7 @@ pub fn is_existing_test(path: &str) -> bool {
 /// word «test» as part of the domain («a script that tests whether…», «test data», «testo») is not.
 pub fn asks_for_tests(request: &str) -> bool {
     let named = pycompat::pyre!(r"(?i)\b(pytest|unittest|jest|vitest|mocha|node:test|node --test)\b");
-    let english = pycompat::pyre!(r"(?i)\b(with|and|plus|add|write|include|including)\s+(some\s+|unit\s+|automated\s+|integration\s+)?tests\b|\bunit[- ]tests?\b|\btest (suite|cases)\b");
+    let english = pycompat::pyre!(r"(?i)\b(with|plus|add|write|include|including)\s+(some\s+|unit\s+|automated\s+|integration\s+)?tests\b|\bunit[- ]tests?\b|\btest suite\b");
     let italian = pycompat::pyre!(r"(?i)\bcon\s+(i\s+|dei\s+|gli\s+)?test\b(?!\s+data)|\btest\s+(unitari|automatici|di unità)\b|\b(scrivi|scrivere|aggiungi|aggiungere)\s+(anche\s+)?(i\s+|dei\s+)?test\b");
     named.is_search(request) || english.is_search(request) || italian.is_search(request)
 }
@@ -1784,7 +1785,7 @@ impl Job {
         if let Some((key, _)) = py::plain_dict(&arguments).expect("dict").iter().find(|(k, v)| !structured(k) && !py::is_str(v)) {
             return Err(JobError::value("arguments_must_be_strings").with(
                 "detail",
-                s(&format!("The argument `{key}` must be one text value, not an object or a list. Send the same call with `{key}` as a string.")),
+                s(&format!("The argument `{key}` must be one text value (not an object, a list or null). Send the same call with `{key}` as a string, or leave it out when it is optional.")),
             ));
         }
         // «./src/main.py» names the same file as «src/main.py»: the leading ./ is dropped, not refused
@@ -1814,8 +1815,9 @@ impl Job {
             ("exit_code", get(result, "exit_code").clone()),
             ("timed_out", json!(py::truthy(get(result, "timed_out")))),
         ]);
-        if py::truthy(get(result, "timed_out")) {
-            py::set(&mut feedback, "limit_s", json!(dt::check_limit_s(&py::str_of(get(check, "profile"))) as i64));
+        let profile = py::str_of(get(check, "profile"));
+        if py::truthy(get(result, "timed_out")) && !matches!(profile.as_str(), "check_web" | "check_static_file" | "sqlite_migrate") {
+            py::set(&mut feedback, "limit_s", json!(dt::check_limit_s(&profile) as i64));
         }
         if py::truthy(get(result, "host_note")) {
             py::set(&mut feedback, "host_note", get(result, "host_note").clone());
@@ -2206,7 +2208,8 @@ impl Job {
                     // A read sent again (audit 2026-11-29): the view shortens earlier results and the
                     // host says «read files again», so the content comes back, marked unchanged; the
                     // turn still counts as one that changed nothing.
-                    if matches!(name, "read_file" | "list_files" | "read_skill") || name == crate::search_files::NAME {
+                    let media = name == "read_file" && earendel_media::Kind::of(&py::str_of(get(arguments, "path"))).is_some();
+                    if !media && (matches!(name, "read_file" | "list_files" | "read_skill") || name == crate::search_files::NAME) {
                         if let (Some(mut again), _) = self.call_tool(h, name, arguments, turn).await? {
                             if py::truthy(get(&again, "ok")) {
                                 py::set(&mut again, "unchanged", json!(true));
@@ -3624,7 +3627,10 @@ impl Job {
                 t.background.retain(|r| r.id != run.id);
             }
         });
-        if let Some(result) = ended.filter(|_| !more) {
+        if more {
+            py::set(&mut out, "remaining_bytes", json!(text.len() - shown));
+        }
+        if let Some(result) = ended {
             for key in ["exit_code", "timed_out", "cancelled", "reason"] {
                 if !get(&result, key).is_null() {
                     py::set(&mut out, key, get(&result, key).clone());
@@ -5306,6 +5312,7 @@ impl Job {
                 continue;
             }
             no_tool_streak = 0;
+            self.tl(|t| t.last_prose = None);
             let assistant = dict(vec![("role", s("assistant")), ("content", s(&content)), ("tool_calls", Value::Array(calls.clone()))]);
             // Ollama's Qwen renderers read earlier reasoning only from this field: without it the
             // model sees itself acting without thinking (Qwen3.8 preserves thinking by default).
