@@ -38,7 +38,7 @@ fn memory_gb(role: Role, slots: u32) -> f64 {
 }
 use earendel_engine::memory::room_for;
 use earendel_engine::plan::budget_gb;
-use earendel_engine::policy::{heavy_slots_for, Action, Decision, Model, Note, Policy, Reading, Settle, View, ENGINE_SETTLE, ROOM_WINDOW, WAIT_MAX};
+use earendel_engine::policy::{heavy_slots_for, load_margin_gb, Action, Decision, Model, Note, Policy, Reading, Settle, View, ENGINE_SETTLE, ROOM_WINDOW, WAIT_MAX};
 
 /// The founder's M2 Max: 64 GiB.
 const RAM: f64 = 68.72;
@@ -264,7 +264,7 @@ impl Sim {
         if let Some(g) = self.growth() {
             // On the CPU by its own size (final28b: judged as 0 GB).
             let size = if gb <= 1e-9 { self.models.iter().find(|m| m.id == id).unwrap().cpu_gb } else { gb };
-            if size <= 1e-9 || size + LOAD_HEADROOM_GB > self.strict() + 1e-6 {
+            if size <= 1e-9 || size + AVAILABLE_MARGIN_GB > self.strict() + 1e-6 {
                 self.fail(format!("invariant 1: {id} ({gb:.1} GB) loaded while swap grew {g:.1} GB with {:.1} GB free by the strict figure", self.strict()));
             }
         }
@@ -292,7 +292,7 @@ impl Sim {
     /// Invariant 4: the note's numbers are the decision's, and they say why.
     fn check_note(&self, n: &Note, text: &str) {
         let gb = |v: f64| format!("{v:.1}").replace('.', ",");
-        if !text.contains(&gb(n.need_gb)) && !text.contains(&gb(n.need_gb + LOAD_HEADROOM_GB)) {
+        if !text.contains(&gb(n.need_gb)) && !text.contains(&gb(n.need_gb + load_margin_gb(n.swap_growth_gb))) {
             self.fail(format!("invariant 4: note without the GB needed ({:.1}): {text}", n.need_gb));
         }
         if n.swap_growth_gb.is_some() {
@@ -321,7 +321,7 @@ impl Sim {
             let idle: f64 = self.models.iter().filter(|m| m.loaded && !m.busy && m.role != Role::Heavy).map(|m| m.gb).sum();
             let need = v.model(&id).unwrap().gb;
             let reclaim = if v.reading.swap_growth_gb.is_some() { 0.0 } else { self.mem.compress };
-            need + LOAD_HEADROOM_GB <= self.strict() + reclaim + idle && self.loaded_gb() - idle + need <= self.budget
+            need + load_margin_gb(v.reading.swap_growth_gb) <= self.strict() + reclaim + idle && self.loaded_gb() - idle + need <= self.budget
         });
         self.yielded = self.policy.light_yields();
         let decision = self.policy.admit(&v, &id, explicit, preload, self.now());

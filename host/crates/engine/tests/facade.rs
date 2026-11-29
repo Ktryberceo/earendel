@@ -1946,12 +1946,12 @@ fn while_swap_grows_the_documents_model_on_the_cpu_is_judged_by_its_size() {
         grower.join().unwrap();
         (status, String::from_utf8_lossy(&body).to_string(), started.elapsed())
     };
-    // 3.77 GB and the load figure fit in 30 by the strict figure: no wait.
+    // 3.77 + 5 = 8.77 GB fit in 30 by the strict figure: no wait (while swap grows a load keeps the 5 GB).
     let (status, body, took) = growing(30.0);
     assert_eq!(status, 200, "{body}");
     assert!(took < Duration::from_millis(400), "loaded without waiting, took {took:?}");
-    // In 5 GB it does not (3.77 + 2.0), and swap keeps growing past the wait: refused with its own size.
-    let (status, body, _) = growing(5.0);
+    // In 6 GB it does not, and swap keeps growing past the wait: refused with its own size.
+    let (status, body, _) = growing(6.0);
     assert_eq!(status, 503, "{body}");
     assert!(body.contains("servono 3,8 GB") && !body.contains("0,0 GB"), "{body}");
 }
@@ -2878,9 +2878,7 @@ fn medium_chosen_while_heavy_alone_is_resident_replaces_it_when_macos_has_room()
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     assert_eq!(slots_reply(w.port)["light_yields"], json!(true), "the final27p state");
-    // The strict figure plus the idle Heavy (3.0 + 25.35) falls short of Medium's 26.56 and the load
-    // figure (in final27p, 6 GB fell short of 26.6 and the 5 GB margin then kept at load time).
-    *available.lock().unwrap() = 3.0;
+    *available.lock().unwrap() = 6.0;
     *macos.lock().unwrap() = 44.6;
     let medium = json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "Qual è la capitale del Canada?"}]});
     // Swap growing now: the explicit entry waits, and the note says why with the numbers used.
@@ -3042,13 +3040,13 @@ fn heavy_waits_while_light_and_heavy_do_not_fit_in_the_memory_macos_has_and_load
 #[test]
 fn a_waiting_heavy_does_not_load_while_swap_is_growing_and_loads_once_it_holds() {
     // The no-swap guarantee with reclaimable memory counted: while swap grows only the strict figure
-    // counts. Light is loaded, macOS's figure has room for Heavy (25.35 + 2.0 <= 45) and the strict one
-    // does not (26), and swap grew by 2 GB in the window: Heavy waits. Once swap holds still for the
+    // counts. Light is loaded, macOS's figure has room for Heavy (25.35 + 5 <= 45) and the strict one
+    // does not (28), and swap grew by 2 GB in the window: Heavy waits. Once swap holds still for the
     // window, Heavy loads by itself on macOS's figure. (final27v: a growth the strict figure holds
     // stops nothing, `swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot`.)
     let swap = Arc::new(Mutex::new(10.0));
     let read = swap.clone();
-    let w = world_plan_with(Arc::new(Mutex::new(26.0)), move |c| {
+    let w = world_plan_with(Arc::new(Mutex::new(28.0)), move |c| {
         c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 20.0))));
         c.swap_window = Duration::from_millis(800);
         c.macos_available = Some(Arc::new(|| Some(45.0)));

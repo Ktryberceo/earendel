@@ -22,7 +22,7 @@ use earendel_i18n::{tr, trf};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::catalog::{heavy_slots_sized, Role, JOB_MIN_CTX, LOAD_HEADROOM_GB};
+use crate::catalog::{heavy_slots_sized, Role, AVAILABLE_MARGIN_GB, JOB_MIN_CTX, LOAD_HEADROOM_GB};
 use crate::plan::{Plan, Wait};
 
 /// A kept model this large (Heavy) never leaves for a smaller one unless the person asks.
@@ -196,17 +196,14 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     // must fit the strict figure with the margin, without anything leaving for it. While swap grows a
     // load needs the strict reading: what leaves goes to the apps paging out.
     let cpu = if need <= EPS { v.model(want).map_or(0.0, |m| m.cpu_gb) } else { 0.0 };
-    // While swap grows, what leaves is not counted: the strict figure is floored at 0 when apps are past
-    // the RAM, so what a model frees first goes back to them (memory simulator: Medium in place of a
-    // two-slot Heavy with swap growing 12 GB and 14.8 GB free once Heavy left). Swap steady, it counts.
+    let margin = load_margin_gb(growth);
     let by_room = |freed: f64| match room {
-        Some(a) if growth.is_some() => need + LOAD_HEADROOM_GB <= a + EPS,
-        Some(a) => need + LOAD_HEADROOM_GB <= a + freed + EPS || need <= freed + EPS,
+        Some(a) => need + margin <= a + freed + EPS || (growth.is_none() && need <= freed + EPS),
         None => growth.is_none(),
     };
     let fits_with = |freed: f64| {
         if need <= EPS {
-            return growth.is_none() || room.is_some_and(|a| cpu + LOAD_HEADROOM_GB <= a + EPS);
+            return growth.is_none() || room.is_some_and(|a| cpu + margin <= a + EPS);
         }
         by_room(freed) && v.budget_gb.is_none_or(|b| used - freed + need <= b + EPS)
     };
@@ -222,10 +219,19 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     let ok = fits_with(freed);
     let all: f64 = leaving.iter().map(|m| m.gb).sum();
     if need <= EPS {
-        return Fit { ok, need_gb: cpu, left_gb: room.map_or(cpu, |a| (a - LOAD_HEADROOM_GB).max(0.0)), unload: Vec::new(), swap_growth_gb: growth };
+        return Fit { ok, need_gb: cpu, left_gb: room.map_or(cpu, |a| (a - margin).max(0.0)), unload: Vec::new(), swap_growth_gb: growth };
     }
-    let left = [v.budget_gb.map(|b| b - used + all), room.map(|a| a + all - LOAD_HEADROOM_GB)].into_iter().flatten().fold(f64::INFINITY, f64::min);
+    let left = [v.budget_gb.map(|b| b - used + all), room.map(|a| a + all - margin)].into_iter().flatten().fold(f64::INFINITY, f64::min);
     Fit { ok, need_gb: need, left_gb: if left.is_finite() { left.max(0.0) } else { need }, unload: if ok { unload } else { Vec::new() }, swap_growth_gb: growth }
+}
+
+/// GB a load asks to be free beyond its cost: [`LOAD_HEADROOM_GB`] while swap is steady; while it grows
+/// the planning margin ([`AVAILABLE_MARGIN_GB`]), as before 2026-11-29. The strict figure is floored at
+/// 0 once apps are past the RAM, so what idle models free first goes back to them: with the smaller
+/// figure the memory simulator loaded Medium in place of a two-slot Heavy while swap grew 12 GB, 14.8 GB
+/// free once Heavy left (invariant 1).
+pub fn load_margin_gb(swap_growth_gb: Option<f64>) -> f64 {
+    if swap_growth_gb.is_some() { AVAILABLE_MARGIN_GB } else { LOAD_HEADROOM_GB }
 }
 
 /// Heavy's slots for a load now, at most `cap`: as many as fit in `available_gb` (the settled strict
@@ -270,7 +276,8 @@ impl Note {
     }
 
     fn wait(&self) -> Wait {
-        Wait { need_gb: self.need_gb + LOAD_HEADROOM_GB, available_gb: self.left_gb + LOAD_HEADROOM_GB, swap_growth_gb: self.swap_growth_gb }
+        let margin = load_margin_gb(self.swap_growth_gb);
+        Wait { need_gb: self.need_gb + margin, available_gb: self.left_gb + margin, swap_growth_gb: self.swap_growth_gb }
     }
 
     /// A resident chat level, named, that fits at none of its windows while swap is steady: the wait is
@@ -371,7 +378,7 @@ fn fit_window(v: &View, want: &Model, extra: f64, may_leave: impl Fn(&Model) -> 
     for &(ctx, gb) in want.windows.iter().filter(|(ctx, gb)| *ctx >= JOB_MIN_CTX && *ctx < want.ctx && *gb < want.gb) {
         let f = fit(v, &want.id, gb + extra, false, &may_leave);
         if f.ok {
-            let w = Window { role: want.role, name: want.name.clone(), ctx, gb, planned_ctx: want.ctx, planned_need_gb: planned.need_gb + LOAD_HEADROOM_GB, free_gb: planned.left_gb + LOAD_HEADROOM_GB };
+            let w = Window { role: want.role, name: want.name.clone(), ctx, gb, planned_ctx: want.ctx, planned_need_gb: planned.need_gb + load_margin_gb(planned.swap_growth_gb), free_gb: planned.left_gb + load_margin_gb(planned.swap_growth_gb) };
             return (f, Some(w));
         }
         last = Some(f);
@@ -551,7 +558,7 @@ impl Policy {
         let f = fit(v, &want.id, want.gb + pending, false, leaves);
         if f.ok {
             if self.waiting.remove(&want.id).is_some() {
-                self.log.push(format!("{} was waiting for memory: it loads now ({:.1} GB with the load figure, {:.1} GB left)", want.id, f.need_gb + LOAD_HEADROOM_GB, f.left_gb + LOAD_HEADROOM_GB));
+                self.log.push(format!("{} was waiting for memory: it loads now ({:.1} GB with the load figure, {:.1} GB left)", want.id, f.need_gb + load_margin_gb(f.swap_growth_gb), f.left_gb + load_margin_gb(f.swap_growth_gb)));
             }
             self.told_long.remove(&want.id);
             self.loads_at(&want.id, None);
@@ -682,7 +689,7 @@ impl Policy {
             // `standing_in` stays until the stand-in is gone ([`Policy::tick`]'s first check): if
             // the caller drops this load, the swap is tried again at the next tick.
             self.waiting.remove(&planned.id);
-            self.log.push(format!("{} fits now ({:.1} GB with the load figure, {:.1} left once {s} leaves): it takes the place of {s}, which stood in for it", planned.id, f.need_gb + LOAD_HEADROOM_GB, f.left_gb + LOAD_HEADROOM_GB));
+            self.log.push(format!("{} fits now ({:.1} GB with the load figure, {:.1} left once {s} leaves): it takes the place of {s}, which stood in for it", planned.id, f.need_gb + load_margin_gb(f.swap_growth_gb), f.left_gb + load_margin_gb(f.swap_growth_gb)));
             self.loads_at(&planned.id, window);
             return Some(Action::Load { id: planned.id, unload: vec![s] });
         }
@@ -707,8 +714,10 @@ impl Policy {
         self.standing_in = Some(m.id.clone());
         self.log.push(format!(
             "{} stands in for {}: {} does not fit in the memory free now at any window ({:.1} GB with the load figure, {:.1} free); {} is the largest level that fits, and gives its place back once {} fits",
-            m.id, planned.id, planned.id, wanted.need_gb + LOAD_HEADROOM_GB, wanted.left_gb + LOAD_HEADROOM_GB, m.id, planned.id
+            m.id, planned.id, planned.id, wanted.need_gb + load_margin_gb(wanted.swap_growth_gb), wanted.left_gb + load_margin_gb(wanted.swap_growth_gb), m.id, planned.id
         ));
+        // A stand-in loads at its own planned window: a smaller one of an earlier load is not kept.
+        self.loads_at(&m.id, None);
         Some(Action::Load { id: m.id, unload: Vec::new() })
     }
 
@@ -732,6 +741,7 @@ impl Policy {
                 let f = fit(v, &m.id, m.gb, true, self.leaves_for(v, &m, true));
                 if f.ok {
                     self.log.push(format!("{} chosen by the person: it takes the place of the level loaded (one model in memory)", m.id));
+                    self.loads_at(&m.id, None);
                     return Decision::Use { id: m.id, unload: f.unload, note: None };
                 }
             }
@@ -809,7 +819,8 @@ impl Policy {
                 let f = fit(v, &l.id, l.gb, false, |_: &Model| false);
                 if f.ok {
                     self.yields_since = None;
-                    self.log.push(format!("{} back beside Heavy ({:.1} GB with the load figure fit in {:.1} left)", l.id, l.gb + LOAD_HEADROOM_GB, f.left_gb + LOAD_HEADROOM_GB));
+                    self.log.push(format!("{} back beside Heavy ({:.1} GB with the load figure fit in {:.1} left)", l.id, l.gb + load_margin_gb(f.swap_growth_gb), f.left_gb + load_margin_gb(f.swap_growth_gb)));
+                    self.loads_at(&l.id, None);
                     return Some(Action::Load { id: l.id.clone(), unload: Vec::new() });
                 }
             }

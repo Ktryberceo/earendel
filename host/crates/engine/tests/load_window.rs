@@ -196,3 +196,34 @@ fn the_rule_is_the_same_for_every_level_and_model() {
     assert!(matches!(p.admit(&v, "medium", true, false, Instant::now()), Decision::Refuse(_)));
     assert!(p.window("medium").is_none());
 }
+
+/// The numbers above are the pinned catalog's: on a 64 GB Mac the working model is Inkling 2 Mini at 256K
+/// (38.82 GB) with a measured 128K (33.2 GB) below it and no 64K measure, so 128K is its smallest window.
+#[test]
+fn the_pinned_catalog_gives_inkling_a_measured_smaller_window_on_64_gb() {
+    let budget = earendel_engine::plan::budget_gb(64 * 1024 * 1024 * 1024, None);
+    let c = earendel_engine::catalog::Catalog::pinned().for_budget(budget);
+    let heavy = c.entries.iter().find(|e| e.role == Role::Heavy).unwrap();
+    assert_eq!(heavy.title(), "Inkling 2 Mini");
+    assert_eq!(heavy.ctx, K256);
+    assert!((earendel_engine::catalog::entry_memory_gb(heavy, 1) - 38.82).abs() < 1e-9);
+    assert!(heavy.costs.iter().any(|(ctx, gb, _)| *ctx == K128 && (*gb - 33.2).abs() < 1e-9), "{:?}", heavy.costs);
+    assert!(!heavy.costs.iter().any(|(ctx, _, _)| *ctx < K128), "{:?}", heavy.costs);
+}
+
+/// A level that loaded at a smaller window once and later stands in loads at its own planned window.
+#[test]
+fn a_stand_in_never_keeps_the_smaller_window_of_an_earlier_load() {
+    let now = Instant::now();
+    let medium = Model { id: "medium".into(), name: "Qwen3.8 27B".into(), role: Role::Medium, gb: 20.0, ctx: K256, windows: vec![(K128, 15.0)], cpu_gb: 0.0, loaded: false, busy: false, resident: false, kept: false, projector: false, last_used: None };
+    let at = |free: f64| View { budget_gb: Some(45.0), models: vec![inkling(false), medium.clone()], reading: Reading { strict_gb: Some(free), macos_gb: Some(free), swap_growth_gb: None }, light_held: false };
+    let mut p = one();
+    // The person picks Medium with 18 GB free: 128K.
+    assert!(matches!(p.admit_level(&at(18.0), "medium", true, true, false, now), Decision::Use { ref id, .. } if id == "medium"));
+    assert_eq!(p.window("medium").map(|w| w.ctx), Some(K128));
+    // Later, nothing loaded, 30 GB free: Heavy fits at no window, Medium stands in at 256K (22.0 fits).
+    let mut p2 = one();
+    p2.clone_from(&p);
+    assert_eq!(p2.tick(&at(30.0), now), Some(Action::Load { id: "medium".into(), unload: vec![] }));
+    assert!(p2.window("medium").is_none(), "{:?}", p2.window("medium"));
+}
