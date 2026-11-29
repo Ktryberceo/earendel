@@ -12,8 +12,23 @@ import urllib.error
 import urllib.request
 
 # The engine's address as the chat itself was given it (OLLAMA_BASE_URL: host chat_server.rs in the
-# app, docker-compose.yml in Docker), so the filter follows the engine when it moves to another port.
-OLLAMA_URL = (os.environ.get("OLLAMA_BASE_URL") or "").rstrip("/")
+# app, docker-compose.yml in Docker), with the engine's port that pin-chat-models writes here at every
+# start: a container started again by `docker start` keeps the address it was created with, which
+# names the old port after the engine moved (another program on its default). 0: the address as given.
+ENGINE_PORT = 0
+
+
+def _engine_url(given, port):
+    given = (given or "").rstrip("/")
+    if not port:
+        return given
+    if not given:
+        return f"http://{'host.docker.internal' if os.path.exists('/.dockerenv') else '127.0.0.1'}:{port}"
+    head, _, tail = given.rpartition(":")
+    return f"{head}:{port}" if head.count("/") == 2 and tail.isdigit() else given
+
+
+OLLAMA_URL = _engine_url(os.environ.get("OLLAMA_BASE_URL"), ENGINE_PORT)
 VISION_MODEL = "qwen3-vl:8b"
 MARKER = "Foto allegata, letta sul Mac:"
 FAILURES = {
@@ -47,8 +62,23 @@ import urllib.error
 import urllib.request
 
 # The engine's address as the chat itself was given it (OLLAMA_BASE_URL: host chat_server.rs in the
-# app, docker-compose.yml in Docker), so the filter follows the engine when it moves to another port.
-OLLAMA_URL = (os.environ.get("OLLAMA_BASE_URL") or "").rstrip("/")
+# app, docker-compose.yml in Docker), with the engine's port that pin-chat-models writes here at every
+# start: a container started again by `docker start` keeps the address it was created with, which
+# names the old port after the engine moved (another program on its default). 0: the address as given.
+ENGINE_PORT = 0
+
+
+def _engine_url(given, port):
+    given = (given or "").rstrip("/")
+    if not port:
+        return given
+    if not given:
+        return f"http://{'host.docker.internal' if os.path.exists('/.dockerenv') else '127.0.0.1'}:{port}"
+    head, _, tail = given.rpartition(":")
+    return f"{head}:{port}" if head.count("/") == 2 and tail.isdigit() else given
+
+
+OLLAMA_URL = _engine_url(os.environ.get("OLLAMA_BASE_URL"), ENGINE_PORT)
 VISION_MODEL = "qwen3-vl:8b"
 # Chat models that accept an image themselves; the others get the dedicated
 # vision model's description. Since 2026-11-29 none of Arc's levels loads an

@@ -290,6 +290,16 @@ pub fn budget_source(scripts: &Path, chat_num_ctx: i128) -> PyResult<String> {
     Ok(format!("{developer}\n{rea}\n{frontend}\n{contract}\n{calculator}\n{reasoning}\n{budget}"))
 }
 
+/// The photo filter as installed: the engine's `port` written into every `ENGINE_PORT = 0`. The
+/// filter puts it on the address the chat was given (OLLAMA_BASE_URL), which a container started
+/// again by `docker start` keeps from its creation, with the old port after the engine moved.
+pub fn see_image_source(source: &str, port: Option<u16>) -> String {
+    match port {
+        Some(port) => source.replace("\nENGINE_PORT = 0\n", &format!("\nENGINE_PORT = {port}\n")),
+        None => source.to_string(),
+    }
+}
+
 /// The scripts folder: `$EARENDEL_SCRIPTS_DIR`, else the executable's folder when it holds the
 /// plug-in sources, else `../Resources` beside it (the app bundle).
 pub fn scripts_dir() -> PathBuf {
@@ -652,7 +662,7 @@ impl Pins<'_> {
         let body = dict(vec![
             ("id", s(SEE_IMAGE_ID)),
             ("name", s(tr("Vede le foto"))),
-            ("content", Val::Str(read_text(&path)?)),
+            ("content", Val::Str(see_image_source(&read_text(&path)?, earendel_address::local_port(&self.ollama_url)))),
             ("meta", dict(vec![("description", s(tr("Legge le foto allegate e le passa al modello della chat.")))])),
         ]);
         self.ensure_function(SEE_IMAGE_ID, &body, token, "Non sono riuscito a installare il filtro che legge le foto.")
@@ -1440,6 +1450,40 @@ mod tests {
                 assert!(connection.is_empty() && embedding.is_empty(), "{connection:?} {embedding:?}");
             }
         }
+    }
+
+    /// A chat container started again by `docker start` (an install without docker-compose.yml)
+    /// keeps the OLLAMA_BASE_URL it was created with, Ollama's port once the engine has moved: the
+    /// photo filter is installed with the engine's port written into every copy of ENGINE_PORT,
+    /// which it puts on the address the chat was given.
+    #[test]
+    fn the_photo_filter_is_installed_with_the_engines_port() {
+        use crate::testing::{respond, FakeServer};
+        let server = FakeServer::start(|seen, stream| {
+            let body = if seen.method == "GET" { "null".to_string() } else { "{\"is_active\": true, \"is_global\": true}".to_string() };
+            respond(stream, if seen.method == "GET" { 404 } else { 200 }, body.as_bytes());
+        });
+        let docker = OkDocker;
+        let pins = Pins {
+            chat_url: server.url.clone(),
+            ollama_url: "http://127.0.0.1:11435".into(),
+            email: "test".into(),
+            password: "test".into(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: None,
+        };
+        assert!(pins.ensure_vision_filter("t").unwrap());
+        let created: Vec<serde_json::Value> = server.requests().iter().filter(|r| r.path == "/api/v1/functions/create").map(|r| r.json()).collect();
+        assert_eq!(created.len(), 1, "{:?}", server.requests().iter().map(|r| r.path.clone()).collect::<Vec<_>>());
+        let content = created[0]["content"].as_str().unwrap();
+        let original = std::fs::read_to_string(repo_scripts().join("see_image_filter.py")).unwrap();
+        assert!(original.contains("\nENGINE_PORT = 0\n"));
+        assert_eq!(content.matches("\nENGINE_PORT = 11435\n").count(), original.matches("\nENGINE_PORT = 0\n").count());
+        assert!(!content.contains("\nENGINE_PORT = 0\n"));
     }
 
     /// The person added their own Ollama (127.0.0.1:11434) as a second connection of a chat in

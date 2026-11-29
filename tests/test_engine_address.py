@@ -111,6 +111,34 @@ class PlugIn(unittest.TestCase):
         self.assertNotIn('11434', source)
         self.assertIn('os.environ.get("OLLAMA_BASE_URL"', source)
 
+    def test_the_photo_filter_follows_the_port_pin_chat_models_writes(self):
+        # A container started again by `docker start` keeps the OLLAMA_BASE_URL it was created with,
+        # Ollama's port when the engine has since moved: pin-chat-models writes the engine's port into
+        # the source it installs (ENGINE_PORT = <port>, every copy), and the filter puts it on the
+        # address the chat was given (host.docker.internal in Docker, 127.0.0.1 on the Mac).
+        source = (ROOT / 'scripts' / 'see_image_filter.py').read_text()
+        self.assertGreaterEqual(source.count('\nENGINE_PORT = 0\n'), 1)
+
+        def loaded(text, base):
+            saved = os.environ.get('OLLAMA_BASE_URL')
+            os.environ['OLLAMA_BASE_URL'] = base
+            try:
+                scope = {'__name__': 'see_image_filter_under_test'}
+                exec(compile(text, 'see_image_filter.py', 'exec'), scope)
+                return scope['OLLAMA_URL']
+            finally:
+                if saved is None:
+                    os.environ.pop('OLLAMA_BASE_URL', None)
+                else:
+                    os.environ['OLLAMA_BASE_URL'] = saved
+
+        pinned = source.replace('\nENGINE_PORT = 0\n', '\nENGINE_PORT = 11435\n')
+        stale = 'http://host.docker.internal:' + '11434'
+        self.assertEqual(loaded(pinned, stale), 'http://host.docker.internal:11435')
+        self.assertEqual(loaded(pinned, 'http://127.0.0.1:11435/'), 'http://127.0.0.1:11435')
+        # Nothing written (11434 free, or a chat set up before this): the chat's address as given.
+        self.assertEqual(loaded(source, stale), stale)
+
 
 # Files that may still write the number: the one default per language, data and fixtures that are
 # not an address the code calls (Unicode tables, a sandbox argument, request fixtures in test files),
