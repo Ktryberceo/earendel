@@ -7,7 +7,6 @@ pub fn call(module: &str, function: &str, p: &Value, state: &Value) -> Option<Re
     Some(match module {
         "chat_agent" => crate::chat_agent::bridge(function, p, state),
         "chat_commands" => crate::chat_commands::bridge(function, p, state),
-        "chat_context" => crate::chat_context::bridge(function, p, state),
         "developer_preview" => crate::developer_preview::bridge(function, p, state),
         "developer_projects" => crate::developer_projects::bridge(function, p, state),
         "developer_runtime" => crate::developer_runtime::bridge(function, p, state),
