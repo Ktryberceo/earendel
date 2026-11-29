@@ -9,8 +9,10 @@
   scripts used are gone. `EARENDEL_CHAT=docker` now stops setup with one sentence saying the chat
   runs inside the app.
 - An install from before 0.3.1 still gets its conversations: with Docker open they are read from the
-  running Postgres (read-only) and brought into the chat; only then is the old chat container
-  `earendel-open-webui` set not to restart and stopped, so it no longer takes the chat's port.
+  running Postgres (read-only) and brought into the chat. If the old chat container
+  `earendel-open-webui` holds the chat's port, it is stopped before the chat starts; only after the
+  import succeeded is it set not to restart, so it never takes the port again. Nothing asks the
+  person to stop it by hand.
   Postgres, Qdrant and SearXNG containers and every volume are never touched. Without Docker the app
   says where the conversations are and offers to bring them over later.
 

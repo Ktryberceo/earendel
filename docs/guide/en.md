@@ -297,18 +297,17 @@ you move to another Mac. Restoring is not yet in the app.
 saying the engine does not keep a model in memory, quit apps that use a lot of memory and
 retry.
 
-**Conversations from an older Earendel.** Earendel before 0.3.1 ran its chat in Docker. Once the
-chat is open and Docker Desktop is running, the app brings those conversations into the chat and then
-turns off the old chat container (`earendel-open-webui`) so it stays off. Without Docker open, the
+**Conversations from an older Earendel.** Earendel before 0.3.1 ran its chat in Docker. With Docker
+Desktop running, the app stops the old chat container (`earendel-open-webui`) if it holds the
+chat's port, starts its own chat, brings those conversations over and then turns the old container
+off for good. If that fails, the old container stays stopped until the next start, which tries
+again. Without Docker open, the
 app says where the conversations are and offers to do it once Docker is up; nothing is lost.
 Attached files and document vectors stay in the old install's folder. Earendel itself needs no
 Docker.
 
-**The chat does not start and the window names another program on port 47322.** Usually that is
-the old chat container of an Earendel before 0.3.1: Docker Desktop restarts it by itself until its
-conversations have come over. Stop the `earendel-open-webui` container once in Docker Desktop and
-open Earendel again; with Docker still open, the conversations then come over and the container
-stays off.
+**The chat does not start and the window names another program on port 47322.** Another program
+holds the chat's port. Quit the program the window names and press Try again.
 
 **The engine does not start.** If the Ollama app is running, it holds the port Earendel's engine
 uses (11434). Quit Ollama and open Earendel again.

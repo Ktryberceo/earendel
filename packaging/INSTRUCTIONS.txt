@@ -15,10 +15,8 @@ WHAT IT NEEDS
   Local chat and projects work without it afterwards.
 - Python projects and web pages need nothing else. Node, Rust and compiled languages need that
   language's tools on the Mac.
-- No Docker. An Earendel before 0.3.1 ran its chat in Docker. If the window says port 47322 is
-  taken, stop the earendel-open-webui container in Docker Desktop once and open Earendel again.
-  With Docker Desktop open, the old conversations then come into the chat and that container is
-  turned off for good.
+- No Docker. An Earendel before 0.3.1 ran its chat in Docker: with Docker Desktop open, Earendel
+  brings those conversations into its chat and turns the old chat container off for good.
 
 INSTALL
 1. Check the ZIP's SHA-256 against the one published with it.

@@ -58,23 +58,21 @@ Earendel.app → mac-setup.sh → earendel-host :47321
 
 An install from before 0.3.1 kept its conversations in Postgres files under
 `Application Support/Earendel/data/postgres`, which only Postgres reads. `earendel-setup docker-chats`
-(`host/crates/setup/src/docker_chats.rs`), run by `mac-setup.sh` once the chat is signed in:
+(`host/crates/setup/src/docker_chats.rs`) handles it in two calls from `mac-setup.sh`:
 
 1. Docker not on this Mac or not running: nothing changes; the window says where the conversations
    are and offers to bring them over once Docker is open.
-2. Docker running: reads every conversation from the running `earendel-postgres` with a read-only
-   query and gives them to the chat's own import, as the account in `.env`.
-   `docker-chats-imported.json` remembers each one brought over, so an interrupted start goes on
-   where it was and none comes twice.
-3. Only after every conversation came over: `docker update --restart=no earendel-open-webui`, then
-   `docker stop earendel-open-webui`, so the old chat no longer takes port 47322. A refused step is
-   tried again at the next start, before the chat waits for its port (`docker-chats retire`).
-
-Known limit: at the first start after the upgrade with Docker Desktop open, the old container
-usually holds 47322 before any conversation came over, so the chat cannot start and the window names
-the program on the port. The person stops `earendel-open-webui` once and opens Earendel again; the
-import and the turn-off then run. Earendel does not stop that container before the import (only
-after it, as approved).
+2. Before the chat starts (`docker-chats before-chat`): Docker Desktop restarts the old chat
+   container `earendel-open-webui` by itself, so it may hold port 47322. If it does, it is stopped
+   (`docker stop`, nothing else), so the chat inside the app can start.
+3. Once the chat is signed in (`docker-chats`): every conversation is read from the running
+   `earendel-postgres` with a read-only query and given to the chat's own import, as the account
+   in `.env`. `docker-chats-imported.json` remembers each one brought over, so an interrupted start
+   goes on where it was and none comes twice.
+4. Only after every conversation came over: `docker update --restart=no earendel-open-webui` (and
+   `docker stop` if it still runs), so the old chat stays off. If the import fails, the container
+   stays stopped for this session with its restart policy untouched; setup says so in one sentence
+   and the next start tries again. A refused step is tried again before the chat starts.
 
 Postgres is only read: never started, stopped, recreated or removed. If it is not running, setup
 says so in one sentence. The Postgres, Qdrant and SearXNG containers and every volume are never
