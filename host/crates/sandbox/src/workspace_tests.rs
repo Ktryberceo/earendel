@@ -2180,3 +2180,52 @@ fn a_page_naming_an_earendel_library_is_delivered_with_the_file_inside() {
     plain.write_file("index.html", "<!doctype html><p>three little pigs</p>").unwrap();
     assert!(plain.bring_libraries().unwrap().is_empty() && !temp.0.join("plain/vendor").exists());
 }
+
+/// A delivered page that names the pinned Three.js r128 on a CDN (unpkg, jsDelivr, cdnjs, as a
+/// model copies it, with cdnjs's integrity and crossorigin) kept that address in the project file:
+/// opened outside Earendel it needed the internet. The finish step now points it at the project's own
+/// copy, as it does an `earendel:three/…` address; another version, a module script or an integrity
+/// that does not match the pinned bytes keeps its address.
+#[test]
+fn a_page_naming_the_pinned_library_on_a_cdn_is_delivered_with_the_file_inside() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let temp = Temp::new();
+    let root = temp.0.join("cdn");
+    let mut ws = open(&root);
+    let (three, controls) = (crate::offline_html::library_files()[0].1, crate::offline_html::library_files()[1].1);
+    let sri = format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(three)));
+    let top = format!(r#"<!doctype html><title>t</title><script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" integrity="{sri}" crossorigin="anonymous" referrerpolicy="no-referrer"></script><script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script><script>document.title = THREE.REVISION + typeof THREE.OrbitControls</script>"#);
+    let nested = r#"<!doctype html><script src=" https://unpkg.com/three@0.128.0/build/three.min.js "></script><script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script><script>document.title = THREE.REVISION</script>"#;
+    let kept = r#"<!doctype html><script src="https://unpkg.com/three@0.129.0/build/three.min.js"></script><script type="module" src="https://unpkg.com/three@0.128.0/build/three.min.js"></script><script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" integrity="sha512-incorrect"></script>"#;
+    ws.write_file("index.html", &top).unwrap();
+    ws.write_file("pages/moon.html", nested).unwrap();
+    ws.write_file("other.html", kept).unwrap();
+    let brought = ws.bring_libraries().unwrap();
+    for path in ["index.html", "pages/moon.html", "vendor/three-r128/three.min.js", "vendor/three-r128/OrbitControls.js"] {
+        assert!(brought.iter().any(|p| p == path), "{path} in {brought:?}");
+    }
+    let raw = |p: &str| String::from_utf8(std::fs::read(root.join(p)).unwrap()).unwrap();
+    let (page, moon) = (raw("index.html"), raw("pages/moon.html"));
+    assert!(page.contains(r#"src="vendor/three-r128/three.min.js""#) && page.contains(r#"src="vendor/three-r128/OrbitControls.js""#), "{page}");
+    assert!(moon.contains(r#"src="../vendor/three-r128/three.min.js""#) && moon.contains(r#"src="../vendor/three-r128/OrbitControls.js""#), "{moon}");
+    for text in [&page, &moon] {
+        assert!(!text.contains("http") && !text.contains("integrity") && !text.contains("crossorigin"), "nothing loads from the network, nothing asks for CORS: {text}");
+    }
+    assert!(page.contains("referrerpolicy"), "other attributes stay: {page}");
+    assert_eq!(raw("other.html"), kept, "another version, a module, a mismatched integrity keep their address");
+    assert_eq!(std::fs::read(root.join("vendor/three-r128/three.min.js")).unwrap(), three);
+    assert_eq!(std::fs::read(root.join("vendor/three-r128/OrbitControls.js")).unwrap(), controls);
+    // Opened from the file system, as a person opens the delivered file.
+    if let Some(node) = crate::workspace::which("node") {
+        let runner = temp.0.join("open-from-disk.js");
+        std::fs::write(&runner, OPEN_FROM_DISK).unwrap();
+        for (file, title) in [("index.html", "128function"), ("pages/moon.html", "128")] {
+            let out = std::process::Command::new(&node).arg(&runner).arg(root.join(file)).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), title, "{file}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    } else {
+        eprintln!("SKIPPED (open from disk): node unavailable");
+    }
+    assert!(ws.bring_libraries().unwrap().is_empty(), "once in place, nothing changes");
+}

@@ -37,27 +37,17 @@ impl Script {
     /// The pinned script `url` names in the page at `path`: an Earendel or pinned CDN address, or
     /// the project's own copy in [`LIBRARY_DIR`] by a relative path.
     fn lookup(url: &str, path: &str) -> Option<&'static Self> {
+        let local = resolve(path, url).and_then(|p| library(&p)).map(|(name, _)| name);
+        local.or_else(|| pinned_file(url)).and_then(Self::named)
+    }
+
+    /// The pinned script of a library file name.
+    fn named(name: &str) -> Option<&'static Self> {
         static CORE: OnceLock<Script> = OnceLock::new();
         static ORBIT: OnceLock<Script> = OnceLock::new();
-        let local = resolve(path, url).and_then(|p| library(&p)).map(|(name, _)| name);
-        if local == Some("three.min.js") {
-            return Some(CORE.get_or_init(|| Self::new(THREE)));
-        }
-        if local == Some("OrbitControls.js") {
-            return Some(ORBIT.get_or_init(|| Self::new(CONTROLS)));
-        }
-        match url.trim() {
-            "earendel:three/r128/three.min.js"
-            | "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
-            | "https://unpkg.com/three@0.128.0/build/three.min.js"
-            | "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" => {
-                Some(CORE.get_or_init(|| Self::new(THREE)))
-            }
-            "earendel:three/r128/OrbitControls.js"
-            | "https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"
-            | "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js" => {
-                Some(ORBIT.get_or_init(|| Self::new(CONTROLS)))
-            }
+        match name {
+            "three.min.js" => Some(CORE.get_or_init(|| Self::new(THREE))),
+            "OrbitControls.js" => Some(ORBIT.get_or_init(|| Self::new(CONTROLS))),
             _ => None,
         }
     }
@@ -80,6 +70,27 @@ impl Script {
         }
         false
     }
+}
+
+/// The library file an Earendel or pinned CDN address names (the same library and version the
+/// project's copy holds), if it names one.
+fn pinned_file(url: &str) -> Option<&'static str> {
+    match url.trim() {
+        "earendel:three/r128/three.min.js"
+        | "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+        | "https://unpkg.com/three@0.128.0/build/three.min.js"
+        | "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" => Some("three.min.js"),
+        "earendel:three/r128/OrbitControls.js"
+        | "https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"
+        | "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js" => Some("OrbitControls.js"),
+        _ => None,
+    }
+}
+
+/// A classic script element (no module, no other type), the only kind the pinned files serve.
+fn classic(el: &lol_html::html_content::Element) -> bool {
+    el.namespace_uri() == "http://www.w3.org/1999/xhtml"
+        && matches!(el.get_attribute("type").unwrap_or_default().trim().to_ascii_lowercase().as_str(), "" | "text/javascript" | "application/javascript")
 }
 
 /// The library files a project keeps in [`LIBRARY_DIR`]: the scripts and their MIT notice.
@@ -124,8 +135,12 @@ fn is_html(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
 }
 
-/// The page at `page` with each `earendel:three/r128/…` script address replaced by the relative
-/// path of the project's copy (None when nothing changed), and whether the page uses the library.
+/// The page at `page` with each `earendel:three/r128/…` script address, and each CDN address of the
+/// same pinned files ([`pinned_file`]), replaced by the relative path of the project's copy (None when
+/// nothing changed), and whether the page uses the library. A CDN address is replaced only on a
+/// classic script whose `integrity`, if any, matches the pinned bytes (as [`package`] inlines it); its
+/// `integrity` and `crossorigin` go with it, since a page opened from disk loads its own file without
+/// CORS, which those attributes would require.
 pub fn localize(page: &str, source: &[u8]) -> (Option<Vec<u8>>, bool) {
     if !is_html(page) || !source.windows(5).any(|s| s == b"three") {
         return (None, false);
@@ -138,6 +153,14 @@ pub fn localize(page: &str, source: &[u8]) -> (Option<Vec<u8>>, bool) {
         if let Some(name) = src.trim().strip_prefix("earendel:three/r128/") {
             if library(&format!("{LIBRARY_DIR}/{name}")).is_some() {
                 el.set_attribute("src", &format!("{up}{LIBRARY_DIR}/{name}"))?;
+                (changed, uses) = (true, true);
+            }
+        } else if let Some(name) = pinned_file(&src).filter(|_| classic(el)) {
+            let script = Script::named(name).expect("a pinned file has its script");
+            if el.get_attribute("integrity").is_none_or(|v| script.matches_integrity(&v)) {
+                el.set_attribute("src", &format!("{up}{LIBRARY_DIR}/{name}"))?;
+                el.remove_attribute("integrity");
+                el.remove_attribute("crossorigin");
                 (changed, uses) = (true, true);
             }
         } else if resolve(page, &src).is_some_and(|p| is_library_file(&p)) {
@@ -153,8 +176,8 @@ pub fn localize(page: &str, source: &[u8]) -> (Option<Vec<u8>>, bool) {
 }
 
 impl crate::workspace::Workspace {
-    /// Before a delivery: every page's `earendel:three/…` address becomes the relative path of the
-    /// project's copy, and the library files are placed in [`LIBRARY_DIR`] when a page uses them, so
+    /// Before a delivery: every page's `earendel:three/…` address, and a pinned CDN address of the
+    /// same files, becomes the relative path of the project's copy, and the library files are placed in [`LIBRARY_DIR`] when a page uses them, so
     /// the delivered page works when its file is opened in any browser. The paths it wrote.
     pub fn bring_libraries(&mut self) -> crate::workspace::Result<Vec<String>> {
         let mut written = Vec::new();
@@ -197,14 +220,7 @@ pub fn package(path: &str, source: Vec<u8>, limit: usize) -> Result<Vec<u8>, Wor
     let mut over_limit = false;
     let mut output = Vec::new();
     let settings = Settings::new().append_element_content_handler(element!("script[src]", |el| {
-        if el.namespace_uri() != "http://www.w3.org/1999/xhtml" {
-            return Ok(());
-        }
-        let kind = el.get_attribute("type").unwrap_or_default();
-        if !matches!(
-            kind.trim().to_ascii_lowercase().as_str(),
-            "" | "text/javascript" | "application/javascript"
-        ) {
+        if !classic(el) {
             return Ok(());
         }
         let src = el.get_attribute("src").unwrap_or_default();
