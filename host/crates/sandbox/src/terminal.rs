@@ -62,6 +62,13 @@ pub fn skipped_folder(name: &str) -> bool {
     crate::paths::restricted_piece(name) || matches!(name, "venv" | "env" | "dist-packages" | "site-packages")
 }
 
+/// The sources a tolerant listing holds, by count and total size: past them a file is listed apart
+/// (`other_files`). Higher than the strict limits (128 files, 1 MiB) because commands make files
+/// in the project here (audit 2026-11-29: a scaffold or 128 generated text files hid the rest and
+/// refused every new file). Every tool call reads and hashes them, so they stay bounded.
+pub const TOLERANT_MAX_FILES: usize = 1024;
+pub const TOLERANT_MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
+
 /// A file other than a source that the journal still follows, at most this many and this large
 /// (a larger file is listed by size and time, not by content).
 pub const MAX_OTHER_FILES: usize = 512;

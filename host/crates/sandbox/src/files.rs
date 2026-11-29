@@ -234,7 +234,7 @@ impl Workspace {
         });
         dirs.sort();
         names.sort();
-        let (max_files, max_source_bytes, _) = self.limits();
+        let (max_files, max_source_bytes) = self.tolerant_limits();
         for name in names {
             let path = join(&relative, &name);
             if parts(&path, false).is_err() {
@@ -469,11 +469,17 @@ impl Workspace {
         if !self.tolerant && (size > MAX_SOURCE_BYTES || (old_row.is_none() && rows.len() >= MAX_FILES)) {
             return Err(WorkspaceError::SourceLimit.into());
         }
-        let previous = if old_row.is_some() {
+        // A file a tolerant listing holds apart (past the size of a source, or past its limits)
+        // exists all the same: its bytes are the previous version, or a rollback would delete it.
+        let unlisted = old_row.is_none()
+            && self.tolerant
+            && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file());
+        let previous = if old_row.is_some() || unlisted {
             Some(self.root.read(relative_path, false)?)
         } else {
             None
         };
+        let had_previous = previous.is_some();
         match previous {
             Some(previous) => {
                 let snapshot = format!(".earendel/history/{}", uuid4_hex());
@@ -490,7 +496,7 @@ impl Workspace {
                 .push(None),
         }
         // A script the job made executable (chmod +x, 2026-11-26) stays executable when rewritten.
-        let executable = old_row.is_some()
+        let executable = had_previous
             && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o100 != 0);
         self.root.atomic(relative_path, payload, false, if executable { 0o700 } else { 0o600 })?;
         self.invalidate_artifacts();
@@ -568,7 +574,9 @@ impl Workspace {
                     .sum::<u64>()
                     + payload.len() as u64;
                 let existing = rows.iter().any(|row| row.path == relative_path);
-                if total > MAX_SOURCE_BYTES || (!existing && rows.len() >= MAX_FILES) {
+                // Where the listing bounds itself the restore keeps only the writer's rule (no
+                // total limit), or a full listing could never put a version back.
+                if !self.tolerant && (total > MAX_SOURCE_BYTES || (!existing && rows.len() >= MAX_FILES)) {
                     return Err(WorkspaceError::SourceLimit.into());
                 }
                 self.root.atomic(relative_path, &payload, false, 0o600)?;

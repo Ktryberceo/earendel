@@ -425,6 +425,16 @@ impl Workspace {
         (MAX_FILES, MAX_SOURCE_BYTES, MAX_ARCHIVE_BYTES)
     }
 
+    /// The sources a tolerant listing holds ([`crate::terminal::TOLERANT_MAX_FILES`] and
+    /// [`crate::terminal::TOLERANT_MAX_SOURCE_BYTES`]); the tests' patched limits when set.
+    pub(crate) fn tolerant_limits(&self) -> (usize, u64) {
+        #[cfg(test)]
+        if let Some((files, bytes, _)) = self.hooks.lock().unwrap_or_else(|e| e.into_inner()).limits {
+            return (files, bytes);
+        }
+        (crate::terminal::TOLERANT_MAX_FILES, crate::terminal::TOLERANT_MAX_SOURCE_BYTES)
+    }
+
     /// `subprocess.run` of a host tool (codesign, ditto) for package_app and copy_app_to.
     pub(crate) fn host_run(
         &self,

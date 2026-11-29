@@ -554,8 +554,21 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
         }
     }
     let total: f64 = sizes.iter().map(|(_, _, b)| py::num(b).unwrap_or(0.0)).sum();
-    if sizes.len() > cfg.ws.max_files || total > cfg.ws.max_source_bytes as f64 {
-        return Err(JobError::value("source_limit"));
+    // Where commands write in the project (any level but strict) the sandbox's listing holds more
+    // sources, and these are its limits; strict keeps the workspace's (audit 2026-11-29: the job
+    // refused every new file past 128 even there). Past them a new file would push another out
+    // of the listing, so it is still refused, with the reason.
+    let (max_files, max_bytes) = if workspace.terminal() == "strict" {
+        (cfg.ws.max_files, cfg.ws.max_source_bytes as u64)
+    } else {
+        (earendel_sandbox::terminal::TOLERANT_MAX_FILES, earendel_sandbox::terminal::TOLERANT_MAX_SOURCE_BYTES)
+    };
+    if sizes.len() > max_files || total > max_bytes as f64 {
+        let detail = format!(
+            "The project holds the most source files the job can track ({max_files} files, {} MB of text). Delete files you no longer need or put generated data under build/, then write again.",
+            max_bytes >> 20
+        );
+        return Err(JobError::value("source_limit").with("plan_error", s(&detail)));
     }
     // Validate the entire batch first, including hashes and immutable paths.
     // Identical writes are not repairs and must not invalidate artifacts or

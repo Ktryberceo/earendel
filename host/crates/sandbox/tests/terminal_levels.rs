@@ -322,3 +322,46 @@ fn protected_commands_can_use_python_multiprocessing() {
     let report = sh(&mut workspace, "python3 other.py");
     assert_eq!(report.stdout, "closed\n", "{report:?}");
 }
+
+/// Audit 2026-11-29: in the protected terminal the listing stopped at 128 files / 1 MiB, so once a
+/// command had made that many text files, files late in the alphabet did not exist for the job and
+/// a full listing refused every new file. The listing now holds up to
+/// TOLERANT_MAX_FILES / TOLERANT_MAX_SOURCE_BYTES; a write and its rollback work past 128 files.
+#[test]
+fn protected_listing_holds_more_than_128_files_and_writes_go_on() {
+    use earendel_sandbox::terminal::{TOLERANT_MAX_FILES, TOLERANT_MAX_SOURCE_BYTES};
+    assert!(TOLERANT_MAX_FILES >= 1000 && TOLERANT_MAX_SOURCE_BYTES >= 8 << 20);
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let report = sh(&mut workspace, "mkdir -p data && for i in $(seq 1 200); do echo row $i > data/f$i.txt; done");
+    assert!(report.ok, "{report:?}");
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(sources.len(), 201, "{sources:?}");
+    assert!(sources.contains(&"main.py".to_string()), "a file late in the alphabet is listed");
+    workspace.write_file("zz_new.py", "x = 1\n").unwrap();
+    workspace.write_file("main.py", "print(2)\n").unwrap();
+    workspace.rollback_file("main.py").unwrap();
+    assert_eq!(workspace.read_file("main.py").unwrap(), "print(1)\n");
+    workspace.rollback_file("zz_new.py").unwrap();
+    assert_eq!(workspace.sources().unwrap().len(), 201);
+}
+
+/// A guarded write onto a file that exists but is not a source (listed apart: not text, or past
+/// the size of a source) keeps its previous version, so the rollback puts it back instead of
+/// deleting it; a file too large to keep is refused and left as it is.
+#[test]
+fn a_write_onto_a_file_listed_apart_is_rolled_back_to_it() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let picture = b"\x89PNG\x00\xff picture".to_vec();
+    std::fs::write(top.join("project/chart.png"), &picture).unwrap();
+    assert!(!workspace.sources().unwrap().iter().any(|r| r.path == "chart.png"));
+    workspace.write_file("chart.png", "a,b\n").unwrap();
+    assert_eq!(workspace.read_file("chart.png").unwrap(), "a,b\n");
+    workspace.rollback_file("chart.png").unwrap();
+    assert_eq!(std::fs::read(top.join("project/chart.png")).unwrap(), picture, "the person's file is back");
+    let table = "1,2,3\n".repeat(40_000);
+    std::fs::write(top.join("project/big.csv"), &table).unwrap();
+    assert!(workspace.write_file("big.csv", "a,b\n").is_err());
+    assert_eq!(std::fs::read_to_string(top.join("project/big.csv")).unwrap(), table, "left as it was");
+}

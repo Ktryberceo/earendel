@@ -1632,6 +1632,35 @@ fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Audit 2026-11-29: the job refused every new file once the project held 128 text files or 1 MiB,
+/// even in the protected terminal, where commands make files in the project and the sandbox's
+/// listing holds up to TOLERANT_MAX_FILES. Strict keeps its limits, and the refusal now says why.
+#[test]
+fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
+    let call_on = |level: &str| {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+        for i in 0..200 {
+            ws.files.lock().unwrap().insert(format!("data/f{i}.txt"), format!("row {i}\n"));
+        }
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("write_file", &json!({"path": "new.py", "content": "x = 1\n"})).unwrap();
+        let answer = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
+        let written = ws.files.lock().unwrap().contains_key("new.py");
+        (answer, written)
+    };
+    let (answer, written) = call_on("protected");
+    assert!(written && answer["ok"] != json!(false), "{answer}");
+    let (answer, written) = call_on("");
+    assert!(!written, "{answer}");
+    assert_eq!(answer["reason"], json!("source_limit"), "{answer}");
+    assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 files")), "{answer}");
+}
+
 /// Audit 2026-11-29: while a background command (a server, a long build) held the project, an edit
 /// answered a bare `workspace_busy`, and the model repeated it. Writes are still refused, but the
 /// answer names the command and says to stop it, change the file, and start it again.
