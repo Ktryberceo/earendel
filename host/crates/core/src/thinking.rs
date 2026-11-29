@@ -53,8 +53,9 @@ pub const BUDGET_LEVELS: [Level; 6] = [
 /// What a template reads to change how much the model thinks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Control {
-    /// `enable_thinking` true or false; `default_on` is what the template does when it is absent
-    /// (Qwen: on unless false; Gemma 4: off unless true).
+    /// `enable_thinking` true or false; `default_on` is what the template alone does when it is absent
+    /// (Qwen: on unless false; Gemma 4: off unless true). llama-server passes true when the caller
+    /// says nothing, so the engine treats an absent `think` as on for every family.
     Switch { default_on: bool },
     /// A named effort in `reasoning_effort`: `off` turns thinking off; `values` are the levels
     /// verified for this family, lowest first (empty: only on/off is verified, and on leaves the
@@ -235,14 +236,9 @@ pub fn apply(control: Control, think: &Value, cap: Option<u64>, bounded: bool) -
         return none(vars);
     }
     let Some(asked) = asked else {
-        // No `think`: the template's own default, nothing sent (as before).
-        let thinks = match control {
-            Control::Switch { default_on } => default_on,
-            _ => true,
-        };
-        if !thinks {
-            return none(vars);
-        }
+        // No `think`: nothing sent (as before). llama-server then renders with `enable_thinking`
+        // true, so even Gemma 4 (whose template defaults to off) thinks (misura-ragionamento,
+        // 2026-11-29): reported as on, with the engine's cap.
         return on(control, vars, None, cap, bounded);
     };
     let budget = BUDGET_LEVELS.iter().find(|l| l.id == asked && l.tokens.is_some());
@@ -376,8 +372,11 @@ mod tests {
         // A job's turn: the caller bounds the output and caps nothing: on, no level's cap.
         let job = apply(qwen, &json!(true), None, true);
         assert_eq!((job.level.as_str(), job.tokens), (ON, None));
-        // Gemma 4 with no `think` does not think (its template's default).
-        assert_eq!(apply(Control::Switch { default_on: false }, &Value::Null, None, false).level, OFF);
+        // No `think`: llama-server turns thinking on even for Gemma 4, whose template defaults to off;
+        // the engine's cap stays (as before).
+        let absent = apply(Control::Switch { default_on: false }, &Value::Null, None, false);
+        assert_eq!((absent.level.as_str(), absent.tokens), ("massimo", Some(12_288)));
+        assert!(absent.vars.is_empty());
         // A model that cannot be turned off reports that it thought.
         assert_ne!(apply(Control::Fixed, &json!(false), None, false).level, OFF);
     }

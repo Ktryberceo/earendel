@@ -466,7 +466,10 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "voiceMax", title: L("Durata massima della registrazione"), detail: L("Poi la dettatura si ferma da sola."), keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
     SettingsItem(id: "readAloud", title: L("Leggi le risposte ad alta voce"), detail: L("Arc legge ogni risposta appena arriva."), keywords: "leggi alta voce sintesi kokoro", section: .voice, sub: 1),
     SettingsItem(id: "voiceName", title: L("Voce"), detail: L("La voce di Kokoro che legge le risposte."), keywords: "voce kokoro sara nicola", section: .voice, sub: 1),
-] + ArcHostSettings.limits.map { limit in
+] + ArcHostSettings.jobModels.map { model in
+    SettingsItem(id: "jobThinking." + model.id, title: model.slot, detail: L("Quanto pensa Arc mentre lavora con questo modello. Automatico segue le regole misurate; nella chat puoi sceglierlo per un lavoro."),
+                 keywords: "ragionamento pensa lavori lavoro progetto livello automatico profondo massimo", section: .models, sub: 2)
+} + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: L("Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard)."),
                  keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "sotto-agenti sottoagenti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
                  section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 2 : 1)

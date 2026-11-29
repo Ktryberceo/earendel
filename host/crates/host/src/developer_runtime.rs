@@ -590,7 +590,12 @@ pub fn project_request(body: &Value, routes: &di::Routes) -> Value {
             return rea;
         }
     }
-    di::developer_request(body, true, routes).unwrap_or(Value::Null)
+    let mut contract = di::developer_request(body, true, routes).unwrap_or(Value::Null);
+    // The level the person picked in the chat for this job (completion.rs; earendel_core::thinking).
+    if let (Some(level), Value::Object(c)) = (body.get(crate::chat_agent::JOB_THINKING_KEY).and_then(Value::as_str), &mut contract) {
+        c.insert("thinking".into(), json!(level));
+    }
+    contract
 }
 
 /// `is_rea(contract)`.

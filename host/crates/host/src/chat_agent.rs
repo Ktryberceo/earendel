@@ -102,6 +102,9 @@ pub const PROJECT_HEADER: &str = "x-earendel-project";
 /// THINKING_KEY for the chat filter (context_budget.cap_chat_thinking), which owns the levels.
 pub const THINKING_HEADER: &str = "x-earendel-thinking";
 pub const THINKING_KEY: &str = "earendel_thinking";
+/// The level the person picked in the composer (never Automatico), for a job this message starts:
+/// developer_runtime::project_request copies it into the contract's `thinking`.
+pub const JOB_THINKING_KEY: &str = "earendel_job_thinking";
 pub const RUNTIMES: [&str; 4] = ["rust", "python", "node", "shell"];
 pub const FILE_FORMATS: [&str; 18] =
     ["pdf", "csv", "txt", "md", "json", "html", "docx", "xlsx", "py", "js", "ts", "css", "xml", "yaml", "yml", "sh", "swift", "rs"];

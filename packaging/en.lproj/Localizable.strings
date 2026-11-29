@@ -1926,3 +1926,11 @@
 "veloce, smista le richieste" = "fast, routes requests";
 "livello di lavoro su 64 GB" = "working level on 64 GB";
 "il più grande, lavori difficili" = "the largest, hard jobs";
+"Automatico (predefinito)" = "Automatic (default)";
+"Massimo: pensa quanto gli serve, più lento" = "Longest: thinks as long as it needs, slower";
+"Quanto pensa Arc mentre lavora" = "How much Arc thinks while it works";
+"Quanto pensa Arc mentre lavora con questo modello. Automatico segue le regole misurate; nella chat puoi sceglierlo per un lavoro." = "How much Arc thinks while it works with this model. Automatic follows the measured rules; in the chat you can choose it for one job.";
+"Vale per i passi del lavoro e i suoi sotto-agenti, dal prossimo lavoro. Il livello scelto nella chat per un lavoro vince su questo." = "It applies to the job's steps and its subagents, from the next job. The level chosen in the chat for a job wins over this.";
+"Equilibrato" = "Balanced";
+"Accurato" = "Careful";
+"Profondo" = "Deep";

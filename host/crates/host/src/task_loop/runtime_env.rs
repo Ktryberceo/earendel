@@ -780,6 +780,10 @@ impl NativeEnv {
         // Impostazioni › Avanzate › Limiti di Arc (today's values when nothing was chosen).
         let arc = crate::arc_settings::ArcSettings::current();
         apply_limits(&mut job.st().tl.cfg, &arc);
+        // How much Arc thinks while it works: the chat's choice for this job, else the model's
+        // (Impostazioni › Modelli), else the measured rules (earendel_core::thinking).
+        let chosen = earendel_job::jobs_py::get(&job.contract(), "thinking").as_str().map(str::to_string);
+        job.st().tl.cfg.think_level = arc.job_level(chosen.as_deref(), &model_name);
         // Builder parts at once: as many as the engine's slots for this model (1 with Ollama), and
         // never more than the person allows (Modelli › Sotto-agenti in parallelo).
         let (parallel, memory_limited) = engine_slots(&model_name);

@@ -34,6 +34,15 @@ struct ArcHostSettings: Equatable {
     /// A helper's thinking (arc_settings.rs HELPER_EFFORTS).
     static let helperEfforts: [(id: String, title: String)] = [("normal", L("Normale")), ("off", L("Spento: risponde subito")), ("deep", L("Profondo: pensa di più"))]
     var helperEffort = "normal"
+    /// How much Arc thinks while it works, per model (host arc_settings.rs `job_thinking`, the levels of
+    /// earendel_core::thinking): Automatico keeps the job's measured rules and is not written.
+    static let jobLevels: [(id: String, title: String)] = [
+        ("auto", L("Automatico (predefinito)")), ("spento", L("Spento: risponde subito")), ("minimo", L("Rapido")), ("basso", L("Equilibrato")),
+        ("medio", L("Accurato")), ("alto", L("Profondo")), ("massimo", L("Massimo: pensa quanto gli serve, più lento")),
+    ]
+    /// The three levels by the name the host gives their model; the page shows each model's real name.
+    static let jobModels: [(id: String, slot: String)] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")]
+    var jobThinking: [String: String] = [:]
 
     var personality = ""
     /// An IANA zone ("Europe/Rome"); "" is the Mac's.
@@ -65,6 +74,13 @@ struct ArcHostSettings: Equatable {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel/arc-settings.json")
     }
 
+    /// A model's named effort (`effort:<value>`), as the host reads it.
+    static func isEffort(_ level: String) -> Bool {
+        guard level.hasPrefix("effort:") else { return false }
+        let value = level.dropFirst("effort:".count)
+        return !value.isEmpty && value.count <= 16 && value.allSatisfy { ($0.isLowercase && $0.isASCII) || $0.isNumber || "._-".contains($0) }
+    }
+
     /// Zones the page offers: the Mac's list, which is what the host can read in /usr/share/zoneinfo.
     static func validZone(_ zone: String) -> Bool { zone.isEmpty || TimeZone(identifier: zone) != nil }
 
@@ -80,6 +96,11 @@ struct ArcHostSettings: Equatable {
         if let zone = value["time_zone"] as? String, zone.count <= 64, Self.validZone(zone) { timeZone = zone }
         if let on = value["redact_secrets"] as? NSNumber, CFGetTypeID(on) == CFBooleanGetTypeID() { redactSecrets = on.boolValue }
         if let effort = value["helper_effort"] as? String, Self.helperEfforts.contains(where: { $0.id == effort }) { helperEffort = effort }
+        if let levels = value["job_thinking"] as? [String: Any] {
+            for (model, level) in levels {
+                if let level = level as? String, level != "auto", Self.jobLevels.contains(where: { $0.id == level }) || Self.isEffort(level), model.count <= 200 { jobThinking[model] = level }
+            }
+        }
         if let mode = value["approval_mode"] as? String, Self.approvalModes.contains(where: { $0.id == mode }) { approvalMode = mode }
         if let level = value["terminal_level"] as? String, Self.terminalLevels.contains(where: { $0.id == level }) { terminalLevel = level }
         if let list = value["allow_commands"] as? [String] { allowCommands = Array(list.filter { !$0.isEmpty && $0.count <= 300 }.prefix(100)) }
@@ -104,6 +125,8 @@ struct ArcHostSettings: Equatable {
         if approvalMode != "never" { value["approval_mode"] = approvalMode }
         if terminalLevel != "protected" { value["terminal_level"] = terminalLevel }
         if helperEffort != "normal" { value["helper_effort"] = helperEffort }
+        let chosen = jobThinking.filter { $0.value != "auto" }
+        if !chosen.isEmpty { value["job_thinking"] = chosen }
         for limit in Self.limits where number(limit.key) != limit.standard { value[limit.key] = number(limit.key) }
         return value
     }
@@ -112,7 +135,7 @@ struct ArcHostSettings: Equatable {
     func save(to url: URL = ArcHostSettings.defaultURL) -> Bool {
         var value: [String: Any] = [:]
         if let data = try? Data(contentsOf: url), let old = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { value = old }
-        for key in ["personality", "time_zone", "redact_secrets", "approval_minutes", "approval_mode", "terminal_level", "allow_commands", "helper_effort"] + Self.limits.map(\.key) { value.removeValue(forKey: key) }
+        for key in ["personality", "time_zone", "redact_secrets", "approval_minutes", "approval_mode", "terminal_level", "allow_commands", "helper_effort", "job_thinking"] + Self.limits.map(\.key) { value.removeValue(forKey: key) }
         value.merge(json) { _, new in new }
         if !allowCommands.isEmpty { value["allow_commands"] = allowCommands }
         do {

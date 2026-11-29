@@ -298,10 +298,30 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     let helperEffort = SettingsControl.popup(ArcHostSettings.helperEfforts.map(\.title), nil, nil)
+    /// «Quanto pensa Arc mentre lavora», one per level, by the host's name of its model.
+    var jobThinking: [String: NSPopUpButton] = [:]
+    var jobThinkingRows: [String: SettingsRow] = [:]
 
-    /// Modelli › Sotto-agenti: how many at once (never more than the memory allows), steps, minutes, thinking.
+    /// Modelli › Sotto-agenti: how many at once (never more than the memory allows), steps, minutes, thinking;
+    /// and how much Arc thinks while it works, per model (2026-11-29).
     func helpersPage() -> NSView {
         wire(helperEffort, #selector(hostChanged(_:)))
+        let thinkingRows: [NSView] = ArcHostSettings.jobModels.map { model in
+            let popup = SettingsControl.popup(ArcHostSettings.jobLevels.map(\.title), self, #selector(hostChanged(_:)))
+            jobThinking[model.id] = popup
+            let row = SettingsRow("jobThinking." + model.id, control: popup)
+            jobThinkingRows[model.id] = row
+            return row
+        }
+        // Each level's real model name, from the engine's table (earendel_core::thinking).
+        request("GET", "/earendel/reasoning", nil) { [weak self] _, body in
+            DispatchQueue.main.async {
+                let models = body?["models"] as? [String: Any] ?? [:]
+                for (id, row) in self?.jobThinkingRows ?? [:] {
+                    if let title = (models[id] as? [String: Any])?["title"] as? String, !title.isEmpty { row.say(title) }
+                }
+            }
+        }
         return SettingsPageView(title: L("Sotto-agenti"), summary: L("Arc affida parti del lavoro a sotto-agenti che leggono, cercano e scrivono per lui."), groups: [
             SettingsGroup(L("Sotto-agenti"), footnote: L("Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro."), [
                 SettingsRow("maxHelpers", control: limitPopup("max_helpers")),
@@ -309,6 +329,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
                 SettingsRow("limit.helper_minutes", control: limitPopup("helper_minutes")),
                 SettingsRow("helperEffort", control: helperEffort),
             ]),
+            SettingsGroup(L("Quanto pensa Arc mentre lavora"), footnote: L("Vale per i passi del lavoro e i suoi sotto-agenti, dal prossimo lavoro. Il livello scelto nella chat per un lavoro vince su questo."), thinkingRows),
         ])
     }
 
@@ -378,6 +399,9 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         approvalMode.selectItem(at: ArcHostSettings.approvalModes.firstIndex { $0.id == host.approvalMode } ?? 0)
         terminalLevel.selectItem(at: ArcHostSettings.terminalLevels.firstIndex { $0.id == host.terminalLevel } ?? 0)
         helperEffort.selectItem(at: ArcHostSettings.helperEfforts.firstIndex { $0.id == host.helperEffort } ?? 0)
+        for (model, popup) in jobThinking {
+            popup.selectItem(at: ArcHostSettings.jobLevels.firstIndex { $0.id == (host.jobThinking[model] ?? "auto") } ?? 0)
+        }
         showAllowed(host.allowCommands)
         for (key, popup) in limitPopups {
             popup.selectItem(at: max(0, popup.itemArray.firstIndex { $0.representedObject as? Int == host.number(key) } ?? 0))
@@ -408,6 +432,10 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         value.approvalMode = ArcHostSettings.approvalModes[max(0, approvalMode.indexOfSelectedItem)].id
         value.terminalLevel = ArcHostSettings.terminalLevels[max(0, terminalLevel.indexOfSelectedItem)].id
         value.helperEffort = ArcHostSettings.helperEfforts[max(0, helperEffort.indexOfSelectedItem)].id
+        for (model, popup) in jobThinking {
+            let level = ArcHostSettings.jobLevels[max(0, popup.indexOfSelectedItem)].id
+            if level == "auto" { value.jobThinking.removeValue(forKey: model) } else { value.jobThinking[model] = level }
+        }
         for (key, popup) in limitPopups { if let n = popup.selectedItem?.representedObject as? Int { value.numbers[key] = n } }
         return value
     }

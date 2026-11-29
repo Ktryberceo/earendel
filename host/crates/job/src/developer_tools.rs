@@ -61,6 +61,23 @@ pub const REVIEW_BREAKDOWNS: [&str; 8] = [
 ];
 /// ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15).
 pub const ACTOR_THINK_BUDGET_BYTES: i64 = 16 * 1024;
+
+/// How a job's turn thinks when the person chose a level (earendel_core::thinking; in the chat for
+/// this job, or per model in Impostazioni › Modelli): `(think, thinking tokens cap, bytes cap)`.
+/// `None` (no choice, Automatico or a word that is no level) keeps the job's measured rules.
+/// The bytes cap stays the runaway guard but never cuts before the level's own cap (~4 bytes a token).
+pub fn chosen_thinking(level: &str, measured_bytes: i64) -> Option<(Value, Option<u64>, i64)> {
+    use earendel_core::thinking::{BUDGET_LEVELS, LONGEST_TOKENS, OFF};
+    let room = |tokens: u64| measured_bytes.max(tokens as i64 * 4 + 4096);
+    if level == OFF {
+        return Some((json!(false), None, measured_bytes));
+    }
+    if let Some(effort) = level.strip_prefix("effort:").filter(|v| !v.is_empty()) {
+        return Some((json!(effort), Some(u64::from(LONGEST_TOKENS)), room(u64::from(LONGEST_TOKENS))));
+    }
+    let tokens = BUDGET_LEVELS.iter().find(|l| l.id == level)?.tokens?;
+    Some((json!(true), Some(u64::from(tokens)), room(u64::from(tokens))))
+}
 /// The model and its prompt cache outlive a person trying the program (M1.15).
 pub const KEEP_ALIVE: &str = "30m";
 pub const STREAM_LIMIT_BYTES: usize = 48 * 1024 * 1024;
@@ -456,6 +473,9 @@ pub struct ToolsConfig {
     pub subagent_turns: i64,
     pub subagent_wall_s: f64,
     pub subagent_think_bytes: i64,
+    /// The level the person chose for this job's thinking ([`chosen_thinking`]); `None` keeps the
+    /// measured rules for the turns and the subagents.
+    pub think_level: Option<String>,
     /// A model the engine is still loading (503: it waits for memory) is asked again every this many
     /// seconds, for at most `model_wait_limit_s`, within the job's time (live final27t, 2026-11-03).
     pub model_wait_poll_s: f64,
@@ -489,6 +509,7 @@ impl Default for ToolsConfig {
             subagent_turns: crate::developer_subagent::MAX_TURNS,
             subagent_wall_s: crate::developer_subagent::WALL_LIMIT_S,
             subagent_think_bytes: crate::developer_subagent::THINK_BUDGET_BYTES as i64,
+            think_level: None,
             model_wait_poll_s: MODEL_WAIT_POLL_S,
             model_wait_limit_s: MODEL_WAIT_LIMIT_S,
         }

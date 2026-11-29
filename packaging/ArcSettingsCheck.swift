@@ -117,6 +117,17 @@ enum ArcSettingsCheck {
 
         // Terminale di Arc: protected unless the file names another level; a default is not written.
         try! #"{"terminal_level": "wide"}"#.write(to: file, atomically: true, encoding: .utf8)
+        // Modelli › «Quanto pensa Arc mentre lavora» (2026-11-29): per model, Automatico not written.
+        var thinking = ArcHostSettings(url: file)
+        expect(thinking.jobThinking.isEmpty, "no choice: the measured rules")
+        thinking.jobThinking = ["qwen3.6:35b-coding": "massimo", "qwen3.5:9b": "auto"]
+        expect(thinking.save(to: file), "job thinking saved")
+        let thinkingSaved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any]
+        expect((thinkingSaved?["job_thinking"] as? [String: String]) == ["qwen3.6:35b-coding": "massimo"], "only a choice is written")
+        expect(ArcHostSettings(url: file).jobThinking == ["qwen3.6:35b-coding": "massimo"], "read back")
+        expect(ArcHostSettings(["job_thinking": ["m": "ultra", "n": "effort:high", "o": 3]]).jobThinking == ["n": "effort:high"], "unknown levels dropped")
+        thinking.jobThinking = [:]
+        expect(thinking.save(to: file), "back to Automatico")
         var level = ArcHostSettings(url: file)
         expect(level.terminalLevel == "protected" && level.json["terminal_level"] == nil, "an unknown level is protected")
         level.terminalLevel = "open"

@@ -765,6 +765,19 @@ fn the_composer_thinking_level_travels_in_the_body_from_its_header_only() {
         assert_eq!(off[crate::chat_agent::THINKING_KEY], json!("spento"), "no login needed: it only lowers the work");
         let none = sent(headers(&[("authorization", "Bearer t")])).await;
         assert!(none.get(crate::chat_agent::THINKING_KEY).is_none(), "the client's body copy is dropped");
+        assert!(none.get(crate::chat_agent::JOB_THINKING_KEY).is_none());
+        // A picked level is also the job's (2026-11-29); Automatico leaves the job its own rules.
+        assert_eq!(level[crate::chat_agent::JOB_THINKING_KEY], json!("medio"));
+        let auto = sent(headers(&[("authorization", "Bearer t"), ("x-earendel-thinking", "auto")])).await;
+        assert!(auto.get(crate::chat_agent::JOB_THINKING_KEY).is_none(), "{auto}");
+        let text = "Scrivimi uno script che somma le colonne di un CSV";
+        let mut routes = earendel_core::developer_intent::Routes::new();
+        routes.remember(text, json!({"route": "develop", "runtime": null, "graphical": false, "desktop": false, "source": "model"}));
+        let mut asked = json!({"user_message": text});
+        asked[crate::chat_agent::JOB_THINKING_KEY] = json!("massimo");
+        let contract = crate::developer_runtime::project_request(&asked, &routes);
+        assert!(contract.is_object(), "a developer request: {contract}");
+        assert_eq!(contract["thinking"], json!("massimo"));
         for bad in ["9000", "alto; x", "", "unlivellomoltolungoperessereveroo"] {
             let got = sent(headers(&[("x-earendel-thinking", bad)])).await;
             assert!(got.get(crate::chat_agent::THINKING_KEY).is_none(), "{bad}");

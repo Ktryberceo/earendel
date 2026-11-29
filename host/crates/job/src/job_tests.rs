@@ -4439,3 +4439,18 @@ fn the_facts_and_the_result_name_the_model_and_the_level_that_ran() {
     let summary: serde_json::Map<String, Value> = job.summary_fields().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     assert_eq!(summary["reasoning"]["level"], "acceso");
 }
+
+/// A job's thinking follows the person's level when they chose one (2026-11-29); without a choice
+/// the measured rules stay (16 KiB of thinking per turn, no token cap).
+#[test]
+fn a_chosen_level_sets_the_jobs_thinking_and_no_choice_keeps_the_measured_rules() {
+    use crate::developer_tools::{chosen_thinking, ACTOR_THINK_BUDGET_BYTES as M};
+    for none in ["auto", "acceso", "ultra", ""] {
+        assert_eq!(chosen_thinking(none, M), None, "{none}");
+    }
+    assert_eq!(chosen_thinking("spento", M), Some((json!(false), None, M)));
+    assert_eq!(chosen_thinking("minimo", M), Some((json!(true), Some(128), M)), "the byte guard never cuts below its old value");
+    assert_eq!(chosen_thinking("massimo", M), Some((json!(true), Some(12_288), 12_288 * 4 + 4096)), "nor before the level's own cap");
+    assert_eq!(chosen_thinking("effort:high", M), Some((json!("high"), Some(12_288), 12_288 * 4 + 4096)));
+    assert!(crate::developer_tools::ToolsConfig::default().think_level.is_none(), "no choice by default");
+}

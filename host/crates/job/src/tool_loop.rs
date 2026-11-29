@@ -697,16 +697,31 @@ impl Generator for ActorGenerator<'_> {
             };
             // ACTOR_THINK and not self._act_now and thinks
             let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
+            // The person's level for this job, on a turn that would think (an «act now» turn and the
+            // direct page keep their own rules).
+            // A model the engine does not say thinks (Gemma 4: no `<think>` in its template) still
+            // thinks when the person chose a level: its template reads `enable_thinking`.
+            let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && !self.direct_html)
+                .and_then(|level| crate::developer_tools::chosen_thinking(level, cfg.actor_think_budget_bytes));
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             if self.direct_html {
                 kwargs.insert("thinking_budget_tokens".into(), json!(0));
             }
+            let (think, think_bytes) = match chosen {
+                Some((think, tokens, bytes)) => {
+                    if let Some(tokens) = tokens {
+                        kwargs.insert("thinking_budget_tokens".into(), json!(tokens));
+                    }
+                    (think, bytes)
+                }
+                None => (think, cfg.actor_think_budget_bytes),
+            };
             kwargs.insert("think".into(), think);
             kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
             kwargs.insert("num_ctx".into(), json!(cfg.num_ctx_for(model.as_str().unwrap_or(""))));
             kwargs.insert("model_sampling".into(), json!(true));
-            kwargs.insert("think_budget".into(), json!(cfg.actor_think_budget_bytes));
+            kwargs.insert("think_budget".into(), json!(think_bytes));
             match self.h.chat {
                 Some(chat) => chat.call(vec![model, messages, self.tools()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
