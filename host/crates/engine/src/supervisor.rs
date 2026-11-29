@@ -26,6 +26,9 @@ pub struct ProcessSpec {
     pub health_failures: u32,
     /// Waits between restarts; the last one repeats.
     pub backoff: Vec<Duration>,
+    /// A child that ran healthy this long before it stopped restarts after the first wait again: a
+    /// crash days later is not waited for as the tenth crash in a row (audit 2026-11-29, #12).
+    pub stable_after: Duration,
     pub stop_timeout: Duration,
 }
 
@@ -42,6 +45,7 @@ impl ProcessSpec {
             health_interval: Duration::from_secs(5),
             health_failures: 3,
             backoff: [1, 2, 5, 10, 30].iter().map(|s| Duration::from_secs(*s)).collect(),
+            stable_after: Duration::from_secs(300),
             stop_timeout: Duration::from_secs(15),
         }
     }
@@ -192,15 +196,18 @@ impl Shared {
 
 fn run(spec: ProcessSpec, shared: Arc<Shared>) {
     stop_orphan(&spec);
+    // Starts so far (0: the first one), and the index of the next wait in `backoff`.
     let mut attempt = 0usize;
+    let mut step = 0usize;
     while !shared.stopping() {
         shared.set(|s| s.state = if attempt == 0 { State::Starting } else { State::Restarting });
         let mut child = match spawn(&spec) {
             Ok(c) => c,
             Err(e) => {
                 shared.set(|s| s.last_exit = Some(format!("could not start {}: {e}", spec.program.display())));
-                shared.pause(spec.backoff[attempt.min(spec.backoff.len() - 1)]);
+                shared.pause(spec.backoff[step.min(spec.backoff.len() - 1)]);
                 attempt += 1;
+                step += 1;
                 shared.set(|s| s.restarts += 1);
                 continue;
             }
@@ -221,7 +228,9 @@ fn run(spec: ProcessSpec, shared: Arc<Shared>) {
             }
             shared.pause(Duration::from_millis(100));
         }
+        let mut ready_since = None;
         if ready {
+            ready_since = Some(Instant::now());
             shared.set(|s| s.state = State::Ready);
             let mut failures = 0;
             let mut last_check = Instant::now();
@@ -261,8 +270,12 @@ fn run(spec: ProcessSpec, shared: Arc<Shared>) {
             s.last_exit = Some(reason);
             s.restarts += 1;
         });
-        shared.pause(spec.backoff[attempt.min(spec.backoff.len() - 1)]);
+        if ready_since.is_some_and(|t| t.elapsed() >= spec.stable_after) {
+            step = 0;
+        }
+        shared.pause(spec.backoff[step.min(spec.backoff.len() - 1)]);
         attempt += 1;
+        step += 1;
     }
     let _ = std::fs::remove_file(&spec.pidfile);
     shared.set(|s| {
