@@ -359,18 +359,28 @@ impl Policy {
         if l.loaded || h.loaded || !h.resident || !h.kept || v.light_held || v.reading.swap_growth_gb.is_some() {
             return false;
         }
-        let rule = self.leaves_for(h, false);
+        let rule = self.leaves_for(v, h, false);
         let leaves = |m: &Model| !tick && rule(m);
         !fit(v, &h.id, h.gb + l.gb, false, leaves).ok && fit(v, &h.id, h.gb, false, leaves).ok
     }
 
     /// Who may leave for `want` on a request: idle models outside the plan (a big kept one only for a
     /// larger model or the person's choice); with the person's choice, idle residents but Light; and
-    /// Light for Heavy while it yields.
-    fn leaves_for<'a>(&self, want: &'a Model, explicit: bool) -> impl Fn(&Model) -> bool + 'a {
+    /// Light for Heavy while it yields. `v` is the view `want` is asked in.
+    fn leaves_for<'a>(&self, v: &View, want: &'a Model, explicit: bool) -> impl Fn(&Model) -> bool + 'a {
         let yields = self.light_yields();
         let one = self.one_model;
+        let held = v.light_held;
         move |m: &Model| {
+            // One model in memory: the idle level leaves for a photo too, when the images model does
+            // not fit beside it ([`fit`] sends away only what it takes). The level has no projector to
+            // read the photo itself, so before this every photo on the 64 GB default was refused
+            // (audit 2026-11-29: Medium 32.67 + images 26.73 > 45.0). Never while a job is open: its
+            // level looks idle between two turns. The level comes back at the next chat on it, or by
+            // itself once the images model's keep_alive ends ([`Policy::tick`]).
+            if one && want.role == Role::Vision && m.role.chat() && !held {
+                return true;
+            }
             // One model in memory: the level asked replaces an idle level, resident or kept (2026-11-24,
             // the trottola: Qwen3.6 35B answered turns 1-8 of a job that named Qwen3.8 27B).
             if one && want.role.chat() && m.role.chat() {
@@ -399,7 +409,7 @@ impl Policy {
             return Vec::new();
         }
         let explicit = explicit && !want.resident;
-        fit(v, id, want.gb, explicit, self.leaves_for(want, explicit)).unload
+        fit(v, id, want.gb, explicit, self.leaves_for(v, want, explicit)).unload
     }
 
     /// Light still to load beside `want`: it always stays beside Heavy unless a job holds it out or
@@ -414,7 +424,7 @@ impl Policy {
     /// A resident `want`, not loaded: it loads now (with who leaves), or it waits with the numbers.
     /// `tick`: no request asks for it, so nothing leaves for it but Light for Heavy.
     fn place(&mut self, v: &View, want: &Model, now: Instant, tick: bool) -> Result<Vec<String>, Note> {
-        let rule = self.leaves_for(want, false);
+        let rule = self.leaves_for(v, want, false);
         let leaves = |m: &Model| !tick && rule(m);
         let f = fit(v, &want.id, want.gb + self.light_pending(v, want), false, leaves);
         if f.ok {
@@ -549,6 +559,13 @@ impl Policy {
         if wanted.ok {
             return None;
         }
+        // A model loaded for a moment outside the plan (the images model after a photo) is in the
+        // planned level's room: the level comes back when that leaves, by its keep_alive or at the
+        // next chat. No other level loads beside it meanwhile, to be sent away a moment later.
+        let visitor = |m: &Model| !m.role.chat() && !m.resident && !m.kept;
+        if v.models.iter().any(|m| m.loaded && visitor(m)) && fit(v, &planned.id, planned.gb, false, visitor).ok {
+            return None;
+        }
         let mut others: Vec<&Model> = v.models.iter().filter(|m| m.role.chat() && m.id != planned.id && !m.loaded && m.gb < planned.gb).collect();
         others.sort_by(|a, b| b.gb.total_cmp(&a.gb));
         let m = others.into_iter().find(|m| fit(v, &m.id, m.gb, false, |_: &Model| false).ok)?.clone();
@@ -577,7 +594,7 @@ impl Policy {
                 return Decision::Defer(None);
             }
             if chosen && self.one_model && !v.light_held {
-                let f = fit(v, &m.id, m.gb, true, self.leaves_for(&m, true));
+                let f = fit(v, &m.id, m.gb, true, self.leaves_for(v, &m, true));
                 if f.ok {
                     self.log.push(format!("{} chosen by the person: it takes the place of the level loaded (one model in memory)", m.id));
                     return Decision::Use { id: m.id, unload: f.unload, note: None };
@@ -621,7 +638,7 @@ impl Policy {
             };
         }
         let explicit = explicit && m.role.chat() || preload;
-        let f = fit(v, &m.id, m.gb, explicit, self.leaves_for(&m, explicit));
+        let f = fit(v, &m.id, m.gb, explicit, self.leaves_for(v, &m, explicit));
         if f.ok {
             return Decision::Use { id: m.id, unload: f.unload, note: None };
         }

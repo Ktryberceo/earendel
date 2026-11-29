@@ -508,3 +508,69 @@ fn with_one_model_an_explicit_preload_of_a_level_is_the_person_s_pick() {
     after.models[2].loaded = true;
     assert_eq!(p.tick(&after, now + Duration::from_secs(60)), None);
 }
+
+/// The 64 GB default (2026-11-26): 45.0 GB for the models, Medium (32.67) planned and kept, Light
+/// on disk, the images model (26.73) outside the plan. `medium`/`vision`: which is loaded.
+fn photo_view(medium: bool, vision: bool) -> View {
+    View {
+        budget_gb: Some(45.0),
+        models: vec![
+            model("light", Role::Light, 6.5, false, false),
+            model("medium", Role::Medium, 32.67, medium, true),
+            model("vision", Role::Vision, 26.73, vision, false),
+        ],
+        reading: Reading { strict_gb: Some(60.0), macos_gb: Some(60.0), swap_growth_gb: None },
+        light_held: false,
+    }
+}
+
+/// Audit 2026-11-29: on the 64 GB default every attached photo was refused. The images model does
+/// not fit beside the kept level (32.67 + 26.73 > 45.0), the level has no projector to read the
+/// photo itself, and a resident never left for it: «Riprova tra qualche minuto» could never help.
+/// With one model in memory the idle level leaves for the photo, as levels leave for each other.
+#[test]
+fn with_one_model_the_idle_level_leaves_for_a_photo() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    let d = p.admit(&photo_view(true, false), "vision", false, false, now);
+    assert!(matches!(&d, Decision::Use { id, unload, note: None } if id == "vision" && unload == &vec!["medium".to_string()]), "{d:?}");
+    assert_eq!(p.room_for(&photo_view(true, false), "vision", false), vec!["medium".to_string()], "the facade's own check agrees");
+    // With room for both (a larger Mac) nothing leaves.
+    let mut roomy = photo_view(true, false);
+    roomy.budget_gb = Some(70.0);
+    let d = p.admit(&roomy, "vision", false, false, now);
+    assert!(matches!(&d, Decision::Use { id, unload, .. } if id == "vision" && unload.is_empty()), "{d:?}");
+}
+
+/// A level at work stays: one answering now, and one a developer job has open between its turns
+/// (it looks idle then). The photo is refused with the numbers; nothing is unloaded.
+#[test]
+fn with_one_model_a_level_at_work_does_not_leave_for_a_photo() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    let mut busy = photo_view(true, false);
+    busy.models[1].busy = true;
+    assert!(matches!(p.admit(&busy, "vision", false, false, now), Decision::Refuse(_)));
+    let mut job = photo_view(true, false);
+    job.light_held = true;
+    assert!(matches!(p.admit(&job, "vision", false, false, now), Decision::Refuse(_)));
+    assert!(p.room_for(&job, "vision", false).is_empty());
+    // Two models in memory: as before, a resident does not leave for the images model.
+    let mut two = Policy::with_mode(Duration::from_secs(600), false);
+    assert!(matches!(two.admit(&photo_view(true, false), "vision", false, false, now), Decision::Refuse(_)));
+}
+
+/// After the photo: while the images model is still loaded no other level loads beside it in the
+/// planned level's place (Light fits there, and would be one more load to undo); the next chat on
+/// the level sends the idle images model away; and once that is gone the level comes back by itself.
+#[test]
+fn with_one_model_the_level_comes_back_after_a_photo() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    assert_eq!(p.tick(&photo_view(false, true), now), None, "nothing loads beside the images model");
+    assert_eq!(p.standing_in(), None);
+    let d = p.admit_level(&photo_view(false, true), "medium", true, false, false, now);
+    assert!(matches!(&d, Decision::Use { id, unload, note: None } if id == "medium" && unload == &vec!["vision".to_string()]), "{d:?}");
+    let later = now + Duration::from_secs(130);
+    assert_eq!(p.tick(&photo_view(false, false), later), Some(Action::Load { id: "medium".into(), unload: vec![] }));
+}
