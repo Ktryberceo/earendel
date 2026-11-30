@@ -483,7 +483,9 @@ impl<'a> Subagent<'a> {
                             ("content", if py::truthy(content) { content.clone() } else { s("") }),
                             ("tool_calls", Value::Array(vec![reported.clone()])),
                         ]));
-                        messages.push(dict(vec![("role", s("tool")), ("tool_name", s("report")), ("content", s(&py::dumps_utf8(&crate::developer_builder::check_feedback(&part, &checked))?))]));
+                        let feedback = crate::developer_builder::check_feedback(&part, &checked);
+                        let content = crate::developer_tools::model_tool_result("report", &feedback)?;
+                        messages.push(dict(vec![("role", s("tool")), ("tool_name", s("report")), ("content", s(&content))]));
                         continue;
                     }
                     self.checked = Some(checked);
@@ -538,7 +540,8 @@ impl<'a> Subagent<'a> {
                 let (count, cap) = if read { (&mut reads, crate::developer_tools::MAX_READS_PER_TURN) } else { (&mut actions, MAX_CALLS_PER_TURN) };
                 *count += 1;
                 let result = self.execute(item, *count <= cap).await?;
-                messages.push(dict(vec![("role", s("tool")), ("tool_name", tool_name), ("content", s(&crate::developer_tools::capped_tool_result(&py::dumps_utf8(&result)?)))]));
+                let content = crate::developer_tools::model_tool_result(tool_name.as_str().unwrap_or(""), &result)?;
+                messages.push(dict(vec![("role", s("tool")), ("tool_name", tool_name), ("content", s(&content))]));
             }
         }
     }

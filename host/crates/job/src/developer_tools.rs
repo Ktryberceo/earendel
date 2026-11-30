@@ -735,6 +735,61 @@ pub const RUN_ONLY_REFUSAL: &str = "Not done: this request reads as only running
 /// real tool message measured was 34 KB (docs/design/job-context.md).
 pub const TOOL_RESULT_MAX_BYTES: usize = 128 * 1024;
 
+/// A model message has length-labelled verbatim text sections followed by the tool's metadata.
+/// Keeping the metadata last also protects final whitespace in templates that trim the message.
+pub fn model_tool_result(name: &str, result: &Value) -> JR<String> {
+    let mut metadata = result.clone();
+    let mut sections = String::new();
+    let mut section = |key: &str, body: &str| {
+        use std::fmt::Write;
+        writeln!(sections, "{key} {}", body.len()).unwrap();
+        sections.push_str(body);
+        sections.push('\n');
+    };
+    // Repeated calls can include output from an earlier command.
+    for prefix in ["", "earlier."] {
+        let object = if prefix.is_empty() { metadata.as_object_mut() } else { metadata.get_mut("earlier").and_then(Value::as_object_mut) };
+        let Some(fields) = object else { continue };
+        for key in ["content", "stdout", "stderr", "output", "tail", "text"] {
+            if let Some(body) = fields.get(key).and_then(Value::as_str) {
+                section(&format!("{prefix}{key}"), body);
+                fields.remove(key);
+            }
+        }
+    }
+    if name == crate::search_files::NAME {
+        for key in ["matches", "files"] {
+            if let Some(rows) = metadata[key].as_array() {
+                let lines: Vec<_> = rows.iter().filter_map(Value::as_str).collect();
+                if lines.len() == rows.len() {
+                    section(key, &lines.join("\n"));
+                    metadata.as_object_mut().unwrap().remove(key);
+                }
+            }
+        }
+    }
+    if name == "web_search" {
+        if let Some(hits) = metadata["results"].as_array() {
+            let hits: Vec<_> = hits.iter().map(|hit| {
+                ["title", "url", "snippet"].map(|key| hit[key].as_str().unwrap_or("")).join("\n")
+            }).collect();
+            section("results", &hits.join("\n\n"));
+            metadata.as_object_mut().unwrap().remove("results");
+        }
+    }
+    if sections.is_empty() {
+        sections = py::dumps_utf8(result)?;
+    } else {
+        sections.push_str(&py::canonical(&metadata)?);
+    }
+    if sections.len() <= TOOL_RESULT_MAX_BYTES {
+        return Ok(sections);
+    }
+    // The global cap may cut across fields. Label the remaining head and tail as one excerpt.
+    let excerpt = capped_tool_result(&sections);
+    Ok(format!("excerpt {}\n{excerpt}\n{{\"truncated\":true}}", excerpt.len()))
+}
+
 /// A tool message cut to TOOL_RESULT_MAX_BYTES: head and tail, the omitted bytes, how to get the rest.
 pub fn capped_tool_result(text_value: &str) -> String {
     if text_value.len() <= TOOL_RESULT_MAX_BYTES {
