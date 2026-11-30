@@ -156,7 +156,10 @@ class OpenWebUIPatch(unittest.TestCase):
         chunk.parent.mkdir(parents=True, exist_ok=True)
         chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}' + pw.QUEUE_OLD + 'x){}', encoding='utf-8')
         (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;', encoding='utf-8')
+        markdown = site / pw.FRONTEND / 'chunks' / 'Md34Ef.js'
+        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};', encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
+        self.assertIn(pw.TILDE_NEW, markdown.read_text(encoding='utf-8'))
         self.assertIn('if(q||Q||g()){if(g())', chunk.read_text(encoding='utf-8'))
         self.assertIn('startsWith("earendel-project-")', chunk.read_text(encoding='utf-8'))
         self.assertIn('except HTTPException:', (site / pw.AUDIO).read_text(encoding='utf-8'))
@@ -190,8 +193,8 @@ class OpenWebUIPatch(unittest.TestCase):
         if not (site / pw.FRONTEND).is_dir():
             self.skipTest('the pinned bundle is not on this Mac')
         self.assertEqual(pw.frontend_problems(site), [])
-        self.assertEqual(len(pw.FRONTEND_TEXTS), 1, 'both conditions are in Chat.svelte\'s chunk')
-        text = next(iter(pw.FRONTEND_TEXTS.values()))
+        # Both conditions are in Chat.svelte's chunk (the single-tilde tokenizer is in another).
+        text = next(t for t in pw.FRONTEND_TEXTS.values() if pw.STOP_NEW in t)
         self.assertIn(pw.STOP_NEW, text)
         self.assertIn(pw.QUEUE_NEW, text)
         # The page keeps the job's task ids in the same variable the patch reads.
@@ -211,6 +214,40 @@ class OpenWebUIPatch(unittest.TestCase):
         run = lambda text: subprocess.run([node, '-e', script.replace('COND', cond(text))], capture_output=True, text=True, check=True).stdout.strip()
         self.assertEqual(run(pw.QUEUE_OLD), 'qqqs', 'before: queued while the job ran')
         self.assertEqual(run(pw.QUEUE_NEW), 'sqqs', 'the job\'s chat sends; an ordinary answer in progress queues')
+
+    def test_bold_after_a_tilde_approximation_is_bold(self):
+        """Live 2026-11-30 (de314b63): «**70°C (~158°F)**» showed its asterisks. The answer's own text,
+        lexed by the marked 9.1.6 Open WebUI ships (taken from the bundle's source map) with Open WebUI's
+        compiled single-tilde tokenizer, before and after the patch."""
+        import json, shutil, subprocess
+        node = shutil.which('node')
+        chunks = Path('/Volumes/M2 990 PRO/Earendel-builds/dist-alpha-de314b63/Earendel.app/Contents/Resources/'
+                      'open-webui/site-packages') / pw.FRONTEND / 'chunks'
+        if not node or not chunks.is_dir():
+            self.skipTest('node or the pinned bundle is not on this Mac')
+        tokenizer = next(p for p in chunks.glob('*.js') if pw.TILDE_OLD in p.read_text(encoding='utf-8', errors='replace'))
+        maps = [json.loads(p.read_text(encoding='utf-8')) for p in chunks.glob('*.js.map') if 'marked.esm.js' in p.read_text(encoding='utf-8')]
+        marked = next(c for m in maps for s, c in zip(m['sources'], m['sourcesContent']) if s.endswith('marked/lib/marked.esm.js'))
+        self.assertIn('marked v9.1.6', marked)
+        (Path(self.dir.name) / 'marked.mjs').write_text(marked, encoding='utf-8')
+        answer = ("At the top of Mount Everest (~8,849 m), atmospheric pressure is roughly one-third of sea level's, "
+                  "so water boils at about **70°C (~158°F)** — commonly cited around 68–71°C.")
+
+        def html(body):
+            script = Path(self.dir.name) / 'run.mjs'
+            script.write_text("import { marked } from './marked.mjs';\n"
+                              "const mT={tokenizer:{del(r){const e=/^~~(?=\\S)([\\s\\S]*?\\S)~~/.exec(r);if(e)return{type:\"del\","
+                              "raw:e[0],text:e[1],tokens:this.lexer.inlineTokens(e[1])};" + body + "}}};\nmarked.use(mT);\n"
+                              "for (const s of process.argv.slice(2)) console.log(marked.parseInline(s));\n", encoding='utf-8')
+            return subprocess.run([node, str(script), answer, 'a ~~gone~~ b', '~one~ two'], capture_output=True, text=True, check=True).stdout.splitlines()
+
+        self.assertIn(pw.TILDE_OLD, tokenizer.read_text(encoding='utf-8'), 'the anchor is Open WebUI\'s own compiled code')
+        before = html(pw.TILDE_OLD)
+        self.assertIn('**70°C (~158°F)**', before[0], 'before: the asterisks reached the page')
+        after = html(pw.TILDE_NEW)
+        self.assertIn('<strong>70°C (~158°F)</strong>', after[0])
+        self.assertIn('(~8,849 m)', after[0], 'a lone tilde stays a tilde')
+        self.assertEqual(after[1:], ['a <del>gone</del> b', '~one~ two'], 'double tildes strike, single ones do not')
 
 
 if __name__ == '__main__':
