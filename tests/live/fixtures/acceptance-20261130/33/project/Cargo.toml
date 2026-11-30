@@ -1,0 +1,5 @@
+[package]
+name = "accept-261130-ccf165e74749-33-en"
+version = "0.1.0"
+edition = "2021"
+description = "Count words in a text file"

@@ -30,7 +30,7 @@ def usage(answer, project):
     for doc in docs:
         for match in command.finditer(doc):
             line = (
-                re.split(r"\s+(?:in the project|nella cartella|\(serves|\(serve|\|)", match[1])[0]
+                re.split(r"\s+(?:[—–]\s|in the project|nella cartella|\(serves|\(serve|\|)", match[1])[0]
                 .strip()
                 .rstrip(".")
             )
@@ -113,7 +113,7 @@ def exercise(kind, project, answer, expect, run_dir):
     )
     sandbox = ["/usr/bin/sandbox-exec", "-p", policy]
 
-    def run(argv, install=False):
+    def run(argv, install=False, allow_empty_collection=False):
         command = [*sandbox, *argv]
         if install:
             # Installation has network access; scripts and project tests only have loopback.
@@ -121,6 +121,8 @@ def exercise(kind, project, answer, expect, run_dir):
         result = subprocess.run(
             command, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True
         )
+        if allow_empty_collection and result.returncode == 5:
+            return None
         require(
             result.returncode == 0, f"{argv!r} exited {result.returncode}: {result.stdout}{result.stderr}"
         )
@@ -164,17 +166,32 @@ def exercise(kind, project, answer, expect, run_dir):
                 ],
                 install=True,
             )
-        tests = run([sys.executable, "-m", "pytest", "-q"])
-        require(re.search(r"[1-9]\d* passed", tests), "No passing Python test")
+        pytest = [sys.executable, "-m", "pytest", "-q"]
+        collected = run([*pytest, "--collect-only"], allow_empty_collection=True)
+        tests = "No tests collected"
+        if collected is not None:
+            tests = run(pytest)
+            require(re.search(r"[1-9]\d* passed", tests), "No passing Python test")
+    photos = fixtures / "photos"
+    if expect.get("input") == "directory":
+        from PIL import Image
+
+        photos.mkdir()
+        original = photos / "camera.jpg"
+        exif = Image.Exif()
+        exif[0x8769] = {36867: "2021:06:17 10:11:12"}
+        Image.new("RGB", (4, 4), "red").save(original, exif=exif)
+        photo_bytes = original.read_bytes()
     args = usage(answer, folder)
     for i, a in enumerate(args):
         if a.startswith(("<", "[")) or a.upper() in {"FILE", "PATH", "FOLDER", "WIDTH", "HEIGHT"}:
             if "width" in a.lower() or "height" in a.lower() or expect.get("input") == "dimensions":
                 args[i] = "8"
             else:
-                args[i] = str(
-                    fixtures if expect.get("input") == "directory" or "folder" in a.lower() else sample
-                )
+                if expect.get("input") == "directory":
+                    args[i] = str(photos)
+                else:
+                    args[i] = str(fixtures if "folder" in a.lower() else sample)
     if kind == "python":
         require(Path(args[0]).name.startswith("python"), "Expected Python usage")
         args[0] = sys.executable
@@ -229,4 +246,13 @@ def exercise(kind, project, answer, expect, run_dir):
         output = f"HTTP GET / returned {status}.\n" + (fixtures / "service.log").read_text()
     else:
         output = run(args)
+        if expect.get("input") == "directory":
+            images = list(photos.glob("*"))
+            require(
+                len(images) == 1
+                and images[0] != original
+                and "20210617" in re.sub(r"\D", "", images[0].stem)
+                and images[0].read_bytes() == photo_bytes,
+                "Sample JPEG was not renamed to its EXIF date",
+            )
     return {"tests": tests, "command": args, "output": output}

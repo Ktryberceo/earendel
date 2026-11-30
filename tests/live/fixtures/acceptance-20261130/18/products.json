@@ -1,0 +1,12 @@
+[
+  {"id": 1, "name": "Aurora Desk Lamp", "price": 49.99, "stock": 132},
+  {"id": 2, "name": "Nimbus Ceramic Mug", "price": 14.50, "stock": 480},
+  {"id": 3, "name": "Velvet Foot Rest", "price": 35.00, "stock": 57},
+  {"id": 4, "name": "Solar Charging Pad", "price": 79.99, "stock": 96},
+  {"id": 5, "name": "Timber Notebook Set", "price": 24.00, "stock": 210},
+  {"id": 6, "name": "Misty Travel Tumbler", "price": 29.95, "stock": 175},
+  {"id": 7, "name": "Lumen LED Desk Clock", "price": 39.99, "stock": 88},
+  {"id": 8, "name": "Cloudline Wireless Earbuds", "price": 89.99, "stock": 64},
+  {"id": 9, "name": "Harvest Knife Block", "price": 64.50, "stock": 43},
+  {"id": 10, "name": "Zephyr Desk Fan", "price": 45.00, "stock": 119}
+]

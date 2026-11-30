@@ -8,7 +8,6 @@ import datetime
 import getpass
 import pathlib
 import hashlib
-import html
 import json
 import mimetypes
 import os
@@ -339,6 +338,31 @@ class Client:
                 self.poll("/earendel/machine", title, started)  # 502 when the engine no longer answers
             time.sleep(self.interval)
 
+    def recheck_empty(self, cid, aid):
+        try:
+            # Read the persisted turn directly from Open WebUI after the host's done signal.
+            chat = self.call("/api/v1/chats/" + component(cid), web=True)["chat"]
+            message = chat["history"]["messages"][aid]
+            if message["role"] != "assistant" or message.get("done") is not True:
+                raise ValueError("missing completed assistant turn")
+            content = message_text(message)
+            if not isinstance(content, str):
+                raise ValueError("unrecognized saved text format")
+            if content.strip() or message.get("files"):
+                return message
+            unknown = any(
+                item.get("type") != "reasoning" and (
+                    item.get("type") != "message" or
+                    any(part.get("type") != "output_text" for part in item.get("content") or [])
+                )
+                for item in message.get("output") or []
+            )
+            if unknown:
+                raise ValueError("unrecognized saved message parts")
+        except Exception as exc:
+            raise ValueError(f"Runner could not read the saved assistant message: {exc}") from exc
+        raise ValueError("Saved assistant turn ended with no text or attachment")
+
     def download(self, cid, message, destination, requested_slug):
         downloads = []
         files = list(message.get("files") or [])
@@ -369,9 +393,14 @@ class Client:
             project = row["project"]
             require(project == requested_slug, f"Host selected another project: {project}")
             target = root / relative(row["relative"])
+            # /content serves previews only. Media and binaries come from the chat
+            # attachment or its source ZIP; the receipt still identifies the project.
+            if "preview" in row and row["preview"] is None:
+                continue
+            data = self.call("/earendel/artifacts/" + component(row["id"]) + "/content", raw=True)
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("xb") as out:
-                out.write(self.call("/earendel/artifacts/" + component(row["id"]) + "/content", raw=True))
+                out.write(data)
             downloads.append(target)
         project_sources(downloads, root)
         return downloads, project
@@ -490,7 +519,12 @@ def run_case(client, case, lang, folder, prefix, model):
             entry.setdefault("turns", []).append(row)
             cid, message = client.turn(slug, text, files if stage == "initial" else [], model, row, cid)
             entry.update({k: row[k] for k in ("route", "seconds_to_first_word", "minutes", "chat")})
-            (out / "answer.md").write_text(row["answer"])
+            answer_file = out / "answer.md"
+            answer_file.write_text(row["answer"])
+            if not row["answer"].strip() and not message.get("files"):
+                message = client.recheck_empty(cid, row["message"])
+                row["answer"] = message_text(message)
+                answer_file.write_text(row["answer"])
             if row["route"] == "develop":
                 minor.extend(answer_shape(row["answer"], lang))
             downloads, project = client.download(cid, message, out, slug)
@@ -539,7 +573,7 @@ def report(folder, rows, chats):
             "findings": r.get("findings"),
             "error": r.get("error"),
         }
-        cell = html.escape(json.dumps(desc, ensure_ascii=False)).replace("|", "&#124;").replace("\n", " ")
+        cell = json.dumps(desc, ensure_ascii=False).replace("<", r"\<").replace("|", r"\|").replace("\n", " ")
         lines.append(
             f"| {r['id']} | {r['language']} | {r.get('route')} | {r.get('seconds_to_first_word')} | {r.get('minutes')} | {r['status']} | {cell} |"
         )

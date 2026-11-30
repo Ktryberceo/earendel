@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Accept 261130-ccf165e74749-10-en — Animated Starfield</title>
+<style>
+  :root {
+    --bg: #05060f;
+    --text: #dfe6ff;
+    --muted: #8b93b8;
+    --accent: #7df9ff;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  #starfield {
+    position: fixed;
+    inset: 0;
+    display: block;
+  }
+  .overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 22px 20px;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .title {
+    text-align: center;
+    text-shadow: 0 0 18px rgba(125,249,255,.45);
+  }
+  .title h1 {
+    margin: 0;
+    font-size: clamp(1.2rem, 3vw, 1.9rem);
+    font-weight: 600;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+  }
+  .title p {
+    margin: 6px 0 0;
+    font-size: .8rem;
+    color: var(--muted);
+    letter-spacing: .28em;
+    text-transform: uppercase;
+  }
+  .hud {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    pointer-events: auto;
+    background: rgba(10,12,26,.55);
+    border: 1px solid rgba(125,249,255,.18);
+    backdrop-filter: blur(8px);
+    padding: 10px 16px;
+    border-radius: 14px;
+    box-shadow: 0 0 30px rgba(0,0,0,.5);
+  }
+  .hud button, .hud label {
+    font-family: inherit;
+    font-size: .72rem;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--text);
+    background: rgba(125,249,255,.08);
+    border: 1px solid rgba(125,249,255,.3);
+    border-radius: 8px;
+    padding: 7px 12px;
+    cursor: pointer;
+    transition: all .2s ease;
+    white-space: nowrap;
+  }
+  .hud button:hover, .hud label:hover {
+    background: rgba(125,249,255,.2);
+    border-color: var(--accent);
+    box-shadow: 0 0 14px rgba(125,249,255,.35);
+  }
+  .hud .slider-group {
+    display: flex; align-items: center; gap: 8px;
+    cursor: default;
+  }
+  .hud input[type="range"] {
+    accent-color: var(--accent);
+    width: 110px;
+  }
+  .badge {
+    position: fixed;
+    bottom: 84px; left: 20px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: .68rem;
+    color: var(--muted);
+    letter-spacing: .12em;
+    z-index: 5;
+    pointer-events: none;
+  }
+  .badge b { color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<canvas id="starfield"></canvas>
+
+<div class="overlay">
+  <div class="title">
+    <h1>Nebula Drift</h1>
+    <p>accept-261130-ccf165e74749-10-en</p>
+  </div>
+  <div class="hud">
+    <button id="pauseBtn">Pause</button>
+    <button id="burstBtn">Star Burst</button>
+    <div class="slider-group">
+      <label for="speed">Speed</label>
+      <input id="speed" type="range" min="0.2" max="3" step="0.1" value="1">
+    </div>
+    <div class="slider-group">
+      <label for="density">Density</label>
+      <input id="density" type="range" min="200" max="1800" step="50" value="800">
+    </div>
+  </div>
+</div>
+<div class="badge"><b>STATUS</b> <span id="status">RUNNING</span> &nbsp;·&nbsp; <span id="count">0</span> STARS</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('starfield');
+  const ctx = canvas.getContext('2d');
+  const countEl = document.getElementById('count');
+  const statusEl = document.getElementById('status');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const burstBtn = document.getElementById('burstBtn');
+  const speedInput = document.getElementById('speed');
+  const densityInput = document.getElementById('density');
+
+  let W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+  let stars = [];
+  let comets = [];
+  let nebulae = [];
+  let running = true;
+  let speed = 1;
+
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    buildNebulae();
+    spawnStars(parseInt(densityInput.value, 10));
+  }
+
+  function rand(a, b) { return a + Math.random() * (b - a); }
+
+  function buildNebulae() {
+    nebulae = [];
+    const palette = ['rgba(120,80,220,', 'rgba(40,180,220,', 'rgba(230,90,180,'];
+    for (let i = 0; i < 5; i++) {
+      nebulae.push({
+        x: rand(0, W), y: rand(0, H),
+        r: rand(W * 0.18, W * 0.42),
+        color: palette[i % palette.length],
+        drift: rand(0.05, 0.18),
+        phase: rand(0, Math.PI * 2)
+      });
+    }
+  }
+
+  function spawnStars(n) {
+    stars = [];
+    for (let i = 0; i < n; i++) stars.push(makeStar(true));
+    countEl.textContent = stars.length;
+  }
+
+  function makeStar(anywhere) {
+    const layer = Math.random(); // 0 far -> 1 near
+    const size = 0.4 + layer * 2.6;
+    return {
+      x: rand(0, W),
+      y: rand(0, H),
+      z: layer,
+      xDrift: rand(0.05, 0.5) * (0.4 + layer),
+      size,
+      twinkle: rand(0, Math.PI * 2),
+      twinkleSpeed: rand(0.02, 0.08),
+      hue: Math.random() < 0.12 ? 'warm' : (Math.random() < 0.15 ? 'cool' : 'white'),
+      parallax: rand(0.2, 1.4)
+    };
+  }
+
+  function spawnComet(burst) {
+    comets.push({
+      x: burst ? rand(W * 0.1, W * 0.9) : rand(0, W),
+      y: burst ? rand(-H * 0.1, H * 0.3) : rand(-40, H * 0.4),
+      vx: rand(4, 9) * (Math.random() < 0.5 ? 1 : -1),
+      vy: rand(2, 4),
+      life: 1,
+      decay: rand(0.008, 0.02),
+      len: rand(60, 140)
+    });
+  }
+
+  let mouseX = W / 2, mouseY = H / 2;
+  window.addEventListener('pointermove', e => { mouseX = e.clientX; mouseY = e.clientY; });
+
+  let frame = 0;
+  let lastTime = performance.now();
+  function animate(now) {
+    const dt = Math.min((now - lastTime) / 16.67, 3);
+    lastTime = now;
+    if (running) update(dt);
+    draw(now);
+    requestAnimationFrame(animate);
+  }
+
+  function update(dt) {
+    frame++;
+    // stars drift + parallax
+    for (const s of stars) {
+      s.x -= s.xDrift * dt * speed;
+      s.twinkle += s.twinkleSpeed * dt * speed;
+      if (s.x < -5) { s.x = W + 5; s.y = rand(0, H); }
+      if (s.x > W + 5) { s.x = -5; }
+    }
+    // comets
+    if (running && Math.random() < 0.006) spawnComet(false);
+    for (let i = comets.length - 1; i >= 0; i--) {
+      const c = comets[i];
+      c.x += c.vx * dt * speed;
+      c.y += c.vy * dt * speed;
+      c.life -= c.decay * dt;
+      if (c.life <= 0 || c.y > H + 200 || c.x < -200 || c.x > W + 200) comets.splice(i, 1);
+    }
+  }
+
+  function draw(now) {
+    // background
+    ctx.fillStyle = '#05060f';
+    ctx.fillRect(0, 0, W, H);
+
+    // nebula glow
+    for (const n of nebulae) {
+      const gx = n.x + Math.sin(now * 0.0002 + n.phase) * 40;
+      const gy = n.y + Math.cos(now * 0.00015 + n.phase) * 30;
+      const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, n.r);
+      g.addColorStop(0, n.color + '0.22)');
+      g.addColorStop(0.5, n.color + '0.08)');
+      g.addColorStop(1, n.color + '0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(gx - n.r, gy - n.r, n.r * 2, n.r * 2);
+    }
+
+    // subtle parallax offset based on mouse
+    const px = (mouseX - W / 2) / W * 18;
+    const py = (mouseY - H / 2) / H * 12;
+
+    // stars
+    for (const s of stars) {
+      const sx = s.x + px * s.parallax;
+      const sy = s.y + py * s.parallax;
+      const tw = 0.55 + 0.45 * Math.sin(s.twinkle);
+      const alpha = tw * (0.4 + s.z * 0.6);
+      let color = '255,255,255';
+      if (s.hue === 'warm') color = '255,220,160';
+      else if (s.hue === 'cool') color = '170,220,255';
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.size * (0.6 + 0.4 * tw), 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${color},${alpha})`;
+      ctx.shadowColor = `rgba(${color},${alpha})`;
+      ctx.shadowBlur = s.size * 6;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    // comets
+    for (const c of comets) {
+      const tailX = c.x - Math.sign(c.vx) * c.len;
+      const tailY = c.y - c.len * 0.35;
+      const grad = ctx.createLinearGradient(c.x, c.y, tailX, tailY);
+      grad.addColorStop(0, `rgba(255,255,255,${0.9 * c.life})`);
+      grad.addColorStop(0.4, `rgba(125,249,255,${0.5 * c.life})`);
+      grad.addColorStop(1, 'rgba(125,249,255,0)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(tailX, tailY);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 2.4 * c.life + 1, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,255,255,${0.95 * c.life})`;
+      ctx.shadowColor = '#7df9ff';
+      ctx.shadowBlur = 14;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  pauseBtn.addEventListener('click', () => {
+    running = !running;
+    pauseBtn.textContent = running ? 'Pause' : 'Resume';
+    statusEl.textContent = running ? 'RUNNING' : 'PAUSED';
+    statusEl.style.color = running ? '#7df9ff' : '#ff9d7d';
+  });
+
+  burstBtn.addEventListener('click', () => {
+    for (let i = 0; i < 4; i++) spawnComet(true);
+  });
+
+  speedInput.addEventListener('input', () => { speed = parseFloat(speedInput.value); });
+  densityInput.addEventListener('input', () => { spawnStars(parseInt(densityInput.value, 10)); });
+
+  window.addEventListener('resize', resize);
+  resize();
+  requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html>

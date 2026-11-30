@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import base64
+import colorsys
 import csv
 import io
 import json
+import math
 import mimetypes
 import re
 import sqlite3
 import statistics
 import struct
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -36,50 +40,98 @@ def facts(text, expect):
 
 def workbook(path, expect):
     from openpyxl import load_workbook
-    from openpyxl.utils.cell import range_boundaries
 
-    book = load_workbook(path)
-    sheet = book.active
-    formulas = [(cell, cell.value) for row in sheet for cell in row if cell.data_type == "f"]
-    require(formulas, "No formula cells")
-    # A monthly total must sum the actual expense amounts in that column. Read numeric
-    # operands, evaluate SUM or addition, and check both the covered cells and the result.
-    cached = load_workbook(path, data_only=True).active
-    totals = []
-    for cell, formula in formulas:
-        if cell.row != max(c.row for c, _ in formulas):
-            continue
-        exp = formula.upper().replace("$", "").replace(" ", "")
-        match = re.fullmatch(r"=SUM\(([A-Z]+\d+):([A-Z]+\d+)\)", exp)
-        if match:
-            l, t, r, b = range_boundaries(":".join(match.groups()))
-            require(l == r == cell.column and b < cell.row, f"Wrong range in {cell.coordinate}")
-            refs = [sheet.cell(i, l) for i in range(t, b + 1)]
-        else:
-            require(re.fullmatch(r"=[A-Z]+\d+(?:\+[A-Z]+\d+)*", exp), f"Cannot verify total {formula}")
-            refs = [sheet[s] for s in exp[1:].split("+")]
-        numbers = [
-            sheet.cell(i, cell.column)
-            for i in range(1, cell.row)
-            if isinstance(sheet.cell(i, cell.column).value, (int, float))
-        ]
-        require(
-            numbers
-            and {x.coordinate for x in refs} == {x.coordinate for x in numbers}
-            and len(refs) == len(numbers),
-            f"Total {cell.coordinate} omits or repeats expenses",
+    # Use Calc's calculation engine, with a private profile and no cached formula
+    # results in its input. Evaluate every total against the underlying expenses.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = root / "input" / "budget.xlsx"
+        source.parent.mkdir()
+        load_workbook(path).save(source)
+        subprocess.run(
+            [
+                "soffice",
+                "-env:UserInstallation=" + (root / "profile").as_uri(),
+                "--headless",
+                "--convert-to",
+                "xlsx",
+                "--outdir",
+                root,
+                source,
+            ],
+            capture_output=True,
+            check=True,
         )
-        if "categories" in expect:
-            require(len(numbers) == expect["categories"], "Wrong number of categories")
-        value = sum(c.value for c in numbers)
-        stored = cached[cell.coordinate].value
-        require(stored is None or stored == value, f"Stale cached total at {cell.coordinate}")
-        totals.append([cell.coordinate, value])
-    require(
-        totals and ("months" not in expect or len(totals) == expect["months"]),
-        "Wrong number of monthly totals",
-    )
-    return {"recalculated": totals}
+        sheet = load_workbook(root / source.name, data_only=True).active
+    rows = [row for row in sheet if any(cell.value is not None for cell in row)]
+    n, months = expect["categories"], expect["months"]
+    require(len(rows) >= n + 2, "Wrong number of categories")
+    header, *expenses, totals = rows[-(n + 2) :]
+    start = next(cell.column for cell in expenses[0] if cell.value is not None)
+    if len(rows) > n + 2:
+        require(
+            not any(isinstance(c.value, (int, float)) for c in header[start:]), "Wrong number of categories"
+        )
+    require(all(row[start - 1].value is not None for row in expenses), "Missing expense categories")
+    width = max(cell.column for row in [header, *expenses, totals] for cell in row if cell.value is not None)
+    require(width - start in {months, months + 1}, "Wrong number of monthly totals")
+    recalculated = []
+
+    def check(cell, expected):
+        value = cell.value
+        require(
+            isinstance(value, (int, float)) and math.isclose(value, expected, abs_tol=1e-8),
+            f"Incorrect total at {cell.coordinate}: expected {expected}, found {value}",
+        )
+        recalculated.append([cell.coordinate, value])
+
+    monthly = []
+    for col in range(start, start + months):
+        amounts = [row[col].value for row in expenses]
+        require(all(isinstance(v, (int, float)) for v in amounts), "Non-numeric monthly expense")
+        monthly.append(sum(amounts))
+        check(totals[col], monthly[-1])
+    if width - start == months + 1:
+        for row in expenses:
+            check(row[width - 1], sum(c.value for c in row[start : start + months]))
+        check(totals[width - 1], sum(monthly))
+    return {"recalculated": recalculated}
+
+
+def svg_colours(path):
+    # Decode as a browser image (scripts and external resources disabled). Transparent
+    # pixels, labels and unused paint definitions cannot satisfy a colour request.
+    from PIL import Image
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page()
+        pixels = page.evaluate(
+            """async source => {
+            const image = new Image();
+            image.src = "data:image/svg+xml;base64," + source;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 256;
+            canvas.getContext("2d").drawImage(image, 0, 0, 256, 256);
+            return canvas.toDataURL("image/png").split(",")[1];
+        }""",
+            base64.b64encode(path.read_bytes()).decode(),
+        )
+        browser.close()
+    colours = set()
+    for _, (r, g, b, alpha) in (
+        Image.open(io.BytesIO(base64.b64decode(pixels))).convert("RGBA").getcolors(256**2)
+    ):
+        if alpha < 32:
+            continue
+        hue, saturation, value = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        if 195 <= hue * 360 <= 255 and saturation >= 0.25 and value >= 0.15:
+            colours.add("blue")
+        if saturation <= 0.08 and value >= 0.93:
+            colours.add("white")
+    return colours
 
 
 def media(path, kind, expect):
@@ -290,7 +342,21 @@ def verify(kind, path, expect):
         from pptx import Presentation
 
         deck = Presentation(path)
-        require(len(deck.slides) == expect.get("slides", len(deck.slides)), "Wrong slide count")
+        titles = []
+        for slide in deck.slides:
+            title = slide.shapes.title
+            titles.append(
+                title.text
+                if title is not None
+                else next(
+                    (s.text.splitlines()[0] for s in slide.shapes if s.has_text_frame and s.text.strip()),
+                    "(untitled)",
+                )
+            )
+        require(
+            len(titles) == expect.get("slides", len(titles)),
+            f"Wrong slide count: expected {expect.get('slides')}, got {len(titles)}. Titles: {titles}",
+        )
         for slide in deck.slides:
             for shape in slide.shapes:
                 if shape.has_text_frame and shape.text.strip():
@@ -377,6 +443,13 @@ def verify(kind, path, expect):
         xml = ET.parse(path).getroot()
         if kind == "svg":
             require(xml.tag.split("}")[-1] == "svg", "Not SVG")
+            if expect.get("colours"):
+                painted = svg_colours(path)
+                require(
+                    set(expect["colours"]) <= painted,
+                    f"Missing requested paint: {set(expect['colours']) - painted}",
+                )
+                info["colours"] = sorted(painted)
         else:
             urls = [n.text for n in xml.findall("{*}url/{*}loc")]
             require(
