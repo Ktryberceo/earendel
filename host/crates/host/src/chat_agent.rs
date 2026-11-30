@@ -1539,19 +1539,6 @@ pub fn asks_for_a_document(text: &str) -> Option<&'static str> {
     found
 }
 
-/// The request names a web page to read: a URL, a domain («earendel.io»), the web or a site.
-pub fn names_web_source(text: &str) -> bool {
-    let words = plain_words(text);
-    let domain = text.split_whitespace().any(|token| {
-        let token = token.trim_matches(|c: char| !c.is_alphanumeric() && c != '/' && c != '.' && c != ':').trim_end_matches('.');
-        token.contains("://") || token.starts_with("www.") || token.rsplit_once('.').is_some_and(|(stem, tld)| {
-            !stem.is_empty() && (2..=6).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_lowercase())
-                && !FILE_FORMATS.contains(&tld) && !matches!(tld, "docx" | "xlsx" | "pptx" | "doc" | "xls")
-        })
-    });
-    domain || words.iter().any(|w| matches!(w.as_str(), "web" | "website" | "sito" | "online" | "internet" | "cercalo" | "cercala" | "cerca" | "search" | "url" | "link"))
-}
-
 /// Which model takes the first action for each chat model. Heavy (a coding model) started
 /// projects or files for vague, read-only and writing requests (93-96 %), with or without
 /// thinking; Light thinking first chose right on all 157 measured requests. Heavy still
@@ -1637,17 +1624,14 @@ pub fn route_request(
                 route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
                 return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
             }
-            // A document in a named format is the file path by rule; one built from a web page is the
-            // chat, which has the web tools and the file tool (live 2026-11-29: «scrivermi ora il pdf»
-            // waited on an unavailable classifier and was refused as a chat turn).
+            // A document in a named format is the file path by rule (live 2026-11-29: «scrivermi ora il
+            // pdf» waited on an unavailable classifier and was refused as a chat turn). One made from a web
+            // page too: the file turn keeps the web tools then (reasoning::apply_request).
             if let Some(format) = asks_for_a_document(&current) {
-                let from_web = names_web_source(&current);
-                let mut route = empty_action(if from_web { "chat" } else { "file" });
-                if from_web {
-                    route.insert("reply".into(), json!("answer"));
-                    route.insert("rescued".into(), json!("file_from_web"));
-                } else {
-                    route.insert("file_format".into(), json!(format));
+                let mut route = empty_action("file");
+                route.insert("file_format".into(), json!(format));
+                if file_contract::names_web_source(&current) {
+                    route.insert("web".into(), json!(true));
                 }
                 route.insert("source".into(), json!("rule"));
                 route.insert("model".into(), json!(""));

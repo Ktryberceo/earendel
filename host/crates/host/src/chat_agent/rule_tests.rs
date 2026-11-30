@@ -1199,23 +1199,24 @@ fn a_request_for_a_document_is_the_file_path_by_rule() {
     }
 }
 
-/// The file path has no web tools (reasoning::apply_request turns web search off): a document to be built
-/// from a web page goes to the chat by rule, which reads the page and has the file tool too.
+/// Live 2026-11-29: «earendel.io dovresti consultare e scrivermi ora il pdf» is one request, read the page
+/// and make the file. It is the file path by rule too, marked `web`; the file turn keeps the web tools
+/// (core reasoning::apply_request, a_file_made_from_a_web_page_keeps_the_web_tools).
 #[test]
-fn a_document_from_a_web_page_is_the_chat_by_rule_with_its_web_tools() {
-    for text in [
-        "earendel.io dovresti consultare e scrivermi ora il pdf",
-        "mi scrivi un pdf con una presentazione carina di questo progetto earendel? cercalo sul web se non riesci a sapere in che contesto sei",
-        "Make a PDF from https://example.org/guide",
-        "Read the website and turn it into a Word document",
+fn a_document_from_a_web_page_is_the_file_path_by_rule_too() {
+    for (text, format) in [
+        ("earendel.io dovresti consultare e scrivermi ora il pdf", "pdf"),
+        ("mi scrivi un pdf con una presentazione carina di questo progetto earendel? cercalo sul web se non riesci a sapere in che contesto sei", "pdf"),
+        ("Make a PDF from https://example.org/guide", "pdf"),
+        ("Read the website and turn it into a Word document", "docx"),
     ] {
         let mut routes = Routes::new();
         let mut body = user(text);
         let (route, asked) = routed(&mut body, false, &mut routes);
         let route = route.unwrap_or_else(|| panic!("{text}: no route"));
         assert_eq!(asked, 0, "{text}: the classifier was asked");
-        assert_eq!((route["route"].as_str(), route["source"].as_str(), route["rescued"].as_str()),
-                   (Some("chat"), Some("rule"), Some("file_from_web")), "{text}");
+        assert_eq!((route["route"].as_str(), route["file_format"].as_str(), route["source"].as_str(), route["web"].as_bool()),
+                   (Some("file"), Some(format), Some("rule"), Some(true)), "{text}");
     }
 }
 

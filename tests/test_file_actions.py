@@ -308,6 +308,32 @@ class OrdinaryFileRequestTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text=text):
                 self.assertEqual(contract.requested_file(routed)['suffix'], suffix)
 
+    def test_a_file_made_from_a_web_page_keeps_the_web_tools(self):
+        """Tonight's request is one thing: read the page, make the file. The file turn keeps web_search
+        (Open WebUI's fetch_url and search_web) and says to read first; other file turns keep it off."""
+        def routed(text):
+            return {'messages': [{'role': 'user', 'content': text}], 'features': {'web_search': False, 'memory': True},
+                    'earendel_route': {'route': 'file', 'file_format': 'pdf',
+                                       'text_sha256': hashlib.sha256(text.encode()).hexdigest()}}
+        for language in ('it', 'en'):
+            with patch.dict(os.environ, {'EARENDEL_LANGUAGE': language}):
+                for text in ('earendel.io dovresti consultare e scrivermi ora il pdf',
+                             'mi scrivi un pdf con una presentazione carina di questo progetto earendel? cercalo sul web',
+                             'Make a PDF presentation from https://example.org/guide',
+                             'Read the website and turn it into a Word document'):
+                    with self.subTest(language=language, text=text):
+                        request = routed(text)
+                        reasoning.apply_request(request)
+                        self.assertEqual(request['tool_ids'], ['write_file'])
+                        self.assertEqual(request['features'], {'web_search': True, 'memory': False})
+                        self.assertIn('fetch_url', request['messages'][0]['content'])
+                for text in ('Make a PDF of the procedure we discussed', 'fammi un pdf con il procedimento', 'Save it as report.pdf'):
+                    with self.subTest(language=language, text=text):
+                        request = routed(text)
+                        reasoning.apply_request(request)
+                        self.assertEqual(request['features'], {'web_search': False, 'memory': False})
+                        self.assertNotIn('fetch_url', request['messages'][0]['content'])
+
     async def test_no_refusal_tells_the_person_to_ask_again_in_a_new_turn(self):
         source = Path(writer.__file__).read_text(encoding='utf-8')
         for words in ('nuovo turno', 'new turn', 'explicit creation', 'creazione esplicita'):

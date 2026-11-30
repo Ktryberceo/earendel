@@ -509,7 +509,13 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, Stri
         body["tool_ids"] = json!(["write_file"]);
         let base = get(body, "features").clone();
         merge_features(body, if truthy(&base) { base } else { json!({}) });
-        let instruction = file_instruction(contract)?;
+        let mut instruction = file_instruction(contract)?;
+        // A file made from a web page: the file path keeps the web tools (Open WebUI offers fetch_url
+        // and search_web with the web_search feature), and the model is told to read first.
+        if !truthy(get(contract, "skill_id")) && crate::file_contract::names_web_source(&latest_user_text(body)) {
+            body["features"]["web_search"] = json!(true);
+            instruction = format!("{instruction} {}", earendel_i18n::pick(crate::file_contract::WEB_FILE_NOTE, crate::file_contract::WEB_FILE_NOTE_EN));
+        }
         ensure_system(body, &instruction)?;
     }
     if decision.kind == CALCULATION {
@@ -851,6 +857,33 @@ mod tests {
             assert_ne!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
         }
         assert_eq!(choose("calcola 17 * 23", false, true, &routes).kind, CALCULATION);
+    }
+
+    /// Live 2026-11-29 (chat 37c30017): «earendel.io dovresti consultare e scrivermi ora il pdf» is one
+    /// request, read the page and make the file. A file turn whose request names a page, a site or the web
+    /// keeps the web tools (Open WebUI's fetch_url and search_web come with web_search) and is told to read
+    /// first; any other file turn keeps them off as before.
+    #[test]
+    fn a_file_made_from_a_web_page_keeps_the_web_tools() {
+        let routes = Routes::default();
+        let routed = |text: &str| json!({"messages": [{"role": "user", "content": text}], "features": {"web_search": false, "memory": true},
+            "earendel_route": {"route": "file", "file_format": "pdf", "text_sha256": pycompat::text::sha256_hex(text.as_bytes())}});
+        for text in ["earendel.io dovresti consultare e scrivermi ora il pdf",
+                     "mi scrivi un pdf con una presentazione carina di questo progetto earendel? cercalo sul web se non riesci a sapere in che contesto sei",
+                     "Make a PDF presentation from https://example.org/guide",
+                     "Read the website and turn it into a Word document"] {
+            let mut body = routed(text);
+            apply_request(&mut body, &routes).unwrap();
+            assert_eq!(body["tool_ids"], json!(["write_file"]), "{text}");
+            assert_eq!(body["features"], json!({"web_search": true, "memory": false}), "{text}");
+            assert!(body["messages"][0]["content"].as_str().unwrap().contains("fetch_url"), "{text}: {body}");
+        }
+        for text in ["Make a PDF of the procedure we discussed", "fammi un pdf con il procedimento", "Save it as report.pdf"] {
+            let mut body = routed(text);
+            apply_request(&mut body, &routes).unwrap();
+            assert_eq!(body["features"], json!({"web_search": false, "memory": false}), "{text}");
+            assert!(!body["messages"][0]["content"].as_str().unwrap().contains("fetch_url"), "{text}");
+        }
     }
 
     /// Audit 2026-11-29: «calcola / calculate / compute / quanto fa / quanto vale» with nothing the
