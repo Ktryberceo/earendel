@@ -677,28 +677,16 @@ impl<'e> Rt<'e> {
         if py::truthy(&root) {
             let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
             let since = std::time::SystemTime::now() - std::time::Duration::from_secs_f64((monotonic() - started).max(0.0));
-            for (relative, path, kind) in super::produced_media(std::path::Path::new(&self.str(&root)?), since) {
-                let Ok(data) = std::fs::read(&path) else { continue };
-                let name = relative.rsplit('/').next().unwrap_or(&relative).to_string();
-                let remaining = self.publication_remaining(turn)?;
-                if let Ok(card) = self.with_timeout(remaining, || self.upload_bytes(lp, turn, &name, kind, &data)) {
-                    made.push(card);
-                }
-            }
+            made = self.hand_over_media(lp, turn, std::path::Path::new(&self.str(&root)?), since)?;
         }
         if !made.is_empty() {
-            let names: Vec<String> = made.iter().map(|c| py::str_of(&c["name"])).collect();
-            text = format!("{}\n\n{}", trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", names.join(", ")), text);
+            text = format!("{}\n\n{}", trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", super::media_names(&made).join(", ")), text);
         }
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {
             let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
             // A run-only answer carries no archive in the chat; the receipt keeps it (replays, Artefatti).
-            let mut files: Vec<Value> = made.clone();
-            if !run_only {
-                files.push(card.clone());
-            }
-            let files = Value::Array(files);
+            let files = super::message_files(&made, &card, run_only);
             self.declare(lp, args, vec![("files", files), ("guard", turn.clone()), ("file_event", json!(true))])
         })?;
         self.cancelled_check(turn)?;

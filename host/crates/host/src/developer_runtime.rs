@@ -38,6 +38,8 @@ pub const STOP_FACTS_S: f64 = 30.0;
 pub mod webui;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod media_tests;
 
 pub use bridge_impl::{bridge, register};
 pub use jobs::JobChoice;
@@ -1129,6 +1131,47 @@ pub fn produced_media(root: &std::path::Path, since: std::time::SystemTime) -> V
     out
 }
 
+/// How one uploaded picture, sound or video sits in the answer's `files`, as Open WebUI 0.11.4's
+/// ResponseMessage draws them: an entry whose `content_type` is `image/…` is drawn as a picture from its
+/// `url` (with no `url`, the placeholder and no chip: live test 2026-11-30, item 8 «redo»), any other as a
+/// chip. So a picture is the picture itself and also a chip without the image type, which the person
+/// clicks and downloads; a sound or a video is a chip with its own type.
+pub fn media_entries(card: &Value) -> Vec<Value> {
+    let kind = card["content_type"].as_str().unwrap_or_default();
+    if !kind.starts_with("image/") {
+        return vec![card.clone()];
+    }
+    let mut picture = card.clone();
+    picture["type"] = json!("image");
+    picture["url"] = json!(format!("/api/v1/files/{}/content", card["id"].as_str().unwrap_or_default()));
+    let mut chip = card.clone();
+    if let Some(map) = chip.as_object_mut() {
+        map.remove("content_type");
+    }
+    vec![picture, chip]
+}
+
+/// The produced files' names, once each, for «Files created».
+pub fn media_names(entries: &[Value]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for entry in entries {
+        let name = py::str_of(&entry["name"]);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The answer's `files`: the produced files first, then the ZIP of the sources (none on a run-only answer).
+pub fn message_files(made: &[Value], archive: &Value, run_only: bool) -> Value {
+    let mut files = made.to_vec();
+    if !run_only {
+        files.push(archive.clone());
+    }
+    Value::Array(files)
+}
+
 /// The folder a [`shell_path`] names (`~` expanded, backslash escapes removed).
 pub fn local_dir(dir: &str, home: &str) -> std::path::PathBuf {
     let expanded = match dir.strip_prefix('~') {
@@ -1961,6 +2004,22 @@ impl<'e> Rt<'e> {
         let card = self.upload_bytes(lp, turn, &self.str(&name)?, "application/zip", &data)?;
         self.set(turn, "developer_upload_id", card["id"].clone())?;
         Ok(card)
+    }
+
+    /// The pictures, videos and sounds the job's run made in `root` since `since`, each stored in the
+    /// chat and read back: the entries for the answer's `files` ([`media_entries`]). A file whose upload
+    /// fails is left out; the others and the archive still go.
+    pub fn hand_over_media(&self, lp: &Value, turn: &Value, root: &std::path::Path, since: std::time::SystemTime) -> R<Vec<Value>> {
+        let mut made = Vec::new();
+        for (relative, path, kind) in produced_media(root, since) {
+            let Ok(data) = std::fs::read(&path) else { continue };
+            let name = relative.rsplit('/').next().unwrap_or(&relative).to_string();
+            let remaining = self.publication_remaining(turn)?;
+            if let Ok(card) = self.with_timeout(remaining, || self.upload_bytes(lp, turn, &name, kind, &data)) {
+                made.extend(media_entries(&card));
+            }
+        }
+        Ok(made)
     }
 
     /// One file stored in the chat, read back and compared: its card (`{"type": "file", …}`).
