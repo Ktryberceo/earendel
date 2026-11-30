@@ -25,6 +25,12 @@ pub fn about_the_run(note: &str) -> bool {
     note == italian || earendel_i18n::english_of(italian) == Some(note)
 }
 
+/// The note made of finish's `how_to_use` («Come si usa: …»), in either language.
+pub fn how_to_use(note: &str) -> bool {
+    let italian = "Come si usa: {}";
+    [Some(italian), earendel_i18n::english_of(italian)].into_iter().flatten().any(|head| note.starts_with(head.trim_end_matches("{}")))
+}
+
 /// `f` in the language of the person's request for this turn (the brief's `request_language`, which
 /// names it to the model too); a request that shows neither keeps the app's (live 2026-11-30: an Italian
 /// request was answered in English because only the app's language was read).
@@ -114,8 +120,15 @@ pub fn parts(d: &Delivered<'_>) -> Parts {
         if failed > 0 {
             out.facts.push(trf!("Comandi eseguiti da Arc non riusciti: {} su {} (sono in «Cosa ha fatto Arc»).", failed, ran));
         }
+        // How to use it, as finish states it (a service's routes, a library's import and one call): the
+        // answer's use line, one line of the model's text made inert, when the host's sentence gives no
+        // command (it quotes one in backticks), else a detail after it.
+        let typed = d.what.contains('`');
         for note in list(&d.acceptance["notes"]).iter().map(py::str_of) {
-            if about_the_run(&note) {
+            if how_to_use(&note) && !typed {
+                let line = pycompat::pyre!(r"`{3,}").sub("`", &pycompat::text::split_ws(&note).join(" "), 0);
+                out.result.push(inert(&line));
+            } else if about_the_run(&note) || how_to_use(&note) {
                 out.details.push(note);
             } else {
                 out.facts.push(note);

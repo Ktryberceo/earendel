@@ -1363,11 +1363,48 @@ pub fn delivery_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Value 
 /// arguments, else the script's own usage line, else `{"no_run": true}`, so the delivery shows no command
 /// rather than the bare file the job never ran bare successfully.
 pub fn delivery_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Value {
+    if let Some(service) = service_run(rows, exists) {
+        return service;
+    }
     let found = delivery_example(rows, exists);
     if !found.is_null() {
         return found;
     }
     script_run(rows, exists).or_else(|| usage_run(rows, exists)).unwrap_or_else(|| json!({"no_run": true}))
+}
+
+/// A service the job started in the background and then reached (live 2026-11-30, J7: «Done. It is a
+/// service in Node.», with no word on how to start it or where it answers): the background run of a
+/// project script (or `npm start`), and, when a later clean run at the open level named
+/// `localhost:PORT` or `127.0.0.1:PORT`, that address. A fenced level serves it on a leased port, so
+/// its address is not the one the person gets. `{"command", "chain", "service", "address"?}`.
+pub fn service_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
+    let address = pycompat::pyre!(r"(?:https?://)?(localhost|127\.0\.0\.1):(\d{2,5})\b");
+    for (at, row) in rows.iter().enumerate().rev() {
+        let (Some("background"), Some(line)) = (row.get("phase").and_then(Value::as_str), row.get("command").and_then(Value::as_str)) else { continue };
+        // A long run the host moved to the background is a program's run, not a service started.
+        if row.get("moved") == Some(&json!(true)) {
+            continue;
+        }
+        // One plain command (`node main.js`, `npm start`, `uvicorn main:app`); a script it names is still there.
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let skip = words.iter().take_while(|w| pycompat::pyre!(r"^[A-Za-z_]\w*=").is_search(w)).count();
+        let names_script = words.get(skip + 1).is_some_and(|w| pycompat::pyre!(r"\.(?:py|js|mjs|cjs|sh|bash|zsh)$").is_search(w));
+        if !and_parts(line).is_some_and(|p| p.len() == 1) || words.len() <= skip || (names_script && script_of(&words[skip..], &[], exists).is_none()) {
+            continue;
+        }
+        // Reached by a later clean run while it ran: then it is a service. The address is the person's
+        // only at the open level.
+        let Some((open, port)) = rows[at + 1..].iter().filter(|r| {
+            r["phase"] == "command" && r["ok"] == json!(true) && r["exit_code"] == json!(0) && r["stdout_head"].as_str().is_some_and(|o| !o.trim().is_empty())
+        }).find_map(|r| address.search(r["command"].as_str().unwrap_or("")).map(|m| (r["backend"] == "open", format!("http://{}:{}", m.group(1).unwrap_or(""), m.group(2).unwrap_or(""))))) else { continue };
+        let mut found = json!({"command": words.join(" "), "chain": true, "service": true});
+        if open {
+            found["address"] = json!(port);
+        }
+        return Some(found);
+    }
+    None
 }
 
 /// A command's top-level parts joined by `&&`, or None when it has anything else outside quotes (`;`, a
@@ -1535,7 +1572,9 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         tr("un’app con finestra")
     } else {
         match py::dget(contract, "role")?.as_str() {
+            // A project the job started and kept running as a service is one, whatever the request said.
             Some("backend") => tr("un servizio"),
+            _ if example.get("service") == Some(&json!(true)) => tr("un servizio"),
             Some("frontend") => tr("un sito"),
             _ => tr("un programma da riga di comando"),
         }
@@ -1600,9 +1639,33 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
             command = Some(entry.to_string());
         }
     }
+    // A service starts with the project's own start script (package.json), unless the job started it
+    // with another run, the one that answered at the address (live 2026-11-30, J7).
+    let role = py::dget(contract, "role")?;
+    let service = example.get("service") == Some(&json!(true));
+    let starts = service || role.as_str() == Some("backend");
+    let address = example.get("address").and_then(Value::as_str).filter(|_| service);
+    if starts {
+        let root = project_dir.map(|d| local_dir(d, &std::env::var("HOME").unwrap_or_default()));
+        if let Some(start) = root.and_then(|r| package_script(&r, "start")) {
+            if !service || command.as_deref() == Some(start.as_str()) {
+                // What another run printed is not what `npm start` prints.
+                if command.as_deref() != Some(start.as_str()) {
+                    output = None;
+                }
+                command = Some("npm start".to_string());
+            }
+        }
+    }
     let Some(dir) = project_dir else {
         return Ok((trf!("{} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.", text), Vec::new()));
     };
+    // Without a command the host saw run, it does not say what kind of program it is (a library, a
+    // program that needs a file): only that it is a project in its language.
+    if command.is_none() && !starts && role.as_str() != Some("frontend") {
+        text = trf!("È {}", tr("un progetto"));
+        text.push_str(&language.map_or(".".to_string(), |l| format!(" in {l}.")));
+    }
     let (ran, notes) = match &command {
         Some(c) => person_command(c, &local_dir(dir, &std::env::var("HOME").unwrap_or_default())),
         None => (String::new(), Vec::new()),
@@ -1617,14 +1680,25 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     // Support is never the headline: founder, 2026-11-30).
     if command.is_some() {
         let ticks = "`".repeat(1 + shown.split(|c| c != '`').map(str::len).max().unwrap_or(0));
+        let quoted = format!("{ticks}{shown}{ticks}");
         text.push(' ');
-        text.push_str(&trf!("Per usarlo: {} nella cartella del progetto.", format!("{ticks}{shown}{ticks}")));
+        text.push_str(&match (starts, address) {
+            (true, Some(address)) => trf!("Per avviarlo: {} nella cartella del progetto; risponde su {}.", quoted, address),
+            (true, None) => trf!("Per avviarlo: {} nella cartella del progetto.", quoted),
+            _ => trf!("Per usarlo: {} nella cartella del progetto.", quoted),
+        });
     }
     let mut how = Vec::new();
+    // The one setup command first, when the project declares dependencies and the person's Terminal does
+    // not already find them where the job put them (a fenced level's build/venv, build/node_modules).
+    let setup = setup_command(&local_dir(dir, &std::env::var("HOME").unwrap_or_default()), cargo).filter(|_| notes.is_empty());
     // The `cd` only before the command the answer shows; without one, nothing to type (live 2026-11-30:
     // «Per usarlo, apri il Terminale e scrivi: cd …» over a lone `cd`).
     if command.is_some() {
-        how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{shown}")).trim_start().to_string());
+        let typed = setup.iter().copied().chain([shown.as_str()]).collect::<Vec<_>>().join("\n");
+        how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{typed}")).trim_start().to_string());
+    } else if let Some(setup) = setup {
+        how.push(trf!("Per prepararlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{setup}")));
     }
     if let Some(folder) = folder {
         how.push(trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
@@ -1644,6 +1718,36 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         how.push(trf!("\n\nDurante le prove `{}` ha stampato `{}`.", ran, output).trim_start().to_string());
     }
     Ok((text, how))
+}
+
+/// The one command that installs what the project in `root` declares it needs: `npm install` for a
+/// package.json with dependencies, `pip install -r requirements.txt` for a requirement, `cargo build`
+/// for a Cargo dependency when the person runs it with cargo (`cargo`); none without any.
+pub fn setup_command(root: &std::path::Path, cargo: bool) -> Option<&'static str> {
+    let read = |name: &str| std::fs::read_to_string(root.join(name)).ok();
+    if let Some(package) = read("package.json").and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        let declared = |key: &str| package[key].as_object().is_some_and(|m| !m.is_empty());
+        return (declared("dependencies") || declared("devDependencies")).then_some("npm install");
+    }
+    if read("requirements.txt").is_some_and(|t| t.lines().map(str::trim).any(|l| !l.is_empty() && !l.starts_with('#'))) {
+        return Some("pip install -r requirements.txt");
+    }
+    let manifest = read("Cargo.toml").filter(|_| cargo)?;
+    let mut section = "";
+    let declared = manifest.lines().map(str::trim).any(|line| {
+        if line.starts_with('[') {
+            section = line;
+            return false;
+        }
+        matches!(section, "[dependencies]" | "[dev-dependencies]") && line.contains('=') && !line.starts_with('#')
+    });
+    declared.then_some("cargo build")
+}
+
+/// The command of a package.json script (`start`) in the project folder `root`, when it has one.
+pub fn package_script(root: &std::path::Path, name: &str) -> Option<String> {
+    let package: Value = serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).ok()?).ok()?;
+    package["scripts"][name].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 /// A run-only job's answer in the chat: the host's headline and Arc's report, no archive and no
