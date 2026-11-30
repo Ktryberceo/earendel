@@ -2297,7 +2297,13 @@ impl<'e> Rt<'e> {
         let live = self.get(turn, "developer_live")?;
         let part = |method: &str| -> R<String> { if live.is_null() { Ok(String::new()) } else { self.str(&self.sync(&live, Some(method), vec![])?) } };
         let (blocks, diffs, undo) = (part("answer_blocks")?, part("files_block")?, part("undo_card")?);
-        let title = if live.is_null() { answer::job_line(0, None) } else { part("job_line")? };
+        // The line's time runs from the request to this delivery (the turn's `started_at`, monotonic).
+        let started = self.get(turn, "started_at")?.as_f64();
+        let title = if live.is_null() {
+            answer::job_line(0, started.map(|s| monotonic() - s))
+        } else {
+            self.str(&self.sync(&live, Some("job_line"), started.map(pycompat::json::float).into_iter().collect())?)?
+        };
         // «Review or undo» stays in sight for a change to a project that was there before: in the app the
         // closed line's contents are only read by the panel, where a link is text (founder, 2026-11-30).
         let contract = self.get(turn, "developer_contract")?;

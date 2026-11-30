@@ -273,6 +273,17 @@ fn a_change_job_says_what_the_person_must_know_first() {
     }
 }
 
+/// Live 2026-11-30 (dist-alpha-ac85df72, «Fammi una pagina web con un conto alla rovescia…»): one model
+/// turn of 2 min 36 s, then write_file and finish; the line said «2 steps · 3 s», the time from the first
+/// call to the last. The line's time runs from the request (the turn's `started_at`) to the delivery.
+#[test]
+fn the_job_line_says_the_time_from_the_request_to_the_delivery() {
+    let state = story();
+    let started = crate::chat_agent::support::monotonic() - 162.0;
+    let line = earendel_i18n::in_english(|| state.job_line_from(Some(started)));
+    assert_eq!(line, "What Arc did · 2 steps · 2 min 42 s", "{line}");
+}
+
 /// A command's output that holds a `<details>` cannot open or close the line's block.
 #[test]
 fn nothing_inside_the_line_can_end_it() {
