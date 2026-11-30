@@ -92,7 +92,15 @@ fn a_message_in_the_chat_of_a_running_job_goes_to_that_job() {
         && String::from_utf8_lossy(c.body.as_deref().unwrap_or_default()).contains("lo passo al lavoro in corso"));
     assert!(saved, "the chat says the message went to the job");
 
-    // The job's own message again (a retry) and another chat are not messages to the job.
+    // Replaying the same correction must not enqueue the change a second time.
+    run(&host, async {
+        let writer = Writer::buffer();
+        handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), follow_up("a2", "chat-a", "Le lancette rosse.")).await.unwrap();
+        assert!(writer.written().await.starts_with(b"HTTP/1.1 200"));
+    });
+    assert_eq!(corrections.lock().unwrap().len(), 1, "the retried message changed the job once");
+
+    // Another chat is not a message to this job.
     run(&host, async {
         let writer = Writer::buffer();
         let _ = handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), follow_up("a3", "chat-b", "Un altro progetto.")).await;
