@@ -571,3 +571,28 @@ fn the_setup_command_comes_first_when_the_project_has_dependencies() {
         });
     }
 }
+
+/// A Python service the request did not call one (contract role «development»): the job started
+/// `python3 app.py` in the background and reached 127.0.0.1:5000, so it is said as a service, with that
+/// address; a long run the host moved to the background is a program's run, not a service.
+#[test]
+fn a_service_the_job_started_is_said_as_one() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let rows = vec![
+                json!({"phase": "background", "id": 1, "command": "python3 app.py"}),
+                json!({"phase": "command", "command": "curl -s http://127.0.0.1:5000/notes", "ok": true, "exit_code": 0, "backend": "open", "with_stdin": false, "stdout_head": "[]"}),
+            ];
+            let run = super::delivery_run(&rows, &|p: &str| p == "app.py");
+            let (what, _) = delivery_parts(&json!({"runtime": "python", "role": "development"}), None, &run, Some(DIR)).unwrap();
+            let said = if english {
+                "It is a service in Python. To start it: `python3 app.py` in the project folder; it answers at http://127.0.0.1:5000."
+            } else {
+                "È un servizio in Python. Per avviarlo: `python3 app.py` nella cartella del progetto; risponde su http://127.0.0.1:5000."
+            };
+            assert_eq!(what, said);
+            let moved = vec![json!({"phase": "background", "id": 1, "moved": true, "command": "python3 app.py big"}), rows[1].clone()];
+            assert_ne!(super::delivery_run(&moved, &|p: &str| p == "app.py")["service"], json!(true));
+        });
+    }
+}

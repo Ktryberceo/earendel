@@ -1570,7 +1570,9 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         tr("un’app con finestra")
     } else {
         match py::dget(contract, "role")?.as_str() {
+            // A project the job started and kept running as a service is one, whatever the request said.
             Some("backend") => tr("un servizio"),
+            _ if example.get("service") == Some(&json!(true)) => tr("un servizio"),
             Some("frontend") => tr("un sito"),
             _ => tr("un programma da riga di comando"),
         }
