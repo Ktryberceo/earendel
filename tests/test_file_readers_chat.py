@@ -145,6 +145,21 @@ class HostReads(unittest.TestCase):
         for name in ['a.mbox', 'b.ics', 'c.vcf', 'd.doc', 'e.rtf', 'f.odt', 'g.webarchive', 'h.epub', 'i.zip', 'j.tar.gz', 'k.tgz', 'terms.docx', 'slides.pptx']:
             self.assertTrue(media.is_document_name(name), name)
 
+    def test_pdf_layout_keeps_table_rows_and_the_original_reading_order(self):
+        class Page(dict):
+            def __init__(self, rows):
+                self.rows = rows
+
+            def extract_text(self, visitor_text):
+                for value, x, y in self.rows:
+                    visitor_text(value + '\n', [1, 0, 0, 1, 0, 0], [1, 0, 0, 1, x, y], {}, 12)
+                return '\n'.join(value for value, _, _ in self.rows)
+
+        table = Page([('Item', 50, 700), ('Fee', 150, 700), ('Cable', 50, 680), ('12.75', 150, 680)])
+        self.assertEqual(media.pdf_page_text(table), 'Item\tFee\nCable\t12.75')
+        columns = Page([('Left A', 50, 700), ('Left B', 50, 680), ('Right A', 350, 700), ('Right B', 350, 680)])
+        self.assertEqual(media.pdf_page_text(columns), 'Left A\nLeft B\nRight A\nRight B')
+
     def test_widget_values_and_unsupported_binary_text(self):
         page = {'/Annots': [types.SimpleNamespace(get_object=lambda: {
             '/Subtype': '/Widget', '/T': 'Subscriber', '/V': 'FORM-716'})]}

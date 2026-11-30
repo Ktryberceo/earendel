@@ -101,6 +101,32 @@ def ocr_pages(path, pages):
     return {int(n): t for n, t in answer.get('pages') or [] if isinstance(t, str) and t.strip()}
 
 
+def pdf_page_text(page):
+    """Keep consecutive cells drawn on one baseline together, in the PDF's text order."""
+    fragments = []
+
+    def visit(text, cm, tm, font, size):
+        if text.strip():
+            x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+            y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+            fragments.append((text.strip(), x, y))
+
+    plain = page.extract_text(visitor_text=visit)
+    # Only join whole consecutive lines. Complex fragments, including text runs within
+    # a paragraph, retain the parser's own spacing and line breaks.
+    if [value for value, _, _ in fragments] == plain.strip().splitlines():
+        rows = []
+        previous = None
+        for value, x, y in fragments:
+            if previous and abs(y - previous[1]) < 0.1 and x > previous[0]:
+                rows[-1] += '\t' + value
+            else:
+                rows.append(value)
+            previous = (x, y)
+        plain = '\n'.join(rows)
+    return '\n'.join([plain, *pdf_fields(page)])
+
+
 def pdf_fields(page):
     """AcroForm values live in widget annotations, outside a page's text stream."""
     lines = []

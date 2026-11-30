@@ -24,8 +24,8 @@ PATCHES = [
     PROJECT_REPLY_PATCH,
     ('open_webui/retrieval/loaders/pdf.py',
      '                text = page.extract_text()\n',
-     '                from earendel_media import pdf_fields\n'
-     '                text = "\\n".join([page.extract_text(), *pdf_fields(page)])\n'),
+     '                from earendel_media import pdf_page_text\n'
+     '                text = pdf_page_text(page)\n'),
     ('open_webui/retrieval/loaders/local.py',
      '            Document(\n                page_content=text,\n',
      '            Document(\n                page_content=checked_text(text),\n'),
