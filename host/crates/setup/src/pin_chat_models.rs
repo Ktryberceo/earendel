@@ -1865,7 +1865,7 @@ mod tests {
         };
         assert_eq!(params("qwen3.5:9b")["temperature"], 0.6);
         // 256K for every model, chat included (founder decision 2026-10-29, 5a1ebcc1).
-        assert_eq!(params("qwen3.5:9b")["num_ctx"], 262144);
+        assert_eq!(params("qwen3.5:9b")["num_ctx"], 32768);
         assert_eq!(params("qwen3.6:35b-coding")["num_ctx"], Profile::new(32768).unwrap().num_ctx_for("qwen3.6:35b-coding") as i64);
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();

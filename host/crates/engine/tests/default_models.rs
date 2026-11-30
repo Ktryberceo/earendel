@@ -90,11 +90,13 @@ fn the_levels_are_the_decided_models_under_the_names_callers_use() {
 #[test]
 fn the_working_model_and_its_window_per_memory_size() {
     let c = catalog();
-    let expected: [(u64, &str, u32, bool, bool); 7] = [
+    let expected: [(u64, &str, u32, bool, bool); 9] = [
         // (GiB, working model, its window, one model, Light resident beside it)
         (16, "Gemma 4 E4B", 32_768, true, false),
+        (18, "Gemma 4 E4B", 32_768, true, false),
         (24, "Gemma 4 E4B", 32_768, true, false),
         (32, "Gemma 4 12B", 262_144, true, false),
+        (36, "Gemma 4 12B", 262_144, false, true),
         (48, "Gemma 4 12B", 262_144, false, true),
         (64, "Inkling 2 Mini", 262_144, true, false),
         (96, "Inkling 2 Mini", 262_144, false, true),
@@ -114,7 +116,7 @@ fn the_working_model_and_its_window_per_memory_size() {
         let slots = plan.slots_for(working).unwrap_or(0);
         assert_eq!(slots, if ram >= 96 { 3 } else { 1 }, "{ram} GB: slots of {model}");
         // The documents model stays loaded beside it from 24 GB (on 16 GB, 6.0 + 3.8 > 9.2).
-        assert_eq!(plan.resident.iter().any(|r| r.role == Role::Embedding), ram >= 24, "{ram} GB: {:?}", plan.resident);
+        assert_eq!(plan.resident.iter().any(|r| r.role == Role::Embedding), ram >= 18 && ram != 36, "{ram} GB: {:?}", plan.resident);
         // A working Medium or Heavy fits with the margin every load needs beside the apps; Light is the
         // working model where none does (plan.rs).
         assert!(working == Role::Light || entry_memory_gb(e, 1) + earendel_engine::catalog::AVAILABLE_MARGIN_GB <= b + 1e-9, "{ram} GB: {model}");
@@ -215,5 +217,24 @@ fn no_pinned_model_is_marked_to_think_before_routing() {
     let c = Catalog::pinned();
     for e in c.entries.iter().chain(c.alternatives.iter()) {
         assert!(!e.router_thinks, "{}", e.title());
+    }
+}
+
+/// The capacity shown by Settings must agree with what the automatic residency plan actually
+/// keeps for work, including budgets near the transition between one and two chat models.
+#[test]
+fn the_working_resident_matches_settings_from_16_through_128_gib() {
+    let base = Catalog::pinned();
+    for ram in 16..=128 {
+        let budget = budget_gb(gib(ram), None);
+        let choices = base.choices(Some(budget));
+        let expected = choices.iter().find(|r| r["default"] == true).unwrap();
+        let c = catalog_for(ram);
+        let plan = Plan::with_mode(budget, &c.entries, MemoryMode::Auto.one_model(budget, &c.entries));
+        let working = plan.working_level().unwrap();
+        let entry = c.entries.iter().find(|e| e.role == working).unwrap();
+        assert_eq!(entry.title(), expected["title"].as_str().unwrap(), "{ram} GiB");
+        assert_eq!(entry.ctx as u64, expected["window"].as_u64().unwrap(), "{ram} GiB");
+        assert!(plan.resident_gb() <= budget + 1e-9, "{ram} GiB");
     }
 }

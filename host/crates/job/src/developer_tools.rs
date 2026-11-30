@@ -104,11 +104,13 @@ pub fn tool_context_bytes() -> usize {
     TOOL_CONTEXT_BYTES * actor_num_ctx() as usize / 65536
 }
 
-/// Models whose actor context is measured on this Mac. Heavy at 262144 (2026-10-29): n_ctx 262144 with a KV
-/// cache of 5,120 MiB plus 512 MiB for the MTP layer, all on the GPU, loaded in 12.6 s, no swap growth; the
-/// needle was found at about 19K and 107K tokens (session C). Light and Medium at 262144 too: founder decision
-/// 2026-10-29, "256k è il minimo per ogni servizio" (they fit: 15.4 and 34.9 GB on the GPU, session C).
-pub const MODEL_NUM_CTX: [(&str, i64); 3] = [("qwen3.6:35b-coding", 262144), ("qwen3.5:9b", 262144), ("qwen3.8:27b", 262144)];
+/// The shipped working windows when the engine has not reported the window of this load yet.
+pub const MODEL_NUM_CTX: [(&str, i64); 3] = [("qwen3.6:35b-coding", 262144), ("qwen3.5:9b", 32768), ("qwen3.8:27b", 262144)];
+
+/// Profile for callers without a served-window reading, capped by any smaller caller setting.
+pub fn fallback_context(model: &str, configured: i64) -> i64 {
+    MODEL_NUM_CTX.iter().find(|(name, _)| *name == model).map_or(configured, |(_, ctx)| configured.min(*ctx))
+}
 
 /// `MODEL_NUM_CTX`, empty when EARENDEL_ACTOR_NUM_CTX is set: a bench A/B sets one context for every model.
 pub fn model_num_ctx() -> Vec<(String, i64)> {
@@ -1614,8 +1616,7 @@ mod model_context_tests {
         cfg.tool_context_bytes = TOOL_CONTEXT_BYTES;
         cfg.model_num_ctx = MODEL_NUM_CTX.iter().map(|(m, n)| (m.to_string(), *n)).collect();
         assert_eq!(cfg.num_ctx_for("qwen3.6:35b-coding"), 262144);
-        // Founder decision 2026-10-29: 256K for every model.
-        assert_eq!((cfg.num_ctx_for("qwen3.8:27b"), cfg.num_ctx_for("qwen3.5:9b")), (262144, 262144));
+        assert_eq!((cfg.num_ctx_for("qwen3.8:27b"), cfg.num_ctx_for("qwen3.5:9b")), (262144, 32768));
         assert_eq!(cfg.num_ctx_for("another-model"), 65536);
         assert_eq!(cfg.view_bytes_for("qwen3.6:35b-coding"), 4 * TOOL_CONTEXT_BYTES);
         assert_eq!(cfg.view_bytes_for("qwen3.8:27b"), 4 * TOOL_CONTEXT_BYTES);

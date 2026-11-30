@@ -56,6 +56,17 @@ class DocumentContext(unittest.TestCase):
         self.assertNotIn("context", large["files"][0], "searched, not sent whole")
         self.assertNotIn("context", large["messages"][1]["files"][0])
 
+    def test_light_shares_its_document_budget_across_unique_files_and_utf8(self):
+        model = "qwen3.5:9b"
+        body = body_with("a", "report.txt", model)
+        body["files"].append({"type": "file", "id": "b", "name": "notes.txt"})
+        text = "🦔" * 20_000
+        records = {k: {"status": "processing", "content": text} for k in ("a", "b")}
+        self.assertTrue(self.choose(body, records)["reading"])
+        pieces = [item["content"] for item in body["files"]]
+        self.assertTrue(all(piece and text.startswith(piece) for piece in pieces))
+        self.assertLessEqual(sum(cb.estimate_text(piece) for piece in pieces), cb.prompt_budget(model) // 2)
+
     def test_a_long_text_with_a_pointed_question_goes_whole_when_it_fits(self):
         """Live final27m: 121 KB of plain text, about 35 thousand tokens, three planted facts asked at once.
         Three retrieved pieces may miss one; the whole text fits Heavy's context and its prefill time."""

@@ -56,6 +56,19 @@ fn commands_take_no_shell_and_pin_local_endpoints() {
 }
 
 #[test]
+fn external_clients_compact_at_the_light_window() {
+    let dir = scratch("light-window");
+    let model = json!("qwen3.5:9b");
+    let (argv, _) = agent_command("codex", b"/c", &model, b"p", &dir, &dir, "11434").unwrap();
+    assert!(argv.contains(&b"model_context_window=32768".to_vec()));
+    let (_, env) = agent_command("goose", b"/g", &model, b"p", &dir, &dir, "11434").unwrap();
+    assert_eq!(env.iter().find(|(k, _)| k == b"GOOSE_CONTEXT_LIMIT").unwrap().1, b"32768");
+    agent_command("opencode", b"/o", &model, b"p", &dir, &dir, "11434").unwrap();
+    let config: Value = serde_json::from_slice(&std::fs::read(OsStr::from_bytes(&[&dir[..], b"/opencode.json"].concat())).unwrap()).unwrap();
+    assert_eq!(config["provider"]["ollama"]["models"]["qwen3.5:9b"]["limit"]["context"], 32768);
+}
+
+#[test]
 fn profile_confines_network_writes_and_reads() {
     let dir = scratch("profile");
     let profile = sandbox_profile(&dir, &dir, &[], "50123").unwrap();

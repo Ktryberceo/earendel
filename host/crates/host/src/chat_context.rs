@@ -2,7 +2,7 @@
 //!
 //! OLLAMA_CONTEXT_LENGTH is only the default used when a request omits num_ctx.
 //! A request can still ask for less, and that reloads the model at the smaller
-//! window. Earendel's three chat models always send CHAT_NUM_CTX. The vision
+//! window. Each chat model sends its configured slot window. The vision
 //! fallback and other programs on this Mac are separate requests.
 
 use crate::resident_model::io::{self, PyExc, PyResult};
@@ -42,8 +42,6 @@ Write in the language of the conversation.
 
 /// Heavy chats at 262144, measured on this Mac on 2026-10-29 (`developer_tools::MODEL_NUM_CTX`).
 pub const HEAVY_CHAT: (&str, i128) = ("qwen3.6:35b-coding", 262144);
-/// The smallest context any model gets, in the chat and in projects (founder decision 2026-10-29).
-/// Light and Medium fit at 262144 on this Mac (context study, session C: 15.4 and 34.9 GB on the GPU).
 /// Arc's instructions in the chat (pin-chat-models.py `FILE_SYSTEM`). The chat filter puts them first
 /// in every request's system message (context_budget.arc_system), written there by `budget_source`.
 pub const ARC_SYSTEM: &str = concat!(
@@ -128,11 +126,9 @@ impl Profile {
         })
     }
 
-    /// `MODEL_NUM_CTX` of a profile: every chat model at [`MINIMUM_NUM_CTX`], whatever the profile
-    /// (founder decision 2026-10-29: "256k è il minimo per ogni servizio"; the 8192 profile only
-    /// lowers the compaction thresholds).
+    /// The same shipped windows as project jobs; the profile only changes chat compaction.
     pub fn models_for(_chat_num_ctx: i128) -> Vec<(String, i128)> {
-        CHAT_MODELS.iter().map(|m| (m.to_string(), if *m == HEAVY_CHAT.0 { HEAVY_CHAT.1 } else { MINIMUM_NUM_CTX })).collect()
+        earendel_job::developer_tools::MODEL_NUM_CTX.iter().map(|(name, ctx)| (name.to_string(), i128::from(*ctx))).collect()
     }
 
     /// `chat_num_ctx_for(model_id)`.
@@ -194,15 +190,20 @@ pub fn chat_db() -> Option<std::path::PathBuf> {
 mod tests {
     use super::*;
 
-    /// Founder decision 2026-10-29: "256k è il minimo per ogni servizio". Every context this host
-    /// sets for a model, in the chat and in projects, is at least 262144 (rc1 fixes had lowered the
-    /// chat to 131072 for speed; reverted).
     #[test]
-    fn no_configured_context_is_below_256k() {
+    fn the_light_job_and_chat_fit_the_shipped_gemma_before_engine_discovery() {
+        let light = "qwen3.5:9b";
+        let chat = Profile::new(262144).unwrap();
+        let job = earendel_job::developer_tools::ToolsConfig::default();
+        assert_eq!((chat.num_ctx_for(light), job.num_ctx_for(light)), (32768, 32768));
+    }
+
+    #[test]
+    fn medium_heavy_and_unlisted_models_keep_their_full_context() {
         const MINIMUM: i128 = 262144;
         for profile in [32768, 8192] {
             let profile = Profile::new(profile).unwrap();
-            for model in CHAT_MODELS {
+            for model in ["qwen3.8:27b", HEAVY_CHAT.0] {
                 let n = profile.num_ctx_for(model);
                 assert!(n >= MINIMUM, "chat context of {model} is {n} ({} profile)", profile.chat_num_ctx);
             }
@@ -211,7 +212,7 @@ mod tests {
         // Fallbacks included: a model outside the table (vision) and Open WebUI's default params.
         assert_eq!(Profile::new(32768).unwrap().num_ctx_for("qwen3-vl:8b"), MINIMUM);
         let projects = earendel_job::developer_tools::model_num_ctx();
-        for model in CHAT_MODELS {
+        for model in ["qwen3.8:27b", HEAVY_CHAT.0] {
             let n = projects.iter().find(|(m, _)| m == model).map(|(_, n)| i128::from(*n)).unwrap_or(0);
             assert!(n >= MINIMUM, "project context of {model} is {n}");
         }
@@ -246,7 +247,8 @@ mod tests {
             for model in CHAT_MODELS {
                 let params: String = db.query_row("SELECT params FROM model WHERE id = ?1", [model], |row| row.get(0)).unwrap();
                 let params: Value = serde_json::from_str(&params).unwrap();
-                assert_eq!(params, json!({"keep": 1, "num_ctx": 262144, "compact_token_threshold": threshold}), "{model} at the {profile} profile");
+                let expected = if model == "qwen3.5:9b" { 32768 } else { 262144 };
+                assert_eq!(params, json!({"keep": 1, "num_ctx": expected, "compact_token_threshold": threshold}), "{model} at the {profile} profile");
             }
             drop(db);
             std::fs::remove_dir_all(&dir).unwrap();

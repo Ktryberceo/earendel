@@ -160,6 +160,9 @@ fn fake_router() -> (u16, Log) {
             Reply::Status(200, json!({"data": data}), vec![])
         }
         ("POST", "/models/load") => Reply::Status(200, json!({"success": true}), vec![]),
+        // The pinned llama-server's token count, which the engine asks before a local answer it cannot
+        // size by its bytes alone (codex/small-macs): these requests are a few words.
+        ("POST", "/v1/chat/completions/input_tokens") => Reply::Status(200, json!({"input_tokens": 64}), vec![]),
         ("POST", "/v1/chat/completions") if s.json()["stream"] == false => Reply::Status(
             200,
             json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "Locale"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}}),

@@ -124,7 +124,7 @@ pub const PROXY_BODY_BYTES: i128 = 8 * 1024 * 1024;
 /// 83k-token prompts to a 32k server and the MLX runner panicked (developer-review-v2.md).
 /// Each agent is told the limit so it compacts first; the proxy refuses inference bodies
 /// beyond about 4 bytes per token, a coarse bound that still stops such prompts.
-/// They run on Earendel's local models, so 256K like every service (founder decision 2026-10-29).
+/// Unknown clients use the largest shipped window. Known levels take their own window.
 pub const AGENT_CONTEXT_TOKENS: i64 = 262144;
 pub const PROXY_PROMPT_BYTES: i128 = AGENT_CONTEXT_TOKENS as i128 * 4;
 
@@ -225,6 +225,7 @@ pub fn agent_command(name: &str, binary: &[u8], model: &Value, prompt: &[u8], wo
         (b("CARGO_HOME"), join(&home, ".cargo")),
     ];
     let model_bytes = fs::bytes(model)?;
+    let context = crate::developer_tools::fallback_context(model.as_str().unwrap_or(""), AGENT_CONTEXT_TOKENS);
     let set = |env: &mut Vec<(Vec<u8>, Vec<u8>)>, key: &str, value: Vec<u8>| match env.iter().position(|(k, _)| k == key.as_bytes()) {
         Some(at) => env[at].1 = value,
         None => env.push((b(key), value)),
@@ -244,7 +245,7 @@ pub fn agent_command(name: &str, binary: &[u8], model: &Value, prompt: &[u8], wo
                 b("-m"),
                 model_bytes,
                 b("-c"),
-                b(&format!("model_context_window={AGENT_CONTEXT_TOKENS}")),
+                b(&format!("model_context_window={context}")),
                 b("--dangerously-bypass-approvals-and-sandbox"),
                 b("--skip-git-repo-check"),
                 b("--json"),
@@ -258,7 +259,7 @@ pub fn agent_command(name: &str, binary: &[u8], model: &Value, prompt: &[u8], wo
             let mut models = Map::new();
             // One Ollama slot serves requests in turn; a whole-file write on
             // Medium takes 8-11 min, beyond OpenCode's 5 min default.
-            let entry = json!({"name": model, "limit": {"context": AGENT_CONTEXT_TOKENS, "output": 8192}});
+            let entry = json!({"name": model, "limit": {"context": context, "output": 8192}});
             let models_value = match model.as_str() {
                 Some(key) => {
                     models.insert(key.to_string(), entry);
@@ -300,7 +301,7 @@ pub fn agent_command(name: &str, binary: &[u8], model: &Value, prompt: &[u8], wo
             set(&mut env, "GOOSE_MODE", b("auto"));
             set(&mut env, "GOOSE_DISABLE_KEYRING", b("1"));
             set(&mut env, "GOOSE_TELEMETRY_ENABLED", b("false"));
-            set(&mut env, "GOOSE_CONTEXT_LIMIT", b(&AGENT_CONTEXT_TOKENS.to_string()));
+            set(&mut env, "GOOSE_CONTEXT_LIMIT", b(&context.to_string()));
             vec![
                 binary.to_vec(),
                 b("run"),

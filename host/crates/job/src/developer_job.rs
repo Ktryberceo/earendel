@@ -818,12 +818,14 @@ impl Job {
     /// Exact critic input and fixed review settings, without actor/timing noise.
     pub fn review_identity(&self, messages: &Value) -> JR<String> {
         let schema = review::review_schema(dj::plan_schema())?;
+        let model = self.st().model.clone();
+        let ctx = crate::developer_tools::fallback_context(model.as_str().unwrap_or(""), crate::developer_tools::actor_num_ctx());
         let value = dict(vec![
-            ("model", self.st().model.clone()),
+            ("model", model),
             ("response_profile", s("review")),
             ("think", json!(false)),
             ("temperature", json!(0)),
-            ("num_ctx", json!(262144)),
+            ("num_ctx", json!(ctx)),
             ("schema", schema),
             ("messages", messages.clone()),
         ]);

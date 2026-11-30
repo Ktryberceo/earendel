@@ -631,8 +631,25 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     } else {
         vec![start_project_tool(), create_file_tool(), run_command_tool(), reply_tool()]
     };
+    // History is bounded in characters, and attachment previews follow the current question.
+    // Budget their UTF-8 bytes for the smallest router, leaving room for the template and reply.
+    let mut room = (32_768usize - 4096 - 1024).saturating_sub(system.len() + json!(&tools).to_string().len());
+    let mut recent = Vec::new();
+    for message in messages.iter().rev() {
+        let content = message["content"].as_str().unwrap_or("");
+        if content.len() > room && !recent.is_empty() {
+            break;
+        }
+        let mut message = message.clone();
+        if content.len() > room {
+            // The current question comes first; an unusually long list of file notes can follow.
+            message["content"] = json!(&content[..content.floor_char_boundary(room)]);
+        }
+        room = room.saturating_sub(content.len());
+        recent.push(message);
+    }
     let mut all = vec![json!({"role": "system", "content": system})];
-    all.extend(messages.iter().cloned());
+    all.extend(recent.into_iter().rev());
     // No output cap of Earendel's (audit 2026-11-29; founder: no output cap cuts a slow model): Ollama
     // emits a tool call only once it is whole, and a run_command with its typed inputs outgrew the
     // 320 / 600 tokens it had, ended with no text and fell to the chat as «truncated». The engine bounds

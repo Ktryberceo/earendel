@@ -240,8 +240,9 @@ task_listener_is_ours() {
   command="$(ps -ww -p "$pid" -o args= 2>/dev/null)" || return 1
   executable="$(ps -ww -p "$pid" -o comm= 2>/dev/null)" || return 1
   if [ "$command" = "$HOST_BIN" ] && [ "$executable" -ef "$HOST_BIN" ]; then return 0; fi
+  # Only a process name is matched here; mac-setup.sh runs no Python (tests/test_bundle_modules.py).
   case "${executable##*/}" in
-    Python|python|python3|python3.[0-9]*)
+    Python|python|python[0-9]|python[0-9].[0-9]*)
       for script in "$HOST_BIN" "${SCRIPT_DIR}/task_loop.py"; do
         case "$command" in "$executable $script"|"$executable -B $script") return 0 ;; esac
       done ;;
