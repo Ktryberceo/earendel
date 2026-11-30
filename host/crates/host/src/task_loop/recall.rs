@@ -552,11 +552,12 @@ pub async fn file_proof(host: &Host, message: &Value, contract: &Value, headers:
                 return Ok(Err("skill_mismatch"));
             }
         }
-        let suffix = contract.get("suffix").ok_or_else(|| Fail::new("KeyError", "'suffix'"))?;
-        let suffix = view::py_str(suffix);
-        if !pycompat::text::lower(&name).ends_with(&suffix) {
-            return Ok(Err("wrong_suffix"));
-        }
+        // The suffix is the one of the name the tool wrote, not the contract's guess from the wording
+        // (live test 2026-11-30, defect 12: «a LaTeX file» and «an SQL file» got `.txt`, so the written
+        // `.tex` and `.sql` were refused as `wrong_suffix` and the chat said no file was made).
+        contract.get("suffix").ok_or_else(|| Fail::new("KeyError", "'suffix'"))?;
+        let lowered = pycompat::text::lower(&name);
+        let suffix = lowered.rfind('.').map(|at| lowered[at..].to_string()).unwrap_or_default();
         let file_id = web::quote(&view::py_str(get(&card, "id")));
         let ex = host.exchange("GET", &format!("/api/v1/files/{file_id}"), headers, None, CHAT_TIMEOUT).await?;
         if ex.status != 200 {

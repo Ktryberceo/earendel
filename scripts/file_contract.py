@@ -111,10 +111,11 @@ def skill_tool_error(message):
             return value['skill_error']
     return None
 
-FILE_FAILURE = 'Non sono riuscito a creare un allegato verificato. Nessun file è stato salvato sulla Scrivania.'
+FILE_FAILURE = 'Non ho creato il file: in questa chat non ne è stato salvato nessuno.'
 FILE_INSTRUCTION = (
     'Questa richiesta richiede un allegato reale. Chiama write_file adesso con il contenuto completo '
-    'richiesto e un nome con estensione {suffix}. Usa il contesto della conversazione. '
+    'richiesto e un nome con estensione {suffix}, o quella del formato chiesto se è un altro (per esempio .tex per LaTeX, '
+    '.sql per SQL); per cambiare un file già creato in questa chat usa il suo stesso nome. Usa il contesto della conversazione. '
     'Non sostituire lo strumento con istruzioni o dichiarazioni di successo. '
     'Il salvataggio sul Mac avviene solo quando la persona usa Scarica.'
 )
@@ -128,7 +129,8 @@ SKILL_FILE_INSTRUCTION = (
 # The same in the English app (the host's file_contract.rs FILE_INSTRUCTION_EN, SKILL_FILE_INSTRUCTION_EN).
 FILE_INSTRUCTION_EN = (
     'This request needs a real attachment. Call write_file now with the complete requested content '
-    'and a name with the {suffix} extension. Use the conversation\'s context. '
+    'and a name with the {suffix} extension, or the one of the format asked for if it is another (for example .tex for '
+    'LaTeX, .sql for SQL); to change a file already made in this chat use its same name. Use the conversation\'s context. '
     'Do not replace the tool with instructions or claims of success. '
     'Saving on the Mac happens only when the person uses Download.'
 )
