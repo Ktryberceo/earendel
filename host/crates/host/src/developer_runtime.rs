@@ -1067,6 +1067,68 @@ pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> Stri
     }
 }
 
+/// The media type of a picture, video or sound a job's program may make, by its extension.
+pub fn media_type(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "aiff" | "aif" => "audio/aiff",
+        _ => return None,
+    })
+}
+
+/// The most files of this kind, and the largest, a delivery hands to the chat.
+const MEDIA_FILES: usize = 8;
+const MEDIA_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The pictures, videos and sounds the job's run made in the project `root` (`since`: the job's
+/// start), sorted by path: regular files only (no link is followed), at most three folders deep, never
+/// in hidden, dependency or host folders (`build/web-check`, `build/checker-*`). Live test 2026-11-30,
+/// item 8 follow-up: a chart the job made was not handed to the chat, only the ZIP of the sources.
+pub fn produced_media(root: &std::path::Path, since: std::time::SystemTime) -> Vec<(String, std::path::PathBuf, &'static str)> {
+    fn walk(dir: &std::path::Path, rel: &str, depth: usize, since: std::time::SystemTime, out: &mut Vec<(String, std::path::PathBuf, &'static str)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            let relative = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            if meta.is_dir() {
+                let skipped = name.starts_with('.') || ["node_modules", "target", "__pycache__", "venv", "site-packages"].contains(&name.as_str())
+                    || relative == "build/web-check" || relative.starts_with("build/checker");
+                if depth < 3 && !skipped {
+                    walk(&path, &relative, depth + 1, since, out);
+                }
+                continue;
+            }
+            let (Some(kind), true) = (media_type(&name), meta.file_type().is_file()) else { continue };
+            if meta.len() == 0 || meta.len() > MEDIA_BYTES || meta.modified().map_or(true, |at| at < since) {
+                continue;
+            }
+            out.push((relative, path, kind));
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, "", 0, since, &mut out);
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.truncate(MEDIA_FILES);
+    out
+}
+
 /// The folder a [`shell_path`] names (`~` expanded, backslash escapes removed).
 pub fn local_dir(dir: &str, home: &str) -> std::path::PathBuf {
     let expanded = match dir.strip_prefix('~') {
@@ -1891,17 +1953,25 @@ impl<'e> Rt<'e> {
         if let Some(f) = self.global("upload") {
             return self.call_global(&f, vec![lp.clone(), turn.clone(), result.clone()], Map::new(), Mode::Await);
         }
-        let boundary = format!("earendel-{}", uuid4_hex());
         let name = self.item(result, "name")?;
         let payload = self.item(result, "payload")?;
-        let mut raw = py::encode(&json!(format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: application/zip\r\n\r\n",
-            self.str(&name)?
-        )))?;
         let Some(data) = py::bytes_like(&payload) else {
             return Err(RtErr::raise("TypeError", format!("can't concat {} to bytes", py::type_name(&payload))));
         };
-        raw.extend_from_slice(&data);
+        let card = self.upload_bytes(lp, turn, &self.str(&name)?, "application/zip", &data)?;
+        self.set(turn, "developer_upload_id", card["id"].clone())?;
+        Ok(card)
+    }
+
+    /// One file stored in the chat, read back and compared: its card (`{"type": "file", …}`).
+    pub fn upload_bytes(&self, lp: &Value, turn: &Value, name: &str, content_type: &str, data: &[u8]) -> R<Value> {
+        let boundary = format!("earendel-{}", uuid4_hex());
+        let name = s(name);
+        let mut raw = py::encode(&json!(format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: {content_type}\r\n\r\n",
+            self.str(&name)?
+        )))?;
+        raw.extend_from_slice(data);
         raw.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
         let headers = self.headers_with(&self.item(turn, "auth")?, &[("content-type", &format!("multipart/form-data; boundary={boundary}"))])?;
         let (status, value) = self.exchange(lp, "POST", "/api/v1/files/?process=false", &headers, Some(raw), Some(20.0))?;
@@ -1913,15 +1983,14 @@ impl<'e> Rt<'e> {
         if !py::is_str(&identity) || !py::truthy(&identity) {
             return Err(RtErr::value("artifact_storage_failed"));
         }
-        self.set(turn, "developer_upload_id", identity.clone())?;
         let route = format!("/api/v1/files/{}/content", py::quote(&identity)?);
         let (status, actual) = self.exchange(lp, "GET", &route, &self.item(turn, "auth")?, None, Some(20.0))?;
-        let same = py::bytes_like(&actual).is_some_and(|a| a == data);
+        let same = py::bytes_like(&actual).is_some_and(|a| a == *data);
         if !py::eq(&status, &json!(200)) || !same {
             return Err(RtErr::value("artifact_verification_failed"));
         }
         let size = py::bytes_like(&actual).map(|a| a.len()).unwrap_or(0);
-        Ok(json!({"type": "file", "id": identity, "name": name, "size": size, "content_type": "application/zip"}))
+        Ok(json!({"type": "file", "id": identity, "name": name, "size": size, "content_type": content_type}))
     }
 
     /// `publication_remaining(turn)`: publication uses the original turn ceiling, never a fresh

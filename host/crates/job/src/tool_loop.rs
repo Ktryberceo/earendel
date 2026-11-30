@@ -299,6 +299,10 @@ const VISION_INSTEAD: &str = "No vision model can look at images in this job: do
 /// answered `repeated_call`).
 pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_shown_run", "background_running", "edit_required", "run_only"];
 
+/// The opening's line for a request to make a picture, a chart, a GIF, a sound or a video (live test
+/// 2026-11-30, item 8): the file is what the person wants; the delivery hands it to the chat.
+pub const MEDIA_NOTE: &str = "<deliverable>The person wants the file itself (a picture, a chart, a GIF, a sound or a video). Write one short script, run it so it writes that file in the project folder, look at the result, and call finish naming the file. No tests unless the request asks for them. The host gives the file to the person in the chat.</deliverable>";
+
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
 
@@ -1856,6 +1860,9 @@ impl Job {
         if contract["static_format"] == "html" {
             parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
         }
+        if earendel_core::developer_intent::asks_for_media_file(&py::str_of(&request)) {
+            parts.push(MEDIA_NOTE.to_owned());
+        }
         let brief = self.st().tl.brief.clone();
         if py::truthy(&brief) {
             let rendered = crate::developer_brief::render_for_model(&brief).map_err(JobError::from)?;
@@ -2325,6 +2332,11 @@ impl Job {
         } else if py::truthy(get(result, "ok")) && !py::truthy(get(result, "stdout")) && !py::truthy(get(result, "stderr")) {
             py::set(&mut feedback, "output", s("none"));
         }
+        // Said in words (live test 2026-11-30, item 7: a python_check that passed with «output: none» was
+        // followed by py_compile of the same file, to see whether it compiled).
+        if py::truthy(get(result, "ok")) && !py::truthy(get(result, "timed_out")) {
+            py::set(&mut feedback, "passed", s("yes: this check passed. When the program also ran as the person will run it, call finish."));
+        }
         let out = py::str_or_empty(get(result, "stdout"));
         if !py::truthy(get(result, "ok"))
             && profile == "rust_test"
@@ -2387,9 +2399,15 @@ impl Job {
     /// What a writer's refusal code means and what to do next, in plain words (audit 2026-11-29: the
     /// model read `restricted_file` alone and tried other names for several slow turns). None for a
     /// code that needs no sentence.
-    pub fn write_refusal_detail(&self, reason: &str) -> Option<String> {
+    pub fn write_refusal_detail(&self, reason: &str, open: bool) -> Option<String> {
         let cfg = self.cfg();
         Some(match reason {
+            // At the open level only the tool folders are refused (paths::open_parts): the sentence
+            // says that and where the file goes (live test 2026-11-30: it named .env, written freely there).
+            "restricted_file" if open => {
+                let make = if self.a().shell { ", or make it in build/ with run_command" } else { "" };
+                format!("write_file never writes in build/, node_modules/, target/, __pycache__/ or .earendel/ (the commands', the tools' and the host's folders): put the file elsewhere in the project, test data in tests/data/ or samples/{make}.")
+            }
             "restricted_file" => {
                 let build = if self.a().shell {
                     "a file under build/ (test data, scratch output) is made with run_command, for example mkdir -p build/data && printf 'a,b\\n' > build/data/sample.csv"
@@ -2443,11 +2461,11 @@ impl Job {
                     py::set(&mut failure, "detail", detail.clone());
                     // A content over the size of one file is caught by the plan's own limits.
                     if get(detail, "reason").as_str() == Some("limit_exceeded") && py::str_of(get(detail, "field")).ends_with(".content") {
-                        if let Some(hint) = self.write_refusal_detail("file_too_large") {
+                        if let Some(hint) = self.write_refusal_detail("file_too_large", h.workspace.terminal() == "open") {
                             py::set(&mut failure, "hint", s(&hint));
                         }
                     }
-                } else if let Some(detail) = self.write_refusal_detail(error.message()) {
+                } else if let Some(detail) = self.write_refusal_detail(error.message(), h.workspace.terminal() == "open") {
                     py::set(&mut failure, "detail", s(&detail));
                 }
                 return Ok(Some(failure));
@@ -3732,7 +3750,7 @@ impl Job {
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
-                if let Some(detail) = self.write_refusal_detail(&reason) {
+                if let Some(detail) = self.write_refusal_detail(&reason, h.workspace.terminal() == "open") {
                     py::set(&mut failure, "detail", s(&detail));
                 }
                 return Ok(failure);

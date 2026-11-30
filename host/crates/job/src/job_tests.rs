@@ -6691,7 +6691,14 @@ fn a_refused_write_says_why_and_what_to_do() {
     let build = guarded(&job, &h, "write_file", json!({"path": "build/test_data.txt", "content": "a,b\n"}), 1);
     assert_eq!(build["reason"], json!("restricted_file"), "{build}");
     let detail = py::str_of(&build["detail"]);
-    assert!(detail.contains("build/") && detail.contains("run_command") && detail.contains(".env"), "{detail}");
+    // At the open level (the default) .env is written like any file: the sentence names only the tool
+    // folders (live test 2026-11-30); a fenced level still names the hidden and secret names it refuses.
+    assert!(detail.contains("build/") && detail.contains("run_command") && !detail.contains(".env"), "{detail}");
+    *ws.level.lock().unwrap() = "strict".into();
+    let fenced = guarded(&job, &h, "write_file", json!({"path": "build/test_data2.txt", "content": "a,b\n"}), 5);
+    let fenced_detail = py::str_of(&fenced["detail"]);
+    assert!(fenced_detail.contains("build/") && fenced_detail.contains(".env"), "{fenced_detail}");
+    *ws.level.lock().unwrap() = String::new();
     let dotted = guarded(&job, &h, "write_file", json!({"path": "./util.py", "content": "X = 1\n"}), 2);
     assert_eq!(dotted["ok"], json!(true), "{dotted}");
     assert!(ws.files.lock().unwrap().contains_key("util.py"));
@@ -7403,4 +7410,70 @@ fn npm_test_summaries_are_read() {
     assert_eq!(test_evidence("node_test", "  2 passing (5ms)\n  1 failing\n"), Some((3, 1)));
     assert_eq!(test_evidence("node_test", "\u{2139} tests 2\n\u{2139} fail 0\n"), Some((2, 0)));
     assert_eq!(test_evidence("node_test", "nothing here"), None);
+}
+
+/// Live test 2026-11-30, item 7 (job 20261130T004110500Z-c95a0bd7, «a Python script that renames every
+/// .jpg in a folder to its date taken»): 34 minutes and 26 tool calls for a 9 KB standard-library script.
+/// The program ran right at turn 15 (its sample folder renamed, a second run renamed nothing); turns 16-24
+/// (6.8 min) built new test folders for cases the request never named (same-date collisions,
+/// big-endian EXIF, upper-case, truncated and empty files), ran the same runs again, and ran
+/// `py_compile` right after a python_check that had passed with «output: none». The guide it read
+/// first said «After the examples pass, run at least these» (empty, malformed, missing file, bad option,
+/// 300,000-line input, boundaries), and nothing said that passing runs are enough. What the model reads
+/// now: once the program runs as the person will and its checks pass, finish; nothing that already
+/// passed is run again; a passing check says it passed.
+#[test]
+fn the_model_is_told_that_passing_checks_are_enough_to_finish() {
+    for level in ["open", "protected", "strict"] {
+        let (system, _, _, guides) = what_the_model_reads_for(level, "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+        let finishing = system.split("<finishing>").nth(1).unwrap_or("");
+        assert!(finishing.contains("Passing runs are enough"), "{level}: {finishing}");
+        assert!(finishing.contains("Do not run again what already passed"), "{level}: {finishing}");
+        let verify = &guides.iter().find(|(name, _)| name == "verify-like-the-user").expect("the guide is offered").1;
+        assert!(!verify.contains("run at least these"), "{level}: the guide still asks for every edge case");
+        assert!(verify.contains("call finish"), "{level}: {verify}");
+    }
+    // A check that passed says so in words.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    ws.results.lock().unwrap().insert("python_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_check", "path": ""}), 1);
+    assert!(py::str_of(&check["passed"]).starts_with("yes"), "{check}");
+    ws.results.lock().unwrap().insert("python_check".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "SyntaxError"}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_check", "path": "main.py"}), 2);
+    assert!(check.get("passed").is_none(), "{check}");
+}
+
+/// Live test 2026-11-30, item 8: the job made for «Make a JPEG chart…» is told the file is the delivery:
+/// one short script, run it, finish naming the file, no tests unless asked. Other requests are not.
+#[test]
+fn a_media_request_is_told_the_file_is_the_delivery() {
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.");
+    assert!(user.contains(crate::tool_loop::MEDIA_NOTE), "{user}");
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+    assert!(!user.contains("<deliverable>"), "{user}");
+}
+
+/// Live test 2026-11-30, item 7 (turns T8-T9, 4.7 min): at the open level `write_file build/make_sample.py`
+/// was refused with a sentence naming `.env` and secret-looking names (written freely at that level), and
+/// nothing had said before that write_file never writes in build/. The opening says where test data
+/// goes, and the open level's refusal says in one sentence why and where to put the file instead.
+#[test]
+fn a_write_under_build_is_explained_before_and_after_at_the_open_level() {
+    let (system, _, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+    assert!(system.contains("write_file never writes in build/") && system.contains("tests/data/"), "{system}");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let build = guarded(&job, &h, "write_file", json!({"path": "build/make_sample.py", "content": "print(2)\n"}), 1);
+    assert_eq!(build["reason"], json!("restricted_file"), "{build}");
+    let detail = py::str_of(&build["detail"]);
+    assert!(detail.contains("tests/data/") && detail.contains("run_command") && !detail.contains(".env"), "{detail}");
 }

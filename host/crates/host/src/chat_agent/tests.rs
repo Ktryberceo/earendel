@@ -1167,3 +1167,39 @@ fn the_classifier_call_has_no_output_cap_that_cuts_a_long_command() {
     assert_eq!(action["route"], json!("command"));
     assert!(action["command"].as_str().unwrap().len() > 6000);
 }
+
+/// Live test 2026-11-30, item 8: «Make a JPEG chart of these numbers…» went to a one-off command, which
+/// printed matplotlib's version and could make no chart. A request to make a picture, a chart, a GIF, a
+/// sound or a video file is the project job by rule, in English and Italian, without the classifier; a
+/// question about one, an interactive page and a chart in the chat's answer are not.
+#[test]
+fn a_request_to_make_a_media_file_is_the_project_job_by_rule() {
+    let route_of = |text: &str| {
+        let mut routes = Routes::new();
+        let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+        let mut never = |_: Value, _: bool| -> Result<Value, AgentError> { Ok(json!({"route": "command", "command": "python3 -c 'import matplotlib'"})) };
+        let mut idle = Script::new(vec![]);
+        route_request(&mut body, false, None, Some(&mut never), &mut routes, None, &mut idle).unwrap().unwrap()
+    };
+    for text in [
+        "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.",
+        "Make an animated GIF of a bouncing ball.",
+        "Create a short WAV sound of a doorbell",
+        "Generate an MP4 video of a spinning cube",
+        "Draw me a PNG image of a red circle on white",
+        "Fammi un grafico in PNG delle vendite: gennaio 10, febbraio 14, marzo 9",
+        "Crea una GIF animata di una palla che rimbalza",
+        "Generami un file audio con un la a 440 Hz",
+        "Disegnami un'immagine JPEG di un tramonto stilizzato",
+    ] {
+        let route = route_of(text);
+        assert_eq!((route["route"].clone(), route["source"].clone()), (json!("develop"), json!("rule")), "{text}: {route}");
+    }
+    for text in [
+        "How do I make a chart in Excel?",
+        "Come si fa un grafico a torta?",
+        "Make an interactive chart page for my sales",
+    ] {
+        assert!(!di::asks_for_media_file(text), "{text}");
+    }
+}
