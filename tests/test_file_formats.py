@@ -344,6 +344,64 @@ class RichPdfTests(unittest.TestCase):
             self.assertIn(words, text)
 
 
+LIGHTHOUSES = """# Lighthouses
+
+## Table of Contents
+
+- Introduction
+- How they work
+- Today
+
+## Introduction
+
+Lighthouses guided ships along dangerous coasts for centuries.
+
+## How they work
+
+A lamp and a lens send a beam far out to sea.
+
+### The lens
+
+A Fresnel lens bends the light into one beam.
+
+## Today
+
+Most lighthouses are automated.
+"""
+
+@unittest.skipUnless(fpdf_present(), 'the bundle\'s fpdf2 and pypdf (packaging/open-webui/requirements.txt)')
+class PdfOutlineAndTableTests(unittest.TestCase):
+    """Live 2026-11-30 (f711d93c, items 39 and 40): a PDF asked «with a table of contents» had a bullet list
+    with no page numbers and no outline."""
+
+    @staticmethod
+    def read(content, name='a.pdf'):
+        from pypdf import PdfReader
+        return PdfReader(io.BytesIO(writer.prepare(name, content)[1]))
+
+    def test_headings_are_the_outline_and_a_contents_heading_lists_them_with_pages(self):
+        reader = self.read(LIGHTHOUSES)
+        def titles(items):
+            return [titles(i) if isinstance(i, list) else i.title for i in items]
+        self.assertEqual(titles(reader.outline), ['Lighthouses', ['Introduction', 'How they work', ['The lens'], 'Today']])
+        contents = reader.pages[0].extract_text()
+        for name in ('Introduction', 'How they work', 'The lens', 'Today'):
+            self.assertRegex(contents, re.escape(name) + r'[ .]*\d', f'{name} with its page number')
+        self.assertNotIn('•', contents, 'the model\'s own list is replaced by the real contents')
+        body = ''.join(page.extract_text() for page in reader.pages[1:])
+        self.assertIn('Fresnel', body)
+        # Italian, and a [TOC] marker.
+        italian = self.read('# Fari\n\n## Indice\n\n## Storia\n\nTesto.\n')
+        self.assertRegex(italian.pages[0].extract_text(), r'Storia[ .]*\d')
+        marked = self.read('# Guide\n\n[TOC]\n\n## Part one\n\nText.\n')
+        self.assertRegex(marked.pages[0].extract_text(), r'Part one[ .]*\d')
+        self.assertNotIn('[TOC]', marked.pages[0].extract_text())
+        # Without a contents heading: the outline only, no extra page.
+        plain_doc = self.read('# Notes\n\n## One\n\nText.\n')
+        self.assertEqual(len(plain_doc.pages), 1)
+        self.assertEqual(titles(plain_doc.outline), ['Notes', ['One']])
+
+
 # Live 2026-11-30 (item 4): every cell an inline string, typed totals, the sheet named «Foglio» in English.
 BUDGET = """# Monthly Budget — Illustrative 2026 (replace values with actual figures)
 

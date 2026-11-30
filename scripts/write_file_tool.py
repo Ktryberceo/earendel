@@ -864,6 +864,8 @@ PDF_FONTS = {'Body': {'': 'Arial.ttf', 'B': 'Arial Bold.ttf', 'I': 'Arial Italic
                       'BI': 'Courier New Bold Italic.ttf'}}
 PDF_SIGNS = 'Arial Unicode.ttf'
 PDF_HEADING = {1: 20, 2: 16, 3: 13.5}
+# A heading that asks for a table of contents (or a [TOC] line): the real one, with page numbers, goes there.
+TOC_HEADINGS = {'contents', 'table of contents', 'indice', 'sommario', 'indice dei contenuti'}
 
 
 def fpdf_markdown(runs: list, base_bold=False) -> str:
@@ -929,15 +931,56 @@ def pdf_bytes(text: str) -> bytes:
         if pdf.get_y() > pdf.t_margin + 0.5:
             pdf.ln(mm)
 
-    for block in md_document(text):
+    blocks = md_document(text)
+    # Every heading is an entry of the PDF's outline (bookmarks); a contents heading or a [TOC] line gets
+    # fpdf2's own table of contents with page numbers and links, in place of the list written under it
+    # (live 2026-11-30, item 40: a bullet list, no page numbers, no outline).
+    top = min([b[1] for b in blocks if b[0] == 'heading'] or [1])
+    previous, contents_done, skip_items = -1, False, False
+
+    def is_contents(block):
+        if block[0] == 'heading':
+            return plain(block[2]).strip().rstrip(':').strip().lower() in TOC_HEADINGS
+        return block[0] == 'lines' and len(block[1]) == 1 and plain(block[1][0]).strip().upper() == '[TOC]'
+
+    def place_contents(index):
+        from fpdf.fonts import TextStyle
+        from fpdf.outline import TableOfContents
+        entries = sum(1 for b in blocks[index + 1:] if b[0] == 'heading')
+        room = pdf.h - pdf.b_margin - pdf.get_y()
+        need = entries * 6.5 - room
+        pages = 1 + (max(0, int(need // (pdf.h - pdf.t_margin - pdf.b_margin)) + 1) if need > 0 else 0)
+        toc = TableOfContents(text_style=TextStyle(font_family=body, font_size_pt=11), level_indent=6, line_spacing=1.6)
+        pdf.insert_toc_placeholder(toc.render_toc, pages=pages)
+
+    for index, block in enumerate(blocks):
         kind = block[0]
         pdf.set_x(pdf.l_margin)
+        if skip_items and kind == 'item':
+            continue
+        skip_items = False
+        if not contents_done and is_contents(block):
+            contents_done = True
+            if kind == 'heading':
+                size = PDF_HEADING.get(block[1], 12)
+                gap(size * 0.35)
+                pdf.set_font(body, 'B', size)
+                pdf.multi_cell(0, size * 0.48, clean(fpdf_markdown(block[2], base_bold=True)), markdown=True, align='L',
+                               new_x='LMARGIN', new_y='NEXT')
+                pdf.ln(size * 0.15)
+            pdf.set_font(body, '', 11)
+            place_contents(index)
+            skip_items = True
+            continue
         if kind == 'break':
             if pdf.get_y() > pdf.t_margin + 0.5:
                 pdf.add_page()
         elif kind == 'heading':
             size = PDF_HEADING.get(block[1], 12)
             gap(size * 0.35)
+            level = min(block[1] - top, previous + 1)
+            pdf.start_section(clean(plain(block[2]).strip()) or ' ', level)
+            previous = level
             pdf.set_font(body, 'B', size)
             pdf.multi_cell(0, size * 0.48, clean(fpdf_markdown(block[2], base_bold=True)), markdown=True, align='L',
                            new_x='LMARGIN', new_y='NEXT')
