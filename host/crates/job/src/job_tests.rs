@@ -7584,11 +7584,42 @@ fn a_media_request_is_not_sent_to_look_at_the_picture_and_keeps_one_python_envir
     assert!(!user.contains("look at the result"), "{user}");
     assert!(user.contains("the host checks the file"), "{user}");
     let kept = earendel_address::support_dir().join("media/python");
+    assert!(user.contains(&crate::tool_loop::media_env_note(&kept)), "{user}");
     let kept = kept.to_string_lossy();
-    assert!(user.contains(&format!("<python_env path=\"{kept}\">")), "{user}");
-    assert!(user.contains(&format!("\"{kept}/bin/python3\" -m pip install")) && user.contains(&format!("python3 -m venv \"{kept}\"")), "{user}");
+    assert!(user.contains(&format!("\"{kept}/bin/python3\" -m pip install")), "{user}");
     let (_, user, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
     assert!(!user.contains("<python_env"), "{user}");
+}
+
+/// Job-speed timelines of 2026-11-30, row 4: picture jobs spent ≈940 s probing which Python and which
+/// packages exist, and two runs failed with exit 127 because the kept environment's path, which has a
+/// space («Application Support»), was typed unquoted (copied from the note's bare `path` attribute). The
+/// note names the environment only in a quoted command that runs as written, and lists the packages
+/// really installed there, read when the note is built, in one line.
+#[test]
+fn the_kept_python_is_named_quoted_with_the_packages_it_really_has() {
+    let base = std::env::temp_dir().join(format!("earendel-kept python {}", std::process::id()));
+    let kept = base.join("media/python");
+    let missing = crate::tool_loop::media_env_note(&kept);
+    assert!(missing.contains(&format!("python3 -m venv \"{}\"", kept.display())), "{missing}");
+    let site = kept.join("lib/python3.15/site-packages");
+    for dir in ["numpy-2.5.5.dist-info", "matplotlib-3.11.2.dist-info", "pip-26.2.2.dist-info", "pillow-13.0.0.dist-info", "numpy"] {
+        std::fs::create_dir_all(site.join(dir)).unwrap();
+    }
+    std::fs::create_dir_all(kept.join("bin")).unwrap();
+    let python = kept.join("bin/python3");
+    std::fs::write(&python, "#!/bin/sh\necho ran \"$@\"\n").unwrap();
+    std::fs::set_permissions(&python, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let note = crate::tool_loop::media_env_note(&kept);
+    assert!(!note.contains('\n') && note.len() < 600, "one short line: {note}");
+    assert!(note.contains("matplotlib, numpy, pillow"), "the installed packages, sorted, pip left out: {note}");
+    assert!(!note.contains("path=") && !note.contains("-m venv"), "no bare path to copy, nothing to create: {note}");
+    // The command as the note writes it runs as written in a shell, the space in the path included.
+    let quoted = format!("\"{}/bin/python3\"", kept.display());
+    assert!(note.contains(&quoted), "{note}");
+    let out = std::process::Command::new("/bin/sh").arg("-c").arg(format!("{quoted} make.py")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ran make.py");
+    std::fs::remove_dir_all(&base).unwrap();
 }
 
 /// Live test 2026-11-30, item 7 (turns T8-T9, 4.7 min): at the open level `write_file build/make_sample.py`
