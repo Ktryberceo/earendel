@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import mimetypes
+import os
 import re
 import threading
 import uuid
@@ -366,7 +367,7 @@ class Tools:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
         :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
-        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e pptx scrivi il testo in Markdown (# titoli, - elenchi, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per xlsx e csv righe CSV o una tabella Markdown.
+        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e pptx scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga *** per una linea, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per xlsx e csv righe CSV o una tabella Markdown.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         supplied = metadata.get('earendel_file_contract')
@@ -629,14 +630,321 @@ def md_rows(text: str) -> list:
     return [value for kind, value in md_blocks(text) if kind == 'row']
 
 
-# Size and leading of each block in the PDF; the wrap width follows the size (Helvetica, A4, 50 pt margins).
+# Inline Markdown as runs: (text, bold, italic, code, link). Live 2026-11-30: «make the total bold» could
+# not happen because every mark was taken away before the file was written.
+INLINE = re.compile(
+    r'!\[(?P<alt>[^\]]*)\]\([^)]*\)'
+    r'|\[(?P<label>[^\]]+)\]\((?P<url>[^)\s]+)\)'
+    r'|`(?P<code>[^`]+)`'
+    r'|\*\*(?P<b1>.+?)\*\*|(?<!\w)__(?P<b2>.+?)__(?!\w)'
+    r'|(?<![\w*])\*(?=\S)(?P<i1>.+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=\S)(?P<i2>.+?)(?<=\S)_(?![\w_])')
+
+
+def md_runs(text: str, bold=False, italic=False, link=None) -> list:
+    """`text` as runs (text, bold, italic, code, link), the marks taken away; nested marks add up."""
+    runs, at = [], 0
+    for match in INLINE.finditer(text):
+        if match.start() > at:
+            runs.append((text[at:match.start()], bold, italic, False, link))
+        group = next(name for name in ('alt', 'label', 'code', 'b1', 'b2', 'i1', 'i2') if match.group(name) is not None)
+        value = match.group(group)
+        if group == 'alt':
+            if value:
+                runs.append((value, bold, italic, False, link))
+        elif group == 'label':
+            runs.extend(md_runs(value, bold, italic, match.group('url')))
+        elif group == 'code':
+            runs.append((value, bold, italic, True, link))
+        elif group in ('b1', 'b2'):
+            runs.extend(md_runs(value, True, italic, link))
+        else:
+            runs.extend(md_runs(value, bold, True, link))
+        at = match.end()
+    if at < len(text):
+        runs.append((text[at:], bold, italic, False, link))
+    return [run for run in runs if run[0]]
+
+
+def plain(runs: list) -> str:
+    return ''.join(run[0] for run in runs)
+
+
+TABLE_ROW = re.compile(r'\|.*\|')
+RULE_ROW = re.compile(r':?-{1,}:?')
+
+
+def md_document(text: str) -> list:
+    """The content as a document for PDF and Word: ('heading', level, runs), ('lines', [runs, ...]) for a
+    paragraph whose line breaks are kept, ('item', level, label or None, runs), ('table', rows, aligns)
+    with rows of Markdown cell text and aligns 'L'|'R'|'C'|None per column, ('code', text), ('rule',) for
+    a *** or ___ line, ('break',) for a --- line (a new page, as the tool's description says)."""
+    blocks, lines, para = [], text.replace('\r\n', '\n').split('\n'), []
+
+    def close():
+        if para:
+            blocks.append(('lines', list(para)))
+            para.clear()
+
+    index = 0
+    while index < len(lines):
+        raw = lines[index].rstrip()
+        bare = raw.strip()
+        index += 1
+        fence = re.match(r'(```|~~~)', bare)
+        if fence:
+            close()
+            code = []
+            while index < len(lines) and not lines[index].strip().startswith(fence.group(1)):
+                code.append(lines[index].rstrip())
+                index += 1
+            index += 1
+            blocks.append(('code', '\n'.join(code)))
+            continue
+        if not bare:
+            close()
+            continue
+        if re.fullmatch(r'-{3,}', bare):
+            close()
+            blocks.append(('break',))
+            continue
+        if re.fullmatch(r'(\*\s*){3,}|(_\s*){3,}', bare):
+            close()
+            blocks.append(('rule',))
+            continue
+        heading = re.match(r'(#{1,6})\s+(.*)', bare)
+        if heading:
+            close()
+            blocks.append(('heading', len(heading.group(1)), md_runs(heading.group(2).rstrip('#').strip())))
+            continue
+        if TABLE_ROW.fullmatch(bare) and len(bare) > 1:
+            close()
+            rows, aligns = [], None
+            index -= 1
+            while index < len(lines) and TABLE_ROW.fullmatch(lines[index].strip()) and len(lines[index].strip()) > 1:
+                cells = [cell.strip() for cell in re.split(r'(?<!\\)\|', lines[index].strip()[1:-1])]
+                index += 1
+                if all(RULE_ROW.fullmatch(cell) for cell in cells) and any('-' in cell for cell in cells):
+                    aligns = [('C' if c.startswith(':') and c.endswith(':') else 'R' if c.endswith(':')
+                               else 'L' if c.startswith(':') else None) for c in cells]
+                    continue
+                rows.append([cell.replace('\\|', '|') for cell in cells])
+            if rows:
+                blocks.append(('table', rows, aligns))
+            continue
+        item = re.match(r'([ \t]*)([-*+]|\d{1,3}[.)])\s+(.*)', raw)
+        if item:
+            close()
+            depth = len(item.group(1).replace('\t', '    '))
+            marker = item.group(2)
+            blocks.append(('item', 1 if depth >= 2 else 0, None if marker in '-*+' else marker, md_runs(item.group(3).strip())))
+            continue
+        para.append(md_runs(bare))
+    close()
+    return blocks
+
+
+NUMBER = re.compile(r'[-+(]?\s*(?:[€$£]|EUR|USD|GBP|CHF)?\s*[-+]?\d[\d.,\'  ]*\s*(?:%|[€$£]|EUR|USD|GBP|CHF)?\)?', re.I)
+
+
+def numeric(text: str) -> bool:
+    """A table cell that is an amount, a count or a percentage (right-aligned in a table)."""
+    text = text.strip()
+    return bool(text) and bool(NUMBER.fullmatch(text)) and any(c.isdigit() for c in text)
+
+
+def column_aligns(rows: list, aligns) -> list:
+    """Each column's alignment: the Markdown separator row's when it gives one, right for numbers."""
+    width = max(len(row) for row in rows)
+    out = []
+    for column in range(width):
+        given = aligns[column] if aligns and column < len(aligns) else None
+        if given:
+            out.append(given)
+            continue
+        values = [plain(md_runs(row[column])) for row in rows[1:] if column < len(row) and row[column].strip()]
+        out.append('R' if values and all(numeric(value) for value in values) else 'L')
+    return out
+
+
+# The PDF's fonts: macOS's own TrueType Arial and Courier New (in /System/Library/Fonts/Supplemental on
+# macOS 27 on the development Mac; the core fonts stand in when missing), embedded as subsets; Arial Unicode for signs Arial lacks (arrows, ticks).
+FONT_DIR = '/System/Library/Fonts/Supplemental'
+PDF_FONTS = {'Body': {'': 'Arial.ttf', 'B': 'Arial Bold.ttf', 'I': 'Arial Italic.ttf', 'BI': 'Arial Bold Italic.ttf'},
+             'Mono': {'': 'Courier New.ttf', 'B': 'Courier New Bold.ttf', 'I': 'Courier New Italic.ttf',
+                      'BI': 'Courier New Bold Italic.ttf'}}
+PDF_SIGNS = 'Arial Unicode.ttf'
+PDF_HEADING = {1: 20, 2: 16, 3: 13.5}
+
+
+def fpdf_markdown(runs: list, base_bold=False) -> str:
+    """Runs in fpdf2's own inline marks (**bold**, __italic__, [text](link)); its other marks escaped."""
+    out = []
+    for text, bold, italic, _code, link in runs:
+        text = re.sub(r'(\*\*|__|~~|--)', r'\\\1', text)
+        if link and not re.search(r'[()\s]', link) and not re.search(r'[\[\]]', text):
+            text = f'[{text}]({link})'
+        elif link and link != text:
+            text = f'{text} ({link})'
+        if italic:
+            text = f'__{text}__'
+        if bold and not base_bold:
+            text = f'**{text}**'
+        out.append(text)
+    return ''.join(out)
+
+
+def pdf_bytes(text: str) -> bytes:
+    """A4 pages from the Markdown with the bundle's fpdf2: headings in sizes, bold and italic inside the
+    text, bullet and numbered lists (one level nested), tables drawn as tables, code in a monospaced
+    face, horizontal rules, links, page numbers; a --- line starts a new page. Without fpdf2, the plain
+    writer below (text, headings, rows)."""
+    try:
+        from fpdf import FPDF
+        from fpdf.fonts import FontFace
+    except ImportError:
+        return pdf_plain(text)
+    import logging
+    logging.getLogger('fpdf').setLevel(logging.ERROR)
+
+    class Document(FPDF):
+        def footer(self):
+            self.set_y(-12)
+            self.set_font(body, '', 8)
+            self.set_text_color(110)
+            self.cell(0, 5, f'{self.page_no()} / {{nb}}', align='C')
+            self.set_text_color(0)
+
+    pdf = Document(format='A4')
+    pdf.set_margins(20, 18, 20)
+    pdf.set_auto_page_break(True, margin=18)
+    pdf.set_title('')
+    fonts = {family: {style: f'{FONT_DIR}/{name}' for style, name in styles.items()} for family, styles in PDF_FONTS.items()}
+    if all(os.path.isfile(path) for styles in fonts.values() for path in styles.values()):
+        for family, styles in fonts.items():
+            for style, path in styles.items():
+                pdf.add_font(family, style, path)
+        body, mono = 'Body', 'Mono'
+        if os.path.isfile(f'{FONT_DIR}/{PDF_SIGNS}'):
+            pdf.add_font('Signs', '', f'{FONT_DIR}/{PDF_SIGNS}')
+            pdf.set_fallback_fonts(['Signs'], exact_match=False)
+        clean = lambda value: value
+    else:  # Not macOS: the PDF core fonts, whose WinAnsi encoding still has «€», accents and quotes.
+        body, mono = 'helvetica', 'courier'
+        pdf.core_fonts_encoding = 'windows-1252'
+        clean = lambda value: inline_signs(value).encode('cp1252', 'replace').decode('cp1252')
+    pdf.add_page()
+    width = pdf.w - pdf.l_margin - pdf.r_margin
+
+    def gap(mm):
+        if pdf.get_y() > pdf.t_margin + 0.5:
+            pdf.ln(mm)
+
+    for block in md_document(text):
+        kind = block[0]
+        pdf.set_x(pdf.l_margin)
+        if kind == 'break':
+            if pdf.get_y() > pdf.t_margin + 0.5:
+                pdf.add_page()
+        elif kind == 'heading':
+            size = PDF_HEADING.get(block[1], 12)
+            gap(size * 0.35)
+            pdf.set_font(body, 'B', size)
+            pdf.multi_cell(0, size * 0.48, clean(fpdf_markdown(block[2], base_bold=True)), markdown=True, align='L',
+                           new_x='LMARGIN', new_y='NEXT')
+            pdf.ln(size * 0.15)
+        elif kind == 'lines':
+            pdf.set_font(body, '', 11)
+            for runs in block[1]:
+                pdf.multi_cell(0, 5.6, clean(fpdf_markdown(runs)), markdown=True, align='L', new_x='LMARGIN', new_y='NEXT')
+            pdf.ln(2.2)
+        elif kind == 'item':
+            _, level, label, runs = block
+            pdf.set_font(body, '', 11)
+            left = pdf.l_margin
+            indent = 4 + 6 * level
+            mark = label or ('•' if level == 0 else '–')
+            pdf.set_x(left + indent)
+            pdf.cell(7, 5.6, clean(mark))
+            pdf.set_left_margin(left + indent + 7)
+            pdf.multi_cell(0, 5.6, clean(fpdf_markdown(runs)), markdown=True, align='L', new_x='LMARGIN', new_y='NEXT')
+            pdf.set_left_margin(left)
+            pdf.ln(0.8)
+        elif kind == 'code':
+            pdf.set_font(mono, '', 9)
+            pdf.set_fill_color(242, 242, 242)
+            pdf.multi_cell(0, 4.6, clean(block[1]) or ' ', fill=True, align='L', new_x='LMARGIN', new_y='NEXT', padding=2)
+            pdf.ln(2.2)
+        elif kind == 'rule':
+            gap(1.5)
+            y = pdf.get_y()
+            pdf.set_draw_color(170)
+            pdf.line(pdf.l_margin, y, pdf.w - pdf.r_margin, y)
+            pdf.set_draw_color(0)
+            pdf.ln(3)
+        elif kind == 'table':
+            rows, aligns = block[1], column_aligns(block[1], block[2])
+            count = len(aligns)
+            rows = [row + [''] * (count - len(row)) for row in rows]
+            pdf.set_font(body, '', 10)
+            natural = []
+            for column in range(count):
+                widest = 0
+                for number, row in enumerate(rows):
+                    pdf.set_font(body, 'B' if number == 0 else '', 10)
+                    widest = max(widest, pdf.get_string_width(clean(plain(md_runs(row[column])))))
+                natural.append(widest + 4.5)
+            sizes = fit_columns(natural, width)
+            pdf.set_font(body, '', 10)
+            gap(1)
+            with pdf.table(col_widths=sizes, width=sum(sizes), align='LEFT', text_align=tuple(aligns),
+                           markdown=True, line_height=5.4, padding=(1.2, 2.2), repeat_headings=1,
+                           headings_style=FontFace(emphasis='BOLD', fill_color=(236, 236, 236)),
+                           borders_layout='ALL') as table:
+                for number, row in enumerate(rows):
+                    cells = table.row()
+                    for cell in row:
+                        cells.cell(clean(fpdf_markdown(md_runs(cell), base_bold=number == 0)))
+            pdf.ln(3)
+    return bytes(pdf.output())
+
+
+def inline_signs(text: str) -> str:
+    for sign, plain_sign in (('→', '->'), ('←', '<-'), ('⇒', '=>'), ('✓', 'v'), ('✔', 'v'), ('✗', 'x')):
+        text = text.replace(sign, plain_sign)
+    return text
+
+
+def fit_columns(natural: list, width: float) -> list:
+    """Column widths: each column as wide as its content when the table fits the page; otherwise the
+    narrow columns keep their width and the wide ones share what is left (their cells wrap)."""
+    if sum(natural) <= width:
+        return natural
+    sizes, free = [None] * len(natural), list(range(len(natural)))
+    left = width
+    while free:
+        share = left / len(free)
+        narrow = [i for i in free if natural[i] <= share]
+        if not narrow:
+            total = sum(natural[i] for i in free)
+            for i in free:
+                sizes[i] = left * natural[i] / total
+            break
+        for i in narrow:
+            sizes[i] = natural[i]
+            left -= natural[i]
+            free.remove(i)
+    return sizes
+
+
+# Size and leading of each block in the plain PDF; the wrap width follows the size (Helvetica, A4, 50 pt margins).
 PDF_STYLE = {'h1': ('F2', 22, 30), 'h2': ('F2', 16, 24), 'h3': ('F2', 13, 19)}
 PDF_BODY = ('F1', 11, 15)
 
 
-def pdf_bytes(text: str) -> bytes:
-    """A4 pages from the content: headings in Helvetica-Bold, bullets, tables as rows; a --- line starts a
-    new page (a presentation: one page per slide). WinAnsi encoding, so «—», «€» and curly quotes stay."""
+def pdf_plain(text: str) -> bytes:
+    """A4 pages from the content without a PDF library: headings in Helvetica-Bold, bullets, tables as
+    rows; a --- line starts a new page (a presentation: one page per slide). WinAnsi encoding, so «—», «€»
+    and curly quotes stay."""
     pages, page, y = [], [], 792
     for kind, value in md_blocks(text):
         if kind == 'break':
@@ -946,7 +1254,7 @@ TOOL_DOCS_EN = {
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
 :param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py
-:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and pptx write the text in Markdown (# headings, - lists, a --- line for a new page or slide): the tool makes the real file. For xlsx and csv, CSV rows or a Markdown table.
+:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and pptx write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a *** line for a rule, a --- line for a new page or slide): the tool makes the real file. For xlsx and csv, CSV rows or a Markdown table.
 """,
 }
 if earendel_english():
@@ -958,7 +1266,7 @@ if __name__ == "__main__":
     assert name == "ciao.txt"
     assert payload == "ciao àèé\n".encode()
     _name, pdf = prepare("relazione.pdf", "Titolo\n\nUna riga con àèéìòù.")
-    assert pdf.startswith(b"%PDF-1.4") and b"%%EOF" in pdf
+    assert pdf.startswith(b"%PDF-1.") and b"%%EOF" in pdf
     _name, docx = prepare("lettera.docx", "Ciao Utente\nSeconda riga")
     with zipfile.ZipFile(io.BytesIO(docx)) as archive:
         assert "Ciao Utente" in archive.read("word/document.xml").decode()

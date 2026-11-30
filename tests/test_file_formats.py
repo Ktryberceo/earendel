@@ -50,6 +50,9 @@ def pdf_text(payload):
 
 
 class FormatTests(unittest.TestCase):
+    # The plain writer (no PDF library, as under scripts/check.sh's Python) is pinned in these tests: they
+    # read its own content streams. The bundle's fpdf2 writer is read back with pypdf in RichPdfTests.
+    @patch.dict(sys.modules, {'fpdf': None})
     def test_pdf_pages_carry_the_markdown_text_without_its_marks(self):
         _name, payload = writer.prepare('Earendel-presentazione.pdf', DECK)
         pages = pdf_text(payload)
@@ -62,6 +65,7 @@ class FormatTests(unittest.TestCase):
         self.assertNotIn('|---', text)
         self.assertIn(b'Helvetica-Bold', payload, 'headings are set in bold')
 
+    @patch.dict(sys.modules, {'fpdf': None})
     def test_pdf_lines_stay_inside_the_page(self):
         """Rendered live content: «POTREBBE USCIRE DAL BORDO DESTRO DELLA PAGINA» at 22 pt bold capitals is
         about 710 pt wide, past the 495 pt between the margins; a character count let it run off the page."""
@@ -124,6 +128,132 @@ class FormatTests(unittest.TestCase):
                 with self.assertRaises(ValueError) as refused:
                     writer.prepare(name, DECK)
                 self.assertIn('PDF', str(refused.exception))
+
+
+# Live 2026-11-30 (output/prova-dal-vivo-2026-11-30, item 2): the model wrote «**Total due: EUR 292.80**»
+# and a Markdown table; the PDF had the total in the regular face and the table as words in one line.
+INVOICE = """# Invoice
+
+**Invoice date:** 30 November 2026
+
+| Description | Hours | Rate (EUR/h) | Amount (EUR) |
+|-------------|-------|--------------|--------------|
+| Consulting | 3 | 80 | 240 |
+| Design workshop with a long description that has to wrap inside its own cell of the table | 2 | 95 | 190 |
+
+Subtotal: EUR 430.00
+VAT (22%): EUR 94.60
+**Total due: EUR 524.60**
+
+*Thank you* — see [our terms](https://example.com/terms) for «details», “quotes” and 10 € fees.
+
+1. First step
+2. Second step
+   - a nested point
+- a bullet
+
+***
+
+```
+let total = 524.60;
+```
+
+---
+
+# Second page
+"""
+
+
+class DocumentModelTests(unittest.TestCase):
+    """How the Markdown is read for PDF and Word: pure Python, so it runs under every interpreter."""
+
+    def test_bold_italic_code_and_links_become_runs(self):
+        runs = writer.md_runs('a **Total: 5 €** and *thanks* `x=1` [terms](https://e.x/t) end')
+        self.assertIn(('Total: 5 €', True, False, False, None), runs)
+        self.assertIn(('thanks', False, True, False, None), runs)
+        self.assertIn(('x=1', False, False, True, None), runs)
+        self.assertIn(('terms', False, False, False, 'https://e.x/t'), runs)
+        self.assertEqual(writer.plain(runs), 'a Total: 5 € and thanks x=1 terms end')
+
+    def test_blocks_keep_tables_lists_rules_code_and_page_breaks(self):
+        blocks = writer.md_document(INVOICE)
+        kinds = [block[0] for block in blocks]
+        self.assertEqual(kinds.count('table'), 1)
+        table = next(block for block in blocks if block[0] == 'table')
+        self.assertEqual(table[1][0], ['Description', 'Hours', 'Rate (EUR/h)', 'Amount (EUR)'])
+        self.assertEqual(len(table[1]), 3, 'the separator row is not a row')
+        self.assertEqual(writer.column_aligns(table[1], table[2]), ['L', 'R', 'R', 'R'])
+        items = [block for block in blocks if block[0] == 'item']
+        self.assertEqual([(level, label) for _k, level, label, _r in items],
+                         [(0, '1.'), (0, '2.'), (1, None), (0, None)])
+        self.assertIn('rule', kinds)
+        self.assertIn('break', kinds)
+        self.assertIn(('code', 'let total = 524.60;'), blocks)
+        self.assertEqual([b[1] for b in blocks if b[0] == 'heading'], [1, 1])
+
+
+def fpdf_present():
+    return importlib.util.find_spec('fpdf') is not None and importlib.util.find_spec('pypdf') is not None
+
+
+@unittest.skipUnless(fpdf_present(), 'the bundle\'s fpdf2 and pypdf (packaging/open-webui/requirements.txt)')
+class RichPdfTests(unittest.TestCase):
+    """The PDF as the bundle makes it, read back with pypdf: fonts, positions, links, pages."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pypdf import PdfReader
+        cls.reader = PdfReader(io.BytesIO(writer.prepare('invoice.pdf', INVOICE)[1]))
+        cls.parts = []
+        def visit(text, cm, tm, font, size):
+            if text.strip():
+                cls.parts.append((text.strip(), tm[4] + cm[4], tm[5] + cm[5], str((font or {}).get('/BaseFont', '')), size))
+        cls.reader.pages[0].extract_text(visitor_text=visit)
+
+    def part(self, text):
+        return next(p for p in self.parts if p[0] == text)
+
+    def test_bold_and_italic_inside_the_text_are_kept(self):
+        self.assertTrue(self.part('Total due: EUR 524.60')[3].endswith('Bold'))
+        self.assertFalse(self.part('Subtotal: EUR 430.00')[3].endswith('Bold'))
+        self.assertTrue(self.part('Invoice date:')[3].endswith('Bold'))
+        self.assertTrue(self.part('Thank you')[3].endswith('Italic'))
+        self.assertGreater(self.part('Invoice')[4], self.part('Subtotal: EUR 430.00')[4], 'a heading is larger')
+
+    def test_a_table_is_drawn_in_columns_with_a_bold_header_and_numbers_right(self):
+        header = {name: self.part(name) for name in ('Description', 'Hours', 'Rate (EUR/h)', 'Amount (EUR)')}
+        self.assertTrue(all(p[3].endswith('Bold') for p in header.values()))
+        row = [self.part(text) for text in ('Consulting', '3', '80', '240')]
+        self.assertEqual(len({round(p[2]) for p in row}), 1, 'one row, one line')
+        xs = [p[1] for p in row]
+        self.assertEqual(xs, sorted(xs), 'cells side by side, in order')
+        self.assertGreater(self.part('3')[1], header['Hours'][1], 'a number is right-aligned in its column')
+        self.assertLess(self.part('Consulting')[1] - header['Description'][1], 1)
+        wrapped = [p for p in self.parts if p[1] == self.part('Consulting')[1] and p[2] < self.part('Consulting')[2]
+                   and p[2] > self.part('Subtotal: EUR 430.00')[2]]
+        self.assertGreaterEqual(len(wrapped), 2, 'the long cell wraps inside its column')
+        content = self.reader.pages[0].get_contents().get_data()
+        self.assertRegex(content, rb'\bre\b|\bl\b', 'cell borders are drawn')
+
+    def test_signs_links_code_and_page_numbers(self):
+        text = self.reader.pages[0].extract_text()
+        for words in ('«details»', '“quotes”', '10 €', '—'):
+            self.assertIn(words, text)
+        uris = [a.get_object()['/A']['/URI'] for a in self.reader.pages[0].get('/Annots', [])]
+        self.assertIn('https://example.com/terms', uris)
+        self.assertTrue(any('Courier' in p[3] for p in self.parts if 'total' in p[0]), 'code in a monospaced face')
+        self.assertEqual(len(self.reader.pages), 2, 'a --- line starts a page')
+        self.assertIn('1 / 2', text)
+        fonts = [f.get_object()['/BaseFont'] for f in self.reader.pages[0]['/Resources']['/Font'].values()]
+        self.assertTrue(any('Arial' in str(f) for f in fonts), 'the TrueType face is embedded')
+
+    def test_without_the_mac_fonts_the_core_fonts_still_print_euro_accents_and_quotes(self):
+        from pypdf import PdfReader
+        with patch.object(writer, 'FONT_DIR', '/nonexistent'):
+            payload = writer.prepare('a.pdf', '| a | b |\n|---|---|\n| **x** €5 | 1 |\n\n«q» “c” — àèé ✓ 🌍')[1]
+        text = PdfReader(io.BytesIO(payload)).pages[0].extract_text()
+        for words in ('€5', '«q» “c” — àèé'):
+            self.assertIn(words, text)
 
 
 class ResultTests(unittest.IsolatedAsyncioTestCase):

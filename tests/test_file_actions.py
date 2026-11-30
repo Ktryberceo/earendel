@@ -181,6 +181,7 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kept, answer)
         self.assertIs(await Filter().request(processed, __metadata__=metadata), processed)
 
+    @patch.dict(sys.modules, {'fpdf': None})  # the plain PDF writer, whose text is readable in its bytes
     async def test_concurrent_and_changed_retry_produce_one_artifact(self):
         stores, events = [], []
         async def store(name, data, user):
