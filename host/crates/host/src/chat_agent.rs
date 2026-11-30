@@ -1216,9 +1216,7 @@ pub fn asks_to_make(text: &str) -> bool {
     let question = question_form(text.trim()) && !has_phrase(&words, &ASKS_FOR_WORK);
     let answer_only = question || lead.iter().take(3).any(|w| ANSWER_ONLY.contains(&w.as_str())) || words.iter().any(|w| matches!(w.as_str(), "snippet" | "frammento"));
     // A document asked for (a PDF, a spreadsheet) is a file, not a program.
-    let document = words.iter().any(|w| matches!(w.as_str(), "pdf" | "xlsx" | "excel" | "docx" | "word" | "pptx" | "csv" | "foglio"))
-        && !words.iter().any(|w| matches!(w.as_str(), "script" | "programma" | "app" | "applicazione" | "program" | "tool" | "strumento"));
-    !answer_only && ((made && !document) || di::single_source_request(text))
+    !answer_only && ((made && asks_for_a_document(text).is_none()) || di::single_source_request(text))
 }
 
 /// Prepositions that, between a make verb and a thing, tie the thing to something else («per la
@@ -1649,9 +1647,10 @@ const DOCUMENT_STOPS: [&str; 18] = [
 ];
 const EXPLAIN_WORDS: [&str; 10] = ["spiega", "spiegami", "explain", "cos", "significa", "what", "tutorial", "istruzioni", "come", "how"];
 /// Words of software or of a page: the project path and the classifier decide those («crea un file Python»).
-const DOCUMENT_CODE_WORDS: [&str; 22] = [
+const DOCUMENT_CODE_WORDS: &[&str] = &[
     "html", "htm", "json", "yaml", "python", "rust", "javascript", "typescript", "js", "ts", "swift", "bash", "sh", "node",
-    "script", "codice", "code", "programma", "program", "app", "applicazione", "application",
+    "script", "codice", "code", "programma", "program", "app", "applicazione", "application", "website", "sito",
+    "viewer", "editor", "converter", "convertitore", "tool", "strumento", "webapp", "dashboard",
 ];
 
 /// The format a request to make a document names: pdf, docx, xlsx, csv, pptx, txt, md, or "" for a file
@@ -1664,13 +1663,24 @@ pub fn asks_for_a_document(text: &str) -> Option<&'static str> {
     if HOW_TO_LEADS.iter().any(|lead| joined.contains(&format!(" {lead} ")))
         || words.iter().take(3).any(|w| EXPLAIN_WORDS.contains(&w.as_str()))
         || words.iter().any(|w| w.starts_with("allegat") || matches!(w.as_str(), "attached" | "attachment"))
-        || words.iter().any(|w| DOCUMENT_CODE_WORDS.contains(&w.as_str()))
         || asks_answer_in_format(text)
     {
         return None;
     }
     let verb_at = |i: usize| DOCUMENT_VERBS.contains(&words[i].as_str());
-    if !(0..words.len()).any(verb_at) {
+    // A standalone noun phrase can ask for a deliverable ("a PDF invoice for two days").
+    let fragment = words.first().is_some_and(|w| matches!(w.as_str(), "a" | "an" | "un" | "uno" | "una"))
+        && !text.trim_end().ends_with('?')
+        && words.iter().any(|w| matches!(w.as_str(), "for" | "per"))
+        && !words.iter().any(|w| matches!(w.as_str(), "is" | "are" | "was" | "has" | "can" | "will" | "would" | "not" | "non" | "è" | "ha" | "può"));
+    let first = (0..words.len()).find(|&i| verb_at(i)).or(fragment.then_some(0))?;
+    // Inspect the object of the governing verb. A subordinate verb in "an app that can
+    // generate PDFs" describes software; "a PDF about my app" names a document.
+    let object = words[first + 1..].iter().take_while(|w| !DOCUMENT_STOPS.contains(&w.as_str())
+        && !matches!(w.as_str(), "that" | "which" | "che" | "from" | "da" | "of" | "di"));
+    if object.clone().any(|w| DOCUMENT_CODE_WORDS.contains(&w.as_str()))
+        || object.last().is_some_and(|w| matches!(w.as_str(), "page" | "pagina"))
+    {
         return None;
     }
     // «non creare», «don't make», «senza salvare»: a negation right before a verb.
@@ -1681,34 +1691,39 @@ pub fn asks_for_a_document(text: &str) -> Option<&'static str> {
     // that ties it to something else (as in asks_to_make).
     let made_by_verb = |i: usize| {
         (i.saturating_sub(8)..i).rev().any(|j| {
-            verb_at(j) && words[j + 1..i].iter().all(|w| !DOCUMENT_STOPS.contains(&w.as_str()) && !KNOW_VERBS.contains(&w.as_str()))
+            (verb_at(j) || fragment && j == 0) && words[j + 1..i].iter()
+                .all(|w| !DOCUMENT_STOPS.contains(&w.as_str()) && !KNOW_VERBS.contains(&w.as_str()))
         })
     };
     let mut found: Option<&'static str> = None;
+    let mut implied = None;
     for (i, word) in words.iter().enumerate() {
-        if i > 0 && SOURCE_TIES.contains(&words[i - 1].as_str()) || !made_by_verb(i) {
+        let text_file = word == "testo" && i >= 2 && words[i - 1] == "di" && words[i - 2] == "file";
+        if (!text_file && i > 0 && SOURCE_TIES.contains(&words[i - 1].as_str())) || !made_by_verb(i) {
             continue;
         }
         let next = words.get(i + 1).map(String::as_str).unwrap_or("");
         let format = match word.as_str() {
             "pdf" => "pdf",
             "docx" => "docx",
-            "word" if matches!(next, "document" | "documento" | "file" | "doc") || i > 0 && matches!(words[i - 1].as_str(), "in" | "as" | "un" | "formato") => "docx",
+            "word" if text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).nth(i) == Some("Word") || matches!(next, "document" | "documento" | "file" | "doc") || i > 0 && matches!(words[i - 1].as_str(), "in" | "as" | "un" | "formato") => "docx",
             "xlsx" | "excel" | "spreadsheet" => "xlsx",
             "foglio" if matches!(next, "excel" | "di" | "elettronico") => "xlsx",
             "csv" => "csv",
             "pptx" | "powerpoint" | "slides" | "diapositive" | "presentation" => "pptx",
             "txt" => "txt",
             "epub" | "ebook" => "epub",
-            "markdown" => "md",
+            "markdown" | "md" => "md",
             "text" if next == "file" => "txt",
-            "testo" if i >= 2 && words[i - 1] == "di" && words[i - 2] == "file" => "txt",
+            "testo" if text_file => "txt",
             // A bare «file» or «documento» only as the thing made: «un file», «come documento», «a file».
             "file" | "documento" | "document" if i > 0 && matches!(words[i - 1].as_str(), "un" | "in" | "come" | "a" | "as" | "an") => "",
             _ => continue,
         };
-        // A named format wins over a bare «file» or «documento».
-        if found.is_none_or(str::is_empty) {
+        // "Slides as a PDF" gives the output format explicitly; slides alone imply PowerPoint.
+        if matches!(word.as_str(), "slides" | "diapositive" | "presentation") {
+            implied = Some(format);
+        } else if found.is_none_or(str::is_empty) {
             found = Some(format);
         }
     }
@@ -1716,8 +1731,14 @@ pub fn asks_for_a_document(text: &str) -> Option<&'static str> {
     // file, written as text (live test 2026-11-30, item 32: a Jupyter notebook became a page).
     // Code (a .py or .sh file) stays with the project path and the classifier, as «crea un file Python».
     if found.is_none_or(str::is_empty) {
-        if let Some(kind) = di::named_text_kind(text).filter(|kind| !matches!(*kind, "py" | "sh")) {
-            return Some(kind);
+        if let Some(kind) = di::named_text_kind(text) {
+            return (!matches!(kind, "py" | "sh")).then_some(kind);
+        }
+        if implied.is_some() {
+            return implied;
+        }
+        if words.iter().any(|w| DOCUMENT_CODE_WORDS.contains(&w.as_str())) {
+            return None;
         }
     }
     found

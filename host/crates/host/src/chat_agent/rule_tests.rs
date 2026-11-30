@@ -1233,6 +1233,10 @@ fn questions_refusals_and_pages_are_not_taken_by_the_document_rule() {
         "Restituisci soltanto un oggetto JSON con nome ed età",
         "Create one self-contained HTML file showing an interactive clock",
         "Dimmi cos'è un file PDF",
+        "Make a file with Python code that renames images.",
+        "A PDF for my website will not open.",
+        "Un PDF per il sito non si apre.",
+        "I need a 250-word summary for my website",
         "Leggi il PDF allegato",
         "I need help with a PDF that won't open",
         "Mi serve una mano con un file Excel che non si apre",
@@ -1248,4 +1252,98 @@ fn questions_refusals_and_pages_are_not_taken_by_the_document_rule() {
             assert!(!by_document_rule, "{text}: {route}");
         }
     }
+}
+
+/// The file tool writes the requested artifact. The destination, subject and material named
+/// later in the request can themselves be a website, a piece of software, a movie or a chart.
+#[test]
+fn document_requests_route_by_the_artifact_the_person_wants() {
+    let artifacts = [
+        ("pdf", "a one-page PDF invoice for 3 hours of consulting", "una fattura PDF per 2 giorni di montaggio video"),
+        ("docx", "a Word letter for my website", "una lettera in Word per il mio sito web"),
+        ("xlsx", "an Excel budget about my app", "un budget Excel sulla mia app"),
+        ("pptx", "a PowerPoint presentation with six slides", "sei diapositive PowerPoint per il 12 marzo"),
+        ("epub", "an EPUB of the spring menu", "un menu in formato EPUB per il 5 aprile"),
+        ("csv", "a CSV file with the schedule for May 6", "un file CSV con il calendario del 6 maggio"),
+        ("md", "a Markdown report about my app", "un rapporto Markdown sulla mia app"),
+        ("txt", "a text file with the meeting minutes", "un file di testo con il verbale della riunione"),
+        ("pdf", "a PDF contract for a video shoot", "un contratto PDF per le riprese video"),
+        ("docx", "a Word CV for a video editor", "un CV in Word per il montatore video"),
+        ("pdf", "a flyer in PDF for my website", "un volantino PDF per il mio sito"),
+        ("md", "a quiz in Markdown for 20 people", "un quiz in Markdown per 20 persone"),
+        ("ipynb", "a Jupyter notebook with the budget", "un notebook Jupyter con il budget"),
+        ("srt", "a subtitle file for a two-minute video", "un file di sottotitoli per un video di due minuti"),
+        ("vtt", "a VTT file for the quiz video", "un file VTT per il video del quiz"),
+        ("ics", "a calendar file with the rehearsal schedule", "un file di calendario per le prove"),
+        ("vcf", "a contact file for my website", "un file di contatti per il mio sito"),
+        ("geojson", "a GeoJSON file with the flyer locations", "un file GeoJSON con i luoghi del volantino"),
+        ("gpx", "a GPX file for my website", "un file GPX per il mio sito"),
+        ("kml", "a KML file with the tour schedule", "un file KML con le tappe del tour"),
+        ("dot", "a Graphviz diagram of the contract workflow", "un diagramma Graphviz per il contratto"),
+        ("tex", "a LaTeX document with the CV", "un documento LaTeX con il CV"),
+        ("bib", "a BibTeX file for my report", "un file BibTeX per la relazione"),
+        ("sql", "an SQL file with the menu entries", "un file SQL con le voci del menu"),
+        ("tsv", "a TSV file with the invoice items", "un file TSV con le voci della fattura"),
+        ("toml", "a TOML file for my website", "un file TOML per il mio sito"),
+        ("ini", "an INI file for my app", "un file INI per la mia app"),
+    ];
+    let mut cases = Vec::new();
+    for (kind, en, it) in artifacts {
+        for verb in ["Make", "Write", "Create", "I need", "Can you prepare"] {
+            let end = if verb == "Can you prepare" { "?" } else { "." };
+            cases.push((format!("{verb} {en}{end}"), "file", kind));
+        }
+        for verb in ["Mi serve", "Preparami", "Fammi"] {
+            cases.push((format!("{verb} {it}."), "file", kind));
+        }
+    }
+    for (format, kind) in [("PDF", "pdf"), ("Word", "docx"), ("Excel", "xlsx"), ("PowerPoint", "pptx"),
+                            ("EPUB", "epub"), ("CSV", "csv"), ("Markdown", "md"), ("TXT", "txt")] {
+        for (en, it) in [("invoice", "fattura"), ("letter", "lettera"), ("report", "relazione"), ("CV", "CV"),
+                         ("menu", "menu"), ("schedule", "calendario"), ("budget", "budget"), ("slides", "diapositive"),
+                         ("minutes", "verbale"), ("contract", "contratto"), ("flyer", "volantino"), ("quiz", "quiz")] {
+            cases.push((format!("Prepare the {en} as a {format} file for my website."), "file", kind));
+            cases.push((format!("Mi serve un file {format} per il sito. Argomento: {it}."), "file", kind));
+        }
+    }
+    for (text, route, kind) in [
+        ("Make a PDF invoice from Studio Neve to Rossi Srl for two days of video editing at 350 euros a day.", "file", "pdf"),
+        ("A PDF invoice for two days of video editing", "file", "pdf"),
+        ("Una fattura PDF per due giorni di montaggio video", "file", "pdf"),
+        ("Make an app that generates PDF invoices", "develop", ""),
+        ("Build an app that can generate PDF invoices", "develop", ""),
+        ("Scrivi uno script per creare un file Excel", "develop", ""),
+        ("Make a PDF guide about video editing", "file", "pdf"),
+        ("Fammi un contratto PDF sul montaggio video", "file", "pdf"),
+        ("Crea una pagina web con il menu in PDF", "develop", ""),
+        ("Write a script that converts PDFs to CSV", "develop", ""),
+        ("Create a PDF viewer app for my invoices", "develop", ""),
+        ("Create a page that shows my CSV budget", "develop", ""),
+        ("Write a PDF report on SQLite databases", "file", "pdf"),
+        ("Make a PDF guide to PNG compression", "file", "pdf"),
+        ("Make a Graphviz diagram of my website as a PNG", "develop", ""),
+        ("Build a PDF converter", "develop", ""),
+        ("Create a Markdown editor", "develop", ""),
+        ("Plot the quarterly totals: 20, 25, 30 and 45", "develop", ""),
+        ("Make a .py file that totals invoices", "develop", ""),
+        ("Scrivi un file .sh per convertire i PDF", "develop", ""),
+        ("Make a one-page PDF about the app", "file", "pdf"),
+        ("Create a two-page Word letter about my app", "file", "docx"),
+        ("Make a 12-page PDF report for my website", "file", "pdf"),
+        ("What is a PDF?", "chat", ""),
+        ("Che cos’è un file EPUB?", "chat", ""),
+    ] {
+        cases.push((text.to_owned(), route, kind));
+    }
+    let mut errors = Vec::new();
+    for (text, expected_route, kind) in cases {
+        let (actual, asked) = routed(&mut user(&text), false, &mut Routes::new());
+        let route = actual.unwrap();
+        if route["route"] != expected_route || route["file_format"].as_str().unwrap_or("") != kind ||
+            (expected_route == "file" && asked != 0) {
+            errors.push(format!("{text}: expected {expected_route}/{kind}, got {}/{} ({}, {})",
+                route["route"], route["file_format"], route["source"], route["rescued"]));
+        }
+    }
+    assert!(errors.is_empty(), "{} failures:\n{}", errors.len(), errors.join("\n"));
 }
