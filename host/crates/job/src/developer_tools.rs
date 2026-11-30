@@ -333,6 +333,7 @@ pub const OPEN_SKILL_PASSAGES: &[(&str, &str, &str)] = &[
     ("rust-tests", "Rust unit tests in main.rs under #[cfg(test)]:", "Rust unit tests under #[cfg(test)]:"),
     ("rust-tests", "`rust_test` compiles main.rs with `rustc --test` into `build/tests` and runs it. The tests live\nin the same file,", "`cargo test` runs them (`rust_test` compiles a single main.rs with `rustc --test`). The tests live\nin the file they test,"),
     ("rust-tests", "# Rust unit tests that pass in the sandbox", "# Rust unit tests that pass"),
+    ("verify-like-the-user", "- Rust: `run_check rust_build` after the LAST edit. `build/app` is the binary from the last\n  successful build, so it is stale after any change to main.rs.", "- Rust: `cargo run -- ARGS` builds what it runs (one main.rs: `run_check rust_build` after\n  the LAST edit, then `build/app ARGS`)."),
     ("verify-like-the-user", "on a port from `EARENDEL_TEST_PORTS`\n  and sends it the request's example requests (sandbox-rules, \"Testing a server\").", "on a free port\n  and sends it the request's example requests."),
 ];
 
@@ -1058,7 +1059,8 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
     }
     let stdout = if py::truthy(get(result, "stdout")) { py::str_of(get(result, "stdout")) } else { String::new() };
     let output = py::splitlines(&stdout).into_iter().map(text::strip).find(|l| !l.is_empty()).unwrap_or("").to_string();
-    let program = pyre!(r"^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)|^(?:bash|zsh|sh)\s+[\w./-]+\.(?:sh|bash|zsh)(?:\s|$)");
+    // `cargo run`: a Cargo package's own run (the open level's Rust program, 2026-11-30).
+    let program = pyre!(r"^(?:\./)?build/app(?:\s|$)|^cargo\s+run(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)|^(?:bash|zsh|sh)\s+[\w./-]+\.(?:sh|bash|zsh)(?:\s|$)");
     if output.is_empty() || text::len(&command) > 120 || pyre!(r"[|&;<>()$`*?\[\]{}~#\n]").is_search(&command) || !program.is_match(&command) {
         return None;
     }

@@ -1339,11 +1339,13 @@ impl Job {
 /// The check profile of an imported project's recipe step (`path` is the step: build or test).
 pub const RECIPE_PROFILE: &str = "recipe";
 
-/// A Rust request that asks for one file: it names a root `main.rs` (not `src/main.rs`) or a single
-/// file («Un solo file main.rs, senza crate esterni», «main.rs, no external crates»: every Rust task of
-/// the bench says so, and its verifiers compile main.rs with rustc).
+/// A Rust request that asks for one file: it names a root `main.rs` (not `src/main.rs`: «Un solo file
+/// main.rs, senza crate esterni», «main.rs, no external crates», as every Rust task of the bench with a
+/// verifier does, and those verifiers compile main.rs with rustc), or asks for the program in a single
+/// file. A single file the program writes («merges the logs into a single file») is not one.
 pub fn rust_single_file(request: &str) -> bool {
-    pyre!(r"(?i)(?:^|[^/\w.])main\.rs\b|\bsingle[\s-]+(?:source\s+)?file\b|\bun\s+(?:solo|unico|singolo)\s+file\b|\bfile\s+(?:unico|singolo)\b").is_search(request)
+    pyre!(r"(?i)(?:^|[^/\w.])main\.rs\b|\bin\s+(?:a|one)\s+single\s+(?:source\s+)?file\b|\bsingle[\s-]file\s+(?:rust\s+)?(?:program|tool|cli|app)\b").is_search(request)
+        || earendel_core::developer_intent::single_source_request(request)
 }
 
 /// `re.fullmatch(r'edits\[\d+\]\.path', field)`.

@@ -7536,20 +7536,36 @@ fn a_request_for_one_main_rs_keeps_it_at_the_open_level() {
         assert_eq!(checks_named(&user), "rust_build main.rs, rust_test main.rs", "{level}: {user}");
     }
     assert!(!rust_single_file(RUST_CLI_REQUEST) && !rust_single_file("Put the program in src/main.rs.") && !rust_single_file("Reads the domain.rs file."));
-    assert!(rust_single_file("Un singolo file Rust") && rust_single_file("A single-file Rust tool"));
-    // Every Rust task of the bench that names main.rs (requests only: never bench/gate/).
+    for asks in ["Scrivi un singolo file Rust che conta le parole.", "A single-file Rust tool that counts words.", "Write a Rust CLI in a single file that sorts lines.", "Write a single rust file that sums numbers."] {
+        assert!(rust_single_file(asks), "{asks}");
+    }
+    for writes in ["A Rust CLI that merges the logs into a single file.", "Un programma Rust che unisce i log in un solo file.", "Write a Rust tool that saves the report as a single file per day."] {
+        assert!(!rust_single_file(writes), "{writes}");
+    }
+    // Every Rust task of the bench with a verifier, routed as the bench routes it, keeps one main.rs at
+    // the open level: the verifiers compile main.rs with rustc (requests only: never bench/gate/).
     let tasks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/tasks");
-    let mut named = Vec::new();
+    let mut kept = Vec::new();
     for entry in std::fs::read_dir(&tasks).unwrap().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(request) = std::fs::read_to_string(entry.path().join("request.txt")) else { continue };
-        if name.contains("rust") && request.contains("main.rs") {
-            assert!(rust_single_file(&request), "{name}");
-            named.push(name);
+        let (Ok(task), Ok(request)) = (std::fs::read_to_string(entry.path().join("task.json")), std::fs::read_to_string(entry.path().join("request.txt"))) else { continue };
+        let task: Value = serde_json::from_str(&task).unwrap();
+        let verified = task["verifier"].as_str().is_some_and(|v| entry.path().join(v).is_file());
+        if task["language"] != "rust" || !verified {
+            continue;
         }
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(crate::job_runner::contract_for(&task, &request).unwrap_or_else(|| panic!("{name}: no contract")));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.prepare_support(&h, false).unwrap();
+        let profiles: Vec<String> = job.mandatory_checks(&h).unwrap().iter().map(|c| py::str_of(&c["profile"])).collect();
+        assert_eq!(profiles, ["rust_build", "rust_test"], "{name}");
+        kept.push(name);
     }
-    for task in ["sys-hexdump-rust", "hw-cobs-rust", "sw-line-diff-rust", "ml-logreg-rust"] {
-        assert!(named.iter().any(|n| n == task), "{task}: {named:?}");
+    for task in ["sys-hexdump-rust", "hw-cobs-rust", "sw-line-diff-rust", "ml-logreg-rust", "ml-kohonen-screen-colors-v2"] {
+        assert!(kept.iter().any(|n| n == task), "{task}: {kept:?}");
     }
     // A window app: one main.rs beside the host's module.
     let ws = MemWs::with(&[]);

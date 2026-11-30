@@ -408,11 +408,20 @@ fn field_items(brief: &Value, field: &str) -> Result<Vec<Value>, PyFail> {
 }
 
 /// (brief, dropped): items the host can prove wrong are removed or repaired, each one recorded.
-pub fn sanitize(brief: &Value, request: &Value, _runtime: &Value) -> Result<(Value, Vec<Value>), PyFail> {
+pub fn sanitize(brief: &Value, request: &Value, runtime: &Value) -> Result<(Value, Vec<Value>), PyFail> {
+    sanitize_for(brief, request, runtime, false)
+}
+
+/// [`sanitize`] for a job whose terminal is `open`: there a Rust program is a Cargo package, so an
+/// item naming cargo or Cargo.toml is what its environment says (2026-11-30), not a missing tool.
+pub fn sanitize_for(brief: &Value, request: &Value, _runtime: &Value, open: bool) -> Result<(Value, Vec<Value>), PyFail> {
     let mut brief = deep_copy(brief);
     let mut dropped: Vec<Value> = Vec::new();
     let request = request.as_str().ok_or_else(|| not_str(request, "expected string or bytes-like object, got"))?;
-    let asked: BTreeSet<String> = unavailable().finditer(request).iter().filter_map(|m| m.group(1)).map(text::lower).collect();
+    let mut asked: BTreeSet<String> = unavailable().finditer(request).iter().filter_map(|m| m.group(1)).map(text::lower).collect();
+    if open {
+        asked.extend(["cargo".to_string(), "cargo.toml".to_string()]);
+    }
     let clean = |field: &str, item: &Value, dropped: &mut Vec<Value>| -> Result<Value, PyFail> {
         let Some(t) = item.as_str() else {
             return Err(PyFail::raise("TypeError", format!("object of type '{}' has no len()", pyv::type_name(item))));
@@ -730,7 +739,7 @@ pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, tim
         Err(error) if PyFail::from(error.clone()).is("ValueError") => return Err(invalid()),
         Err(error) => return Err(error.into()),
     };
-    let (mut brief, mut dropped) = sanitize(&validate(&value)?, request, runtime)?;
+    let (mut brief, mut dropped) = sanitize_for(&validate(&value)?, request, runtime, open)?;
     // Pieces split as code against tests depend on each other, so nobody builds them in parallel
     // (live test 2026-10-31): asked once to split by module; the second answer stands as it is.
     if let Some(problem) = parts_problem(&brief) {
@@ -740,7 +749,7 @@ pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, tim
         let call = ChatCall { timeout: timeout.clone(), timeout_keyword: false, port: None, format_schema: brief_schema().clone(), think: Some(json!(false)), num_predict: json!(BRIEF_TOKENS), think_budget: None };
         if let Ok((reply, _)) = chat.chat(model, Value::Array(again), json!([]), call).await {
             let text = pyv::get_or_null(&reply, "content").ok().filter(|c| truthy(c)).cloned().unwrap_or(json!(""));
-            if let Some(second) = pyobj::loads(&text, &pyobj::Loads::default()).ok().and_then(|v| validate(&v).ok()).and_then(|v| sanitize(&v, request, runtime).ok()) {
+            if let Some(second) = pyobj::loads(&text, &pyobj::Loads::default()).ok().and_then(|v| validate(&v).ok()).and_then(|v| sanitize_for(&v, request, runtime, open).ok()) {
                 (brief, dropped) = second;
             }
         }
@@ -1282,6 +1291,16 @@ mod tests {
         // open_questions that is not a list stays as it was (Python changes the questions in place).
         let odd = json!({"goal": "G", "requirements": ["R"], "open_questions": {}});
         assert_eq!(sanitize(&odd, &json!("x"), &json!("rust")).unwrap().0["open_questions"], json!({}));
+    }
+
+    /// At the open level the brief's environment says Cargo package and `cargo run`: an item that says
+    /// so is kept there, and still dropped at a fenced level (where the request does not name cargo).
+    #[test]
+    fn the_open_level_keeps_brief_items_that_name_cargo() {
+        let request = json!("Write a small command-line tool in Rust that counts words in a text file.");
+        let brief = json!({"goal": "G", "requirements": ["R"], "interfaces": ["CLI: cargo run -- FILE", "Cargo.toml names the package wc"], "open_questions": []});
+        assert_eq!(sanitize_for(&brief, &request, &json!("rust"), true).unwrap().0["interfaces"], brief["interfaces"]);
+        assert_eq!(sanitize_for(&brief, &request, &json!("rust"), false).unwrap().0["interfaces"], json!([]));
     }
 
     #[test]
