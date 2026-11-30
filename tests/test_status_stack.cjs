@@ -114,15 +114,15 @@ const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere 
   assert.equal(compact.children.length, 1);
   assert.equal(compact.children[0].href, '/earendel/open-agents?chat=chat-1');
   assert.equal(routerTakes(compact.children[0]), false, 'a click on the job line reaches the window as a link activation');
-  assert.match(text(compact), /4 passi.*2 min/);
+  // Founder, 2026-11-30: the same words and clock as the answer's live line, «what · 2 min 0 s».
+  assert.equal(text(compact), 'Scrivere i test · 2 min 0 s');
   assert.ok(!text(compact).includes('Sommo le spese'));
-  assert.ok(text(compact).startsWith('Scrivere i test'), 'the compact line leads with what happens now');
-  answer = {...working, step: 'Installing express… 2 min', plan: [{}, {}], elapsed_ms: 5000};
+  answer = {...working, step: 'Installing express…', plan: [{}, {}], elapsed_ms: 125000};
   await tick();
-  assert.equal(text(stack()), 'Installing express… 2 min · 2 passi · 5 s', 'the tool in flight is what the job line shows');
-  answer = {active: true, plan: [], elapsed_ms: 0};
+  assert.equal(text(stack()), 'Installing express… · 2 min 5 s', 'the tool in flight is what the job line shows, on the turn\'s clock');
+  answer = {active: true, plan: [], elapsed_ms: 3000};
   await tick();
-  assert.equal(text(stack()), 'Lavoro in corso', 'no step: the plain words');
+  assert.equal(text(stack()), 'Sto pensando… · 3 s', 'no step yet: thinking, with the clock from the first seconds');
   delete context.document.documentElement.getAttribute;
   // A slow or failed answer (Open WebUI busy, a dropped request) keeps the last stack drawn; only a
   // run of failures, or the host's own {active: false}, takes it away.
