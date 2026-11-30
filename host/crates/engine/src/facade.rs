@@ -2947,8 +2947,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
     let payload = request.to_string();
     let reply = request["max_tokens"].as_u64().unwrap_or(4096).min(4096) as u32;
-    let has_media = request["messages"].as_array().is_some_and(|list| list.iter().any(|m| m["content"].is_array()));
-    if let Err(error) = prompt_room(r.entry.ctx, (!has_media).then_some(payload.len()), reply, || {
+    // Limit the cheap estimate to the shipped templates and a small number of wrappers.
+    // A custom template or a long list of empty messages can expand independently of text size.
+    let simple = request["messages"].as_array().is_some_and(|list| list.len() <= 16 && list.iter().all(|m| m["content"].is_string()))
+        && request["tools"].as_array().is_none_or(|list| list.len() <= 32)
+        && r.entry.file.is_none();
+    if let Err(error) = prompt_room(r.entry.ctx, simple.then_some(payload.len()), reply, || {
         let fail = |e: std::io::Error| Response::error(500, &format!("llama-server: {e}"));
         let sent = router_send(inner, "POST", "/v1/chat/completions/input_tokens", Some(payload.as_bytes())).map_err(fail)?;
         let _watch = http::Watch::start(peer.clone(), sent.socket().map_err(fail)?, Some(silence(inner, &id)));
