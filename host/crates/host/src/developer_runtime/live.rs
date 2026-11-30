@@ -982,7 +982,11 @@ impl LiveView {
     /// `render()`.
     pub fn render(&self, rt: &Rt, view: &Value) -> R<String> {
         let turn = rt.attr(view, "turn")?;
-        let state = self.st().clone();
+        let mut state = self.st().clone();
+        // The turn names its request's language (run_owned): one source with the stack's words.
+        if let Some(english) = rt.get(&turn, "english").ok().and_then(|v| v.as_bool()) {
+            state.english = Some(english);
+        }
         let line = state.in_own_language(|| rt.live_line(&turn, monotonic()))?;
         state.render(&line)
     }

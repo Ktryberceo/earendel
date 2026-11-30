@@ -3078,9 +3078,10 @@
     var said = active && active.chat === chat && active.data ? active.data.english : undefined;
     return typeof said === "boolean" ? said : null;
   }
-  function say(chat, italian, english, values) {
+  // `app` is the text in the app's language (t(), so the table keeps its entry).
+  function say(chat, app, italian, english, values) {
     var lang = turnEnglish(chat);
-    if (lang === null) return t(italian, values);
+    if (lang === null) return app;
     return String(lang ? english : italian).replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; });
   }
   // Open WebUI's reasoning title is in the app's language: said in the turn's.
@@ -3139,7 +3140,7 @@
     holder.__earendelPerson = null;
     // Its text with its lines (rendered paragraphs carry no newline of their own: textOf()).
     var body = Array.prototype.filter.call(holder.children, function (kid) { return kid !== native; }).map(textOf).join("\n");
-    var text = running ? lastThought(body) || say(chat, "Sto pensando…", "Thinking…") : thoughtTitle(chat, title) || say(chat, "Ragionamento", "Reasoning");
+    var text = running ? lastThought(body) || say(chat, t("Sto pensando…"), "Sto pensando…", "Thinking…") : thoughtTitle(chat, title) || say(chat, t("Ragionamento"), "Ragionamento", "Reasoning");
     var words = head.children[0];
     if (words && words.textContent !== text) words.textContent = text;
     head.title = text;
@@ -3245,7 +3246,7 @@
       if (running) {
         var count = message.querySelectorAll("[id$='-tc'], [id$='-tool-call']").length;
         hidden = !count;
-        var counted = count === 1 ? say(chat, "1 passo", "1 step") : say(chat, "{{n}} passi", "{{n}} steps", {n: count});
+        var counted = count === 1 ? say(chat, t("1 passo"), "1 passo", "1 step") : say(chat, t("{{n}} passi", {n: count}), "{{n}} passi", "{{n}} steps", {n: count});
         if (count && link.textContent !== counted) link.textContent = counted;
         var now = answer.querySelector(".earendel-live-line");
         if (count && now && link.nextElementSibling !== now) now.before(link);
