@@ -2245,3 +2245,27 @@ fn a_waiting_message_names_the_job_chat_even_while_its_prompt_is_read() {
     assert!(status_line(&live).contains("chat-X"));
     assert!(!status_line(&live).contains("other"));
 }
+
+#[test]
+fn plain_chat_tool_reaches_the_compact_status_line_until_its_output_arrives() {
+    use super::{handle::progress_of, recall::note_phase, workspace::stack_payload};
+    let turn = Turn::new(json!({"kind": "chat", "started_at": 1.0}), true);
+    for (name, english, italian) in [
+        ("search_web", "Searching the web…", "Cerco in rete…"),
+        ("fetch_url", "Reading the page…", "Leggo la pagina…"),
+        ("write_file", "Writing the file…", "Scrivo il file…"),
+    ] {
+        let mut message = json!({"output":[{"type":"function_call","call_id":"a","name":name,"status":"completed"}]});
+        note_phase(&turn, Some(&message), "").unwrap();
+        let step = || stack_payload(None, &progress_of(&lock(&turn.data), 3.0, None))["step"].clone();
+        crate::language::FORCED.with(|f| f.set(Some(true)));
+        assert_eq!(step(), english);
+        crate::language::FORCED.with(|f| f.set(Some(false)));
+        assert_eq!(step(), italian);
+        message["output"].as_array_mut().unwrap().push(json!({"type":"function_call_output","call_id":"a","status":"completed"}));
+        note_phase(&turn, Some(&message), "").unwrap();
+        assert_ne!(step(), italian);
+        assert!(turn.get("pending_chat_tool").is_null());
+    }
+    crate::language::FORCED.with(|f| f.set(None));
+}
