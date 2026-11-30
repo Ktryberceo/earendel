@@ -185,7 +185,7 @@ fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_arch
     let env = FakeChat { stored: RefCell::new(Vec::new()), refuse: Some("broken.png") };
     let rt = Rt::new(&env);
     let turn = json!({"auth": {"authorization": "Bearer t"}, "deadline": monotonic() + 60.0});
-    let made = rt.hand_over_media(&Value::Null, &turn, &root, since).unwrap();
+    let (made, facts) = rt.hand_over_media(&Value::Null, &turn, &root, since).unwrap();
 
     let stored: Vec<(String, String, Vec<u8>)> = env.stored.borrow().iter().map(|(_, n, k, d)| (n.clone(), k.clone(), d.clone())).collect();
     assert_eq!(stored, vec![
@@ -197,7 +197,7 @@ fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_arch
         json!({"type": "file", "id": "f1", "name": "chart.jpg", "size": 10}),
         json!({"type": "file", "id": "f2", "name": "tone.wav", "size": 9, "content_type": "audio/wav"}),
     ]);
-    assert_eq!(media_names(&made), vec!["chart.jpg", "tone.wav"], "each file named once in «Files created»");
+    assert_eq!(facts, vec!["chart.jpg (JPEG, 10 B)", "tone.wav (WAV, 9 B)"], "each file named once in «Files created», with what its bytes are");
 
     let archive = json!({"type": "file", "id": "z1", "name": "progetto.zip", "size": 3, "content_type": "application/zip"});
     let files = message_files(&made, &archive, false);
@@ -205,4 +205,22 @@ fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_arch
                vec!["chart.jpg", "chart.jpg", "tone.wav", "progetto.zip"], "the produced files first, the ZIP after");
     assert_eq!(message_files(&made, &archive, true).as_array().unwrap().len(), 3, "a run-only answer carries no archive");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The checks at finish for a produced file are facts, not a test suite: it exists, what its bytes are
+/// (not only its extension), that it is not empty and, for a picture, its size in pixels. A file whose
+/// bytes are not what its name says is said so; the host does not judge the picture.
+#[test]
+fn a_produced_file_is_described_by_its_bytes() {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend_from_slice(&[0, 0, 4, 176, 0, 0, 2, 238]);
+    png.resize(2048, 0);
+    assert_eq!(media_fact("chart.png", "image/png", &png), "chart.png (PNG, 1200 × 750, 2.0 KB)");
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 2, 238, 4, 176];
+    jpeg.resize(37478, 0);
+    assert_eq!(media_fact("chart.jpg", "image/jpeg", &jpeg), "chart.jpg (JPEG, 1200 × 750, 36.6 KB)");
+    let gif = b"GIF89a\x40\x01\xf0\x00rest".to_vec();
+    assert_eq!(media_fact("ball.gif", "image/gif", &gif), "ball.gif (GIF, 320 × 240, 14 B)");
+    assert_eq!(media_fact("clip.mp4", "video/mp4", b"\0\0\0\x18ftypisom"), "clip.mp4 (MP4, 12 B)");
+    assert_eq!(media_fact("chart.jpg", "image/jpeg", b"<html>not a picture</html>"), format!("chart.jpg ({}, 26 B)", trf!("i suoi byte non sono un {}", "JPEG")));
 }

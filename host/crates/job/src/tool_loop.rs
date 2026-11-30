@@ -301,7 +301,17 @@ pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_show
 
 /// The opening's line for a request to make a picture, a chart, a GIF, a sound or a video (live test
 /// 2026-11-30, item 8): the file is what the person wants; the delivery hands it to the chat.
-pub const MEDIA_NOTE: &str = "<deliverable>The person wants the file itself (a picture, a chart, a GIF, a sound or a video). Write one short script, run it so it writes that file in the project folder, look at the result, and call finish naming the file. No tests unless the request asks for them. The host gives the file to the person in the chat.</deliverable>";
+pub const MEDIA_NOTE: &str = "<deliverable>The person wants the file itself (a picture, a chart, a GIF, a sound or a video). Write one short script that writes that file in the project folder, run it once, and call finish naming the file. No tests, command-line options, extra copies or image viewing unless the request asks for them: at finish the host checks the file exists, has the right type and is not empty, and gives it to the person in the chat.</deliverable>";
+
+/// The opening's line, at the open level, naming the one Python environment kept for the chat's media
+/// requests (live test 2026-11-30, item 8 «redo»: each chart made its own .venv and installed matplotlib
+/// after three turns finding out it was missing). Ordinary commands only; what is installed stays.
+pub fn media_env_note(kept: &std::path::Path) -> String {
+    let kept = kept.to_string_lossy();
+    format!(
+        "<python_env path=\"{kept}\">A Python environment kept for pictures, sounds and videos. Run the script with \"{kept}/bin/python3\"; if it does not exist yet, create it with python3 -m venv \"{kept}\"; install what is missing with \"{kept}/bin/python3\" -m pip install NAME. What you install there stays for the next request: no .venv in the project.</python_env>"
+    )
+}
 
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
@@ -1862,6 +1872,9 @@ impl Job {
         }
         if earendel_core::developer_intent::asks_for_media_file(&py::str_of(&request)) {
             parts.push(MEDIA_NOTE.to_owned());
+            if h.workspace.terminal() == "open" {
+                parts.push(media_env_note(&earendel_address::support_dir().join("media/python")));
+            }
         }
         let brief = self.st().tl.brief.clone();
         if py::truthy(&brief) {
@@ -6124,7 +6137,12 @@ impl Job {
             // An explicitly single-source deliverable has no modules to hand off. The actor
             // starts from the person's request and retains its normal tools, including questions.
             let request = self.contract_get("request");
-            let single = self.single_html() || earendel_core::developer_intent::single_source_request(request.as_str().unwrap_or_default());
+            // A picture, a sound or a video is one short script too (live test 2026-11-30, item 8 «redo»:
+            // a 132 s brief turned a chart into a command-line program with options).
+            let asked = request.as_str().unwrap_or_default();
+            let single = self.single_html()
+                || earendel_core::developer_intent::single_source_request(asked)
+                || earendel_core::developer_intent::asks_for_media_file(asked);
             if !(single && self.empty_project(h)) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);

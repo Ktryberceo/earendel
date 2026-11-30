@@ -540,6 +540,35 @@ fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
     }
 }
 
+/// Live test 2026-11-30, item 8 «redo» (journal of progetto-74f39de813c2): «Make a JPEG chart of these
+/// numbers…» spent 132 s on a brief before Arc's first turn, and the brief turned the request into a
+/// command-line program with an optional output path (then run twice, the extra copy removed). A new
+/// request for one picture, sound or video is a single file: no brief. In an existing project a change
+/// still gets one.
+#[test]
+fn a_new_request_for_a_media_file_starts_without_a_brief() {
+    for (request, files, needs_brief) in [
+        ("Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.", vec![], false),
+        ("Fammi un grafico PNG delle vendite: gennaio 3, febbraio 5.", vec![], false),
+        ("Make a WAV sound file of a 440 Hz tone.", vec![], false),
+        ("Make the chart a line chart instead.", vec![("main.py", "# existing")], true),
+    ] {
+        let ws = MemWs::with(&files);
+        let cancel = Flag::default();
+        let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
+        let mut h = host(&ws, &cancel, None, None, None);
+        h.briefer = Some(&briefer);
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _result = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
+    }
+}
+
 #[test]
 fn write_check_finish_reaches_review_and_export() {
     let ws = MemWs::with(&[]);
@@ -7456,6 +7485,25 @@ fn a_media_request_is_told_the_file_is_the_delivery() {
     assert!(user.contains(crate::tool_loop::MEDIA_NOTE), "{user}");
     let (_, user, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
     assert!(!user.contains("<deliverable>"), "{user}");
+}
+
+/// Live test 2026-11-30, item 8 «redo»: told to «look at the result», Arc tried view_image on the chart
+/// (refused outside build/), copied it into build/, tried again (no vision model), then checked it with
+/// PIL: 95 s after the chart existed. And each chart made its own .venv and installed matplotlib, after
+/// three turns finding out it was missing. A media request's opening says the host checks the file at
+/// finish (no viewing, no tests, no options or extra copies) and, at the open level, names one Python
+/// environment kept for such files, so the second chart installs nothing.
+#[test]
+fn a_media_request_is_not_sent_to_look_at_the_picture_and_keeps_one_python_environment() {
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.");
+    assert!(!user.contains("look at the result"), "{user}");
+    assert!(user.contains("the host checks the file"), "{user}");
+    let kept = earendel_address::support_dir().join("media/python");
+    let kept = kept.to_string_lossy();
+    assert!(user.contains(&format!("<python_env path=\"{kept}\">")), "{user}");
+    assert!(user.contains(&format!("\"{kept}/bin/python3\" -m pip install")) && user.contains(&format!("python3 -m venv \"{kept}\"")), "{user}");
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+    assert!(!user.contains("<python_env"), "{user}");
 }
 
 /// Live test 2026-11-30, item 7 (turns T8-T9, 4.7 min): at the open level `write_file build/make_sample.py`

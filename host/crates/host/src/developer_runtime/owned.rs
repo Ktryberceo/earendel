@@ -673,14 +673,15 @@ impl<'e> Rt<'e> {
         // The pictures, videos and sounds the job's run made go to the chat as files of their own,
         // before the archive (live test 2026-11-30, item 8 follow-up: only the ZIP was handed over).
         let mut made: Vec<Value> = Vec::new();
+        let mut facts: Vec<String> = Vec::new();
         let root = self.attr_or_none(workspace, "root")?;
         if py::truthy(&root) {
             let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
             let since = std::time::SystemTime::now() - std::time::Duration::from_secs_f64((monotonic() - started).max(0.0));
-            made = self.hand_over_media(lp, turn, std::path::Path::new(&self.str(&root)?), since)?;
+            (made, facts) = self.hand_over_media(lp, turn, std::path::Path::new(&self.str(&root)?), since)?;
         }
         if !made.is_empty() {
-            text = format!("{}\n\n{}", trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", super::media_names(&made).join(", ")), text);
+            text = format!("{}\n\n{}", trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", facts.join(", ")), text);
         }
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {
