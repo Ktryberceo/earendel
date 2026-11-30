@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 # Read by the host's documents crate: Open WebUI's loaders need `unstructured` (not bundled) or have none.
-DOCUMENT_NAMES = ('.eml', '.mbox', '.ics', '.vcf', '.doc', '.rtf', '.odt', '.webarchive', '.epub', '.zip', '.tar', '.tgz', '.tar.gz')
+DOCUMENT_NAMES = ('.docx', '.pptx', '.eml', '.mbox', '.ics', '.vcf', '.doc', '.rtf', '.odt', '.webarchive', '.epub', '.zip', '.tar', '.tgz', '.tar.gz')
 # Binary tables: Open WebUI cannot store their text; the host's table engine reads them (query_table).
 BINARY_TABLE_NAMES = ('.parquet', '.sqlite', '.sqlite3', '.db')
 MEDIA_NAMES = ('.mp3', '.m4a', '.wav', '.aac', '.flac', '.aif', '.aiff', '.caf', '.m4b', '.mp4', '.mov', '.m4v')
@@ -43,6 +43,9 @@ def read_document(path, name=None):
     answer = host_media(path, name, timeout=OCR_TIMEOUT_S)
     if isinstance(answer, dict) and answer.get('ok') and isinstance(answer.get('text'), str):
         return answer['text']
+    if isinstance(answer, dict) and answer.get('detail') and answer.get('reason') in {
+            'unreadable', 'encrypted', 'too_large', 'busy', 'timed_out'}:
+        raise ValueError(answer['detail'])
     return None
 
 
@@ -96,3 +99,58 @@ def ocr_pages(path, pages):
     if not isinstance(answer, dict) or not answer.get('ok'):
         return {}
     return {int(n): t for n, t in answer.get('pages') or [] if isinstance(t, str) and t.strip()}
+
+
+def pdf_page_text(page):
+    """Keep consecutive cells drawn on one baseline together, in the PDF's text order."""
+    fragments = []
+
+    def visit(text, cm, tm, font, size):
+        if text.strip():
+            x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+            y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+            fragments.append((text.strip(), x, y))
+
+    plain = page.extract_text(visitor_text=visit)
+    # Only join whole consecutive lines. Complex fragments, including text runs within
+    # a paragraph, retain the parser's own spacing and line breaks.
+    if [value for value, _, _ in fragments] == plain.strip().splitlines():
+        rows = []
+        previous = None
+        for value, x, y in fragments:
+            if previous and abs(y - previous[1]) < 0.1 and x > previous[0]:
+                rows[-1] += '\t' + value
+            else:
+                rows.append(value)
+            previous = (x, y)
+        plain = '\n'.join(rows)
+    return '\n'.join([plain, *pdf_fields(page)])
+
+
+def pdf_fields(page):
+    """AcroForm values live in widget annotations, outside a page's text stream."""
+    lines = []
+    annotations = page.get('/Annots') or []
+    if hasattr(annotations, 'get_object'):
+        annotations = annotations.get_object()
+    if not isinstance(annotations, (tuple, list)):
+        return lines
+    for reference in annotations:
+        widget = reference.get_object()
+        if not isinstance(widget, dict) or widget.get('/Subtype') != '/Widget':
+            continue
+        parent = widget.get('/Parent')
+        parent = parent.get_object() if parent else {}
+        if not isinstance(parent, dict):
+            parent = {}
+        name = widget.get('/T', parent.get('/T'))
+        value = widget.get('/V', parent.get('/V'))
+        if name is not None and value is not None:
+            lines.append(f'{name}: {value}')
+    return lines
+
+
+def checked_text(text):
+    if '\0' in text:
+        raise ValueError('This is a binary file. Attach a supported document or export it as text.')
+    return text

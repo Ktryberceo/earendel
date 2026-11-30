@@ -44,13 +44,15 @@ pub fn answer_with<E: earendel_media::Speech + earendel_media::Sight>(method: &s
     // Mail, calendars, contacts, .doc/.rtf/.odt/.webarchive, ePub and archives: the documents
     // crate's text, every page under its header, as the job's read_file shows it.
     if let Some(kind) = earendel_documents::Kind::of(&name).filter(|k| HOST_DOCUMENTS.contains(k)) {
+        let document_error = |reason: &str| reply(200, json!({"ok": false, "reason": reason, "detail": earendel_documents::error_detail(reason)}));
         let bytes = match std::fs::metadata(&path) {
             Ok(m) if m.len() <= earendel_documents::MAX_DOCUMENT_BYTES as u64 => std::fs::read(&path).unwrap_or_default(),
-            _ => return failed("too_large".into()),
+            Ok(_) => return document_error("too_large"),
+            Err(_) => return document_error("unreadable"),
         };
         return match earendel_documents::extract(kind, &bytes).and_then(|doc| doc.excerpt(1, usize::MAX).map(|e| (doc, e))) {
             Ok((doc, excerpt)) => reply(200, json!({"ok": true, "text": format!("{name}: {}\n{}", doc.summary(), excerpt.text)})),
-            Err(reason) => failed(reason),
+            Err(reason) => document_error(&reason),
         };
     }
     if let Some(kind) = earendel_media::Kind::of(&name).or_else(|| earendel_media::Kind::of(&path.to_string_lossy())) {
@@ -81,7 +83,9 @@ pub fn answer_with<E: earendel_media::Speech + earendel_media::Sight>(method: &s
 }
 
 /// The documents the chat's own loaders cannot read (Open WebUI needs `unstructured` for them).
-const HOST_DOCUMENTS: [earendel_documents::Kind; 6] = [
+const HOST_DOCUMENTS: [earendel_documents::Kind; 8] = [
+    earendel_documents::Kind::Word,
+    earendel_documents::Kind::PowerPoint,
     earendel_documents::Kind::Mail,
     earendel_documents::Kind::Calendar,
     earendel_documents::Kind::Contacts,
@@ -150,6 +154,15 @@ mod tests {
         std::fs::write(&ics, "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Collaudo\nDTSTART:20261201T080000Z\nEND:VEVENT\nEND:VCALENDAR\n").unwrap();
         let (code, calendar) = ask(json!({"path": ics}), &local(&key));
         assert_eq!((code, calendar["text"].clone()), (200, json!("agenda.ics: calendar, 1 page\n--- page 1 of 1 ---\nCalendar, 1 event, in time order:\n- 2026-12-01 08:00 UTC: Collaudo")));
+        let word = uploads.join("agreement.docx");
+        let sample = include_bytes!("../../documents/tests/fixtures/amendment.docx");
+        std::fs::write(&word, sample).unwrap();
+        let (_, reading) = ask(json!({"path": word}), &local(&key));
+        assert!(reading["text"].as_str().unwrap().contains("[1] Payment due in May"));
+        std::fs::write(&word, b"not an Office archive").unwrap();
+        let (_, error) = ask(json!({"path": word}), &local(&key));
+        assert_eq!(error["reason"], "unreadable");
+        assert!(error["detail"].as_str().unwrap().contains("damaged"));
         // Reading a real recording needs the Swift helper: without it the route says so in a reason.
         if earendel_media::helper().is_none() {
             let audio = uploads.join("0b1c2d3e-0000-4000-8000-123456789abc_riunione.wav");

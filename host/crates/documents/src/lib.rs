@@ -179,6 +179,38 @@ impl Excerpt {
     }
 }
 
+/// A machine reason from an extractor, explained to the person or the model reading the tool.
+pub fn error_detail(reason: &str) -> &'static str {
+    match reason {
+        "encrypted" => "This document is password-protected. Attach an unlocked copy.",
+        "too_large" => "This document exceeds the extraction limit. Split it into smaller files.",
+        "timed_out" => "Reading this document took too long. Try a smaller section.",
+        "busy" => "The document reader is busy. Try again after the current read finishes.",
+        _ => "This document could not be read. It may be damaged or incomplete.",
+    }
+}
+
+/// The text of an ordinary attachment. Delimited tables may use the same Windows-1252
+/// encoding accepted by the table engine, while zero bytes distinguish binary data from text.
+pub fn attachment_text(name: &str, bytes: &[u8]) -> Option<String> {
+    if let Some((encoding, prefix)) = encoding_rs::Encoding::for_bom(bytes) {
+        let (text, errors) = encoding.decode_without_bom_handling(&bytes[prefix..]);
+        return (!errors && !text.contains('\0')).then(|| text.into_owned());
+    }
+    if bytes.contains(&0) {
+        return None;
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Some(text.to_owned());
+    }
+    let (_, extension) = name.rsplit_once('.')?;
+    if extension.eq_ignore_ascii_case("csv") || extension.eq_ignore_ascii_case("tsv") {
+        return Some(encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned());
+    }
+    None
+}
+
+
 /// [`extract_with`] under [`LIMITS`].
 pub fn extract(kind: Kind, bytes: &[u8]) -> Result<Document, String> {
     extract_with(kind, bytes, &LIMITS)
@@ -402,7 +434,7 @@ fn units(kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Units, String> {
         Kind::Word => word(bytes, limits),
         Kind::Excel => excel(bytes, limits),
         Kind::PowerPoint => slides(bytes, limits),
-        Kind::Notebook => notebook(bytes),
+        Kind::Notebook => notebook(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)),
         Kind::Recording => Err("unknown_kind".into()),
         Kind::Mail => more::mail(bytes, limits),
         Kind::Calendar => more::calendar(bytes),
@@ -431,7 +463,7 @@ fn tidy(text: &str) -> String {
 /// Units longer than `page_chars` become several pages, cut at line breaks (a longer line is
 /// cut where it reaches the limit); at most `max_pages` pages.
 fn paginate(units: Units, limits: &Limits) -> Vec<Page> {
-    let mut pages = Vec::new();
+    let mut pages: Vec<Page> = Vec::new();
     for (index, (origin, text)) in units.into_iter().enumerate() {
         let pieces = split(&text, limits.page_chars.max(1));
         let count = pieces.len();
@@ -441,10 +473,15 @@ fn paginate(units: Units, limits: &Limits) -> Vec<Page> {
                 (Some(origin), _) => Some(format!("{origin}, part {} of {count}", part + 1)),
                 (None, _) => Some(format!("page {}, part {} of {count}", index + 1, part + 1)),
             };
+            if pages.len() == limits.max_pages {
+                if let Some(last) = pages.last_mut() {
+                    last.text.push_str(OMITTED);
+                }
+                return pages;
+            }
             pages.push(Page { origin, text: piece });
         }
     }
-    pages.truncate(limits.max_pages);
     pages
 }
 
@@ -515,6 +552,8 @@ fn find(data: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     data.get(from..)?.windows(needle.len()).position(|w| w == needle).map(|p| p + from)
 }
 
+const OMITTED: &str = "\n[Extraction limit reached here; remaining pages were omitted.]";
+
 fn pdf(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
     flate_within(bytes, limits)?;
     let mut doc = pdf_extract::Document::load_mem(bytes).map_err(|_| "unreadable".to_string())?;
@@ -522,7 +561,9 @@ fn pdf(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
         return Err("encrypted".into());
     }
     let mut units = Vec::new();
-    for number in doc.get_pages().into_keys().take(limits.max_pages) {
+    let pages = doc.get_pages();
+    let omitted = pages.len() > limits.max_pages;
+    for (number, page_id) in pages.into_iter().take(limits.max_pages) {
         let mut text = String::new();
         {
             let mut output = pdf_extract::PlainTextOutput::new(&mut text);
@@ -531,6 +572,23 @@ fn pdf(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
             if !matches!(page, Ok(Ok(()))) {
                 text.clear();
             }
+        }
+        // Widget values live in annotations, outside the text drawn on the page.
+        for widget in doc.get_page_annotations(page_id).unwrap_or_default() {
+            if widget.get(b"Subtype").and_then(|v| v.as_name()).ok() != Some(b"Widget") {
+                continue;
+            }
+            let parent = widget.get(b"Parent").and_then(|v| v.as_reference()).and_then(|id| doc.get_dictionary(id)).ok();
+            let field = |key: &[u8]| widget.get(key).ok().or_else(|| parent?.get(key).ok());
+            if let (Some(name), Some(value)) = (field(b"T").and_then(|v| pdf_extract::decode_text_string(v).ok()), field(b"V")) {
+                let value = pdf_extract::decode_text_string(value).ok().or_else(|| value.as_name().ok().map(|v| String::from_utf8_lossy(v).into_owned()));
+                if let Some(value) = value {
+                    text.push_str(&format!("\n{name}: {value}"));
+                }
+            }
+        }
+        if omitted && units.len() + 1 == limits.max_pages {
+            text.push_str(OMITTED);
         }
         units.push((None, tidy(&text)));
     }
@@ -577,10 +635,21 @@ fn office_text(xml: &[u8], text: &[u8], paragraph: &[u8], cell: Option<&[u8]>, r
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut out = String::new();
     let mut inside = false;
+    let note_id = |element: &quick_xml::events::BytesStart| {
+        element.attributes().flatten().find(|a| a.key.local_name().as_ref() == b"id")
+            .and_then(|a| std::str::from_utf8(&a.value).ok()?.parse::<i32>().ok())
+    };
     let mut buf = Vec::new();
     loop {
         match reader.read_event_into(&mut buf).map_err(|_| "unreadable".to_string())? {
             Event::Start(e) if e.local_name().as_ref() == text => inside = true,
+            Event::Start(e) if e.local_name().as_ref() == b"footnote" => {
+                if !e.attributes().flatten().any(|a| a.key.local_name().as_ref() == b"type") {
+                    if let Some(id) = note_id(&e) {
+                        out.push_str(&format!("[{id}] "));
+                    }
+                }
+            }
             Event::End(e) => {
                 let name = e.local_name();
                 let name = name.as_ref();
@@ -601,6 +670,11 @@ fn office_text(xml: &[u8], text: &[u8], paragraph: &[u8], cell: Option<&[u8]>, r
                 }
             }
             Event::Empty(e) => match e.local_name().as_ref() {
+                b"footnoteReference" => {
+                    if let Some(id) = note_id(&e) {
+                        out.push_str(&format!("[{id}]"));
+                    }
+                }
                 b"tab" => out.push('\t'),
                 b"br" | b"cr" => out.push('\n'),
                 _ => {}
@@ -632,30 +706,60 @@ fn office_text(xml: &[u8], text: &[u8], paragraph: &[u8], cell: Option<&[u8]>, r
 
 fn word(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
     let mut zip = archive(bytes, limits)?;
-    let xml = entry(&mut zip, "word/document.xml", &mut limits.max_unpacked.clone())?;
-    let text = office_text(&xml, b"t", b"p", Some(b"tc"), Some(b"tr"))?;
+    let mut left = limits.max_unpacked;
+    let xml = entry(&mut zip, "word/document.xml", &mut left)?;
+    let mut text = office_text(&xml, b"t", b"p", Some(b"tc"), Some(b"tr"))?;
+    if zip.index_for_name("word/footnotes.xml").is_some() {
+        let notes = entry(&mut zip, "word/footnotes.xml", &mut left)?;
+        let notes = office_text(&notes, b"t", b"p", Some(b"tc"), Some(b"tr"))?;
+        if !notes.trim().is_empty() {
+            text.push_str("\nFootnotes\n");
+            text.push_str(notes.trim());
+        }
+    }
     Ok(vec![(None, tidy(&text))])
 }
 
 fn slides(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
     let mut zip = archive(bytes, limits)?;
-    let mut numbered: Vec<(u32, String)> = zip
-        .file_names()
-        .filter_map(|name| {
-            let number: u32 = name.strip_prefix("ppt/slides/slide")?.strip_suffix(".xml")?.parse().ok()?;
-            Some((number, name.to_string()))
-        })
-        .collect();
-    numbered.sort();
-    if numbered.is_empty() {
-        return Err("unreadable".into());
+    use quick_xml::events::Event;
+    let mut left = limits.max_unpacked;
+    let rels = entry(&mut zip, "ppt/_rels/presentation.xml.rels", &mut left)?;
+    let mut reader = quick_xml::Reader::from_reader(rels.as_slice());
+    let mut targets = std::collections::HashMap::new();
+    loop {
+        match reader.read_event().map_err(|_| "unreadable".to_string())? {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"Relationship" => {
+                let attribute = |name| e.try_get_attribute(name).ok().flatten().map(|a| String::from_utf8_lossy(&a.value).into_owned());
+                if attribute("Type").is_some_and(|t| t.ends_with("/slide")) {
+                    if let (Some(id), Some(target)) = (attribute("Id"), attribute("Target")) {
+                        let path = target.strip_prefix('/').map(str::to_owned).unwrap_or_else(|| format!("ppt/{target}"));
+                        targets.insert(id, path);
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
     }
-    let (mut units, mut left) = (Vec::new(), limits.max_unpacked);
-    for (number, name) in numbered {
-        let xml = entry(&mut zip, &name, &mut left)?;
-        let text = office_text(&xml, b"t", b"p", None, None)?;
+    let presentation = entry(&mut zip, "ppt/presentation.xml", &mut left)?;
+    let mut reader = quick_xml::Reader::from_reader(presentation.as_slice());
+    let mut units = Vec::new();
+    loop {
+        let e = match reader.read_event().map_err(|_| "unreadable".to_string())? {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"sldId" => e,
+            Event::Eof => break,
+            _ => continue,
+        };
+        let id = e.attributes().flatten().find(|a| a.key.prefix().is_some() && a.key.local_name().as_ref() == b"id")
+            .ok_or_else(|| "unreadable".to_string())?;
+        let path = targets.get(String::from_utf8_lossy(&id.value).as_ref()).ok_or_else(|| "unreadable".to_string())?;
+        let xml = entry(&mut zip, path, &mut left)?;
+        let number = units.len() + 1;
+        let text = office_text(&xml, b"t", b"p", Some(b"tc"), Some(b"tr"))?;
         units.push((Some(format!("slide {number}")), tidy(&text)));
     }
+    if units.is_empty() { return Err("unreadable".into()); }
     Ok(units)
 }
 
@@ -773,7 +877,11 @@ impl Document {
     pub fn summary(&self) -> String {
         let count = self.pages.len();
         let unit = if self.pages.iter().any(|p| p.origin.as_deref().is_some_and(|o| o.contains(", part "))) { "page" } else { self.kind.unit() };
-        format!("{}, {count} {unit}{}", self.kind.label(), if count == 1 { "" } else { "s" })
+        let mut summary = format!("{}, {count} {unit}{}", self.kind.label(), if count == 1 { "" } else { "s" });
+        if self.pages.last().is_some_and(|p| p.text.ends_with(OMITTED)) {
+            summary.push_str(&format!(" (extraction stopped after page {count}; more content was omitted)"));
+        }
+        summary
     }
 
     fn header(&self, number: usize) -> String {

@@ -1355,11 +1355,10 @@ impl Job {
                 }
                 py::set(&mut item, "data", data.clone());
                 let raw = bytes.unwrap_or_default();
-                let raw = raw.strip_prefix(b"\xef\xbb\xbf".as_slice()).unwrap_or(&raw);
-                let decoded = String::from_utf8(raw.to_vec()).map(Value::String).unwrap_or(Value::Null);
+                let decoded = earendel_documents::attachment_text(&safe, &raw).map(Value::String).unwrap_or(Value::Null);
                 py::set(&mut item, "text", decoded);
-                if let Some(doc) = describe_document(&mut item, document, raw, a.input_preview_lines, a.input_preview_chars) {
-                    documents.insert(py::sha256_hex(raw), doc);
+                if let Some(doc) = describe_document(&mut item, document, &raw, a.input_preview_lines, a.input_preview_chars) {
+                    documents.insert(py::sha256_hex(&raw), doc);
                 }
             }
             inputs.push(item);
@@ -1443,11 +1442,23 @@ impl Job {
     /// read_file on one of the person's files in build/in/: a document as text from `page` (at
     /// most READ_CHARS characters), a text file as it is (the source read limit), None when no
     /// attached file has this path.
-    fn read_input(&self, path: &str, page: &Value) -> Option<Value> {
+    async fn read_input(&self, path: &str, page: &Value) -> Option<Value> {
         let item = self.readable_inputs().into_iter().find(|item| py::str_of(get(item, "path")) == path)?;
         let bytes = py::bytes_of(get(&item, "data")).unwrap_or_default();
         let sha = py::sha256_hex(&bytes);
         let Some(kind) = earendel_documents::Kind::of(path) else {
+            if earendel_media::is_image(path) {
+                let read = tokio::task::spawn_blocking(move || earendel_media::ocr_image_bytes(&bytes)).await;
+                return Some(match read {
+                    Ok(Ok(text)) if !text.trim().is_empty() => {
+                        let limit = self.tcfg().read_limit_bytes;
+                        json!({"ok": true, "path": path, "sha256": sha, "source": "image OCR",
+                               "content": dt::excerpt(&text, limit), "truncated": text.len() > limit})
+                    }
+                    Ok(Ok(_)) => json!({"ok": false, "path": path, "reason": "no_image_text", "detail": "OCR found no readable text in this image."}),
+                    _ => json!({"ok": false, "path": path, "reason": "image_unreadable", "detail": "The image could not be read by OCR."}),
+                });
+            }
             let Some(t) = get(&item, "text").as_str() else {
                 return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::BinaryFile.value()), ("detail", s("read_file returns text; this attached file is binary."))]));
             };
@@ -1465,7 +1476,7 @@ impl Job {
         let cached = self.st().tl.documents.get(&sha).cloned();
         let doc = match cached.map(Ok).unwrap_or_else(|| earendel_documents::extract(kind, &bytes)) {
             Ok(doc) => doc,
-            Err(reason) => return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::DocumentUnreadable.value()), ("detail", s(&reason))])),
+            Err(reason) => return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::DocumentUnreadable.value()), ("detail", s(earendel_documents::error_detail(&reason)))])),
         };
         self.tl(|t| {
             t.documents.insert(sha.clone(), doc.clone());
@@ -1489,7 +1500,7 @@ impl Job {
                 let kept = if py::truthy(get(&item, "memory_only")) { " Too large to copy into build/in/: read_file only." } else { "" };
                 let preview = previews.get(&path).cloned().unwrap_or_default();
                 rows.push(if let Some(reason) = get(&item, "unreadable").as_str() {
-                    format!("{head} that cannot be read as text ({reason})")
+                    format!("{head}. {}", earendel_documents::error_detail(reason))
                 } else if !py::truthy(get(&item, "has_text")) {
                     format!("{head}, no text found (scanned images?)")
                 } else if py::truthy(get(&item, "reference")) {
@@ -1497,6 +1508,8 @@ impl Job {
                 } else {
                     format!("{head}; read_file shows it as text, one sheet per page. The first sheet begins:\n{preview}")
                 });
+            } else if earendel_media::is_image(&path) {
+                rows.push(format!("- {} ({} bytes): binary image; read_file returns its text using OCR.", path, py::fstr(get(&item, "bytes"))));
             } else if let Some(preview) = previews.get(&path) {
                 rows.push(format!("- {} ({} bytes), first lines:\n{}", path, py::fstr(get(&item, "bytes")), preview));
             } else {
@@ -3004,7 +3017,7 @@ impl Job {
                     return Ok((Some(self.read_media(h, &shown, kind, &arg("page"), listed).await?), None));
                 }
                 let Some(row) = find(&py::str_of(&path)) else {
-                    if let Some(read) = self.read_input(&py::str_of(&path), &arg("page")) {
+                    if let Some(read) = self.read_input(&py::str_of(&path), &arg("page")).await {
                         return Ok((Some(read), None));
                     }
                     // A file the project holds that is no source (not text, or larger than one

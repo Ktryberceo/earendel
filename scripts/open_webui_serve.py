@@ -140,16 +140,25 @@ def patch_pdf_loader(loaders):
     original = loader.load
 
     def load(self):
-        docs = original(self)
+        try:
+            docs = original(self)
+        except Exception as error:
+            from pypdf.errors import FileNotDecryptedError, PdfReadError
+            if isinstance(error, FileNotDecryptedError):
+                raise ValueError('This PDF is password-protected. Attach an unlocked copy.') from error
+            if isinstance(error, PdfReadError):
+                raise ValueError('This PDF could not be read. It may be damaged or incomplete.') from error
+            raise
         # Page mode: one document a page; single mode: one document, pages joined by "\n\f".
         single = len(docs) == 1 and '\n\f' in docs[0].page_content
         texts = docs[0].page_content.split('\n\f') if single else [d.page_content for d in docs]
         read = earendel_media.ocr_pages(self.file_path, earendel_media.scanned_pages(texts))
-        if not read:
-            return docs
-        for number, text in read.items():
-            if 1 <= number <= len(texts):
-                texts[number - 1] = text
+        for index, original_text in enumerate(texts):
+            detected = read.get(index + 1, '')
+            if len(detected.strip()) > len(original_text.strip()):
+                texts[index] = detected
+            elif not original_text.strip():
+                texts[index] = '(No readable text on this page. It may be a scanned image.)'
         if single:
             docs[0].page_content = '\n\f'.join(texts)
         else:

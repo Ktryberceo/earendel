@@ -166,9 +166,9 @@ func frames(_ path: String, _ dir: String, _ max: Int) async throws -> [String: 
 }
 
 /// The text Vision reads in an image, line by line from the top (Italian and English).
-func recognise(_ image: CGImage) throws -> String {
+func recognise(_ image: CGImage, level: VNRequestTextRecognitionLevel) throws -> String {
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
+    request.recognitionLevel = level
     request.recognitionLanguages = ["it-IT", "en-US"]
     request.usesLanguageCorrection = true
     try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
@@ -189,14 +189,14 @@ func recognise(_ image: CGImage) throws -> String {
     return text
 }
 
-func ocrImage(_ path: String) throws -> [String: Any] {
+func ocrImage(_ path: String, level: VNRequestTextRecognitionLevel) throws -> [String: Any] {
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure(reason: "unreadable") }
-    return ["pages": [["page": 1, "text": try recognise(image)]]]
+    return ["pages": [["page": 1, "text": try recognise(image, level: level)]]]
 }
 
 /// Each listed page drawn at about 200 dpi (its long side at most 2,800 pixels) and read.
-func ocrPDF(_ path: String, _ list: String) throws -> [String: Any] {
+func ocrPDF(_ path: String, _ list: String, level: VNRequestTextRecognitionLevel) throws -> [String: Any] {
     guard let document = PDFDocument(url: URL(fileURLWithPath: path)) else { throw Failure(reason: "unreadable") }
     if document.isLocked && !document.unlock(withPassword: "") { throw Failure(reason: "encrypted") }
     let numbers = list.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
@@ -214,7 +214,7 @@ func ocrPDF(_ path: String, _ list: String) throws -> [String: Any] {
         ctx.translateBy(x: -box.minX, y: -box.minY)
         page.draw(with: .mediaBox, to: ctx)
         guard let image = ctx.makeImage() else { continue }
-        pages.append(["page": number, "text": try recognise(image)])
+        pages.append(["page": number, "text": try recognise(image, level: level)])
     }
     return ["pages": pages, "count": document.pageCount]
 }
@@ -231,8 +231,8 @@ struct Main {
             case "probe": result = try await probe(arg(2))
             case "audio": result = try await audio(arg(2), arg(3), Double(arg(4)) ?? 0)
             case "frames": result = try await frames(arg(2), arg(3), Int(arg(4)) ?? 8)
-            case "ocr": result = try ocrImage(arg(2))
-            case "ocr-pdf": result = try ocrPDF(arg(2), arg(3))
+            case "ocr": result = try ocrImage(arg(2), level: arg(3) == "fast" ? .fast : .accurate)
+            case "ocr-pdf": result = try ocrPDF(arg(2), arg(3), level: arg(4) == "fast" ? .fast : .accurate)
             default: throw Failure(reason: "unknown_command")
             }
             emit(result)

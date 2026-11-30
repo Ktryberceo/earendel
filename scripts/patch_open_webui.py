@@ -22,6 +22,16 @@ PROJECT_REPLY_PATCH = (
 )
 PATCHES = [
     PROJECT_REPLY_PATCH,
+    ('open_webui/retrieval/loaders/pdf.py',
+     '                text = page.extract_text()\n',
+     '                from earendel_media import pdf_page_text\n'
+     '                text = pdf_page_text(page)\n'),
+    ('open_webui/retrieval/loaders/local.py',
+     '            Document(\n                page_content=text,\n',
+     '            Document(\n                page_content=checked_text(text),\n'),
+    ('open_webui/retrieval/loaders/local.py',
+     'class TextLoader:',
+     'from earendel_media import checked_text\n\n\nclass TextLoader:'),
     (MIDDLEWARE,
      "                            if not title:\n"
      "                                title = messages[0].get('content', user_message)\n",
