@@ -54,13 +54,17 @@ enum CodePalette {
 
 /// How the left of Files shows a file.
 enum FilePreviewKind: Equatable {
-    /// Text in the editor; `crlf` when every line ended in CR LF (the editor shows LF, a save puts CR LF back).
-    case text(String, crlf: Bool)
+    /// Text in the editor, with the file's line ends (shown as LF; a save puts them back).
+    case text(String, ends: LineEnds)
     /// Images, PDF, audio and video: Quick Look, as before.
     case quickLook
     case binary
     case tooLarge
 }
+
+/// A text file's line ends: LF, CR LF on every line, or mixed (shown read-only: the editor would
+/// turn every one into LF on save).
+enum LineEnds: Equatable { case lf, crlf, mixed }
 
 enum EditorText {
     /// Larger files are not opened in the editor (CodeMirror draws only what is on screen, but the
@@ -86,14 +90,22 @@ enum EditorText {
         // Valid UTF-8 checked first; decoded without dropping a leading BOM, so a save writes it back.
         guard String(data: data, encoding: .utf8) != nil else { return .binary }
         let text = String(decoding: data, as: UTF8.self)
-        let lf = text.utf8.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
-        let crlf = lf > 0 && text.components(separatedBy: "\r\n").count - 1 == lf
-        return .text(crlf ? text.replacingOccurrences(of: "\r\n", with: "\n") : text, crlf: crlf)
+        // Counted on bytes: Swift's String sees CR LF as one character.
+        var cr = 0, lf = 0, pairs = 0, previous: UInt8 = 0
+        for byte in data {
+            if byte == 13 { cr += 1 }
+            if byte == 10 { lf += 1; if previous == 13 { pairs += 1 } }
+            previous = byte
+        }
+        if cr == 0 { return .text(text, ends: .lf) }
+        if pairs == cr && pairs == lf { return .text(text.replacingOccurrences(of: "\r\n", with: "\n"), ends: .crlf) }
+        return .text(text, ends: .mixed)
     }
 
     /// The bytes a save writes: the editor's text with the file's own line ends.
-    static func encode(_ text: String, crlf: Bool) -> Data {
-        Data((crlf ? text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n") : text).utf8)
+    static func encode(_ text: String, ends: LineEnds) -> Data {
+        let plain = text.replacingOccurrences(of: "\r\n", with: "\n")
+        return Data((ends == .crlf ? plain.replacingOccurrences(of: "\n", with: "\r\n") : ends == .lf ? plain : text).utf8)
     }
 }
 
@@ -168,7 +180,8 @@ enum LeaveChoice: Equatable { case save, discard, cancel }
 /// What the person chose when the file changed on disk under an edit.
 enum ConflictChoice: Equatable { case keepMine, takeDisk }
 
-/// The editor page as the rules see it (the WKWebView, or a fake in the checks).
+/// The editor page as the rules see it (the WKWebView, or a fake in the checks). Calls reach the
+/// page in the order they are made.
 protocol EditorPage: AnyObject {
     func open(text: String, name: String, readOnly: Bool, wrap: Bool)
     func replace(text: String)
@@ -187,13 +200,21 @@ struct DiskStamp: Equatable {
     init?(_ url: URL) {
         var copy = url
         copy.removeAllCachedResourceValues()
-        guard let values = try? copy.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey, .isRegularFileKey]),
+        guard let values = try? copy.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
               values.isRegularFile == true else { return nil }
         modified = values.contentModificationDate
         size = values.fileSize
         var info = stat()
         inode = lstat(url.path, &info) == 0 ? Int(info.st_ino) : nil
     }
+}
+
+/// Where a save goes: the file, its project and line ends as they were when the save was chosen,
+/// so a save the person chose still lands after the panel moved on.
+struct SaveTarget: Equatable {
+    let file: URL
+    let project: URL?
+    let ends: LineEnds
 }
 
 /// The open file, its edit and the rules around it. Pure of AppKit: the prompts are closures the
@@ -203,14 +224,15 @@ final class FileEditor {
     private(set) var file: URL?
     private(set) var project: URL?
     private(set) var dirty = false { didSet { if dirty != oldValue { onDirtyChange?(dirty) } } }
-    private(set) var crlf = false
+    private(set) var ends = LineEnds.lf
     private(set) var stamp: DiskStamp?
     /// The last refusal or failure of a save, for the bar's one line; nil when the last save worked.
     private(set) var problem: String?
     var wrap = false { didSet { page.setWrap(wrap) } }
     /// A job of the open chat runs: the editor is read-only and says why.
-    var arcWorking = false { didSet { if arcWorking != oldValue { page.setReadOnly(arcWorking) } } }
-    var askLeave: (String) -> LeaveChoice = { _ in .cancel }
+    var arcWorking = false { didSet { if arcWorking != oldValue { page.setReadOnly(locked) } } }
+    /// The file name, and whether the person may stay (Cancel); answers Save, Don't Save or Cancel.
+    var askLeave: (String, Bool) -> LeaveChoice = { _, _ in .cancel }
     var askConflict: (String) -> ConflictChoice = { _ in .keepMine }
     var onDirtyChange: ((Bool) -> Void)?
     /// After a save or a reload: the bar redraws.
@@ -218,16 +240,29 @@ final class FileEditor {
 
     init(page: EditorPage) { self.page = page }
 
+    /// Read-only: Arc works, or the file mixes line ends (a save would change every one of them).
+    var locked: Bool { arcWorking || ends == .mixed }
+
+    private var target: SaveTarget? { file.map { SaveTarget(file: $0, project: project, ends: ends) } }
+
     /// Shows `text` of `file` (the panel decided it is text); a new file starts clean.
-    func open(_ file: URL, project: URL?, text: String, crlf: Bool) {
+    func open(_ file: URL, project: URL?, text: String, ends: LineEnds) {
         self.file = file
         self.project = project
-        self.crlf = crlf
+        self.ends = ends
         stamp = DiskStamp(file)
         dirty = false
         problem = nil
-        page.open(text: text, name: file.lastPathComponent, readOnly: arcWorking, wrap: wrap)
+        page.open(text: text, name: file.lastPathComponent, readOnly: locked, wrap: wrap)
         onChange?()
+    }
+
+    /// The open file again from disk (the page was reloaded, or an edit was dropped).
+    @discardableResult
+    func reopen() -> Bool {
+        guard let file, case .text(let text, let ends) = EditorText.kind(of: file) else { close(); return false }
+        open(file, project: project, text: text, ends: ends)
+        return true
     }
 
     /// The editor no longer shows a file (a folder, an image, nothing chosen).
@@ -248,37 +283,46 @@ final class FileEditor {
         }
     }
 
-    /// Why a save of the open file is refused now, or nil.
-    func refusal() -> String? {
-        guard let file else { return L("Nessun file aperto.") }
+    /// Why a save to `target` is refused now, or nil.
+    func refusal(_ target: SaveTarget?) -> String? {
+        guard let target else { return L("Nessun file aperto.") }
         if arcWorking { return L("Arc sta lavorando a questo progetto: il file si può salvare quando ha finito.") }
-        guard let project, ProjectFileGuard.writable(file, project: project) else {
+        if target.ends == .mixed { return L("Questo file ha fini riga miste: è aperto in sola lettura per non cambiarle.") }
+        guard let project = target.project, ProjectFileGuard.writable(target.file, project: project) else {
             return L("Questo file non si può salvare da qui: è fuori dal progetto o è un collegamento.")
         }
         return nil
     }
 
-    /// Writes `text` to the open file, keeping its permissions and line ends; true when written.
+    func refusal() -> String? { refusal(target) }
+
+    /// Writes `text` to the open file (or `to`, chosen earlier), keeping its permissions and line
+    /// ends; true when written. A file changed on disk since it was read asks first.
     @discardableResult
-    func save(_ text: String) -> Bool {
-        if let refusal = refusal() {
-            problem = refusal
-            NSLog("Earendel: editor save refused for %@", file?.path ?? "-")
-            onChange?()
+    func save(_ text: String, to chosen: SaveTarget? = nil) -> Bool {
+        let target = chosen ?? self.target
+        let current = target?.file == file
+        if let refusal = refusal(target) {
+            if current { problem = refusal; onChange?() }
+            NSLog("Earendel: editor save refused for %@", target?.file.path ?? "-")
             return false
         }
-        guard let file else { return false }
-        let permissions = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.posixPermissions]
+        guard let target else { return false }
+        if current, DiskStamp(target.file) != stamp, askConflict(target.file.lastPathComponent) == .takeDisk {
+            reopen()
+            return false
+        }
+        let permissions = (try? FileManager.default.attributesOfItem(atPath: target.file.path))?[.posixPermissions]
         do {
-            try EditorText.encode(text, crlf: crlf).write(to: file, options: .atomic)
-            if let permissions { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path) }
+            try EditorText.encode(text, ends: target.ends).write(to: target.file, options: .atomic)
+            if let permissions { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.file.path) }
         } catch {
-            problem = L("Salvataggio non riuscito: \(error.localizedDescription)")
-            NSLog("Earendel: editor save of %@ failed: %@", file.path, error.localizedDescription)
-            onChange?()
+            if current { problem = L("Salvataggio non riuscito: \(error.localizedDescription)"); onChange?() }
+            NSLog("Earendel: editor save of %@ failed: %@", target.file.path, error.localizedDescription)
             return false
         }
-        stamp = DiskStamp(file)
+        guard target.file == file else { return true }
+        stamp = DiskStamp(target.file)
         problem = nil
         dirty = false
         page.markSaved()
@@ -288,35 +332,49 @@ final class FileEditor {
 
     /// Save as the bar's button or a prompt asks: the page's text, then the write.
     func saveCurrent(_ done: @escaping (Bool) -> Void = { _ in }) {
-        if let refusal = refusal() { problem = refusal; onChange?(); done(false); return }
+        let target = self.target
+        if let refusal = refusal(target) { problem = refusal; onChange?(); done(false); return }
         page.currentText { [weak self] text in
             guard let self, let text else { done(false); return }
-            done(self.save(text))
+            done(self.save(text, to: target))
         }
     }
 
     /// Before the open file leaves (another file, another chat, the Files tab closing): with no
     /// edit, at once; with one, the person chooses Save, Don't Save or (when `cancellable`) Cancel.
-    /// `proceed` runs only when the file may leave.
+    /// `proceed` runs only when the file may leave; a leave that cannot wait runs it at once and
+    /// the chosen save still writes the file as it was chosen.
     func confirmLeave(cancellable: Bool = true, _ proceed: @escaping () -> Void) {
-        guard dirty, let file else { proceed(); return }
-        var choice = askLeave(file.lastPathComponent)
-        if choice == .cancel && !cancellable { choice = .save }
+        guard dirty, let target else { proceed(); return }
+        let choice = askLeave(target.file.lastPathComponent, cancellable)
         switch choice {
-        case .cancel: return
+        case .cancel where cancellable: return
         case .discard:
-            dirty = false
+            dropEdit()
             proceed()
-        case .save:
-            saveCurrent { [weak self] saved in
-                // A refused save keeps the edit when the person may stay; otherwise it is lost, logged.
-                if saved || !cancellable {
-                    if !saved { NSLog("Earendel: unsaved edit of %@ left after a refused save", file.path) }
-                    self?.dirty = false
-                    proceed()
+        case .save, .cancel:
+            if !cancellable {
+                // The page's text is asked for before anything else reaches the page.
+                page.currentText { [weak self] text in
+                    guard let text else { NSLog("Earendel: edit of %@ lost: the page gave no text", target.file.path); return }
+                    if self?.save(text, to: target) != true { NSLog("Earendel: edit of %@ not saved on leaving", target.file.path) }
                 }
+                dirty = false
+                proceed()
+                return
             }
+            saveCurrent { saved in if saved { proceed() } }
         }
+    }
+
+    /// Don't Save: the page shows the file as it is on disk again, clean.
+    private func dropEdit() {
+        dirty = false
+        if let file, case .text(let text, _) = EditorText.kind(of: file) {
+            page.replace(text: text)
+            stamp = DiskStamp(file)
+        }
+        page.markSaved()
     }
 
     /// What the 10-second refresh found on disk.
@@ -329,7 +387,8 @@ final class FileEditor {
         guard let file else { return .unchanged }
         let now = DiskStamp(file)
         guard now != stamp else { return .unchanged }
-        guard now != nil, case .text(let text, let crlf) = EditorText.kind(of: file) else {
+        guard now != nil, case .text(let text, let ends) = EditorText.kind(of: file) else {
+            // Gone or no longer text: an edit stays on screen (the person may copy it), else closed.
             if dirty { stamp = now; return .kept }
             close()
             return .gone
@@ -340,7 +399,7 @@ final class FileEditor {
             stamp = now
             return .kept
         }
-        self.crlf = crlf
+        if ends != self.ends { self.ends = ends; page.setReadOnly(locked) }
         stamp = now
         dirty = false
         page.replace(text: text)
@@ -362,6 +421,8 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
     private(set) var web: WKWebView?
     private(set) lazy var editor = FileEditor(page: self)
     private var ready = false
+    /// The page said ready before: a later ready is a reloaded page, which gets the file again.
+    private var readyBefore = false
     private var pending: [() -> Void] = []
 
     /// The editor's folder: Resources/code-editor in the app.
@@ -430,11 +491,13 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         name.toolTip = editor.dirty ? L("Modifiche non salvate") : editor.file?.path
         if editor.arcWorking {
             status.stringValue = L("Arc sta lavorando a questo progetto")
+        } else if editor.file != nil && editor.ends == .mixed {
+            status.stringValue = L("Fini riga miste: sola lettura")
         } else {
             status.stringValue = editor.problem ?? ""
         }
         status.textColor = editor.problem != nil && !editor.arcWorking ? .systemRed : .secondaryLabelColor
-        saveButton.isEnabled = editor.file != nil && editor.dirty && !editor.arcWorking
+        saveButton.isEnabled = editor.file != nil && editor.dirty && !editor.locked
         wrapButton.state = editor.wrap ? .on : .off
         wrapButton.contentTintColor = editor.wrap ? EarendelPalette.accent : SidebarPalette.quiet
     }
@@ -450,6 +513,13 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
             let queued = pending
             pending = []
             queued.forEach { $0() }
+            // A reloaded page is empty: the open file comes back from disk (an unsaved edit is lost
+            // with the page, logged), never a blank text a save could write.
+            if readyBefore, editor.file != nil {
+                if editor.dirty { NSLog("Earendel: the editor page reloaded; the unsaved edit is lost") }
+                editor.reopen()
+            }
+            readyBefore = true
         }
         editor.handle(message)
         describe()
@@ -457,14 +527,14 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
 
     // MARK: EditorPage
 
-    private func run(_ script: String, _ arguments: [String: Any] = [:], _ done: ((Any?) -> Void)? = nil) {
+    private func run(_ script: String, _ arguments: [String: Any] = [:], _ done: ((Any?, Bool) -> Void)? = nil) {
         let call: () -> Void = { [weak self] in
             self?.web?.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { result in
                 switch result {
-                case .success(let value): done?(value)
+                case .success(let value): done?(value, true)
                 case .failure(let error):
                     NSLog("Earendel: editor call failed: %@", error.localizedDescription)
-                    done?(nil)
+                    done?(nil, false)
                 }
             }
         }
@@ -475,7 +545,10 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         // A newer file replaces a queued one.
         if !ready { pending.removeAll() }
         run("EarendelEditor.open(text, name, {readOnly: readOnly, wrap: wrap, lang: lang})",
-            ["text": text, "name": name, "readOnly": readOnly, "wrap": wrap, "lang": L10n.language])
+            ["text": text, "name": name, "readOnly": readOnly, "wrap": wrap, "lang": L10n.language]) { [weak self] _, ok in
+            // A page that could not take the file holds nothing a save may write.
+            if !ok { self?.editor.close() }
+        }
     }
 
     func replace(text: String) { run("EarendelEditor.replace(text)", ["text": text]) }
@@ -484,7 +557,7 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
     func markSaved() { run("EarendelEditor.markSaved()") }
 
     func currentText(_ done: @escaping (String?) -> Void) {
-        run("return EarendelEditor.text()") { value in done(value as? String) }
+        run("return EarendelEditor.text()") { value, _ in done(value as? String) }
     }
 
     func find() { run("EarendelEditor.find()") }

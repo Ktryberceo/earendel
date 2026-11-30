@@ -249,7 +249,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         previewEmpty.alignment = .center
         ([preview, editor, previewEmpty] as [NSView?]).compactMap { $0 }.forEach { $0.translatesAutoresizingMaskIntoConstraints = false; previewBox.addSubview($0) }
         editor.editor.onDirtyChange = { [weak self] dirty in self?.onUnsavedChange?(dirty) }
-        editor.editor.askLeave = { name in Self.askLeave(name) }
+        editor.editor.askLeave = { name, cancellable in Self.askLeave(name, cancellable: cancellable) }
         editor.editor.askConflict = { name in Self.askConflict(name) }
         split.isVertical = true
         split.dividerStyle = .thin
@@ -377,10 +377,12 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let values = try? url?.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         let file = values?.isRegularFile == true && values?.isSymbolicLink != true ? url : nil
         if file == previewedURL && (file != nil || !previewEmpty.isHidden) { return }
+        // An unsaved edit is never dropped from here: whoever moves on asks first (confirmLeave).
+        if unsaved && file != previewedURL { return }
         previewedURL = file
         let kind = file.map(EditorText.kind(of:))
-        if case .text(let text, let crlf) = kind, let file {
-            editor.editor.open(file, project: folder, text: text, crlf: crlf)
+        if case .text(let text, let ends) = kind, let file {
+            editor.editor.open(file, project: folder, text: text, ends: ends)
         } else {
             editor.editor.close()
         }
@@ -403,14 +405,14 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         editor.editor.confirmLeave(cancellable: true, proceed)
     }
 
-    /// «Salvare le modifiche a …?» Save, Don't Save, Cancel.
-    static func askLeave(_ name: String) -> LeaveChoice {
+    /// «Salvare le modifiche a …?» Save, Don't Save and, when the person may stay, Cancel.
+    static func askLeave(_ name: String, cancellable: Bool) -> LeaveChoice {
         let alert = NSAlert()
         alert.messageText = L("Salvare le modifiche a «\(name)»?")
         alert.informativeText = L("Se non salvi, le modifiche vanno perse.")
         alert.addButton(withTitle: L("Salva"))
         alert.addButton(withTitle: L("Non salvare"))
-        alert.addButton(withTitle: L("Annulla"))
+        if cancellable { alert.addButton(withTitle: L("Annulla")) }
         switch alert.runModal() {
         case .alertFirstButtonReturn: return .save
         case .alertSecondButtonReturn: return .discard
@@ -476,7 +478,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         guard let node else { NSLog("Earendel: changed file %@ is not in the project tree", path); return }
         let row = outline.row(forItem: node)
         guard row >= 0 else { return }
-        confirmLeave { [weak self] in
+        let show = { [weak self] in
             guard let self else { return }
             self.restoringSelection = true
             self.outline.selectRowIndexes([row], byExtendingSelection: false)
@@ -484,6 +486,8 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             self.outline.scrollRowToVisible(row)
             self.showPreview(node.url)
         }
+        // The file already open: no question, the edit stays.
+        if node.url == previewedURL { show() } else { confirmLeave(show) }
     }
 
     /// Reads the disk again, keeping the open folders open.

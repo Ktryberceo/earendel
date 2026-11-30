@@ -2165,3 +2165,5 @@
 "Tieni le tue modifiche (un salvataggio sovrascrive la versione sul disco) o prendi la versione sul disco (le tue modifiche vanno perse)." = "Keep your changes (saving replaces the version on disk) or take the version on disk (your changes are lost).";
 "Tieni le mie modifiche" = "Keep My Changes";
 "Usa la versione sul disco" = "Use the Version on Disk";
+"Questo file ha fini riga miste: è aperto in sola lettura per non cambiarle." = "This file mixes line endings: it is open read-only so they stay as they are.";
+"Fini riga miste: sola lettura" = "Mixed line endings: read-only";
