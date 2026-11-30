@@ -613,6 +613,22 @@ def _sentences(answer):
     return spans
 
 
+LIMIT = re.compile(r'\blimit\s+(\d+)', re.I)
+
+
+def _own_row(entry, result, label):
+    """Whether `label` names exactly one row of the row-level `result`, which no LIMIT cut short, and
+    no grouped result of the chat names it."""
+    name = label.casefold()
+    names = lambda row: {c.strip().casefold() for c in row if isinstance(c, str)}
+    if sum(1 for row in result['rows'] if name in names(row)) != 1:
+        return False
+    limit = LIMIT.search(result['sql'])
+    if limit and len(result['rows']) >= int(limit.group(1)):
+        return False
+    return not any(other['grouped'] and any(name in names(row) for row in other['rows']) for other in entry.get('rows', []))
+
+
 def _row_supports(entry, values, labels_here, symbol, sentence):
     """Whether a kept row holds the figure with the labels its sentence names, from a grouping (or a
     row-level result the sentence presents as a single document), in the currency it is written in."""
@@ -623,11 +639,11 @@ def _row_supports(entry, values, labels_here, symbol, sentence):
             cells = {c.strip().casefold() for c in row if isinstance(c, str)}
             if labels_here and not all(label.casefold() in cells for label in labels_here):
                 continue
-            # A row-level result supports a labelled figure when the label names only this row there (the
-            # item's own row); a label on several rows (a client's invoices) needs a grouping.
+            # A row-level result supports a labelled figure only as the item's own row: the label names
+            # this one row of a result no LIMIT cut short, and no grouping gives that label a figure. A label
+            # on several rows (a client's invoices) or with a grouped total needs the grouping.
             if labels_here and not result['grouped'] and not ROW_WORDS.search(sentence) and \
-                    any(sum(1 for r in result['rows'] if label.casefold() in {c.strip().casefold() for c in r if isinstance(c, str)}) != 1
-                        for label in labels_here):
+                    not all(_own_row(entry, result, label) for label in labels_here):
                 continue
             currency = _currency_of(result, row)
             if symbol and currency and symbol != currency:
