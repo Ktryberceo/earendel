@@ -223,9 +223,6 @@ final class ChatBrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextF
     private var watched: [NSKeyValueObservation] = []
     /// The ✕ was pressed: the host's server can stop.
     var onClose: (() -> Void)?
-    /// Shown or hidden (the toolbar's globe follows it).
-    var onShown: ((Bool) -> Void)?
-    override var isHidden: Bool { didSet { if oldValue != isHidden { onShown?(!isHidden) } } }
     /// What the import said (shown in the address bar's place for a moment; checks read it).
     private(set) var lastImport = ""
 

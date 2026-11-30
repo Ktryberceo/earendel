@@ -63,12 +63,13 @@ class Wiring(unittest.TestCase):
 
     def test_the_window_opens_the_pages_and_the_settings(self):
         self.assertIn('pages.register(.memory) { [weak self] in self?.memory.view }', self.window)
-        self.assertIn('pages.register(.terminal) { [weak self] in self?.terminal.view }', self.window)
+        self.assertIn('.terminal: { [weak self] in self?.openPanel(.activity) }', self.window)
+        self.assertIn('panelHost.place(terminal.view)', self.window)
         self.assertIn('sidebar.onSettings = { [weak self] in self?.showSettings(nil) }', self.window)
         # Impostazioni… under the app menu, ⌘, as on every Mac app.
         self.assertRegex(self.window, r'"Impostazioni…"[^\n]*#selector\(ChatWindow\.showSettings\(_:\)\), keyEquivalent: ","')
         # Opening a conversation leaves every page, the new ones included.
-        self.assertRegex(self.window, r'private func navigate\(to path: String\) \{\n\s+capabilities\.hide\(\)\n\s+memory\.hide\(\)\n\s+terminal\.hide\(\)')
+        self.assertRegex(self.window, r'private func navigate\(to path: String\) \{\n\s+capabilities\.hide\(\)\n\s+memory\.hide\(\)\n\s+if selectedPanel == \.activity && prefs\.rightColumnOpen \{ closePanel\(\) \}')
 
     def test_the_chat_gets_the_avatars_and_the_project_files(self):
         # The page learns both from the app (loader.js draws them); nothing reaches the host but
