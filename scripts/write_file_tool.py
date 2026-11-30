@@ -218,7 +218,7 @@ BINARY_FORMAT = ('Non ho creato il file: {} è un formato binario che questo str
                  '(per esempio «crea un file {}»). Qui posso farlo in PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), '
                  'EPUB, CSV, Markdown (.md) o testo, compreso il codice sorgente.')
 NO_PPTX = ('Non ho creato il file: PowerPoint (.pptx) non è disponibile qui. Posso fare la presentazione in PDF '
-           '(una pagina per diapositiva, separate da una riga ---) o in Word (.docx).')
+           '(una pagina per diapositiva, separate da una riga [pagebreak]) o in Word (.docx).')
 PDF_UNREADABLE = 'Non ho creato il file: il PDF prodotto non si riapre con il suo testo.'
 CREATED_NOTE = ('Il file {name} esiste ed è allegato alla risposta: non chiamare di nuovo write_file per questo file. '
                 'Nella risposta metti questo link, che lo apre: [{name}]({link})')
@@ -250,7 +250,7 @@ ENGLISH = {
                    'example «make a {} file»). Here I can make it as PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), '
                    'EPUB, CSV, Markdown (.md) or text, source code included.',
     NO_PPTX: 'I did not create the file: PowerPoint (.pptx) is not available here. I can make the presentation as PDF '
-             '(one page per slide, separated by a --- line) or as Word (.docx).',
+             '(one page per slide, separated by a [pagebreak] line) or as Word (.docx).',
     PDF_UNREADABLE: 'I did not create the file: the PDF produced does not open again with its text.',
     CREATED_NOTE: 'The file {name} exists and is attached to the answer: do not call write_file again for this file. '
                   'Put this link, which opens it, in your answer: [{name}]({link})',
@@ -390,7 +390,7 @@ class Tools:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
         :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py; per cambiare un file già creato in questa chat usa lo stesso nome: lo sostituisce
-        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx, pptx ed epub scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga *** per una linea, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per le note di una diapositiva aggiungi «Note:» dopo il testo. In epub ogni titolo ## è un capitolo. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
+        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx, pptx ed epub scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga --- per una linea, una riga [pagebreak] per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per le note di una diapositiva aggiungi «Note:» dopo il testo. In epub ogni titolo ## è un capitolo. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         supplied = metadata.get('earendel_file_contract')
@@ -692,15 +692,24 @@ def inline(text: str) -> str:
     return text.replace('`', '')
 
 
+# A new page (or slide) only where the model asks for one with a line of its own; a --- line is a rule, as in
+# any Markdown (acceptance 2026-11-30, case 2: three --- separators made a one-page invoice four pages).
+PAGE_BREAK = re.compile(r'\[\s*page\s*break\s*\]', re.I)
+
+
 def md_blocks(text: str) -> list:
-    """The content as blocks: ('h1'|'h2'|'h3', text), ('item', '• text'), ('row', cells), ('break', ''),
-    ('text', line). The model writes Markdown or plain text; both read the same way."""
+    """The content as blocks: ('h1'|'h2'|'h3', text), ('item', '• text'), ('row', cells), ('break', '') for a
+    [pagebreak] line, ('rule', '') for a ---, *** or ___ line, ('text', line). The model writes Markdown or
+    plain text; both read the same way."""
     blocks = []
     for raw in text.replace('\r\n', '\n').split('\n'):
         line = raw.rstrip()
         bare = line.strip()
-        if re.fullmatch(r'-{3,}|\*{3,}|_{3,}', bare):
+        if PAGE_BREAK.fullmatch(bare):
             blocks.append(('break', ''))
+            continue
+        if re.fullmatch(r'-{3,}|\*{3,}|_{3,}', bare):
+            blocks.append(('rule', ''))
             continue
         heading = re.match(r'(#{1,6})\s+(.*)', bare)
         if heading:
@@ -771,7 +780,7 @@ def md_document(text: str) -> list:
     """The content as a document for PDF and Word: ('heading', level, runs), ('lines', [runs, ...]) for a
     paragraph whose line breaks are kept, ('item', level, label or None, runs), ('table', rows, aligns)
     with rows of Markdown cell text and aligns 'L'|'R'|'C'|None per column, ('code', text), ('rule',) for
-    a *** or ___ line, ('break',) for a --- line (a new page, as the tool's description says)."""
+    a ---, *** or ___ line, ('break',) for a [pagebreak] line (a new page, as the tool's description says)."""
     blocks, lines, para = [], text.replace('\r\n', '\n').split('\n'), []
 
     def close():
@@ -797,11 +806,11 @@ def md_document(text: str) -> list:
         if not bare:
             close()
             continue
-        if re.fullmatch(r'-{3,}', bare):
+        if PAGE_BREAK.fullmatch(bare):
             close()
             blocks.append(('break',))
             continue
-        if re.fullmatch(r'(\*\s*){3,}|(_\s*){3,}', bare):
+        if re.fullmatch(r'(-\s*){3,}|(\*\s*){3,}|(_\s*){3,}', bare):
             close()
             blocks.append(('rule',))
             continue
@@ -892,7 +901,7 @@ def fpdf_markdown(runs: list, base_bold=False) -> str:
 def pdf_bytes(text: str) -> bytes:
     """A4 pages from the Markdown with the bundle's fpdf2: headings in sizes, bold and italic inside the
     text, bullet and numbered lists (one level nested), tables drawn as tables, code in a monospaced
-    face, horizontal rules, links, page numbers; a --- line starts a new page. Without fpdf2, the plain
+    face, horizontal rules, links, page numbers; a [pagebreak] line starts a new page. Without fpdf2, the plain
     writer below (text, headings, rows)."""
     try:
         from fpdf import FPDF
@@ -947,9 +956,6 @@ def pdf_bytes(text: str) -> bytes:
     prose = (sum(len(plain(runs)) for b in blocks if b[0] == 'lines' for runs in b[1])
              + sum(len(plain(b[3])) for b in blocks if b[0] == 'item') + sum(len(b[1]) for b in blocks if b[0] == 'code'))
     main_table = tables[0] if len(tables) == 1 and len(blocks[tables[0]][1]) >= 5 and prose <= 600 else None
-    # A --- line right after that table, before the little text that follows it (a calendar's notes), stays on
-    # the page the table leaves room for (live 2026-11-30, 5b: the notes alone on a second sheet).
-    kept_break = main_table + 1 if main_table is not None and main_table + 1 < len(blocks) and blocks[main_table + 1][0] == 'break' else None
     orientation = 'P'
     if main_table is not None:
         rows = blocks[main_table][1]
@@ -1005,7 +1011,7 @@ def pdf_bytes(text: str) -> bytes:
             skip_items = True
             continue
         if kind == 'break':
-            if pdf.get_y() > pdf.t_margin + 0.5 and index != kept_break:
+            if pdf.get_y() > pdf.t_margin + 0.5:
                 pdf.add_page()
         elif kind == 'heading':
             size = PDF_HEADING.get(block[1], 12)
@@ -1069,8 +1075,8 @@ def pdf_bytes(text: str) -> bytes:
                 elif sum(natural) < width:
                     sizes = [size * width / sum(natural) for size in natural]
                 after = 0.0
-                for number, later in enumerate(blocks[index + 1:], index + 1):
-                    if later[0] == 'break' and number != kept_break:
+                for later in blocks[index + 1:]:
+                    if later[0] == 'break':
                         break
                     if later[0] == 'lines':
                         after += sum(5.6 * (1 + len(plain(runs)) // 95) for runs in later[1]) + 2.2
@@ -1132,7 +1138,7 @@ PDF_BODY = ('F1', 11, 15)
 
 def pdf_plain(text: str) -> bytes:
     """A4 pages from the content without a PDF library: headings in Helvetica-Bold, bullets, tables as
-    rows; a --- line starts a new page (a presentation: one page per slide). WinAnsi encoding, so «—», «€»
+    rows; a [pagebreak] line starts a new page (a presentation: one page per slide), a rule is a gap. WinAnsi encoding, so «—», «€»
     and curly quotes stay."""
     pages, page, y = [], [], 792
     for kind, value in md_blocks(text):
@@ -1328,8 +1334,8 @@ def docx_runs(runs: list, rels: list, base_bold=False, title=False) -> str:
 def docx_bytes(text: str, title: str = "") -> bytes:
     """A Word document from the Markdown: headings in Word's Heading styles, bold, italic and code runs,
     links, bullet and numbered lists as Word lists (one level nested), tables as Word tables (bold
-    repeated header row, numbers right-aligned), code blocks, rules, page numbers in the footer; a ---
-    line is a page break."""
+    repeated header row, numbers right-aligned), code blocks, rules, page numbers in the footer; a
+    [pagebreak] line is a page break."""
     body, rels, lists, current = [], [], [], None
     blocks = md_document(text)
     if title and (not blocks or blocks[0][0] != 'heading'):
@@ -1956,15 +1962,17 @@ def pptx_bytes(text: str, picture=None) -> bytes:
 
     sections, current = [], None
     in_notes = False
-    blocks = [(kind, value) for kind, value in md_blocks(text) if kind == 'break' or value]
+    blocks = [(kind, value) for kind, value in md_blocks(text) if kind in ('break', 'rule') or value]
     for block_index, (kind, value) in enumerate(blocks):
+        if kind == 'rule':  # a rule on a slide is nothing, never a new slide
+            continue
         if kind == 'break':
             current = None
             in_notes = False
             continue
         if (kind == 'h2' and block_index == 1 and blocks[0][0] == 'h1' and
-                (len(blocks) == 2 or blocks[2][0] == 'break')):
-            # A subtitle before the first explicit slide break belongs on the cover.
+                (len(blocks) == 2 or blocks[2][0] in ('break', 'rule'))):
+            # A subtitle before the first slide break or rule belongs on the cover.
             current[1].append((value, False))
             continue
         if kind in ('h1', 'h2'):
@@ -2216,7 +2224,7 @@ TOOL_DOCS_EN = {
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
 :param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py; to change a file already made in this chat use the same name: it replaces it
-:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx, pptx and epub write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a *** line for a rule, a --- line for a new page or slide): the tool makes the real file. For speaker notes, add “Notes:” after the slide text. In epub each ## heading is a chapter. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
+:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx, pptx and epub write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a --- line for a rule, a [pagebreak] line for a new page or slide): the tool makes the real file. For speaker notes, add “Notes:” after the slide text. In epub each ## heading is a chapter. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
 """,
 }
 if earendel_english():
