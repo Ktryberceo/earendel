@@ -37,6 +37,9 @@ pub enum Terminal {
 /// The level of a job whose person never chose one (`terminal_level` absent or unknown in
 /// arc-settings.json): the open terminal (founder decision 2026-11-29, after a day of bugs caused by
 /// the fence; it was "protected"). The Settings page (packaging/ArcSettings.swift) uses the same word.
+/// 2026-11-30, founder: the terminal is the Mac's; the fenced levels are opt-in only. The app, the
+/// bench runner and every test that names no level run here (guarded by
+/// `job_tests::the_default_terminal_is_the_open_one`).
 pub const DEFAULT_LEVEL: &str = "open";
 
 impl Terminal {

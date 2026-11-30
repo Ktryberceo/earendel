@@ -240,7 +240,8 @@ impl Workspace for MemWs {
     }
     fn terminal(&self) -> String {
         let level = self.level.lock().unwrap().clone();
-        if level.is_empty() { "strict".to_string() } else { level }
+        // A test that names no level runs as the app does, at the open level (2026-11-30).
+        if level.is_empty() { earendel_sandbox::terminal::DEFAULT_LEVEL.to_string() } else { level }
     }
     fn run_shell_open<'a>(&'a self, l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
@@ -1929,10 +1930,10 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     };
     let (answer, edited) = edit_on("protected");
     assert!(edited && answer["ok"] != json!(false), "{answer}");
-    let (answer, edited) = edit_on("");
+    let (answer, edited) = edit_on("strict");
     assert!(!edited && answer["reason"] == json!("file_too_large"), "{answer}");
     assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 KiB")), "{answer}");
-    let (answer, written) = call_on("");
+    let (answer, written) = call_on("strict");
     assert!(!written, "{answer}");
     assert_eq!(answer["reason"], json!("source_limit"), "{answer}");
     assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 files")), "{answer}");
@@ -1991,7 +1992,7 @@ fn a_plan_job_on_a_project_past_its_frame_frames_a_selection_and_is_never_refuse
     let (framed, left) = dj::frame_selection(snapshot, &["Add a column c to t"], &cfg());
     assert!(framed.contains_key("migration.sql") && framed.len() == 128 && left.len() == 1, "{left:?}");
     // The strict level the person chose keeps the workspace's limits.
-    *ws.level.lock().unwrap() = String::new();
+    *ws.level.lock().unwrap() = "strict".to_string();
     let plan = json!({"files": [{"path": "new.py", "content": "x = 1\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
     let apply = dj::Apply { support: &Value::Null, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: false };
     let refused = dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap_err();
@@ -2380,6 +2381,7 @@ fn check_web_opens_the_page_a_background_command_serves() {
 #[test]
 fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     let run = Arc::new(FakeRun { ports: vec![40001, 40002, 40003], ..FakeRun::default() });
     *ws.background.lock().unwrap() = Some(run.clone());
     *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "pong\n", "stderr": ""}));
@@ -2495,10 +2497,11 @@ fn notebook_edit_changes_a_notebook_past_one_messages_size() {
         assert_eq!(source, json!(["# Notes"]), "{bytes}");
     }
     // At the strict level one file holds 128 KiB: refused with words about a notebook, not apply_edit.
-    let (answer, source) = edit_on("", 126 * 1024);
+    let (answer, source) = edit_on("strict", 126 * 1024);
     assert_eq!(answer["ok"], json!(true), "{answer}");
     assert_eq!(source, json!(["# Notes"]));
     let ws = MemWs::with(&[("big.ipynb", notebook_of(126 * 1024).as_str())]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = tool_job(contract("python"));
@@ -3075,6 +3078,7 @@ fn tool_names(tools: &Value) -> Vec<String> {
 #[test]
 fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     let ws = MemWs::with(&[]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "page_errors", "status": 200, "title": "Contatore",
         "text": "Contatore\nClic: 0", "controls": [{"role": "button", "name": "Azzera"}],
         "console": [{"kind": "exception", "text": "ReferenceError: Can't find variable: resetCounter (line 10)"}],
@@ -3110,6 +3114,7 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     // A command-line job on a project without a page: the table the model has always seen. (On the
     // same workspace it is offered now: the project has index.html, revisione 2026-11-29.)
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.web.lock().unwrap() = Some(json!({"ok": true}));
     let chat = Script::new(vec![turn(vec![call("check_web", json!({}))])]);
     let h = host(&ws, &cancel, Some(&chat), None, None);
@@ -4379,6 +4384,7 @@ fn the_served_window_is_read_again_when_the_engine_comes_back() {
 #[test]
 fn the_tool_in_flight_is_readable_while_it_runs() {
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     let (release, wait) = std::sync::mpsc::channel();
     *ws.install_wait.lock().unwrap() = Some(wait);
     let cancel = Flag::default();
@@ -4489,6 +4495,7 @@ fn a_write_the_sandbox_refused_says_where_commands_write_and_how_to_copy_a_binar
     // bytes, and the job spent 29 minutes base64-encoding the picture. Plain commands get the note
     // too, and it says that a binary file is copied inside build/, where commands may write.
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "mkdir: targhette: Operation not permitted\n"}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -4888,6 +4895,7 @@ fn cargo_in_run_command_runs_as_the_cargo_check() {
     assert_eq!(cargo_verb("cargo add rand"), None);
     assert_eq!(cargo_verb("python3 main.py"), None);
     let ws = MemWs::with(&[("Cargo.toml", "[package]\nname = \"x\"\n"), ("src/main.rs", "fn main() {}\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     let cancel = Flag::default();
     let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
     let mut h = host(&ws, &cancel, None, None, None);
@@ -5404,6 +5412,7 @@ fn two_edits_that_miss_the_file_open_the_whole_rewrite() {
 #[test]
 fn a_pip_install_typed_as_a_command_is_sent_to_install_package() {
     let ws = MemWs::with(&[("main.py", "import pandas\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -5810,6 +5819,7 @@ fn the_opening_carries_what_the_first_turns_probed_for() {
     std::fs::write(&manifest, json!({"npm": [{"name": "@jest/core", "version": "30.5.2", "ok": true}, {"name": "express", "version": "5.3.0", "ok": true},
         {"name": "jest", "version": "30.5.2", "ok": true}, {"name": "supertest", "version": "7.3.2", "ok": true}]}).to_string()).unwrap();
     let ws = MemWs::with(&[]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true, "python3": true, "rustc": true, "ffmpeg": false},
         "versions": {"node": "v26.13.1", "npm": "11.20.0", "python3": "Python 3.12.12"},
         "mirror_manifest": manifest.to_string_lossy()}));
@@ -7354,4 +7364,18 @@ fn an_install_without_network_is_told_of_the_local_copy() {
     assert!(run("open", "npm ERR! code E404\nnpm ERR! 404 Not Found - GET https://registry.npmjs.org/expresss", "npm install expresss").get("host_note").is_none(), "online, a wrong name is npm's own answer");
     assert!(run("open", offline, "node main.js").get("host_note").is_none(), "not an install");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `npm test` at the open level prints its runner's own summary: jest's, vitest's or mocha's is read
+/// as node --test's is, so a passing run passes and a failing one fails.
+#[test]
+fn npm_test_summaries_are_read() {
+    use crate::developer_jobs::test_evidence;
+    assert_eq!(test_evidence("node_test", "PASS tests/a.test.js\nTests:       3 passed, 3 total\nTime: 0.4 s"), Some((3, 0)));
+    assert_eq!(test_evidence("node_test", "Tests:       1 failed, 2 passed, 3 total"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "      Tests  1 failed | 2 passed (3)\n"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "      Tests  4 passed (4)\n"), Some((4, 0)));
+    assert_eq!(test_evidence("node_test", "  2 passing (5ms)\n  1 failing\n"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "\u{2139} tests 2\n\u{2139} fail 0\n"), Some((2, 0)));
+    assert_eq!(test_evidence("node_test", "nothing here"), None);
 }

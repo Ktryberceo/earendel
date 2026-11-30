@@ -401,7 +401,7 @@ pub struct RustWs {
 
 impl RustWs {
     pub fn open(root: &Path, config: &HostConfig, migrate: Option<&Path>, cancel: Event) -> JR<RustWs> {
-        RustWs::open_at(root, config, migrate, cancel, "strict")
+        RustWs::open_at(root, config, migrate, cancel, earendel_sandbox::terminal::DEFAULT_LEVEL)
     }
 
     /// [`RustWs::open`] with the terminal at `level` from the start ([`RustWs::set_terminal`]'s words).
@@ -425,7 +425,7 @@ impl RustWs {
 
     /// How open the job's terminal is, from the person's choice in Settings › Security:
     /// "open" (the default of a job in the app since 2026-11-29), "protected" or "ask" (protected,
-    /// and what goes outside is asked). Any other word leaves the workspace strict, as tests and fakes expect it.
+    /// and what goes outside is asked), or "strict" (the fenced sandbox, which a test names).
     pub fn set_terminal(&mut self, level: &str) {
         use earendel_sandbox::terminal::Terminal;
         let (name, terminal) = match level {
@@ -1313,10 +1313,11 @@ fn transcript(job: &Job) -> Option<Value> {
 }
 
 /// `run_job` without the evidence writes (the wrapper writes transcript and payload).
-/// The bench's terminal level: EARENDEL_TERMINAL when it names one, else protected so a measurement
-/// does not depend on what this Mac's own shell has installed.
+/// The bench's terminal level: EARENDEL_TERMINAL when it names one, else the app's default, the
+/// Mac's own terminal (founder decision 2026-11-30: everything is measured as the person runs it; it
+/// was protected). A fenced level is measured by naming it.
 pub fn bench_level(named: Option<&str>) -> String {
-    named.unwrap_or("protected").to_string()
+    named.filter(|n| !n.is_empty()).unwrap_or(earendel_sandbox::terminal::DEFAULT_LEVEL).to_string()
 }
 
 pub async fn run(spec: &Spec, out: &Out) -> Outcome {
@@ -1485,7 +1486,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("the offline copy {} has wheels for none of {candidates:?}: set EARENDEL_PYTHON to the app's Python", packages.display()))
         });
         let python = python.as_str();
-        let ws = RustWs::open(&root, &HostConfig { python: python.into(), support_dir: None }, None, Event::default()).unwrap();
+        // About the fenced workspace's install_package, offline: named strict (2026-11-30).
+        let ws = RustWs::open_at(&root, &HostConfig { python: python.into(), support_dir: None }, None, Event::default(), "strict").unwrap();
         let installed = ws.install_package(&json!("pyyaml"), &json!(null)).unwrap();
         assert_eq!((installed["ok"].clone(), installed["ecosystem"].clone()), (json!(true), json!("pip")), "{installed}");
         assert!(root.join("build/venv/bin/python").exists());
