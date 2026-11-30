@@ -171,6 +171,16 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         return view
     }()
     let previewEmpty = NSTextField(wrappingLabelWithString: L("I file aperti compaiono qui"))
+    /// Text and source files: the editor (CodeEditor.swift); images, PDF, audio and video keep Quick Look.
+    let editor = CodeEditorView(frame: .zero)
+    /// The file the left shows, whatever its kind (nil: the empty state).
+    private(set) var previewedURL: URL?
+    /// A job of the open chat runs: the editor is read-only (the window sets it from the chat's state).
+    var arcWorking = false { didSet { editor.editor.arcWorking = arcWorking; editor.describe() } }
+    /// The open file has unsaved edits or not: the window puts a dot on the Files tab.
+    var onUnsavedChange: ((Bool) -> Void)?
+    /// The open file has unsaved edits.
+    var unsaved: Bool { editor.editor.dirty }
     let terminals = TerminalDockView(frame: .zero)
     private let treeBox = NSView()
     private let previewBox = NSView()
@@ -237,7 +247,10 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         previewEmpty.font = .systemFont(ofSize: 12)
         previewEmpty.textColor = .tertiaryLabelColor
         previewEmpty.alignment = .center
-        ([preview, previewEmpty] as [NSView?]).compactMap { $0 }.forEach { $0.translatesAutoresizingMaskIntoConstraints = false; previewBox.addSubview($0) }
+        ([preview, editor, previewEmpty] as [NSView?]).compactMap { $0 }.forEach { $0.translatesAutoresizingMaskIntoConstraints = false; previewBox.addSubview($0) }
+        editor.editor.onDirtyChange = { [weak self] dirty in self?.onUnsavedChange?(dirty) }
+        editor.editor.askLeave = { name, cancellable in Self.askLeave(name, cancellable: cancellable) }
+        editor.editor.askConflict = { name in Self.askConflict(name) }
         split.isVertical = true
         split.dividerStyle = .thin
         split.delegate = self
@@ -276,6 +289,10 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             previewEmpty.centerYAnchor.constraint(equalTo: previewBox.centerYAnchor),
             previewEmpty.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor, constant: 12),
             previewEmpty.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor, constant: -12),
+        ])
+        NSLayoutConstraint.activate([
+            editor.topAnchor.constraint(equalTo: previewBox.topAnchor), editor.bottomAnchor.constraint(equalTo: previewBox.bottomAnchor),
+            editor.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor), editor.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor),
         ])
         if let preview {
             NSLayoutConstraint.activate([
@@ -327,6 +344,9 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         reveal.isEnabled = folder != nil
         refresh.isEnabled = folder != nil
         guard !same else { return }
+        // Another chat's project: an edited file is saved or dropped first (no Cancel: the chat
+        // already changed).
+        editor.editor.confirmLeave(cancellable: false) {}
         root = folder.map(ProjectNode.init)
         matches = nil
         filter.stringValue = ""
@@ -349,20 +369,67 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     /// The selected file on the left, at once; a folder, a link or nothing: the quiet empty state.
-    /// Only a regular file that is not a link is previewed (read, never run, as in Quick Look).
+    /// Only a regular file that is not a link is shown (read, never run): text in the editor,
+    /// images, PDF, audio and video in Quick Look, anything else said to be binary.
     func showPreview(_ url: URL?) {
         // The tree's 10-second refresh reselects the same row: the preview stays, no reload.
         guard !reloading else { return }
         let values = try? url?.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         let file = values?.isRegularFile == true && values?.isSymbolicLink != true ? url : nil
-        if file == previewedURL && previewEmpty.isHidden == (file != nil && preview != nil) { return }
-        preview?.previewItem = file.map { $0 as NSURL }
-        preview?.isHidden = file == nil
-        previewEmpty.isHidden = file != nil && preview != nil
+        if file == previewedURL && (file != nil || !previewEmpty.isHidden) { return }
+        // An unsaved edit is never dropped from here: whoever moves on asks first (confirmLeave).
+        if unsaved && file != previewedURL { return }
+        previewedURL = file
+        let kind = file.map(EditorText.kind(of:))
+        if case .text(let text, let ends) = kind, let file {
+            editor.editor.open(file, project: folder, text: text, ends: ends)
+        } else {
+            editor.editor.close()
+        }
+        let quickLook = kind == .quickLook && preview != nil
+        preview?.previewItem = quickLook ? file.map { $0 as NSURL } : nil
+        preview?.isHidden = !quickLook
+        editor.isHidden = { if case .text = kind { return false } else { return true } }()
+        switch kind {
+        case .binary?: previewEmpty.stringValue = L("File binario: nessuna anteprima.")
+        case .tooLarge?: previewEmpty.stringValue = L("Il file è troppo grande per l’editor (oltre 10 MB).")
+        case .quickLook? where preview == nil: previewEmpty.stringValue = L("Anteprima non disponibile.")
+        default: previewEmpty.stringValue = L("I file aperti compaiono qui")
+        }
+        previewEmpty.isHidden = !(file == nil || kind == .binary || kind == .tooLarge || (kind == .quickLook && preview == nil))
     }
 
-    /// The preview's file, if one shows.
-    var previewedURL: URL? { (preview?.previewItem as? NSURL).map { $0 as URL } }
+    /// Before the open file leaves (another file, the Files tab closing): an edit is saved,
+    /// dropped or (Cancel) kept, and `proceed` runs only when the file may leave.
+    func confirmLeave(_ proceed: @escaping () -> Void) {
+        editor.editor.confirmLeave(cancellable: true, proceed)
+    }
+
+    /// «Salvare le modifiche a …?» Save, Don't Save and, when the person may stay, Cancel.
+    static func askLeave(_ name: String, cancellable: Bool) -> LeaveChoice {
+        let alert = NSAlert()
+        alert.messageText = L("Salvare le modifiche a «\(name)»?")
+        alert.informativeText = L("Se non salvi, le modifiche vanno perse.")
+        alert.addButton(withTitle: L("Salva"))
+        alert.addButton(withTitle: L("Non salvare"))
+        if cancellable { alert.addButton(withTitle: L("Annulla")) }
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .save
+        case .alertSecondButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
+
+    /// The file changed on disk under an edit: the person's text or the disk's.
+    static func askConflict(_ name: String) -> ConflictChoice {
+        let alert = NSAlert()
+        alert.messageText = L("«\(name)» è cambiato sul disco mentre lo modificavi.")
+        alert.informativeText = L("Tieni le tue modifiche (un salvataggio sovrascrive la versione sul disco) o prendi la versione sul disco (le tue modifiche vanno perse).")
+        alert.addButton(withTitle: L("Tieni le mie modifiche"))
+        alert.addButton(withTitle: L("Usa la versione sul disco"))
+        return alert.runModal() == .alertSecondButtonReturn ? .takeDisk : .keepMine
+    }
+
     private var reloading = false
 
     @objc private func filterChanged(_ sender: Any?) { applyFilter() }
@@ -411,9 +478,16 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         guard let node else { NSLog("Earendel: changed file %@ is not in the project tree", path); return }
         let row = outline.row(forItem: node)
         guard row >= 0 else { return }
-        outline.selectRowIndexes([row], byExtendingSelection: false)
-        outline.scrollRowToVisible(row)
-        showPreview(node.url)
+        let show = { [weak self] in
+            guard let self else { return }
+            self.restoringSelection = true
+            self.outline.selectRowIndexes([row], byExtendingSelection: false)
+            self.restoringSelection = false
+            self.outline.scrollRowToVisible(row)
+            self.showPreview(node.url)
+        }
+        // The file already open: no question, the edit stays.
+        if node.url == previewedURL { show() } else { confirmLeave(show) }
     }
 
     /// Reads the disk again, keeping the open folders open.
@@ -425,7 +499,11 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         })
         let selected = outline.selectedURL
         reloading = true
-        defer { reloading = false; showPreview(outline.selectedURL) }
+        defer {
+            reloading = false
+            showPreview(outline.selectedURL)
+            if editor.editor.checkDisk() == .gone { previewedURL = nil; showPreview(nil) }
+        }
         root.reload()
         if matches != nil { applyFilter() } else { outline.reloadData() }
         var row = 0
@@ -451,6 +529,21 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         } else {
             outline.togglePreview()
         }
+    }
+
+    private var restoringSelection = false
+
+    private func restoreSelection(_ url: URL) {
+        restoringSelection = true
+        defer { restoringSelection = false }
+        selectRow(of: url)
+    }
+
+    private func selectRow(of url: URL?) {
+        let row = (0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? ProjectNode)?.url == url }
+        restoringSelection = true
+        defer { restoringSelection = false }
+        if let row { outline.selectRowIndexes([row], byExtendingSelection: false) } else { outline.deselectAll(nil) }
     }
 
     // MARK: Data source
@@ -506,7 +599,19 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        showPreview(outline.selectedURL)
+        guard !restoringSelection else { return }
+        let next = outline.selectedURL
+        if unsaved, let open = previewedURL, next != open, !reloading {
+            // Back to the edited file's row while the person decides; then on to the chosen one.
+            restoreSelection(open)
+            confirmLeave { [weak self] in
+                guard let self else { return }
+                self.selectRow(of: next)
+                self.showPreview(next)
+            }
+            return
+        }
+        showPreview(next)
         // An open Quick Look follows the selection.
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
             QLPreviewPanel.shared().reloadData()

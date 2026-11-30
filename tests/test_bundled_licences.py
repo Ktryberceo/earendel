@@ -1,5 +1,8 @@
 """The release inventory covers actual package versions and loadable files."""
+import gzip
+import hashlib
 import importlib.util
+import json
 import re
 import struct
 import tempfile
@@ -102,3 +105,33 @@ class BundledLicenceTests(unittest.TestCase):
 
     def test_checked_in_notices_resolve(self):
         self.assertEqual(licences.check_notice_archive(ROOT / "docs/third-party/release"), [])
+
+
+class CodeEditorInventoryTests(unittest.TestCase):
+    """The Files panel's editor (CodeMirror 6) ships with its notice and registered paths."""
+
+    def test_the_editor_bundle_is_registered(self):
+        release = licences.RELEASE
+        files = {row["path"] for row in licences.read_table(release / "files.tsv")}
+        self.assertIn("code-editor/code-editor.js", files)
+        with gzip.open(release / "bundle-paths.txt.gz", "rt", encoding="utf-8") as stream:
+            known = set(stream.read().splitlines())
+        for path in ("Resources/code-editor/code-editor.js", "Resources/code-editor/editor.html",
+                     "Resources/licenses/codemirror-6-MIT.txt"):
+            self.assertIn(path, known)
+        notice = (ROOT / "scripts/licenses/codemirror-6-MIT.txt").read_bytes()
+        rows = [row for row in licences.read_table(release / "components.tsv") if "CodeMirror" in row["component"]
+                or row["component"] == "codemirror-6-MIT.txt"]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["notices"], hashlib.sha256(notice).hexdigest() + ".txt")
+        build = (ROOT / "scripts/build-mac-app.sh").read_text()
+        self.assertIn('cp packaging/code-editor/editor.html packaging/code-editor/code-editor.js', build)
+        commands = [line for line in build.splitlines() if not line.lstrip().startswith('#')]
+        self.assertFalse([line for line in commands if 'npm ' in line or 'code-editor/build.sh' in line])
+
+    def test_every_bundled_package_is_named_in_the_notice(self):
+        lock = json.loads((ROOT / "packaging/code-editor/package-lock.json").read_text())
+        notice = (ROOT / "scripts/licenses/codemirror-6-MIT.txt").read_text()
+        for name in lock["packages"][""]["dependencies"]:
+            self.assertIn(name + " ", notice)

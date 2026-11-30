@@ -918,6 +918,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         panelHost.onExpand = { [weak self] in self?.workspaceLayout?.panelExpanded.toggle() }
         layout.onPanelExpanded = { [weak self] expanded in self?.panelHost.expanded = expanded }
         panelHost.onClear = { [weak self] in self?.rightColumn.terminals.activeShell?.write("\u{0C}") }
+        rightColumn.onUnsavedChange = { [weak self] dirty in
+            if dirty { self?.panelHost.unsaved.insert(.files) } else { self?.panelHost.unsaved.remove(.files) }
+        }
         changesView.onOpen = { [weak self] path in
             self?.openPanel(.files)
             self?.rightColumn.select(path: path)
@@ -2120,6 +2123,7 @@ extension ChatWindow: NSMenuItemValidation {
         guard chat != shownChat else { return }
         shownChat = chat
         shownProject = nil
+        rightColumn.arcWorking = sidebar.rows.first { $0.chatID == chat }?.state == "working"
         panelActivity.view.transcriptDetail = ""
         panelActivity.view.chatFilter = chat
         if panelTabs.open.contains(.changes) { refreshChanges() }
@@ -2380,6 +2384,8 @@ extension ChatWindow: NSMenuItemValidation {
     /// A job of the chat on screen ended: the web page it delivered opens beside the chat and runs,
     /// with no click (founder, prova guidata 2026-11-27). Another chat's job opens nothing here.
     private func openDeliveredPages(_ rows: [SessionRow]) {
+        // While a job of the chat on screen runs, Files' editor is read-only.
+        rightColumn.arcWorking = rows.first { $0.chatID == shownChat }?.state == "working"
         let now = Dictionary(rows.map { ($0.chatID, $0.state) }, uniquingKeysWith: { a, _ in a })
         let clock = Date().timeIntervalSince1970
         for (chat, state) in now where state == "working" && workingSince[chat] == nil { workingSince[chat] = clock }
@@ -2731,6 +2737,11 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// A tab's ×: the section leaves the panel; with the last one the panel closes.
     private func closeSection(_ panel: ChatSidePanel) {
+        // Files with an edited file: saved, dropped or (Cancel) the tab stays.
+        if panel == .files && rightColumn.unsaved {
+            rightColumn.confirmLeave { [weak self] in self?.closeSection(panel) }
+            return
+        }
         panelTabs.close(panel)
         panelTabs.save(.standard)
         panelHost.show(panelTabs)

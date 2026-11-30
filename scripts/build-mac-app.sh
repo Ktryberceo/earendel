@@ -44,6 +44,10 @@ cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
 cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
 cp -R scripts/verification-fixtures "${APP}/Contents/Resources/verification-fixtures"
 cp packaging/heavy-discovery.js "${APP}/Contents/Resources/heavy-discovery.js"
+# The Files panel's editor: CodeMirror 6, prebuilt and pinned by packaging/code-editor/build.sh
+# (never npm here); CodeEditor.swift loads editor.html from this folder, offline.
+mkdir -p "${APP}/Contents/Resources/code-editor"
+cp packaging/code-editor/editor.html packaging/code-editor/code-editor.js "${APP}/Contents/Resources/code-editor/"
 cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
 cp scripts/calculator.py "${APP}/Contents/Resources/calculator.py"
 cp scripts/frontend_prototype.py "${APP}/Contents/Resources/frontend_prototype.py"
@@ -143,6 +147,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/Avatars.swift \
   packaging/WorkspaceLocal.swift \
   packaging/ConnectorsPage.swift \
+  packaging/CodeEditor.swift \
   packaging/ChatPanelHost.swift \
   packaging/WorkspaceViews.swift \
   packaging/SettingsSections.swift \
@@ -232,6 +237,9 @@ required=(
   earendel-documents
   earendel-media
   heavy-discovery.js
+  code-editor/editor.html
+  code-editor/code-editor.js
+  licenses/codemirror-6-MIT.txt
   context_budget.py
   calculator.py
   reasoning.py
