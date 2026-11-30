@@ -1051,6 +1051,10 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
         return None;
     }
     let raw = if py::truthy(get(arguments, "command")) { without_comments(&py::str_of(get(arguments, "command"))) } else { String::new() };
+    // Two lines are two runs, not one run with the next line as its arguments.
+    if raw.contains('\n') {
+        return None;
+    }
     let command = text::split_ws(&raw).join(" ");
     // A help or a version is not a use of the program (collaudo-finale 2026-11-26: «python3 main.py
     // --help» was the delivery's command).

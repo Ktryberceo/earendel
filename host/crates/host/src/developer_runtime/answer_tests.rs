@@ -382,3 +382,23 @@ fn the_open_terminal_note_is_about_the_run_in_either_language() {
     }
     assert!(!answer::about_the_run("qr.png is unchanged"));
 }
+
+/// Live 2026-11-30 (dist-alpha-f711d93c): runs are now recorded whole (the job's history kept them cut at
+/// 200 characters with their lines joined). A long clean `&&` chain that runs the program is quoted; a
+/// two-line command is two runs, never one run of the program with the next line as its arguments.
+#[test]
+fn a_long_clean_chain_is_quoted_and_two_lines_are_not_one_run() {
+    let root = std::env::temp_dir().join(format!("earendel-answer-long-{}", uuid4_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.py"), "import sys\n").unwrap();
+    std::fs::write(root.join("notes.txt"), "a\n\nb\n").unwrap();
+    let exists = |p: &str| root.join(p).exists();
+    let command = |line: &str| json!({"phase": "command", "command": line, "ok": true, "exit_code": 0, "stdout_head": "Righe: 3", "with_stdin": false});
+    let copies = (0..8).map(|i| format!("cp notes.txt build/samples/copy{i}.txt")).collect::<Vec<_>>().join(" && ");
+    let long = format!("rm -rf build/samples && mkdir -p build/samples && {copies} && python3 main.py notes.txt");
+    assert!(long.chars().count() > 200);
+    assert_eq!(super::delivery_run(&[command(&long)], &exists)["command"], "python3 main.py notes.txt");
+    let two = command("python3 main.py notes.txt\npython3 main.py --verbose notes.txt");
+    assert_ne!(super::delivery_run(&[two], &exists)["command"], "python3 main.py notes.txt python3 main.py --verbose notes.txt");
+    let _ = std::fs::remove_dir_all(&root);
+}

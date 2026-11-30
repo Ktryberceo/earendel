@@ -4696,9 +4696,11 @@ impl Job {
                 }
             }
         }
-        // The run as typed and the head of what it printed: the delivery quotes a real run (S4, 2026-10-28).
+        // The run as typed, whole (its lines and its length: live 2026-11-30, a long `&&` chain cut at 200
+        // characters left the delivery no run to show), and the head of what it printed: the delivery
+        // quotes a real run (S4, 2026-10-28); the display shortens it.
         let stdout = if py::truthy(get(&result, "stdout")) { py::str_of(get(&result, "stdout")) } else { String::new() };
-        py::set(&mut row, "command", s(text::head(&text::split_ws(command).join(" "), 200)));
+        py::set(&mut row, "command", s(command.trim()));
         py::set(&mut row, "with_stdin", json!(!stdin.is_null()));
         py::set(&mut row, "stdout_head", s(text::head(&stdout.replace(&root, ""), 200)));
         self.history_push(row);

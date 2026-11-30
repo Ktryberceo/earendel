@@ -1436,8 +1436,8 @@ fn script_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
             (Some("command"), Some(line)) => line,
             _ => continue,
         };
-        // A command cut at the row's 200 characters may have lost its last words.
-        if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) || line.chars().count() >= 200 {
+        // Rows hold the run whole (live 2026-11-30): a long chain is as good as a short one.
+        if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) {
             continue;
         }
         let Some(parts) = and_parts(line) else { continue };

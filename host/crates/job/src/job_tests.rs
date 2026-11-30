@@ -7854,3 +7854,30 @@ fn a_database_request_is_told_the_file_is_the_delivery_and_finishes_once_it_exis
     let (refused, _) = block(job.finish(&h, &s("Done: chart.jpg."), 1)).unwrap();
     assert_eq!(refused.expect("a .db is not the chart")["reason"], json!("media_file_required"));
 }
+
+/// Live 2026-11-30 (dist-alpha-f711d93c: the Italian change job, the backup script): a run was recorded
+/// cut at 200 characters with its lines joined, so the delivery found no usable run in a long `&&` chain,
+/// and a two-line command read as one with extra arguments. The history keeps each run as typed.
+#[test]
+fn a_run_is_recorded_whole_where_the_delivery_reads_it() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "Righe: 3\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let long = format!("mkdir -p build/samples && printf 'a\\n\\nb\\n' > build/samples/blank_lines.txt && {} && python3 main.py build/samples/blank_lines.txt",
+                       (0..8).map(|i| format!("printf 'x{i}' > build/samples/s{i}.txt")).collect::<Vec<_>>().join(" && "));
+    assert!(long.chars().count() > 200);
+    let two_lines = "python3 main.py a.txt\npython3 main.py b.txt";
+    for command in [long.as_str(), two_lines] {
+        call("run_command", json!({"command": command}));
+    }
+    let recorded: Vec<String> = job.history().iter().filter(|r| r["phase"] == "command").map(|r| py::str_of(&r["command"])).collect();
+    assert_eq!(recorded, vec![long.clone(), two_lines.to_string()]);
+}
