@@ -341,6 +341,19 @@ where
         *lock(&turn.diagnostics) = Some(trace.clone());
     }
     if let (true, Some(turn), Some(body)) = (owned, &turn, &body) {
+        let request = earendel_core::developer_intent::current(body);
+        let english = crate::developer_runtime::answer::request_english(&request).or_else(|| {
+            // Short chat requests often contain only an imperative and the tool's subject.
+            let first = request.split(|c: char| !c.is_alphabetic()).find(|w| !w.is_empty())?.to_lowercase();
+            match first.as_str() {
+                "please" | "search" | "read" | "write" | "query" | "find" | "what" | "how" | "when" => Some(true),
+                "cerca" | "leggi" | "scrivi" | "interroga" | "trova" | "cosa" | "come" | "quando" => Some(false),
+                _ => None,
+            }
+        });
+        if let Some(english) = english {
+            turn.set("english", json!(english));
+        }
         if !turn.truthy("deadline") {
             let routes = host.routes();
             reasoning::attach_decision(&mut lock(&turn.data), body, monotonic(), &routes);

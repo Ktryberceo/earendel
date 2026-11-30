@@ -2698,7 +2698,7 @@
       ":is([id$='-tc'],[id$='-tool-call'])[data-earendel-empty] > [role=button]{pointer-events:none;cursor:default}",
       ":is([id$='-tc'],[id$='-tool-call'])[data-earendel-empty] > [role=button] > div > div:last-child{display:none!important}",
       "html[data-earendel-panels=right] #messages-container .chat-assistant :is([id$='-tc'],[id$='-tool-call'],.earendel-activity-block,.earendel-diff,.earendel-live-status){display:none!important}",
-      "html[data-earendel-panels=right] #messages-container .chat-assistant [id*='-detail-group'] > div:first-child > button[aria-expanded][aria-label]{display:none!important}",
+      "html[data-earendel-panels=right] #messages-container .chat-assistant [id*='-detail-group'] > div:first-child > [aria-expanded][aria-label]{display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning > button{display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning:not(.earendel-reasoning-open) > :not(button){display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant:has(.earendel-live-line) :has(> .status-description){display:none!important}",
@@ -2712,6 +2712,7 @@
       "html[data-earendel-panels=right] .earendel-step-group :is(.cm-editor,.cm-scroller,.cm-content,.cm-activeLine,pre,.hljs,[class*=bg-white],[class*=bg-gray-50]){background:transparent!important}",
       "html[data-earendel-panels=right] .earendel-step-group [class*=pt-6]{padding-top:0!important}html[data-earendel-panels=right] .earendel-step-group [class*=-mt-8]{margin-top:0!important}",
       "html[data-earendel-panels=right] .earendel-step-group :is(.cm-content,pre,code){color:rgb(107 114 128)!important;font-size:12px!important}",
+      ".earendel-chat-tools{color:rgb(107 114 128);font-size:.9375rem;margin:.125rem 0}.earendel-chat-tools summary{cursor:pointer;overflow-wrap:anywhere}.earendel-chat-tools pre{font:12px ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:.35rem 0}",
       ".earendel-thought,.earendel-live-line{display:flex;align-items:center;gap:6px;max-width:100%;padding:2px 0;border:0;background:transparent;color:rgb(107 114 128);font:inherit;font-size:.9375rem;text-align:left;cursor:pointer}",
       ".earendel-thought .words,.earendel-live-line .words{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;color:inherit;text-decoration:none}",
       ".earendel-thought .chevron,.earendel-live-line .chevron{flex:none;opacity:.7}",
@@ -2748,11 +2749,15 @@
     return text;
   }
 
+  function groupHead(group) {
+    return group.querySelector("[role=button][aria-expanded][aria-label]") || group.querySelector("button[aria-expanded]");
+  }
+
   function blocks(root) {
     var found = [];
     var groups = Array.prototype.filter.call(root.querySelectorAll("[id]"), isGroup);
     for (var i = 0; i < groups.length; i++) {
-      var head = groups[i].querySelector("button[aria-expanded]");
+      var head = groupHead(groups[i]);
       if (head) found.push({key: groups[i].id, kind: "group", head: head, open: head.getAttribute("aria-expanded") === "true"});
     }
     var steps = root.querySelectorAll(STEPS);
@@ -2797,7 +2802,7 @@
     if (line && line.contains(target)) return {id: step.id, open: !!step.querySelector(".rounded-2xl.space-y-2")};
     var group = target;
     while (group && !isGroup(group)) group = group.parentElement;
-    var head = group && group.querySelector("button[aria-expanded]");
+    var head = group && groupHead(group);
     if (head && head.contains(target)) return {id: group.id, open: head.getAttribute("aria-expanded") === "true"};
     return null;
   }
@@ -2845,7 +2850,7 @@
       var quiet = html.getAttribute("data-earendel-panels") === "right";
       if (quiet && block.kind === "reasoning") continue;
       if (block.kind === "group" || block.kind === "step") {
-        var keep = quiet && block.kind === "group" ? true : key in byPerson ? byPerson[key] && !block.empty : false;
+        var keep = quiet && (block.kind === "group" || block.head.parentElement.__earendelToolName) ? true : key in byPerson ? byPerson[key] && !block.empty : false;
         if (block.open !== keep) click(block.head);
         continue;
       }
@@ -2972,6 +2977,8 @@
   }, true);
 
   document.addEventListener("earendel-appearance", function () { apply(); });
+  // Hide native tool output before the first timed scan (including a history page restored open).
+  if (document.head) style();
   setInterval(function () { apply(); }, 500);
   // `chat` is the page's chat; AppearanceCheck names one on its page, which has no /c/ address.
   var api = {apply: apply, choose: choose, level: level, fill: fill, chat: chatId, LEVELS: LEVELS, click: click};
@@ -2979,7 +2986,7 @@
 })();
 
 // Native right panels: Open WebUI owns these nodes. Keep its message and disclosure handlers
-// in place, and expose one reasoning switch and one activity link per answer.
+// in place. Show reasoning, tool-call groups and the finished job’s activity in the answer.
 (function () {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   var t = window.__earendelText || function (text) { return text; };
@@ -3073,23 +3080,36 @@
   // The words this page writes in the running turn's language, which the host names in the stack (its
   // request's: an Italian request in the English app said «Thinking…», «Thought for…», «2 steps», live
   // 2026-11-30); the app's language when the host names none.
-  function turnEnglish(chat) {
+  function messageLanguage(chat, message, last) {
+    var key = "earendel-turn-language:" + chat + "|" + message.id;
+    if (message.__earendelLanguageKey !== key) {
+      message.__earendelLanguageKey = key;
+      message.__earendelEnglish = undefined;
+    }
     var active = window.__earendelActiveStack;
-    var said = active && active.chat === chat && active.data ? active.data.english : undefined;
-    return typeof said === "boolean" ? said : null;
+    var data = active && active.chat === chat && active.data;
+    if (last && data && (!data.message_id || message.id === "message-" + data.message_id) && typeof data.english === "boolean") {
+      if (message.__earendelEnglish !== data.english) {
+        message.__earendelEnglish = data.english;
+        try { localStorage.setItem(key, data.english ? "en" : "it"); } catch (error) {}
+      }
+    } else if (message.__earendelEnglish === undefined) {
+      try {
+        var saved = localStorage.getItem(key);
+        if (saved) message.__earendelEnglish = saved === "en";
+      } catch (error) {}
+    }
+    return message.__earendelEnglish;
   }
-  // `app` is the text in the app's language (t(), so the table keeps its entry).
-  function say(chat, app, italian, english, values) {
-    var lang = turnEnglish(chat);
-    if (lang === null) return app;
+  function say(lang, app, italian, english, values) {
+    if (typeof lang !== "boolean") return app;
     return String(lang ? english : italian).replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; });
   }
   // Open WebUI's reasoning title is in the app's language: said in the turn's.
   var DURATION = [["a few seconds", "pochi secondi"], ["seconds", "secondi"], ["a second", "un secondo"], ["second", "secondo"],
     ["a minute", "un minuto"], ["minutes", "minuti"], ["minute", "minuto"], ["an hour", "un\u2019ora"], ["hours", "ore"], ["hour", "ora"]];
-  function thoughtTitle(chat, title) {
-    var lang = turnEnglish(chat);
-    if (lang === null) return title;
+  function thoughtTitle(lang, title) {
+    if (typeof lang !== "boolean") return title;
     var en = title.match(/^Thought(?: for (.+))?$/), it = title.match(/^Pensiero(?: per (.+))?$/);
     var swap = function (words, from, to) {
       DURATION.forEach(function (pair) { words = words.replace(new RegExp("\\b" + pair[from] + "\\b"), "\u0000" + pair[to]); });
@@ -3103,7 +3123,7 @@
   // «Thought for 12 seconds» once done and, while the model thinks, its latest thought. Open WebUI keeps a
   // block's text in the page only while the block is open, so it stays open and this line shows or hides
   // the text (founder, 2026-11-30: collapsed by default, never empty).
-  function thought(holder, root, chat) {
+  function thought(holder, root, chat, lang) {
     var native = null;
     for (var i = 0; i < holder.children.length; i++) {
       if (holder.children[i].tagName === "BUTTON" && holder.children[i].hasAttribute("aria-expanded")) { native = holder.children[i]; break; }
@@ -3140,7 +3160,7 @@
     holder.__earendelPerson = null;
     // Its text with its lines (rendered paragraphs carry no newline of their own: textOf()).
     var body = Array.prototype.filter.call(holder.children, function (kid) { return kid !== native; }).map(textOf).join("\n");
-    var text = running ? lastThought(body) || say(chat, t("Sto pensando…"), "Sto pensando…", "Thinking…") : thoughtTitle(chat, title) || say(chat, t("Ragionamento"), "Ragionamento", "Reasoning");
+    var text = running ? lastThought(body) || say(lang, t("Sto pensando…"), "Sto pensando…", "Thinking…") : thoughtTitle(lang, title) || say(lang, t("Ragionamento"), "Ragionamento", "Reasoning");
     var words = head.children[0];
     if (words && words.textContent !== text) words.textContent = text;
     head.title = text;
@@ -3154,16 +3174,21 @@
   // a missed poll keeps the stack drawn, never this line under a finished answer); gone once the
   // answer is a job's delivery (its closed «What Arc did» line). The words and the clock are the line
   // above the composer's (status stack, window.__earendelLive).
-  function liveLine(message, answer, chat, last) {
+  function liveLine(message, answer, chat, last, action) {
     var line = answer.querySelector(".earendel-live-line");
     var active = window.__earendelActiveStack;
     var now = Date.now();
     // A poll gives up after 4 s and comes every second: one missed poll keeps the line, two do not.
-    var running = last && active && active.chat === chat && typeof active.since === "number" &&
+    var running = last && active && active.chat === chat && (!active.data.message_id || message.id === "message-" + active.data.message_id) && typeof active.since === "number" &&
       typeof active.at === "number" && now - active.at < 6500 && !jobBlock(message);
     if (!running) { if (line) line.remove(); return; }
-    var live = window.__earendelLive || {text: function (a) { return ((a.data && a.data.step) || t("Sto pensando…")) + " · " + Math.floor((now - a.since) / 1000) + " s"; }};
-    var text = live.text(active, now);
+    var live = window.__earendelLive;
+    var actionWords = action || active.data.step || say(active.data.english, t("Sto pensando…"), "Sto pensando…", "Thinking…");
+    var clock = live ? live.elapsed(now - active.since) : Math.floor((now - active.since) / 1000) + " s";
+    var text = actionWords + " · " + clock;
+    var stack = document.getElementById("earendel-stack");
+    var stackLink = stack && stack.querySelector(".earendel-job-line");
+    if (stackLink && stackLink.textContent !== text) stackLink.textContent = text;
     if (!line) {
       line = document.createElement("a");
       line.className = "earendel-live-line";
@@ -3198,6 +3223,122 @@
     line.title = t("Attività in background");
   }
 
+  // ToolCallDisplay only mounts its arguments and result while expanded. Its original node is
+  // hidden by the transcript stylesheet; the visible disclosure contains only text.
+  function readChatCall(node) {
+    var label = node.querySelector(".line-clamp-1");
+    var name = label && label.querySelector("span");
+    if (!name || !name.textContent.trim()) return null;
+    name = name.textContent.trim();
+    node.__earendelToolName = name;
+    var box = node.querySelector(".rounded-2xl.space-y-2");
+    var args = Object.create(null), output = null, rawInput = "";
+    if (box) Array.from(box.children).forEach(function (part) {
+      var rows = part.querySelectorAll(".flex.gap-2.text-xs");
+      var pre = part.querySelector("pre");
+      if (rows.length) rows.forEach(function (row) {
+        if (row.children.length === 2) args[row.children[0].textContent] = row.children[1].textContent;
+      });
+      else if (pre && part.querySelector(".tool-call-body")) rawInput = pre.textContent;
+      else if (pre) output = pre;
+    });
+    var kind = name === "view_file" || name === "search_document" ? "attachment" : name;
+    var subject = "";
+    if (kind === "search_web") subject = args.query;
+    if (kind === "write_file") subject = args.path;
+    if (kind === "fetch_url" && args.url) {
+      try { subject = new URL(args.url).hostname; } catch (error) { subject = args.url; }
+    }
+    if (kind === "attachment" && output) {
+      try {
+        var result = JSON.parse(output.textContent);
+        subject = result.filename || (Array.isArray(result.files) && result.files.map(function (f) { return f.name; }).filter(Boolean).join(", "));
+      } catch (error) {}
+    }
+    return {
+      node: node, name: name, kind: kind, args: args, rawInput: rawInput, output: output,
+      subject: String(subject || "").replace(/\s+/g, " ").trim().slice(0, 120), running: !!node.querySelector(".shimmer"),
+    };
+  }
+
+  function actionTitle(call, count, en, running) {
+    var subject = call.subject;
+    var label = function (enDone, itDone, enLive, itLive, enMany, itMany) {
+      if (count > 1) return (en ? enMany : itMany).replace("#", count);
+      return running ? (en ? enLive : itLive) + "…" : en ? enDone : itDone;
+    };
+    switch (call.kind) {
+      case "search_web":
+        var query = subject ? " for " + subject : "";
+        var cerca = subject ? " " + subject : "";
+        return label("Searched the web" + query, "Ha cercato sul web" + cerca, "Searching the web" + query, "Cerco sul web" + cerca, count === 2 ? "Searched the web twice" : "Searched the web # times", "Ha cercato # volte sul web");
+      case "fetch_url":
+        return label("Read " + (subject || "the page"), "Ha letto " + (subject || "la pagina"), "Reading " + (subject || "the page"), "Leggo " + (subject || "la pagina"), "Read # pages", "Ha letto # pagine");
+      case "write_file":
+        return label("Wrote " + (subject || "a file"), "Ha scritto " + (subject || "un file"), "Writing " + (subject || "a file"), "Scrivo " + (subject || "un file"), "Wrote # files", "Ha scritto # file");
+      case "attachment":
+        return label((subject ? "Read the attached " + subject : "Read the attachment"), "Ha letto l’allegato" + (subject ? " " + subject : ""), "Reading the attachment", "Leggo l’allegato", "Read attachments # times", "Ha letto gli allegati # volte");
+      case "query_table":
+        return label("Queried the table", "Ha interrogato la tabella", "Querying the table", "Interrogo la tabella", "Ran # table queries", "Ha interrogato la tabella # volte");
+      default:
+        var name = call.name.replace(/_/g, " ");
+        return label("Used " + name, "Ha usato " + name, "Using " + name, "Uso " + name, "Used " + name + " # times", "Ha usato " + name + " # volte");
+    }
+  }
+
+  function chatGroups(message, en) {
+    var groups = [], last = null, live = "";
+    var steps = "[id$='-tc'], [id$='-tool-call']";
+    message.querySelectorAll(steps + ", .earendel-reasoning, .markdown-prose, p, ul, ol, blockquote, h1, h2, h3").forEach(function (node) {
+      if (!node.matches(steps)) {
+        if (!node.closest(steps)) last = null;
+        return;
+      }
+      var call = readChatCall(node);
+      if (!call) { last = null; return; }
+      if (!last || last[0].kind !== call.kind) { last = []; groups.push(last); }
+      last.push(call);
+      if (call.running) live = actionTitle(call, 1, en, true);
+    });
+    var old = new Map(Array.from(message.querySelectorAll(".earendel-chat-tools"), function (row) { return [row.__earendelKey, row]; }));
+    groups.forEach(function (calls) {
+      var first = calls[0], key = first.node.id + "|" + first.kind;
+      var row = old.get(key);
+      old.delete(key);
+      if (!row) {
+        row = document.createElement("details");
+        row.className = "earendel-chat-tools";
+        row.__earendelKey = key;
+        row.appendChild(document.createElement("summary"));
+        row.appendChild(document.createElement("pre"));
+        row.addEventListener("toggle", function () { fillChatGroup(row, row.__earendelEnglish); });
+      }
+      row.__earendelEnglish = en;
+      row.__earendelCalls = calls;
+      if (row.nextElementSibling !== first.node) first.node.before(row);
+      var running = calls.find(function (call) { return call.running; });
+      var title = running ? actionTitle(running, 1, en, true) : actionTitle(first, calls.length, en, false);
+      if (running && calls.length > 1) title += " (" + calls.length + ")";
+      if (row.children[0].textContent !== title) row.children[0].textContent = title;
+      if (row.open) fillChatGroup(row, en);
+    });
+    old.forEach(function (row) { row.remove(); });
+    return {count: groups.length, live: live};
+  }
+
+  function fillChatGroup(row, en) {
+    if (!row.open) return;
+    var text = row.__earendelCalls.map(function (call) {
+      var input = Object.entries(call.args).map(function (entry) { return entry[0] + ": " + entry[1]; }).join("\n") || call.rawInput;
+      // Open WebUI truncates long strings until its Show all button is clicked.
+      var more = call.output && call.output.parentElement.querySelector("button");
+      if (more) drive(more);
+      var output = call.output ? call.output.textContent : "";
+      return (en ? "Input" : "Ingresso") + "\n" + input + "\n\n" + (en ? "Output" : "Uscita") + "\n" + output;
+    }).join("\n\n");
+    if (row.children[1].textContent !== text) row.children[1].textContent = text;
+  }
+
   function scan(root, chat) {
     if (!root.querySelectorAll) return;
     var rendered = root.querySelectorAll("[id^='message-']");
@@ -3210,14 +3351,18 @@
         var holder = head.__earendelHolder;
         if (!holder || head.nextElementSibling !== holder || !holder.classList.contains("earendel-reasoning")) head.remove();
       });
-      message.querySelectorAll(".earendel-reasoning").forEach(function (holder) { thought(holder, root, chat); });
+      var last = rendered[rendered.length - 1] === message;
+      var lang = messageLanguage(chat, message, last);
+      message.querySelectorAll(".earendel-reasoning").forEach(function (holder) { thought(holder, root, chat, lang); });
       liveStatus(answer, chat);
-      liveLine(message, answer, chat, rendered[rendered.length - 1] === message);
       var job = jobBlock(message);
+      var english = typeof lang === "boolean" ? lang : t("Sto pensando…") === "Thinking…";
+      var groups = job ? {count: 0} : chatGroups(message, english);
+      liveLine(message, answer, chat, last, groups.live);
       if (job && job.holder) job.holder.classList.add("earendel-activity-block");
       var activity = message.querySelectorAll("[id$='-tc'], [id$='-tool-call'], .earendel-activity-block, .earendel-diff");
       var link = message.querySelector(".earendel-history-link");
-      if (!activity.length) { if (link) link.remove(); return; }
+      if (groups.count || !activity.length) { if (link) link.remove(); return; }
       // When the host wrote its tally before the tool group, use that summary as the link.
       var firstTool = message.querySelector("[id$='-tc'], [id$='-tool-call']");
       var tally = firstTool && Array.from(message.querySelectorAll("p")).find(function (line) {
@@ -3246,7 +3391,7 @@
       if (running) {
         var count = message.querySelectorAll("[id$='-tc'], [id$='-tool-call']").length;
         hidden = !count;
-        var counted = count === 1 ? say(chat, t("1 passo"), "1 passo", "1 step") : say(chat, t("{{n}} passi", {n: count}), "{{n}} passi", "{{n}} steps", {n: count});
+        var counted = count === 1 ? say(lang, t("1 passo"), "1 passo", "1 step") : say(lang, t("{{n}} passi", {n: count}), "{{n}} passi", "{{n}} steps", {n: count});
         if (count && link.textContent !== counted) link.textContent = counted;
         var now = answer.querySelector(".earendel-live-line");
         if (count && now && link.nextElementSibling !== now) now.before(link);

@@ -137,7 +137,7 @@ function world(language) {
   };
   const Clock = class extends Date {};
   Clock.now = () => now;
-  const context = {window, document, Date: Clock, Node: {DOCUMENT_POSITION_PRECEDING: 2}, Array, JSON, String, Object, Math, Number,
+  const context = {window, document, Date: Clock, Node: {DOCUMENT_POSITION_PRECEDING: 2}, URL, Array, JSON, String, Object, Math, Number,
     location: {pathname: '/c/chat-1'}, localStorage: {getItem: () => null, setItem() {}},
     fetch: async () => (answer ? {ok: true, json: async () => answer} : {ok: false}),
     setInterval: (f) => timers.push(f), setTimeout: (f) => f(), clearTimeout() {}, AbortController: undefined};
@@ -357,3 +357,83 @@ for (const [language, words] of [
     assert.equal(w.live(), null, 'a stack not heard from for seconds never leaves the line under a finished answer');
   });
 }
+
+// ToolCallDisplay.svelte's narrow-screen name, input key/value rows, output pre and shimmer.
+function chatCall(id, name, args, output, running = false) {
+  const title = new El('div', {class:'line-clamp-1'}, [textEl('span', name), textEl('span', 'View Result from ' + name)]);
+  const head = new El('div', {role:'button'}, [new El('div', {class:running ? 'shimmer' : ''}, [title])]);
+  const step = new El('div', {id}, [head]);
+  head.onclick = () => {
+    const old = step.querySelector('.rounded-2xl');
+    if (old) { old.remove(); return; }
+    const rows = Object.entries(args).map(([k,v]) => new El('div', {class:'flex gap-2 text-xs'}, [textEl('span', k), textEl('span', v)]));
+    step.appendChild(new El('div', {}, [new El('div', {class:'rounded-2xl space-y-2'}, [
+      new El('div', {}, [textEl('div', 'Input'), new El('div', {}, rows)]),
+      new El('div', {}, [textEl('div', 'Output'), textEl('pre', output)]),
+    ])]));
+  };
+  return step;
+}
+
+for (const english of [true, false]) {
+  test('plain chat groups in the request language, including after completion: ' + english, async () => {
+    const w = world(english ? 'it' : 'en');
+    await w.poll({active:true, english, message_id:'m1', elapsed_ms:1000, plan:[]});
+    const opener = new El('div', {role:'button', 'aria-label':'Toggle details', 'aria-expanded':'false'});
+    const frame = w.content.appendChild(new El('div', {id:'m1-detail-group-0'}, [new El('div', {}, [opener])]));
+    const group = new El('div');
+    opener.onclick = () => {
+      if (group.parentElement) group.remove(); else frame.appendChild(group);
+      opener.setAttribute('aria-expanded', String(!!group.parentElement));
+    };
+    const calls = [
+      ['search_web', {query:'pasta'}, 'found'],
+      ['search_web', {query:'bread'}, 'more'],
+      ['fetch_url', {url:'https://python.org/docs'}, '<script>literal output</script>'],
+      ['write_file', {path:'notes.txt'}, 'saved'],
+      ['search_document', {text:'total'}, '{"files":[{"name":"budget.xlsx"}]}'],
+      ['query_table', {sql:'SELECT 1'}, '1'],
+      ['search_web', {query:'rice'}, ''],
+    ];
+    calls.forEach(([name,args,out], i) => group.appendChild(chatCall('m1-'+i+'-tool-call', name, args, out, i === 6)));
+    const titles = () => w.message.querySelectorAll('.earendel-chat-tools').map(e => e.querySelector('summary').textContent);
+    const expected = english ? ['Searched the web twice','Read python.org','Wrote notes.txt','Read the attached budget.xlsx','Queried the table','Searching the web for rice…']
+      : ['Ha cercato 2 volte sul web','Ha letto python.org','Ha scritto notes.txt','Ha letto l’allegato budget.xlsx','Ha interrogato la tabella','Cerco sul web rice…'];
+    w.scan(); w.scan(); w.scan();
+    assert.deepEqual(titles(), expected);
+    assert.ok(w.lineText().startsWith(expected[5]));
+    assert.equal(w.stackText(), w.lineText());
+    const lines = w.message.querySelectorAll('.earendel-chat-tools');
+    assert.ok(lines.every(e => !e.open));
+    assert.equal(w.message.querySelector('.earendel-history-link'), null);
+    lines[1].open = true;
+    w.scan();
+    assert.match(lines[1].querySelector('pre').textContent, /https:\/\/python.org\/docs/);
+    assert.match(lines[1].querySelector('pre').textContent, /<script>literal output<\/script>/);
+    lines[1].open = false;
+    group.querySelector("[id='m1-6-tool-call']").replaceWith(chatCall('m1-6-tool-call', 'search_web', {query:'rice'}, 'done'));
+    await w.poll({active:false});
+    w.scan(); w.scan();
+    assert.deepEqual(titles(), [...expected.slice(0,5), english ? 'Searched the web for rice' : 'Ha cercato sul web rice']);
+    assert.ok(w.message.querySelectorAll('.earendel-chat-tools').every(e => !e.open));
+  });
+}
+
+test('prose separates two reads; filenames come from view_file output; a later turn keeps their language', async () => {
+  const w = world('en');
+  await w.poll({active:true, english:false, message_id:'m1', elapsed_ms:1000, plan:[]});
+  const read = id => chatCall(id, 'view_file', {file_id:'opaque'}, '{"filename":"budget.xlsx","content":"private figures"}');
+  w.content.appendChild(read('m1-0-tc'));
+  w.content.appendChild(textEl('p', 'Reading again.'));
+  w.content.appendChild(read('m1-1-tc'));
+  const thought = collapsible('Thought for 12 seconds', () => '');
+  w.content.appendChild(thought.holder);
+  w.scan(); w.scan();
+  await w.poll({active:true, english:true, message_id:'m2', elapsed_ms:1000, plan:[]});
+  w.scan();
+  assert.equal(w.lineText(), null);
+  const rows = w.message.querySelectorAll('.earendel-chat-tools');
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => !row.open && row.querySelector('summary').textContent === 'Ha letto l’allegato budget.xlsx'));
+  assert.equal(w.message.querySelector('.earendel-thought').children[0].textContent, 'Pensiero per 12 secondi');
+});
