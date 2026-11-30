@@ -585,6 +585,15 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
         field.isEnabled = false
         send.isEnabled = false
         show(L("Invio…"))
+        let started = ProcessInfo.processInfo.systemUptime
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self, self.sending, self.attempt == mine else {
+                timer.invalidate()
+                return
+            }
+            let elapsed = Int(ProcessInfo.processInfo.systemUptime - started)
+            self.show(L("Attendo la chat per inviare il testo (\(elapsed) s)."))
+        }
         onSend(text, destination) { [weak self] result in
             guard let self, mine == self.attempt else { return }
             self.finished(result, destination)

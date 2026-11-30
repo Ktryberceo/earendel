@@ -2093,3 +2093,4 @@
 "Generazione precedente; prezzi doppi da 200.000 token." = "Previous generation; double prices from 200,000 tokens.";
 "Più economico; prezzi doppi da 200.000 token." = "Cheaper; double prices from 200,000 tokens.";
 "Per il codice; prezzi doppi da 200.000 token." = "For code; double prices from 200,000 tokens.";
+"Attendo la chat per inviare il testo (%@ s)." = "Waiting for the chat to send your text (%@ s).";
