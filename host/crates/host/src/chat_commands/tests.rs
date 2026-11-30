@@ -773,3 +773,39 @@ fn the_package_of_a_missing_module_is_named_by_its_install_name() {
     assert_eq!(package_of("cv2"), "opencv-python");
     assert_eq!(package_of("matplotlib"), "matplotlib");
 }
+
+/// Founder's rule (2026-11-30): at the open level, the default, a chat command's missing module is
+/// installed as a person would in their Terminal: a venv for this chat's commands and plain `pip install`
+/// with the network. The fenced installer (install_package, the local package copy) answers only at the
+/// fenced levels, and at the open level only when pip failed for lack of network.
+#[test]
+fn at_the_open_level_a_missing_module_is_installed_with_plain_pip() {
+    use earendel_sandbox::terminal::Terminal;
+    let python = "/Applications/Earendel.app/Contents/Resources/python/bin/python3.12";
+    let run = |level: Terminal, answer: (bool, &str)| {
+        let mut ran: Vec<String> = Vec::new();
+        let mut fenced = 0;
+        let result = super::sandbox::install_for_level(level, python, "matplotlib",
+            &mut |line: &str| { ran.push(line.to_string()); (answer.0, answer.1.to_string()) },
+            &mut || { fenced += 1; json!({"ok": true, "package": "matplotlib", "from": "fenced"}) });
+        (result, ran, fenced)
+    };
+    let (result, ran, fenced) = run(Terminal::Open, (true, "Successfully installed matplotlib-3.11.2"));
+    assert_eq!(ran, vec![format!("{python} -m venv build/venv && build/venv/bin/python -m pip install matplotlib")]);
+    assert_eq!((result["ok"].clone(), fenced), (json!(true), 0), "{result}");
+    for term in crate::chat_commands::tests::FENCE_WORDS {
+        assert!(!ran[0].contains(term), "the open level runs no fenced machinery: {term} in {}", ran[0]);
+    }
+    // pip fails for lack of network: the local copy answers.
+    let (result, _, fenced) = run(Terminal::Open, (false, "ERROR: Could not find a version that satisfies the requirement matplotlib\nWARNING: Retrying ... NewConnectionError: Failed to establish a new connection: [Errno 8] nodename nor servname provided, or not known"));
+    assert_eq!((result["from"].clone(), fenced), (json!("fenced"), 1));
+    // pip fails for another reason: its own answer, no local copy.
+    let (result, _, fenced) = run(Terminal::Open, (false, "ERROR: No matching distribution found for matplotlibx"));
+    assert_eq!((result["ok"].clone(), fenced), (json!(false), 0), "{result}");
+    // A fenced level installs as before.
+    let (_, ran, fenced) = run(Terminal::Protected, (true, ""));
+    assert_eq!((ran.len(), fenced), (0, 1));
+}
+
+/// Words of the fenced machinery that the open level's install never runs.
+pub(super) const FENCE_WORDS: [&str; 5] = ["install_package", "offline", "mirror", "PIP_NO_INDEX", "PIP_FIND_LINKS"];
