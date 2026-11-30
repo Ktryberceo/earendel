@@ -660,3 +660,124 @@ fn an_empty_key_file_left_by_a_cut_write_is_replaced() {
     assert_eq!(std::fs::read_to_string(support_b.join("backup.key")).unwrap(), key);
     assert_eq!(rows(&support_b.join("open-webui/webui.db")), [SECRET]);
 }
+
+/// The encrypted copy must keep ordinary files whose names look like SQLite sidecars or pid files.
+#[test]
+fn an_older_snapshot_restores_the_whole_project_over_newer_data() {
+    let temp = Temp::new();
+    let home = temp.0.join("Casa di Zoë");
+    let support = home.join("Library/Application Support/Earendel");
+    let files = [
+        ("Projects/Città del sole/turno-journal", "caffè"),
+        ("Projects/Città del sole/scena.pid", "lighting design"),
+        ("Projects/Città del sole/audio-wal", "original"),
+        ("Projects/Città del sole/nota-shm", "written note"),
+        ("memory/preferenze.json", r#"{"language":"it"}"#),
+        ("developer-settings.json", r#"{"permission":"ask"}"#),
+        ("model-engine.json", r#"{"roles":{"heavy":"chosen-model"}}"#),
+    ];
+    for (name, contents) in files {
+        let path = support.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let db_path = support.join("open-webui/webui.db");
+    std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+    let writer = rusqlite::Connection::open(&db_path).unwrap();
+    writer.execute_batch("PRAGMA journal_mode=WAL; PRAGMA user_version=3; CREATE TABLE chat(body TEXT); INSERT INTO chat VALUES ('prima')").unwrap();
+    // The engine's downloaded registry manifest lives beside the weights, outside copied settings.
+    let model_manifest = support.join("models/manifests/chosen-model/latest");
+    std::fs::create_dir_all(model_manifest.parent().unwrap()).unwrap();
+    std::fs::write(&model_manifest, r#"{"schemaVersion":2,"layers":[]}"#).unwrap();
+    let archive = backup(&support, "20261130-080000").unwrap();
+    let new_manifest = r#"{"schemaVersion":2,"layers":[],"annotations":{"revision":"new"}}"#;
+    std::fs::write(&model_manifest, new_manifest).unwrap();
+    writer.execute_batch("PRAGMA user_version=4; ALTER TABLE chat ADD COLUMN title TEXT; UPDATE chat SET title='dopo'").unwrap();
+    for (name, _) in files {
+        std::fs::remove_file(support.join(name)).unwrap();
+    }
+    let cut = support.join("backups/.earendel-cut.earendel-backup.partial");
+    let bytes = std::fs::read(&archive).unwrap();
+    std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    assert_eq!(archives(&support.join("backups")), [archive.clone()]);
+    assert!(restore(&cut, &support, None, "cut", || panic!("must not stop the writer")).is_err());
+    let result = restore(&archive, &support, None, "20261130-080001", || {
+        assert_eq!(writer.query_row("SELECT title FROM chat", [], |r| r.get::<_, String>(0)).unwrap(), "dopo");
+        drop(writer);
+        Ok(())
+    }).unwrap();
+    for (name, contents) in files {
+        assert_eq!(std::fs::read_to_string(support.join(name)).unwrap_or_default(), contents, "{name}");
+    }
+    let restored = rusqlite::Connection::open(&db_path).unwrap();
+    assert_eq!(restored.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+    assert_eq!(restored.query_row("SELECT body FROM chat", [], |r| r.get::<_, String>(0)).unwrap(), "prima");
+    let newer = rusqlite::Connection::open(result.aside.join("open-webui/webui.db")).unwrap();
+    assert_eq!(newer.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+    assert_eq!(newer.query_row("SELECT title FROM chat", [], |r| r.get::<_, String>(0)).unwrap(), "dopo");
+    assert_eq!(result.files, files.len() + 1);
+    assert_eq!(std::fs::read_to_string(model_manifest).unwrap(), new_manifest);
+}
+
+/// Exercise the real service-stop path on a private port. Only this child's socket is inspected.
+#[test]
+fn restoring_with_a_listening_chat_stops_the_writer_before_swapping_the_database() {
+    use std::io::BufRead;
+    let temp = Temp::new();
+    let (support, writer) = support(&temp.0);
+    assert_eq!(cli_in(&["native".into()], &support, || panic!("a backup stopped the chat")), 0);
+    let archive = archives(&support.join("backups")).pop().unwrap();
+    let restore_args = ["restore".into(), archive.to_str().unwrap().into()];
+    drop(writer);
+    let script = temp.0.join("open-webui/serve.py");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, r#"
+import signal, socket, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("INSERT INTO chat(body) VALUES ('running chat')")
+db.commit()
+listener = socket.socket()
+listener.bind(("127.0.0.1", 0))
+listener.listen()
+signal.alarm(120)
+print(listener.getsockname()[1], flush=True)
+signal.pause()
+"#).unwrap();
+    let mut chat = Command::new("/usr/bin/python3")
+        .args(["-I", "-B"])
+        .arg(script)
+        .arg(support.join("open-webui/webui.db"))
+        .env("HOME", &temp.0)
+        .stdout(Stdio::piped())
+        .spawn().unwrap();
+    let mut port = String::new();
+    std::io::BufReader::new(chat.stdout.take().unwrap()).read_line(&mut port).unwrap();
+    let port = port.trim().parse::<u16>().unwrap();
+    // A foreign process can have "open-webui" in an argument, here the path of its database.
+    assert_eq!(cli_in(&restore_args, &support, || stop_services(&support, &[(port, "open-webui/open-webui.pid")])), 1);
+    assert!(chat.try_wait().unwrap().is_none());
+    assert_eq!(rows(&support.join("open-webui/webui.db")), [SECRET, "running chat"]);
+    std::fs::write(support.join("open-webui/open-webui.pid"), chat.id().to_string()).unwrap();
+    assert_eq!(cli_in(&restore_args, &support, || stop_services(&support, &[(port, "open-webui/open-webui.pid")])), 0);
+    let aside = std::fs::read_dir(support.join("backups")).unwrap().map(Result::unwrap)
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("before-restore-")).unwrap().path();
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(chat.wait().unwrap().signal(), Some(libc::SIGTERM));
+    assert_eq!(rows(&support.join("open-webui/webui.db")), [SECRET]);
+    assert_eq!(rows(&aside.join("open-webui/webui.db")), [SECRET, "running chat"]);
+}
+
+/// The 0.3.0 backup-common.sh (5209dc97) sealed a different tar with GnuPG. This fixture
+/// uses that writer, a synthetic six-member payload and backup.key = "ab" repeated 32 times.
+#[test]
+fn a_legacy_docker_archive_never_replaces_native_data() {
+    let temp = Temp::new();
+    let (support, _writer) = support(&temp.0);
+    std::fs::write(support.join("backup.key"), "ab".repeat(32)).unwrap();
+    let archive = temp.0.join("earendel-20261030T000000Z.tar.gpg");
+    std::fs::write(&archive, include_bytes!("fixtures/0.3.0.tar.gpg")).unwrap();
+    let err = restore(&archive, &support, None, "legacy", || panic!("legacy archive stopped the chat")).unwrap_err();
+    assert_eq!(err, RestoreError::Failed(NOT_A_BACKUP.into()));
+    assert_eq!(rows(&support.join("open-webui/webui.db")), [SECRET]);
+    assert!(!support.join("backups/before-restore-legacy").exists());
+}

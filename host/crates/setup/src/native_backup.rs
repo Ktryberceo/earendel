@@ -386,9 +386,20 @@ fn stage(source: &Path, target: &Path, relative: &str, staged: &mut Staged) -> R
             if relative == "open-webui" && CHAT_SKIP.contains(&name.as_str()) {
                 continue;
             }
-            // SQLite's journal and shared-memory files are inside the snapshot; a pid is not data.
-            if name.ends_with("-wal") || name.ends_with("-shm") || name.ends_with("-journal") || name.ends_with(".pid") {
+            // VACUUM INTO includes this database's journal. Project files with the same
+            // suffix are ordinary data, as are pid files outside the native chat's runtime.
+            if relative == "open-webui" && name == "open-webui.pid" {
                 continue;
+            }
+            let sidecar_of = ["-wal", "-shm", "-journal"].iter().find_map(|suffix| name.strip_suffix(suffix));
+            if let Some(database) = sidecar_of {
+                let db = source.join(database);
+                if entry.file_type().is_ok_and(|kind| kind.is_file())
+                    && std::fs::symlink_metadata(&db).is_ok_and(|m| m.is_file())
+                    && is_sqlite(&db)
+                {
+                    continue;
+                }
             }
             stage(&entry.path(), &target.join(&name), &format!("{relative}/{name}"), staged)?;
         }
@@ -789,7 +800,7 @@ fn swap(support: &Path, aside: &Path, root: &Path, names: &[&str], rename: impl 
 /// Stops what holds the chat's files before a restore: the host on 47321 (`earendel-host`) and the
 /// chat it runs on 47322 (Open WebUI's `serve.py`), each only when it is Earendel's own; waits up to
 /// 40 s for them to go. Another program on those ports stops the restore before anything stops.
-fn stop_services() -> Result<(), RestoreError> {
+fn stop_services(support: &Path, services: &[(u16, &str)]) -> Result<(), RestoreError> {
     let listeners = |port: u16| -> Vec<(i32, String)> {
         let out = Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output();
         let pids: Vec<i32> = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()).unwrap_or_default();
@@ -804,15 +815,22 @@ fn stop_services() -> Result<(), RestoreError> {
     let ours = |args: &str| args.contains("earendel-host") || args.contains("open-webui") || args.contains("open_webui");
     // Every listener is looked at before any is stopped: another program on either port stops the
     // restore with both services still running.
-    let found: Vec<(u16, i32, String)> = [47321u16, 47322].iter().flat_map(|port| listeners(*port).into_iter().map(move |(pid, args)| (*port, pid, args))).collect();
-    if let Some((port, pid, args)) = found.iter().find(|(_, _, args)| !ours(args)) {
-        return Err(RestoreError::Failed(format!("La porta {port} è usata da un altro programma ({args}, pid {pid}): chiudilo e riprova il ripristino.")));
+    let mut found = Vec::new();
+    for &(port, pid_file) in services {
+        let recorded = std::fs::read_to_string(support.join(pid_file)).ok().and_then(|s| s.trim().parse::<i32>().ok());
+        for (pid, args) in listeners(port) {
+            // A command line can mention open-webui simply because the program is reading its files.
+            if Some(pid) != recorded || !ours(&args) {
+                return Err(RestoreError::Failed(format!("La porta {port} è usata da un altro programma ({args}, pid {pid}): chiudilo e riprova il ripristino.")));
+            }
+            found.push(pid);
+        }
     }
-    for (_, pid, _) in &found {
-        unsafe { libc::kill(*pid, libc::SIGTERM) };
+    for pid in found {
+        unsafe { libc::kill(pid, libc::SIGTERM) };
     }
     for _ in 0..160 {
-        if listeners(47321).is_empty() && listeners(47322).is_empty() {
+        if services.iter().all(|(port, _)| listeners(*port).is_empty()) {
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
@@ -838,15 +856,19 @@ pub const EXIT_NEEDS_KEY: i32 = 3;
 /// | left-out`.
 pub fn cli(args: &[String]) -> i32 {
     let support = support_dir();
+    cli_in(args, &support, || stop_services(&support, &[(47321, "task-loop.pid"), (47322, "open-webui/open-webui.pid")]))
+}
+
+fn cli_in(args: &[String], support: &Path, stop: impl FnOnce() -> Result<(), RestoreError>) -> i32 {
     let outcome = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         // `backup:` is the line the app reads; `skipped:` how many files were not copied (links,
         // special files, files that went away during the copy).
-        ["native"] => backup_counted(&support, &stamp()).map(|(p, skipped)| format!("backup: {}\nskipped: {}", p.display(), skipped.len())),
-        ["verify", archive] => verify(Path::new(archive), &support).map(|n| format!("backup ok: {n} files")),
-        ["extract", archive, dest] => extract(Path::new(archive), &support, Path::new(dest)).map(|n| format!("extracted: {n} files")),
+        ["native"] => backup_counted(support, &stamp()).map(|(p, skipped)| format!("backup: {}\nskipped: {}", p.display(), skipped.len())),
+        ["verify", archive] => verify(Path::new(archive), support).map(|n| format!("backup ok: {n} files")),
+        ["extract", archive, dest] => extract(Path::new(archive), support, Path::new(dest)).map(|n| format!("extracted: {n} files")),
         ["left-out"] => Ok(left_out_lines().iter().map(|(_, line)| *line).collect::<Vec<_>>().join("\n")),
         ["restore", archive, rest @ ..] if rest.len() <= 1 => {
-            match restore(Path::new(archive), &support, rest.first().map(Path::new), &stamp(), stop_services) {
+            match restore(Path::new(archive), support, rest.first().map(Path::new), &stamp(), stop) {
                 Ok(done) => Ok(format!("restored: {} files\naside: {}\nkey: {}", done.files, done.aside.display(), if done.key_installed { "installed" } else { "kept" })),
                 Err(RestoreError::NeedsKey(message)) => {
                     eprintln!("{message}");
