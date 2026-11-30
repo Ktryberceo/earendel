@@ -12,7 +12,8 @@ const code = source.slice(start, end);
 
 const storage = {};
 const sent = [];
-let asked = 0;
+let asked = 0, stall = false;
+let abortProbe;
 let clock = 1_000_000;
 storage['earendel-thinking:chat1'] = JSON.stringify({on: true, level: 'high', picked: true});
 const timers = [];
@@ -57,7 +58,7 @@ const context = {
   setInterval(callback) { timers.push(callback); },
   innerWidth: 1280, innerHeight: 400,
   addEventListener(name, callback) { documentListeners['window:' + name] = callback; },
-  URL, Request, Headers, JSON,
+  URL, Request, Headers, JSON, AbortSignal: {timeout() { const c = new AbortController(); abortProbe = () => c.abort(); return c.signal; }},
   Date: {now: () => clock},
 };
 context.window = context;
@@ -71,7 +72,9 @@ const TABLE = {models: {
 context.fetch = function (input, init) {
   const request = input instanceof Request ? new Request(input, init) : new Request(new URL(input, location.href), init);
   sent.push(request);
-  if (request.url.endsWith('/earendel/reasoning')) { asked += 1; return Promise.resolve(asked === 1 ? {ok: false, status: 502} : {ok: true, json: () => Promise.resolve(TABLE)}); }
+  if (request.url.endsWith('/earendel/reasoning')) { asked += 1;
+    if (stall) return new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('stalled'))));
+    return Promise.resolve(asked === 1 ? {ok: false, status: 502} : {ok: true, json: () => Promise.resolve(TABLE)}); }
   if (request.url.includes('/earendel/reasoning/applied?turn=')) {
     return Promise.resolve({ok: true, json: () => Promise.resolve({turns: {'a-1': {model: 'Qwen3.6 35B-A3B', level: 'acceso', tokens: null}}})});
   }
@@ -107,5 +110,17 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   await context.window.fetch('http://127.0.0.1:47321/api/chat/completions', {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso', 'an on/off model is sent On, not an effort it lacks');
   assert.equal(JSON.parse(storage['earendel-thinking:chat2']).level, 'acceso');
+  stall = true;
+  clock += 60000;
+  tick();
+  await settle();
+  const before = asked;
+  if (abortProbe) abortProbe();
+  await settle();
+  stall = false;
+  clock += 5000;
+  tick();
+  await settle();
+  assert.equal(asked, before + 1, 'stalled metadata is retried after the local service recovers');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });

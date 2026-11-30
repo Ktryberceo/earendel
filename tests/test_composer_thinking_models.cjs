@@ -54,7 +54,7 @@ const context = {
   setInterval(callback) { timers.push(callback); },
   innerWidth: 1280, innerHeight: 400,
   addEventListener(name, callback) { documentListeners['window:' + name] = callback; },
-  URL, Request, Headers, JSON,
+  URL, Request, Headers, JSON, AbortSignal,
 };
 context.window = context;
 const session = {selectedModels: JSON.stringify(['qwen3.6:35b-coding'])};

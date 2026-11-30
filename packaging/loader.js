@@ -550,7 +550,7 @@
     var token = "";
     try { token = localStorage.getItem("token") || ""; } catch (e) { /* none */ }
     try {
-      loading = Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
+      loading = Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin", signal: AbortSignal.timeout(3000) }))
         .then(function (r) { return r && r.ok && typeof r.json === "function" ? r.json() : null; })
         .then(function (body) {
           if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); }
