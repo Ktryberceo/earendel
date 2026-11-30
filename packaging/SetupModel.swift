@@ -183,7 +183,7 @@ private func modelName(in message: String) -> String {
 }
 
 func legacyBackupRecovery() -> String {
-    L("Su un Mac di recupero con Docker, GnuPG ed Earendel 0.3.0 avviato, apri in Terminale ~/Library/Application Support/Earendel, metti lì il backup.key originale e un file VERSION contenente 0.3.0, esegui ./scripts/restore.sh --yes con il percorso completo della copia e apri Earendel 0.3.1 con Docker attivo per importare le chat.")
+    L("Su un Mac di recupero con Docker, GnuPG ed Earendel 0.3.0 avviato, apri in Terminale ~/Library/Application Support/Earendel, metti lì il backup.key originale e un file VERSION contenente 0.3.0, esegui ./scripts/restore.sh --yes con il percorso completo della copia e apri Earendel 0.3.1 con Docker attivo per importare le conversazioni; impostazioni, allegati e indici dei documenti restano nell’installazione 0.3.0.")
 }
 
 /// The setup's own lines (mac-setup.sh, earendel-setup prepare-models, the engine's download
@@ -232,7 +232,7 @@ private func setupLine(_ line: String) -> String? {
     // earendel-setup backup restore (native_backup.rs), shown by the restore's alert.
     case "Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.":
         return L("Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.")
-    case "Su un Mac di recupero con Docker, GnuPG ed Earendel 0.3.0 avviato, apri in Terminale ~/Library/Application Support/Earendel, metti lì il backup.key originale e un file VERSION contenente 0.3.0, esegui ./scripts/restore.sh --yes con il percorso completo della copia e apri Earendel 0.3.1 con Docker attivo per importare le chat.": return legacyBackupRecovery()
+    case "Su un Mac di recupero con Docker, GnuPG ed Earendel 0.3.0 avviato, apri in Terminale ~/Library/Application Support/Earendel, metti lì il backup.key originale e un file VERSION contenente 0.3.0, esegui ./scripts/restore.sh --yes con il percorso completo della copia e apri Earendel 0.3.1 con Docker attivo per importare le conversazioni; impostazioni, allegati e indici dei documenti restano nell’installazione 0.3.0.": return legacyBackupRecovery()
     case "Questo file non è una copia di Earendel: scegli un file .earendel-backup.": return L("Questo file non è una copia di Earendel: scegli un file .earendel-backup.")
     case "Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.": return L("Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.")
     case "Una copia è già in corso.": return L("Una copia è già in corso.")

@@ -67,6 +67,9 @@ class LeftOutAndRestore(unittest.TestCase):
         for instruction in [italian, english]:
             for detail in ['0.3.0', 'Docker', 'GnuPG', 'backup.key', 'restore.sh --yes', '0.3.1']:
                 self.assertIn(detail, instruction)
+        # What the upgrade does not bring over (docker_chats.rs) is said, not only what it imports.
+        self.assertIn('impostazioni, allegati e indici dei documenti restano', italian)
+        self.assertIn('settings, attachments and document indexes stay', english)
         self.assertIn(italian, (ROOT / 'host/crates/setup/src/native_backup.rs').read_text())
         self.assertIn(italian, (ROOT / 'packaging/SetupModel.swift').read_text())
 
