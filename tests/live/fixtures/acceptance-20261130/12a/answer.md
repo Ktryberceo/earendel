@@ -1,0 +1,1 @@
+No — the museum is closed on Mondays; it opens Tuesday to Sunday from 10:00 to 17:30. A student ticket costs 9 EUR [1].

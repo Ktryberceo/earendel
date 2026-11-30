@@ -1,0 +1,26 @@
+# Web server configuration
+server:
+  host: 0.0.0.0
+  port: 443
+  tls:
+    enabled: true
+    certificate: /etc/ssl/certs/server.crt
+    private_key: /etc/ssl/private/server.key
+    # Optional: enable HTTP/2
+    # http2: true
+
+virtual_hosts:
+  - server_name: example.com
+    document_root: /var/www/example.com
+    index: index.html
+    tls:
+      # Inherit global TLS settings
+      enabled: true
+
+  - server_name: app.example.com
+    document_root: /var/www/app.example.com
+    index: index.html
+    tls:
+      enabled: true
+    # Optional proxy to a backend app
+    # proxy_pass: http://127.0.0.1:8080

@@ -419,9 +419,9 @@
     "en": "Draw me an SVG logo: a blue circle with a white star inside.",
     "it": "Disegnami un logo SVG: un cerchio blu con una stella bianca all'interno.",
     "expect": {
-      "facts": [
-        "blue|#00f|#0000ff",
-        "white|#fff"
+      "colours": [
+        "blue",
+        "white"
       ]
     }
   },
