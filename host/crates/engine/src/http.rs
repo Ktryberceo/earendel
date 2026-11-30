@@ -50,6 +50,12 @@ pub struct Silence {
     pub first: Duration,
     pub between: Duration,
     pub queued: Option<Box<dyn Fn() -> bool + Send>>,
+    /// Asked every `probe_every` while nothing arrives: true when the server is alive and working
+    /// although it sends nothing (reasoning, a long prompt batch, a slot restore, a tool call written
+    /// whole). Each true answer starts the silence again; only a server that is not alive for the
+    /// whole limit is stopped.
+    pub alive: Option<Box<dyn Fn() -> bool + Send>>,
+    pub probe_every: Duration,
 }
 
 /// Closes an upstream request as soon as its caller goes away or its server sends nothing for its
@@ -68,10 +74,35 @@ impl Watch {
         let ended = Arc::new(std::sync::Mutex::new(Ended::Running));
         let last: Arc<std::sync::Mutex<Option<std::time::Instant>>> = Arc::default();
         let (s, e, l) = (stop.clone(), ended.clone(), last.clone());
+        // The last time the server was seen alive while it sent nothing ([`Silence::alive`]), asked on a
+        // thread of its own so a slow look never delays noticing a caller that went away.
+        let seen_alive: Arc<std::sync::Mutex<Option<std::time::Instant>>> = Arc::default();
+        let mut silence = silence;
+        if let Some(alive) = silence.as_mut().and_then(|silence| silence.alive.take()) {
+            let every = silence.as_ref().map_or(Duration::from_secs(5), |silence| silence.probe_every.max(Duration::from_millis(10)));
+            let (s2, l2, a2) = (stop.clone(), last.clone(), seen_alive.clone());
+            std::thread::spawn(move || {
+                let started = std::time::Instant::now();
+                while !s2.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10).min(every));
+                    let piece = *l2.lock().unwrap_or_else(|p| p.into_inner());
+                    let seen = *a2.lock().unwrap_or_else(|p| p.into_inner());
+                    let quiet_since = [Some(started), piece, seen].into_iter().flatten().max().unwrap_or(started);
+                    if quiet_since.elapsed() >= every && !s2.load(Ordering::SeqCst) && alive() {
+                        *a2.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+                    }
+                }
+            });
+        }
         std::thread::spawn(move || {
             let mut since = std::time::Instant::now();
             while !s.load(Ordering::SeqCst) {
-                let piece = *l.lock().unwrap_or_else(|p| p.into_inner());
+                let seen = *seen_alive.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(at) = seen.filter(|at| *at > since) {
+                    // Alive before the first piece: the wait for it starts again, with its own limit.
+                    since = at;
+                }
+                let piece = (*l.lock().unwrap_or_else(|p| p.into_inner())).map(|at| seen.map_or(at, |s| s.max(at)));
                 let stuck = silence.as_ref().is_some_and(|silence| match piece {
                     Some(at) => at.elapsed() >= silence.between,
                     None => {

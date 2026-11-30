@@ -51,6 +51,10 @@ static SLOT_GROWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 static SLOT_SHAPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// The tests that set how GET /slots answers run one at a time.
 static SLOTS_SET: Mutex<()> = Mutex::new(());
+/// Whether GET /slots says the slot is processing (shape 0); false: nothing processing, nothing queued.
+static SLOT_PROCESSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Whether GET /health answers; false: it accepts the connection and never answers in time (a dead server).
+static HEALTH_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// The embedding server refuses one connection while busy ("server occupato"), once per test run.
 static BUSY_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -173,7 +177,21 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             drop(l);
             json_reply(&mut stream, "200 OK", json!({"success": true}))
         }
+        ("GET", "/health") if !HEALTH_UP.load(std::sync::atomic::Ordering::SeqCst) => {
+            json_reply(&mut stream, "503 Service Unavailable", json!({"error": {"code": 503, "message": "Loading model"}}))
+        }
         ("GET", "/health") => json_reply(&mut stream, "200 OK", json!({"status": "ok"})),
+        // 3: a busy /slots (the server restoring a slot or deep in a long batch answers it late).
+        ("GET", "/slots") if SLOT_SHAPE.load(std::sync::atomic::Ordering::SeqCst) == 3 => {
+            json_reply(&mut stream, "503 Service Unavailable", json!({"error": {"code": 503, "message": "slots busy"}}))
+        }
+        // 4: the model's own server is gone (the router cannot reach it).
+        ("GET", "/slots") if SLOT_SHAPE.load(std::sync::atomic::Ordering::SeqCst) == 4 => {
+            json_reply(&mut stream, "500 Internal Server Error", json!({"error": {"code": 500, "message": "could not establish connection to the model's server"}}))
+        }
+        ("GET", "/slots") if !SLOT_PROCESSING.load(std::sync::atomic::Ordering::SeqCst) => {
+            json_reply(&mut stream, "200 OK", json!([{"id": 0, "is_processing": false, "next_token": {"has_next_token": false, "n_decoded": 0}}]))
+        }
         ("GET", "/slots") if SLOT_SHAPE.load(std::sync::atomic::Ordering::SeqCst) == 1 => {
             json_reply(&mut stream, "404 Not Found", json!({"error": {"code": 404, "message": "File Not Found"}}))
         }
@@ -209,6 +227,26 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             // Keep the connection open without advancing, until the watcher disconnects.
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let _ = stream.read(&mut [0]);
+        }
+        // "pensiero lungo": one piece of reasoning, then nothing streams for 1.5 s (reasoning or a long
+        // prompt batch llama-server does not stream), then the answer.
+        ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("pensiero lungo") => {
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+            let first = format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"reasoning_content": "Hm"}}]}));
+            write!(stream, "{:x}\r\n{first}\r\n", first.len()).unwrap();
+            stream.flush().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            for e in [
+                json!({"choices": [{"index": 0, "delta": {"content": "Fatto"}}]}),
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+            ] {
+                let chunk = format!("data: {e}\n\n");
+                if write!(stream, "{:x}\r\n{chunk}\r\n", chunk.len()).is_err() {
+                    return;
+                }
+            }
+            let done = "data: [DONE]\n\n";
+            let _ = write!(stream, "{:x}\r\n{done}\r\n0\r\n\r\n", done.len());
         }
         // "chiamata silenziosa" / "motore fermo": nothing streams for 1.5 s, then the whole tool call.
         ("POST", "/v1/chat/completions") if ["chiamata silenziosa", "motore fermo"].iter().any(|k| body["messages"].to_string().contains(k)) => {
@@ -604,6 +642,9 @@ fn an_engine_whose_slots_cannot_be_read_still_sends_heartbeats_to_its_caller() {
 /// ends at its silence limit with the stall notice and no tool call; with slots that decode, the same
 /// silent stretch, longer than the limit, still ends with the whole tool call. A stopped server is
 /// unloaded, so the next request loads it again and is answered.
+/// Live test 2026-11-30, item 9: a server whose /slots cannot be read but whose /health answers is alive
+/// (`a_server_that_works_without_streaming_is_never_stopped_for_silence`); the stuck server here is one
+/// whose /health does not answer either.
 #[test]
 fn a_stuck_server_whose_slots_cannot_be_read_is_stopped_at_its_silence_limit() {
     let _one = SLOTS_SET.lock().unwrap_or_else(|e| e.into_inner());
@@ -620,8 +661,10 @@ fn a_stuck_server_whose_slots_cannot_be_read_is_stopped_at_its_silence_limit() {
     let called = |frames: &[Value]| frames.iter().any(|f| f["message"]["tool_calls"][0]["function"]["name"] == "write_file");
     for shape in [1u8, 2] {
         SLOT_SHAPE.store(shape, std::sync::atomic::Ordering::SeqCst);
+        HEALTH_UP.store(false, std::sync::atomic::Ordering::SeqCst);
         let frames = ask("chiamata silenziosa");
         SLOT_SHAPE.store(0, std::sync::atomic::Ordering::SeqCst);
+        HEALTH_UP.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(!called(&frames), "shape {shape}: stopped before the call arrived: {frames:?}");
         let text: String = frames.iter().filter_map(|f| f["message"]["content"].as_str()).collect();
         assert!(text.contains("server"), "shape {shape}: the stall notice: {frames:?}");
@@ -635,6 +678,58 @@ fn a_stuck_server_whose_slots_cannot_be_read_is_stopped_at_its_silence_limit() {
     SLOT_GROWS.store(true, std::sync::atomic::Ordering::SeqCst);
     let working = ask("chiamata silenziosa");
     assert!(called(&working), "a slot that decodes keeps the server alive past the limit: {working:?}");
+}
+
+/// Live test 2026-11-30, item 9: Inkling 2 Mini was writing (llama-server log: task 53178, 3,863 tokens
+/// at 23 tokens/s) for a whole answer (`stream: false`, the chat command's answer) while nothing streamed;
+/// the engine took it for silence, stopped it and unloaded the model («its llama-server sent nothing and
+/// showed no work for its silence limit»). A server is stopped for silence only when it is dead: its
+/// process gone, or /slots unreadable and /health not answering, or /slots showing nothing processing for
+/// the whole limit. Reasoning or a long prompt batch with no counter moving, a slot restore or a busy
+/// /slots are work, for streamed and whole answers alike.
+#[test]
+fn a_server_that_works_without_streaming_is_never_stopped_for_silence() {
+    let _one = SLOTS_SET.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world_with(vec![], |c| {
+        c.heartbeat = Duration::from_millis(100);
+        c.silence_between = Duration::from_millis(400);
+        c.load_timeout = Duration::from_millis(100);
+    });
+    let ask = |stream: bool| {
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": stream, "messages": [{"role": "user", "content": "pensiero lungo"}]})));
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        lines(&body).iter().filter_map(|f| f["message"]["content"].as_str()).collect::<String>()
+    };
+    let unloads = || w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count();
+    let set = |shape: u8, processing: bool, health: bool| {
+        SLOT_SHAPE.store(shape, std::sync::atomic::Ordering::SeqCst);
+        SLOT_PROCESSING.store(processing, std::sync::atomic::Ordering::SeqCst);
+        HEALTH_UP.store(health, std::sync::atomic::Ordering::SeqCst);
+    };
+    SLOT_GROWS.store(false, std::sync::atomic::Ordering::SeqCst);
+    // Alive: a processing slot whose counters do not move (reasoning, one long prompt batch), a busy or
+    // unreadable /slots while /health answers (a slot restore, another shape, no endpoint).
+    for (what, shape) in [("processing, counters still", 0u8), ("busy /slots", 3), ("no /slots endpoint", 1), ("unknown /slots shape", 2)] {
+        set(shape, true, true);
+        for stream in [false, true] {
+            let before = unloads();
+            let text = ask(stream);
+            assert_eq!(text, "Fatto", "{what}, stream {stream}: answered whole");
+            assert_eq!(unloads(), before, "{what}, stream {stream}: not unloaded");
+        }
+    }
+    // Dead: the process gone, /slots unreadable and /health silent, or nothing processing all along.
+    for (what, shape, processing, health) in [("process gone", 4u8, true, true), ("no /slots, no /health", 1, true, false), ("nothing processing", 0, false, true)] {
+        set(shape, processing, health);
+        for stream in [false, true] {
+            let before = unloads();
+            let text = ask(stream);
+            assert!(text.contains("server") && !text.contains("Fatto"), "{what}, stream {stream}: stopped with the notice: {text}");
+            assert!(unloads() > before, "{what}, stream {stream}: the dead server is unloaded");
+        }
+    }
+    set(0, true, true);
+    SLOT_GROWS.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// A whole (non-streamed) answer whose 200 carries no `choices` is an error, not an empty answer.
