@@ -561,6 +561,12 @@ fn model_reads_the_exact_file_bytes_and_reuses_the_same_message() {
 fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
     for (request, files, needs_brief) in [
         ("Create a small Rust CLI to sort records, with integration tests.", vec![], false),
+        ("Build a small Python CLI to summarize TSV records, with tests.", vec![], false),
+        ("Create a simple Python CLI for the attached sample.", vec![], true),
+        ("Make a JSON file named shifts.json containing the three shifts.", vec![], false),
+        ("Crea un file Markdown chiamato turni.md con i tre turni.", vec![], false),
+        ("Crea un piccolo programma Python da riga di comando per filtrare file CSV, con test.", vec![], false),
+        ("Build a small Python CLI to summarize TSV records.", vec![("leggi_dati.py", "# existing user file")], true),
         ("Make a simple Python command-line tool that lists labels, with tests.", vec![], false),
         ("Write a single Python file to rename the photos by date.", vec![], false),
         ("Scrivimi un piccolo strumento da riga di comando per ordinare record, con test.", vec![], false),
@@ -586,20 +592,43 @@ fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
         h.contract_generate = Some(&checker);
         let progress = Replaced { value: Value::Null, seen: Mutex::default() };
         h.progress_observer = Some(&progress);
-        let mut c = contract("javascript");
+        let mut c = contract(if request.contains("Python") { "python" } else { "javascript" });
+        c["static_format"] = json!(crate::static_delivery::format(request));
         c["request"] = json!(request);
         let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
         let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(1);
+        if request.contains("attached sample") {
+            attach(&job, &h, vec![("sample.tsv", b"label\nred".to_vec())]);
+        }
         let _result = block(job.run_tool_loop(&h)).unwrap();
         assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
         assert_eq!(checker.seen.lock().unwrap().len(), 0, "no contract: {request}");
         assert!(actor.seen.lock().unwrap()[0].to_string().contains(request), "actor lost the request: {request}");
+        if let Some((name, original)) = files.first() {
+            assert_eq!(ws.files.lock().unwrap().get(*name).map(String::as_str), Some(*original), "{request}");
+        }
         let snapshots = progress.seen.lock().unwrap();
         assert_eq!(snapshots.iter().any(|args| args[0]["phase"] == "brief"), needs_brief, "{request}");
         assert!(snapshots.iter().any(|args| args[0]["phase"] == "first_action" && args[0]["round"] == 1), "{request}");
     }
+}
+
+#[test]
+fn an_actor_with_a_brief_starts_work_without_repeating_the_plan() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    job.st().tl.brief = three_part_brief();
+    let opening = job.opening(&h).unwrap();
+    assert!(opening[1]["content"].as_str().unwrap().contains("<brief"));
+    let system = opening[0]["content"].as_str().unwrap();
+    assert!(!system.contains("Plan first: call update_plan"));
+    assert!(system.contains("update_plan"));
 }
 
 #[test]

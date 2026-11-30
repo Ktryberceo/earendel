@@ -1064,10 +1064,8 @@ impl Generator for ActorGenerator<'_> {
             };
             // ACTOR_THINK and not self._act_now and thinks
             let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
-            // The person's level for this job, on a turn that would think (an «act now» turn and the
-            // direct page keep their own rules).
-            // The person's level for this job, on a turn that would think by the job's rules (an «act
-            // now» turn and the direct page keep theirs).
+            // In Automatic the first action, like later work, uses the family's job default.
+            // Inkling On leaves effort to the template (high); only the person's choice requests max.
             let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && !self.direct_html)
                 .and_then(crate::developer_tools::chosen_thinking);
             let mut kwargs = Map::new();
@@ -2120,7 +2118,11 @@ impl Job {
             parts.push("Start now: inspect what you need, implement the request with tests, run the checks, and call finish when it is complete.".to_string());
         }
         let system = if self.a().shell { dt::TOOL_INSTRUCTION } else { dt::NO_SHELL_INSTRUCTION };
-        let system = dt::instruction_with(system, &h.workspace.terminal(), h.web.is_some());
+        let mut system = dt::instruction_with(system, &h.workspace.terminal(), h.web.is_some());
+        if py::truthy(&brief) {
+            system = system.replace("Plan first: call update_plan with the steps you will take, and keep it current.",
+                "Start with the next action in the supplied brief. Call update_plan only when the steps change.");
+        }
         Ok(json!([{"role": "system", "content": system}, {"role": "user", "content": parts.join("\n\n")}]))
     }
 
@@ -6201,7 +6203,8 @@ impl Job {
             return Ok(());
         }
         let rows = h.workspace.list_files()?;
-        if py::list(&rows).iter().any(|row| get(row, "path").as_str() != Some(name)) {
+        // Even a file with the helper's name can be the person's existing source.
+        if !py::list(&rows).is_empty() {
             return Ok(());
         }
         let source = self.cfg().scripts_dir.join("developer-support").join(name);
@@ -6408,14 +6411,18 @@ impl Job {
             let asked = request.as_str().unwrap_or_default();
             let one_file = earendel_core::developer_intent::single_source_request(asked)
                 || earendel_core::developer_intent::asks_for_program_made_file(asked);
-            let simple_new = self.single_html() || one_file || earendel_core::developer_intent::small_cli_request(asked);
+            let static_file = matches!(self.contract_get("static_format").as_str(), Some("json" | "csv" | "txt" | "md"));
+            let simple_new = self.single_html() || static_file || one_file || earendel_core::developer_intent::small_cli_request(asked);
+            // The startup snapshot excludes the helper this job seeded. A fresh table tool
+            // otherwise paid for a brief merely because its runtime supplied a parser.
+            let fresh = { let st = self.st(); st.tl.inputs.is_empty() && st.tl.start_files.is_empty() };
             // So is a change to a one-file or picture project, and any change to a project of one file:
             // Arc reads its files itself (live test 2026-11-30: briefs of 112-418 s before the first turn
             // of nine changes, programs and pages, each restating the first request). A change to a
             // project of several files keeps its brief.
             let continues = py::truthy(&self.contract_get("continues"));
             let one_file_project = h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(|r| r.len() == 1));
-            if !((simple_new && self.empty_project(h)) || (continues && (one_file || one_file_project))) {
+            if !((simple_new && fresh) || (continues && (one_file || one_file_project))) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);
                 }
