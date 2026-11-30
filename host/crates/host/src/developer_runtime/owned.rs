@@ -1380,6 +1380,10 @@ impl<'e> Rt<'e> {
         if let Err(e) = self.exchange(lp, "POST", &event_path, &json_headers, Some(title_event), Some(3.0)) {
             eprintln!("earendel: chat title event not sent: {e:?}");
         }
+        // A new chat's page takes its chat id only from the response that follows, and drops an event
+        // for another chat: post_live tells the title again once it has had time (live 2026-11-30).
+        self.set(turn, "chat_title_pending", json!(title))?;
+        self.set(turn, "chat_title_at", pycompat::json::float(monotonic()))?;
         self.set(turn, "chat_id", chat_id.clone())?;
         let binding = self.activity_identity(turn)?;
         self.set(turn, "developer_activity_binding", binding)?;
