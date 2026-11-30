@@ -1932,6 +1932,9 @@ impl Job {
             format!("<request>\n{}\n</request>", py::fstr(&request)),
             format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(py::idx(&contract, "runtime")?), py::fstr(py::idx(&contract, "role")?)),
         ];
+        if let Some(context) = contract.get("resume_context") {
+            parts.push(format!("<previous_job>{context}</previous_job>"));
+        }
         if contract["static_format"] == "html" {
             parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
         }

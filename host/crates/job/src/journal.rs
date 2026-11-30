@@ -876,6 +876,42 @@ fn valid_line(line: &str, seq: u64) -> Option<Value> {
     (value["v"] == json!(VERSION) && value["seq"].as_u64() == Some(seq) && value["kind"].is_string()).then_some(value)
 }
 
+/// Read just the matching job's original brief and most recent accepted plan. Older journal
+/// headers bind by chat and request digest. A torn final record is ignored, as in `read`.
+pub fn resume_notes(file: File, chat: &Value, reply: &Value, digest: &Value) -> Option<(String, Value)> {
+    use std::io::BufRead;
+    let mut lines = io::BufReader::new(file).lines();
+    let first = valid_line(&lines.next()?.ok()?, 1)?;
+    if first["kind"] != "job_start" || &first["chat_id"] != chat { return None; }
+    if let Some(id) = first.get("assistant_message_id").filter(|id| id.is_string()) {
+        if id != reply { return None; }
+    } else if !digest.is_string() || &first["request_sha256"] != digest {
+        return None;
+    }
+    let mut request = None;
+    let mut plan = Value::Null;
+    let mut pending = None;
+    for (i, line) in lines.enumerate() {
+        let Some(row) = line.ok().and_then(|s| valid_line(&s, i as u64 + 2)) else { break };
+        match row["kind"].as_str() {
+            Some("request") => request = row["text"].as_str().map(str::to_owned),
+            Some("plan") => plan = json!({"goal":row["goal"],"parts":row["parts"]}),
+            Some("intent") if row["tool"] == "update_plan" => {
+                pending = Some((row["call_id"].clone(), row["args"]["steps"].clone()));
+            }
+            Some("result") if pending.as_ref().is_some_and(|(id, _)| *id == row["call_id"]) => {
+                if let Some((_, steps)) = pending.take() {
+                    if row["ok"] == true {
+                        if let Ok((accepted, _)) = crate::tool_loop::checked_plan(&steps) { plan = accepted; }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((request?, plan))
+}
+
 pub fn read(path: &Path) -> io::Result<Read> {
     let bytes = std::fs::read(path)?;
     let mut out = Read::default();

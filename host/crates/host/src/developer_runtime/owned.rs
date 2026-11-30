@@ -933,7 +933,9 @@ impl<'e> Rt<'e> {
                     // An analysis (REA) never joins the line, so beside it the request is refused as before.
                     continue;
                 }
-                if same && py::eq(&self.get(&other, "developer_contract")?, &contract) {
+                let original = self.get(&other, "developer_request_contract")?;
+                let original = if original.is_null() { self.get(&other, "developer_contract")? } else { original };
+                if same && py::eq(&original, &contract) {
                     let response = self.item(&other, "developer_response")?;
                     let text = py::dumps(&response, &Dumps::default())?;
                     let reply = self.sync(lp, Some("reply"), vec![json!(200), json!(text)])?;
@@ -1226,13 +1228,27 @@ impl<'e> Rt<'e> {
         let reopened = !rea
             && ((py::truthy(&previous) && py::eq(&py::ditem(&previous, "workspace_slug")?, &slug))
                 || (py::truthy(&self.get(&current, "project_slug")?) && !project_runtimes(&root).is_empty()));
-        let continued;
-        let contract = if reopened {
-            continued = continued_contract(contract, &root);
-            &continued
-        } else {
-            contract
-        };
+        let mut admitted = if reopened { continued_contract(contract, &root) } else { contract.clone() };
+        if reopened && previous["workspace_slug"] == slug && previous["unfinished"].is_object() {
+            let unfinished = &previous["unfinished"];
+            let path = std::path::Path::new(&root);
+            let (brief, plan) = interrupted_notes(path, &chat_id, &previous)
+                .unwrap_or_else(|| (unfinished["request"].as_str().unwrap_or("").to_owned(), Value::Null));
+            let request = admitted["request"].as_str().unwrap_or("");
+            if !brief.is_empty() && !request.starts_with(&brief) {
+                let request = format!("{brief}{}{request}", di::follow_label());
+                let mut resumed = di::routed_contract(&request, &body[crate::chat_agent::ROUTE_KEY]);
+                if let Some(thinking) = contract.get("thinking") { resumed["thinking"] = thinking.clone(); }
+                admitted = continued_contract(&resumed, &root);
+            }
+            let ending = crate::task_loop::recall::project_ending(unfinished["state"].as_str().unwrap_or(""), unfinished["reason"].as_str().unwrap_or(""));
+            admitted["resume_context"] = json!({"ending":ending,"files":crate::task_loop::recall::project_entries(path),"last_plan":plan});
+        }
+        // Both the admission check and the worker construct a job. Give both the same contract.
+        admitted["assistant_message_id"] = message_id.clone();
+        self.set(turn, "developer_request_contract", contract.clone())?;
+        self.set(turn, "developer_contract", admitted.clone())?;
+        let contract = &admitted;
         let mut workspace = Value::Null;
         if !rea {
             self.env.sessions_stop_project(&root)?;
@@ -1614,6 +1630,25 @@ pub fn project_runtimes(root: &str) -> Vec<&'static str> {
         }
     }
     found
+}
+
+/// Only this account's bound branch can supply the journal, including after a quit before
+/// the closing receipt. Newest first so unrelated journals cost only one header read.
+fn interrupted_notes(root: &std::path::Path, chat: &Value, previous: &Value) -> Option<(String, Value)> {
+    use rustix::fs::{Dir, FileType, Mode, OFlags};
+    use std::os::unix::fs::MetadataExt;
+    let dir = crate::at_references::open_dir(&root.join(earendel_job::journal::DIR)).ok()?;
+    let mut names: Vec<_> = Dir::read_from(&dir).ok()?.flatten()
+        .filter(|e| e.file_type() == FileType::RegularFile && e.file_name().to_bytes().ends_with(b".jsonl"))
+        .map(|e| e.file_name().to_owned()).collect();
+    names.sort_unstable();
+    names.iter().rev().find_map(|name| {
+        let fd = rustix::fs::openat(&dir, name.as_c_str(), OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty()).ok()?;
+        let file = std::fs::File::from(fd);
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.nlink() != 1 { return None; }
+        earendel_job::journal::resume_notes(file, chat, &previous["assistant_message_id"], &previous["unfinished"]["request_sha256"])
+    })
 }
 
 /// The contract of a turn that reopens an existing project: it continues that project (its
