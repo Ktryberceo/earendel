@@ -1,4 +1,4 @@
-description: Before finish: run the program as the user would on every example in the request, with real input files, compare output exactly, then try empty, malformed and large input.
+description: Before finish: run the program as the user would on every example in the request, with real input files, compare output exactly, try once the input a person gives next, then finish.
 
 # Verify like the user, before finish
 
@@ -24,7 +24,8 @@ examples given in prose ("for 3 it prints 6"). Each one becomes a run.
 ## 3. Create real input files
 The user runs the program on files, so test on files, exactly as the example shows them.
 - Small sample inputs that belong to the project: `write_file` them, e.g. `samples/orders.csv`.
-- Throwaway inputs: generate them into `build/` (what is there is not delivered):
+- Throwaway inputs: generate them into `build/` with a command (what is there is not
+  delivered; `write_file` does not write under `build/`):
   `python3 -c "open('build/one.txt', 'w').write('a b\nb\n')"`
 - Copy the example text exactly: same delimiter, same header, same blank lines, same final
   newline (or its absence). Do not "clean up" the example.
@@ -40,9 +41,10 @@ the example's text as `stdin`. Then compare the stdout with the expected output:
 "Almost the same" is a failure. Fix the code, rebuild, and run ALL examples again, not only
 the one that failed.
 
-## 5. Try what the user will try next
-After the examples pass, run at least these, and make sure the program neither crashes nor
-hangs, and that the message is useful:
+## 5. Try what the user will try next, once
+After the examples pass, try in one run the few of these that apply to this program, and make
+sure it neither crashes nor hangs and that the message is useful. Skip the ones that do not
+apply, and do not invent cases the request does not name:
 - Empty input: an empty file (`python3 -c "open('build/empty.txt', 'w').close()"`) and
   empty stdin. Expect a clear result (zero counts, header only, or an error message), not a
   panic, traceback or division by zero.
@@ -61,6 +63,8 @@ hangs, and that the message is useful:
 - Boundaries the request names: zero, one, the maximum, negative numbers, ties in sorting.
 
 ## 6. Then finish, and say what you ran
+When the examples and that run pass, call finish in the same turn: passing runs are the
+evidence. Running the same commands again on unchanged code adds nothing.
 In the finish summary, list each example you ran and its result ("example 2: output matches
 exactly"), plus the edge cases. If something does not match and you cannot fix it, say so
 plainly; do not claim it works.

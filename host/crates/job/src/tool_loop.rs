@@ -2325,6 +2325,11 @@ impl Job {
         } else if py::truthy(get(result, "ok")) && !py::truthy(get(result, "stdout")) && !py::truthy(get(result, "stderr")) {
             py::set(&mut feedback, "output", s("none"));
         }
+        // Said in words (live test 2026-11-30, item 7: a python_check that passed with «output: none» was
+        // followed by py_compile of the same file, to see whether it compiled).
+        if py::truthy(get(result, "ok")) && !py::truthy(get(result, "timed_out")) {
+            py::set(&mut feedback, "passed", s("yes: this check passed. When the program also ran as the person will run it, call finish."));
+        }
         let out = py::str_or_empty(get(result, "stdout"));
         if !py::truthy(get(result, "ok"))
             && profile == "rust_test"

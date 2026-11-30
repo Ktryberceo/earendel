@@ -7404,3 +7404,39 @@ fn npm_test_summaries_are_read() {
     assert_eq!(test_evidence("node_test", "\u{2139} tests 2\n\u{2139} fail 0\n"), Some((2, 0)));
     assert_eq!(test_evidence("node_test", "nothing here"), None);
 }
+
+/// Live test 2026-11-30, item 7 (job 20261130T004110500Z-c95a0bd7, «a Python script that renames every
+/// .jpg in a folder to its date taken»): 34 minutes and 26 tool calls for a 9 KB standard-library script.
+/// The program ran right at turn 15 (its sample folder renamed, a second run renamed nothing); turns 16-24
+/// (6.8 min) built new test folders for cases the request never named (same-date collisions,
+/// big-endian EXIF, upper-case, truncated and empty files), ran the same runs again, and ran
+/// `py_compile` right after a python_check that had passed with «output: none». The guide it read
+/// first said «After the examples pass, run at least these» (empty, malformed, missing file, bad option,
+/// 300,000-line input, boundaries), and nothing said that passing runs are enough. What the model reads
+/// now: once the program runs as the person will and its checks pass, finish; nothing that already
+/// passed is run again; a passing check says it passed.
+#[test]
+fn the_model_is_told_that_passing_checks_are_enough_to_finish() {
+    for level in ["open", "protected", "strict"] {
+        let (system, _, _, guides) = what_the_model_reads_for(level, "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+        let finishing = system.split("<finishing>").nth(1).unwrap_or("");
+        assert!(finishing.contains("Passing runs are enough"), "{level}: {finishing}");
+        assert!(finishing.contains("Do not run again what already passed"), "{level}: {finishing}");
+        let verify = &guides.iter().find(|(name, _)| name == "verify-like-the-user").expect("the guide is offered").1;
+        assert!(!verify.contains("run at least these"), "{level}: the guide still asks for every edge case");
+        assert!(verify.contains("call finish"), "{level}: {verify}");
+    }
+    // A check that passed says so in words.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    ws.results.lock().unwrap().insert("python_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_check", "path": ""}), 1);
+    assert!(py::str_of(&check["passed"]).starts_with("yes"), "{check}");
+    ws.results.lock().unwrap().insert("python_check".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "SyntaxError"}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_check", "path": "main.py"}), 2);
+    assert!(check.get("passed").is_none(), "{check}");
+}
