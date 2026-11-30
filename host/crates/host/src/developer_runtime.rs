@@ -1349,6 +1349,15 @@ pub fn cargo_run(rows: &[Value]) -> bool {
     rows.iter().any(|row| row["phase"] == "check" && row["profile"] == "cargo_build" && row["ok"] == json!(true) && row["backend"] == "open")
 }
 
+/// The run the delivery quotes ([`earendel_job::developer_tools::example_from_where`], else
+/// [`chained_example`]), or null. A `cargo run` qualifies only where the delivery says `cargo run`
+/// ([`cargo_run`]): a fenced level's delivery keeps the runs it quoted before.
+pub fn delivery_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Value {
+    let cargo = cargo_run(rows);
+    let runs: Vec<Value> = rows.iter().filter(|r| cargo || !r["command"].as_str().is_some_and(|c| c.trim_start().starts_with("cargo "))).cloned().collect();
+    earendel_job::developer_tools::example_from_where(&Value::Array(runs), exists).or_else(|| chained_example(rows, exists)).unwrap_or(Value::Null)
+}
+
 /// `delivery_parts(contract, desktop_name, example, project_dir)`: what a delivered project is, in a
 /// sentence for the person (S4, 2026-10-28), and how to use it where it already is, in Earendel's project
 /// folder: the Terminal command, with the output of a run the job really made, never an invented one.

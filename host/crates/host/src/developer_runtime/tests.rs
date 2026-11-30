@@ -582,6 +582,14 @@ fn a_cargo_package_built_at_the_open_level_is_run_with_cargo_run() {
     let built = |profile: &str, backend: &str| json!({"phase": "check", "profile": profile, "ok": true, "backend": backend});
     assert!(super::cargo_run(&[built("cargo_test", "open"), built("cargo_build", "open")]));
     assert!(!super::cargo_run(&[built("cargo_build", "protected")]) && !super::cargo_run(&[built("rust_build", "open")]));
+    // The model ran it as the person will, `cargo run -- words.txt`: that run is the one quoted.
+    let ran = json!({"phase": "command", "ok": true, "exit_code": 0, "command": "cargo run -- words.txt", "with_stdin": false, "stdout_head": "3\n"});
+    let example = super::delivery_example(&[built("cargo_build", "open"), ran.clone()], &|_| true);
+    assert_eq!(example, json!({"command": "cargo run -- words.txt", "output": "3"}));
+    let text = delivery_text(&cargo, &json!("x"), &Value::Null, None, &example, Some(DIR), &passed()).unwrap();
+    assert!(text.contains("Per usarlo: `cargo run -- words.txt`") && text.contains("Durante le prove `cargo run -- words.txt` ha stampato `3`."), "{text}");
+    // A fenced level's delivery does not quote it.
+    assert_eq!(super::delivery_example(&[built("cargo_build", "protected"), ran], &|_| true), Value::Null);
 }
 
 #[test]
