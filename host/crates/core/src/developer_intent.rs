@@ -967,7 +967,18 @@ fn insert(v: &mut Value, key: &str, value: Value) {
 /// «add a new level», «aggiungi un altro nemico» change the program they are in (routing corpus
 /// probes, 2026-11-26): «new/another» names a new program only next to a word for one.
 pub fn asks_for_new_program(current: &str) -> bool {
-    pyre!(r"\b(?:da\s+zero|from\s+scratch|ricominci\w*|start\s+over)\b", I).is_search(current)
+    // A self-contained creation request can start another project without saying "new".
+    // A script explicitly requested inside this project remains part of it.
+    let creation = pyre!(concat!(
+        r"^(?:(?:please|per favore|ora|now|puoi|can you|could you)\s+)*(?:build|create|write|make|develop|",
+        r"crea(?:mi)?|scrivi(?:mi)?|costruisci(?:mi)?|prepara(?:mi)?|fammi|realizza(?:mi)?)\s+",
+        r"(?:(?:a|an|un|una|uno)\s+|un['’])(?:[\w-]+\s+){0,3}",
+        r"(?:program(?:ma)?|script|app|applicazione|game|gioco|progetto|project|tool|strumento|website|sito|cli)\b"), I);
+    let in_project = pyre!(concat!(
+        r"\b(?:for it|to it|inside it)\b|\b(?:in|for|to|inside|into|within)\s+(?:the|this|my|our|existing|current)\s+(?:(?:current|existing)\s+)?(?:project|app|game|site|script|program|tool)\b|",
+        r"\b(?:nel|nello|nella|per il|per la|per lo|in questo|in questa|al|alla)\s+(?:progetto|app|gioco|sito|script|programma)\b"), I);
+    (creation.is_search(current.trim()) && !in_project.is_search(current))
+        || pyre!(r"\b(?:da\s+zero|from\s+scratch|ricominci\w*|start\s+over)\b", I).is_search(current)
         || pyre!(concat!(
             r"\b(?:nuov[oaie]|altr[oaie]|new|another|different|diversa|diverso)\s+(?:\w+\s+)?",
             r"(?:programm\w*|program|script|app\w*|applicazion\w*|gioc\w*|game|progett\w*|project|tool|strument\w*|pagin\w*|page|",
@@ -1016,10 +1027,15 @@ pub fn continued_project(body: &Value, current: &str, route: &Value, routes: &Ro
             break;
         }
         match route_of(&json!({}), Some(&prior), routes) {
-            Some(r) if get(&r.value, "route").as_str() == Some("develop") => priors.push((prior, r.value)),
-            // A question, a command or a chat turn in between: the project goes on past it.
-            Some(_) => continue,
-            None => break,
+            Some(r) if get(&r.value, "route").as_str() == Some("develop") => {
+                let start = asks_for_new_program(&prior);
+                priors.push((prior, r.value));
+                if start { break; }
+            }
+            // Only project routes are persisted. After a restart, intervening chat turns
+            // have no entry, but the original project brief is still on the saved branch.
+            None if asks_for_new_program(&prior) => break,
+            _ => continue,
         }
     }
     let first = &priors.last()?.1;
