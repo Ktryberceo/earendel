@@ -35,7 +35,7 @@ You look at the result, and if something is off you say so in the same chat and 
 | **Arc** | Choose a local model in Settings › Models. The engine runs Q8_0 weights using llama.cpp. |
 | **Projects** | A project folder holds the files and action journal. Follow-up jobs can change the same project. |
 | **Documents** | Attach a PDF, spreadsheet or Word file and ask about its contents. |
-| **Voice** | Dictation, reading aloud and spoken conversation run on the Mac. |
+| **Voice** | Dictation, reading aloud and spoken conversation run on the Mac. Not tried in the alpha trials. |
 | **Web search** | Arc can query web providers when the Mac has network access. |
 | **Offline libraries** | The local package mirror contains selected packages for Python, Node and Rust. |
 | **Terminal** | Open is the default. Jobs run with your Mac account’s shell environment, tools, network and file permissions. Settings › Security offers Protected and Ask. |
@@ -62,7 +62,7 @@ The default catalog assigns Gemma 4 E4B to Light, Qwen3.8 27B to Medium and Inkl
 
 Light serves a 32K context window. On the 64 GB test Mac, Inkling 2 Mini loaded alone with a 256K window and handled chat and jobs. The other memory sizes in the table are engine plans. A physical run on each size is still open. Settings › Models lists alternatives. [Model catalog](host/crates/engine/src/catalog.rs)
 
-The chat and engine are bundled. A job uses the tools available to the Mac's terminal. A missing Node.js, Rust or Apple command-line toolchain can trigger a download prompt. Offline projects need their dependencies to be present locally. A job can take minutes and report completion with an incorrect file. Open and use the result before relying on it. [Known limits](docs/releases/0.3.1-alpha.md)
+The chat and engine are bundled. A job uses the tools available to the Mac's terminal. When a job needs Node.js, Rust or Apple's command-line tools and they are missing, Arc asks in the chat whether to download them; this was not tried on a clean Mac. Offline projects need their dependencies to be present locally. A job can take minutes and report completion with an incorrect file. Open and use the result before relying on it. [Known limits](docs/releases/0.3.1-alpha.md)
 
 ## Developing Earendel
 
