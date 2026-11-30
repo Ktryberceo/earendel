@@ -156,6 +156,7 @@ func dotStyle(for state: String) -> (color: NSColor, hollow: Bool, pulsing: Bool
 /// download in the background (EAR-132), a chip on the right names the current one with its
 /// percentage, speed and time left, opens the full list, and offers Pausa/Riprendi.
 final class StatusBarView: NSView {
+    var turn = WindowTurn()
     var onDetails: (() -> Void)?
     /// The chat's project was clicked: its menu (Annulla questo lavoro…), shown at that view.
     var onProject: ((NSView) -> Void)?
@@ -286,7 +287,9 @@ final class StatusBarView: NSView {
         cloud = CloudState(status?["cloud"])
         cloudChat = chat
         renderCloud()
-        guard var status else {
+        let working = turn.line(in: chat)
+        if status == nil && working == nil {
+            dot.pulsing = false
             dot.color = .tertiaryLabelColor
             dot.hollow = true
             line.stringValue = L("Stato di Arc non disponibile")
@@ -294,11 +297,12 @@ final class StatusBarView: NSView {
             showProject(name)
             return
         }
-        let tone = status["tone"] as? String ?? ""
+        var status = status ?? [:]
+        let tone = working == nil ? status["tone"] as? String ?? "" : "loading"
         dot.hollow = tone == "idle"
         dot.color = ["ready": .systemGreen, "loading": EarendelPalette.accent, "down": .systemRed][tone] ?? .tertiaryLabelColor
         dot.pulsing = tone == "loading"
-        line.stringValue = status["line"] as? String ?? ""
+        line.stringValue = working ?? status["line"] as? String ?? ""
         line.textColor = tone == "down" ? .systemRed : .secondaryLabelColor
         // The chip already says what downloads; the host's activity text would repeat it.
         if downloads?.visible == true, let activity = status["activity"] as? String,

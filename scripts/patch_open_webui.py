@@ -21,6 +21,16 @@ PROJECT_REPLY_PATCH = (
     'register_project_reply(router)\n\n\nclass MessageForm(BaseModel):\n    content: str\n',
 )
 PATCHES = [
+    # A tool call ends the preceding streamed reasoning just as answer text does.
+    (MIDDLEWARE, "                                    if delta_tool_calls:\n                                        for delta_tool_call in delta_tool_calls:",
+     "                                    if delta_tool_calls:\n"
+     "                                        if output and output[-1].get('type') == 'reasoning' and output[-1].get('ended_at') is None:\n"
+     "                                            thought = output[-1]\n"
+     "                                            thought['ended_at'] = time.time()\n"
+     "                                            if thought.get('started_at') is not None:\n"
+     "                                                thought['duration'] = int(thought['ended_at'] - thought['started_at'])\n"
+     "                                            thought['status'] = 'completed'\n"
+     "                                        for delta_tool_call in delta_tool_calls:"),
     PROJECT_REPLY_PATCH,
     ('open_webui/retrieval/loaders/pdf.py',
      '                text = page.extract_text()\n',
@@ -153,8 +163,18 @@ TILDE_NEW = 'const t=/^~(?=\\S)([\\s\\S]*?\\S)~/.exec(r);return t?{type:"text",r
 # to decode attributes before displaying them as text.
 GROUP_NAME_OLD = 'const ae=((Ze=ve==null?void 0:ve.attributes)==null?void 0:Ze.name)??"tool";'
 GROUP_NAME_NEW = 'const ae=Gt(((Ze=ve==null?void 0:ve.attributes)==null?void 0:Ze.name)??"tool");'
+# Chat.svelte submitPrompt has created the first user message. The navbar and document
+# title both observe the chatTitle store; normal chat:title updates still replace this title.
+TITLE_OLD = 'Vr(je,r(je).messages[Q]=Ee),r(je).currentId!==null&&'
+TITLE_NEW = ('Ee.parentId===null&&typeof Ee.content==="string"&&na.set(Ee.content.trim().split(/\\n/)[0].slice(0,80)),'
+             + TITLE_OLD)
+DISPLAY_OLD = 'function F(n=[]){const t=[],e=[],s={},a={};'
+DISPLAY_NEW = (Path(__file__).with_name('chat_reasoning.js').read_text(encoding='utf-8')
+               + '\nfunction F(n=[]){return earendelChatDisplay(earendelDisplayItems(n))}'
+               + DISPLAY_OLD.replace('function F(', 'function earendelDisplayItems('))
 FRONTEND_PATCHES = [('stopResponse condition', STOP_OLD, STOP_NEW), ('message queue condition', QUEUE_OLD, QUEUE_NEW),
-                    ('single-tilde text', TILDE_OLD, TILDE_NEW), ('grouped tool name', GROUP_NAME_OLD, GROUP_NAME_NEW)]
+                    ('single-tilde text', TILDE_OLD, TILDE_NEW), ('grouped tool name', GROUP_NAME_OLD, GROUP_NAME_NEW),
+                    ('chat reasoning disclosure', DISPLAY_OLD, DISPLAY_NEW), ('first chat title', TITLE_OLD, TITLE_NEW)]
 FRONTEND_TEXTS = {}
 
 

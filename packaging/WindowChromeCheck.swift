@@ -177,6 +177,15 @@ enum WindowChromeCheck {
             narrowSectionTitles()
         }
         L10n.language = previousLanguage
+        let ready = ["line": "Arc ready", "tone": "ready"]
+        status.turn.receive(id: "m", chat: "current", line: "Searching…", title: "Current question")
+        status.update(status: ready, mode: .simple, chat: "current", project: nil)
+        let labels = status.subviews.compactMap { $0 as? NSTextField }
+        expect(labels.contains { $0.stringValue == "Searching…" } && !labels.contains { $0.stringValue == "Arc ready" },
+               "a service poll during a turn preserves the shown chat's activity")
+        status.update(status: ready, mode: .simple, chat: "other", project: nil)
+        expect(labels.contains { $0.stringValue == "Arc ready" } && !labels.contains { $0.stringValue == "Searching…" },
+               "switching chats restores the service line immediately")
         // The chat's project in the status bar, and from it Annulla questo lavoro (final22: never shown).
         status.update(status: ["line": "Arc pronto · Light", "tone": "ready"], mode: .simple, chat: "c1", project: "progetto-orto")
         root.layoutSubtreeIfNeeded()

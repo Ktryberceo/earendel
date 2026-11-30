@@ -280,6 +280,15 @@ private func installMenus() {
     NSApp.mainMenu = main
 }
 
+private final class ChatTurnBridge: NSObject, WKScriptMessageHandler {
+    var receive: (([String: Any]) -> Void)?
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, isChat(url),
+              let body = message.body as? [String: Any] else { return }
+        receive?(body)
+    }
+}
+
 final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     static weak var current: ChatWindow?
     fileprivate let window: NSWindow
@@ -926,6 +935,17 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         configuration.userContentController.addUserScript(workspaceScript())
         // The voice call's numbers (loader.js) go to Application Support/Earendel/voice.log.
         configuration.userContentController.add(VoiceLog(), name: VoiceLog.name)
+        let turns = ChatTurnBridge()
+        turns.receive = { [weak self] body in
+            guard let self, let id = body["id"] as? String else { return }
+            if body["done"] as? Bool == true { self.statusBar.turn.finish(id: id) }
+            else if let chat = body["chat"] as? String, let line = body["line"] as? String {
+                self.statusBar.turn.receive(id: id, chat: chat.isEmpty ? nil : chat, line: line, title: body["title"] as? String ?? "")
+            }
+            self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
+            self.renderTabs()
+        }
+        configuration.userContentController.add(turns, name: "earendelTurn")
         chatCards.attach(to: configuration.userContentController)
         if let url = Bundle.main.url(forResource: "heavy-discovery", withExtension: "js"),
            let script = try? String(contentsOf: url, encoding: .utf8) {
@@ -2205,6 +2225,7 @@ extension ChatWindow: NSMenuItemValidation {
             }
             return
         }
+        if chat == nil { statusBar.turn.leaveDraft() }
         shownChat = chat
         shownProject = nil
         rightColumn.arcWorking = sidebar.rows.first { $0.chatID == chat }?.state == "working"
@@ -2616,10 +2637,13 @@ extension ChatWindow: NSMenuItemValidation {
     private func renderTabs() {
         let known = sidebar.rows + sidebar.archived
         let shown = tabs.chats.map { chat -> SessionTabsBar.Tab in
+            if let title = statusBar.turn.title(in: chat) { return .init(title: title, state: "working") }
             guard let chat else { return .init(title: L("Nuova sessione"), state: "idle") }
             guard let row = known.first(where: { $0.chatID == chat }) else { return .init(title: L("Sessione"), state: "idle") }
             return .init(title: row.title, state: row.state)
         }
+        let title = statusBar.turn.title(in: shownChat) ?? known.first { $0.chatID == shownChat }?.title
+        window.title = title.map { $0 + " / Earendel" } ?? L("Earendel")
         workspaceLayout?.tabs.show(shown, active: tabs.active)
     }
 

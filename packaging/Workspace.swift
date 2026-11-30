@@ -451,6 +451,33 @@ func chatID(fromPath path: String) -> String? {
     return id
 }
 
+/// A first send may precede the chat's saved ID. Its message ID survives admission.
+struct WindowTurn {
+    private var id = ""
+    private var chat: String?
+    private var step: String?
+    private var firstTitle: String?
+
+    mutating func receive(id: String, chat: String?, line: String, title: String) {
+        if self.id != id { firstTitle = nil }
+        self.id = id
+        self.chat = chat
+        step = line
+        if !title.isEmpty { firstTitle = title }
+    }
+
+    mutating func leaveDraft() {
+        if chat == nil { self = WindowTurn() }
+    }
+
+    mutating func finish(id: String) {
+        if self.id == id { step = nil }
+    }
+
+    func line(in shown: String?) -> String? { chat == shown ? step : nil }
+    func title(in shown: String?) -> String? { chat == shown && step != nil ? firstTitle : nil }
+}
+
 /// The status bar's right side: activity first (load or download), then, in Advanced, how long
 /// the shown chat has been working.
 func statusRightText(status: [String: Any], mode: ViewMode, chat: String?) -> String {
