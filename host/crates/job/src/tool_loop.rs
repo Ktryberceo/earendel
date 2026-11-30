@@ -781,6 +781,9 @@ pub struct ToolState {
     /// Each listed file's sha256 when this job started: a request that keeps every source unchanged
     /// names what a command changed (review 2026-11-29).
     pub start_hashes: BTreeMap<String, String>,
+    /// The same for the project's files that are no sources (a picture, a database a command wrote):
+    /// the real workspace lists them apart ([`Workspace::list_other_files`]).
+    pub start_other_hashes: BTreeMap<String, String>,
     /// Files Arc itself wrote in this job: a later whole rewrite of a long one is refused once
     /// (coordinator, 2026-11-25: a 12,066-token main.rs rewritten whole in the next turn, 5.5 min).
     pub written_files: BTreeSet<String>,
@@ -5013,8 +5016,7 @@ impl Job {
         // asks that one was made, new or changed during the job and not empty; once, with what to do.
         let request = py::str_of(&self.contract_get("request"));
         if earendel_core::developer_intent::asks_for_program_made_file(&request) {
-            let rows = h.workspace.list_files()?;
-            let before = self.st().tl.start_hashes.clone();
+            let (rows, before) = self.media_rows(h)?;
             // The kind asked for counts: a chart is not done by a .db, nor a database by a picture.
             let (pictures, data) = MEDIA_EXTENSIONS.split_at(21);
             let media = earendel_core::developer_intent::asks_for_media_file(&request);
@@ -5852,6 +5854,17 @@ impl Job {
         Ok(verdict)
     }
 
+    /// Every project file now, sources and the files listed apart (a picture a command wrote: live test
+    /// 2026-11-30, five first finishes refused although the picture was there), with their hashes when
+    /// the job started.
+    fn media_rows(&self, h: &Host<'_>) -> JR<(Value, BTreeMap<String, String>)> {
+        let mut rows = py::list(&h.workspace.list_files()?).to_vec();
+        rows.extend(py::list(&h.workspace.list_other_files()?).iter().cloned());
+        let mut before = self.st().tl.start_hashes.clone();
+        before.extend(self.st().tl.start_other_hashes.clone());
+        Ok((Value::Array(rows), before))
+    }
+
     /// In a change to a project whose request asks for a file only a program makes (a picture, a sound, a
     /// video, a database, an archive), the files of that kind present when the job started and byte for
     /// byte the same now: the earlier delivery, handed over again unchanged. Facts, no judgement.
@@ -5863,8 +5876,7 @@ impl Job {
         let (pictures, data) = MEDIA_EXTENSIONS.split_at(21);
         let media = earendel_core::developer_intent::asks_for_media_file(&request);
         let wanted = |ext: &str| (media && pictures.contains(&ext)) || (earendel_core::developer_intent::asks_for_data_file(&request) && data.contains(&ext));
-        let before = self.st().tl.start_hashes.clone();
-        let rows = h.workspace.list_files()?;
+        let (rows, before) = self.media_rows(h)?;
         Ok(py::list(&rows).iter().filter_map(|row| {
             let path = py::str_of(get(row, "path"));
             let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -6140,6 +6152,30 @@ impl Job {
         }
     }
 
+    /// What the project holds when the job starts: its source state, its files and their hashes.
+    pub fn note_start_files(&self, h: &Host<'_>) -> JR<()> {
+        let state = self.source_state(h)?;
+        // The host's own data helper, just written by seed_data_helper, is not a file the project had
+        // (collaudo-livelli l3, 2026-11-27: it made an empty project look runnable, and a run-only
+        // contract delivered nothing).
+        let helper = self.st().tl.data_helper.as_str().map(str::to_string);
+        let rows = h.workspace.list_files()?;
+        let files: BTreeSet<String> = py::list(&rows)
+            .iter()
+            .filter_map(|r| r["path"].as_str().map(str::to_string))
+            .filter(|p| helper.as_deref() != Some(p.as_str()))
+            .collect();
+        let hashes = file_hashes(&rows);
+        let others = file_hashes(&h.workspace.list_other_files()?);
+        self.tl(|t| {
+            t.start_state = Some(state);
+            t.start_files = files;
+            t.start_hashes = hashes;
+            t.start_other_hashes = others;
+        });
+        Ok(())
+    }
+
     fn empty_project(&self, h: &Host<'_>) -> bool {
         self.st().tl.inputs.is_empty()
             && h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(Vec::is_empty))
@@ -6196,23 +6232,7 @@ impl Job {
         self.load_preferences()?;
         self.capture_previous_output(h).await?;
         if self.st().tl.start_state.is_none() {
-            let state = self.source_state(h)?;
-            // The host's own data helper, just written by seed_data_helper, is not a file the project had
-            // (collaudo-livelli l3, 2026-11-27: it made an empty project look runnable, and a run-only
-            // contract delivered nothing).
-            let helper = self.st().tl.data_helper.as_str().map(str::to_string);
-            let rows = h.workspace.list_files()?;
-            let files: BTreeSet<String> = py::list(&rows)
-                .iter()
-                .filter_map(|r| r["path"].as_str().map(str::to_string))
-                .filter(|p| helper.as_deref() != Some(p.as_str()))
-                .collect();
-            let hashes = file_hashes(&rows);
-            self.tl(|t| {
-                t.start_state = Some(state);
-                t.start_files = files;
-                t.start_hashes = hashes;
-            });
+            self.note_start_files(h)?;
         }
         self.measure_existing_tests(h).await;
         let run_only = self.run_only();

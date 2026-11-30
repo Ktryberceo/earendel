@@ -993,3 +993,43 @@ fn read_file_of_a_file_listed_apart_says_it_exists_and_how_to_read_it() {
     let (missing, _) = crate::bridge::block_on(job.guarded_call(&h, "read_file", &json!({"path": "nothing.txt"}), 2)).unwrap();
     assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
 }
+
+/// Live test 2026-11-30, jobs c9, c9c, 25c, 26, 26c: every first finish of a picture job was refused
+/// `media_file_required` although a command had written the GIF or PNG turns earlier, and the job spent
+/// one more round (38-233 s) running the script again. The real workspace lists a picture apart from the
+/// sources (`list_other_files`); finish looks there too. A picture already there at the start and left
+/// as it was does not count as made, and in a change it is the one named unchanged.
+#[test]
+fn a_picture_a_command_wrote_counts_at_finish_in_the_real_workspace() {
+    let asked = "Make an animated GIF of a bouncing ball.\n\nThe person's next request:\nMake the ball green.";
+    let job_on = |root: &Path| {
+        let contract = json!({"request": asked, "continues": true, "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+        (RustWs::open(root, &config(), None, earendel_sandbox::exec::Event::new()).unwrap(),
+         Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null))
+    };
+    let cancel = Flag::default();
+    // A command writes the GIF (binary, so not a source) before the first finish.
+    let t = Temp::new("media-made");
+    write(&t.0, "make_ball.py", "print('ball')\n");
+    std::fs::write(t.0.join("old.png"), b"\x89PNG\r\n\x1a\n\x00\x00old").unwrap();
+    let (ws, job) = job_on(&t.0);
+    let h = host(&ws, &cancel);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    job.note_start_files(&h).unwrap();
+    std::fs::write(t.0.join("ball.gif"), b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff").unwrap();
+    assert_eq!(job.unchanged_media(&h).unwrap(), vec!["old.png".to_string()]);
+    let (first, _) = crate::bridge::block_on(job.finish(&h, &s("Done: ball.gif."), 1)).unwrap();
+    assert!(first.as_ref().is_none_or(|r| r["reason"] != json!("media_file_required")), "{first:?}");
+    // Only the old picture, as it was: nothing was made.
+    let t = Temp::new("media-none");
+    write(&t.0, "make_ball.py", "print('ball')\n");
+    std::fs::write(t.0.join("old.png"), b"\x89PNG\r\n\x1a\n\x00\x00old").unwrap();
+    let (ws, job) = job_on(&t.0);
+    let h = host(&ws, &cancel);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    job.note_start_files(&h).unwrap();
+    let (refused, _) = crate::bridge::block_on(job.finish(&h, &s("Done."), 1)).unwrap();
+    assert_eq!(refused.expect("nothing made")["reason"], json!("media_file_required"));
+}
