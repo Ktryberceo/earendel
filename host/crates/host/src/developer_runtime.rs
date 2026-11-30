@@ -1391,6 +1391,8 @@ fn and_parts(command: &str) -> Option<Vec<String>> {
                 chars.next();
                 parts.push(std::mem::take(&mut part).trim().to_string());
             }
+            // A line broken right after `&&` is the same chain (rows hold the run as typed).
+            None if c == '\n' && part.trim().is_empty() => part.push(' '),
             None if matches!(c, ';' | '|' | '&' | '<' | '>' | '\n' | '`') => return None,
             None => part.push(c),
         }
