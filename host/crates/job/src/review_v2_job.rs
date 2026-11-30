@@ -66,7 +66,7 @@ impl Generator for StepCall<'_> {
                     f.call(args, Map::new(), scope).await
                 }
                 ModelGenerate::Ollama(model) => {
-                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
+                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default, brief_job: None };
                     let think_limit = json!(v2::THINK_CALL_LIMIT_S);
                     let mut generate = v2::ollama_generate(model.clone(), think_limit, json!(earendel_address::port()), &chat);
                     generate.remaining_tokens = Some(self.remaining_tokens);

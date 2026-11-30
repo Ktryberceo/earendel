@@ -1123,7 +1123,7 @@ impl Generator for BriefGenerator<'_> {
                     briefer.call(vec![model, request, runtime], kwargs, scope).await
                 }
                 None => {
-                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_module };
+                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_module, brief_job: Some(self.job) };
                     let files = if previews.is_empty() { Value::Null } else { files };
                     let written = std::env::var("EARENDEL_BRIEF_LANGUAGE").ok();
                     // The project's existing files: the brief quotes their names and invents none.
@@ -5784,7 +5784,7 @@ impl Job {
 
     /// Spec first: a brief from the request before any code; never blocks on its own failure.
     pub async fn make_brief(&self, h: &Host<'_>) -> JR<Option<Value>> {
-        self.progress_event(h, Some("preparing"), true, vec![]);
+        self.progress_event(h, Some("brief"), true, vec![]);
         self.phase(h, earendel_i18n::tr("Progetto: preparo il brief della richiesta.")).await?;
         let generator = BriefGenerator { job: self, h };
         let briefing = monotonic();
@@ -6396,14 +6396,14 @@ impl Job {
             let asked = request.as_str().unwrap_or_default();
             let one_file = earendel_core::developer_intent::single_source_request(asked)
                 || earendel_core::developer_intent::asks_for_program_made_file(asked);
-            let single = self.single_html() || one_file;
+            let simple_new = self.single_html() || one_file || earendel_core::developer_intent::small_cli_request(asked);
             // So is a change to a one-file or picture project, and any change to a project of one file:
             // Arc reads its files itself (live test 2026-11-30: briefs of 112-418 s before the first turn
             // of nine changes, programs and pages, each restating the first request). A change to a
             // project of several files keeps its brief.
             let continues = py::truthy(&self.contract_get("continues"));
             let one_file_project = h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(|r| r.len() == 1));
-            if !((single && self.empty_project(h)) || (continues && (one_file || one_file_project))) {
+            if !((simple_new && self.empty_project(h)) || (continues && (one_file || one_file_project))) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);
                 }
@@ -6485,7 +6485,14 @@ impl Job {
                     t.own_turn = (!direct).then_some(turn);
                     t.early_refusal = None;
                 });
+                if turn == 1 {
+                    self.progress_event(h, Some("first_action"), true, vec![]);
+                    self.phase(h, earendel_i18n::tr("Progetto: preparo il primo passo.")).await?;
+                }
                 let generated = async { py::unpack2(self.generation(h, &generator, view.clone()).await?) }.await;
+                if turn == 1 {
+                    self.progress_event(h, Some("generation"), true, vec![]);
+                }
                 self.tl(|t| t.own_turn = None);
                 generated
             };

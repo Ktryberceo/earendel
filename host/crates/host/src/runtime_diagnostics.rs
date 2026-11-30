@@ -16,6 +16,7 @@ mod zip;
 
 use crate::language::{tr, trf};
 use crate::resident_model::io::{self, HttpRequest, Overrides, PyExc, PyResult, Val};
+use earendel_job::developer_jobs::JOB_PHASES;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -35,7 +36,7 @@ fn enum_values(key: &str) -> Option<&'static [&'static str]> {
     Some(match key {
         "event" => EVENTS,
         "phase" => &["forwarding", "waiting", "thinking", "tool", "calculation", "response"],
-        "job_phase" => &["preparing", "generation", "check", "review", "export"],
+        "job_phase" => JOB_PHASES,
         "operation" => &["chat", "calculation", "tool", "developer", "extraction", "writing", "reasoning", "analysis", "file", "unknown"],
         "outcome" => &["succeeded", "failed", "cancelled", "timed_out", "partial", "unobservable", "replayed"],
         "tool" => &["write_file", "see_image", "project_runner", "rea_static", "other"],
@@ -69,7 +70,6 @@ const NUMBERS: &[&str] = &[
 const IDS: &[&str] = &["request_id", "session_id", "validation_run_id"];
 const VERSIONS: &[&str] = &["app_version", "python_version", "os_version"];
 
-const JOB_PHASES: &[&str] = &["preparing", "generation", "check", "review", "export"];
 const JOB_COUNTS: &[(&str, i128)] = &[
     // The tool loop allows 80 turns (MAX_TURNS); 12 hid "di 80" and the counter after round 12.
     ("round", 1000),
@@ -1158,6 +1158,17 @@ mod tests {
         let safe = clean_job_progress(&unsafe_);
         assert_eq!(compact(&safe), r#"{"phase":"generation","round":2,"round_limit":12,"output_bytes":64,"thinking_bytes":24,"last_fragment_age_ms":null}"#);
         assert_eq!(compact(&clean_job_progress(&Val::Dict(d(&[("phase", str_val("PRIVATE"))])))), "{}");
+    }
+
+    #[test]
+    fn startup_job_progress_reaches_the_live_snapshot_and_diagnostics() {
+        for phase in ["brief", "checking_brief", "first_action"] {
+            let safe = crate::developer_runtime::clean_progress(&json!({"phase": phase, "prompt": "private"}));
+            assert_eq!(safe["phase"], phase);
+            assert!(safe.get("prompt").is_none());
+            let fields = d(&[("event", str_val("step")), ("job_phase", str_val(phase))]);
+            assert_eq!(compact(&Val::Dict(clean(&fields))), compact(&Val::Dict(fields)));
+        }
     }
 
     /// test_runtime_diagnostics.StoreTests.test_job_progress_keeps_the_tool_loops_round_and_limit

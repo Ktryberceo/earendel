@@ -525,6 +525,17 @@ pub fn single_source_request(request: &str) -> bool {
         "typescript" | "node" | "node.js" | "shell" | "bash" | "zsh" | "sh"))
 }
 
+/// A request that describes the new command-line deliverable itself as small. The actor can
+/// plan and test it directly, including asking a question when a requirement is unclear.
+pub fn small_cli_request(request: &str) -> bool {
+    pyre!(concat!(
+        r"^\s*(?:(?:please\s+)?(?:write|create|make|build|generate)\s+(?:me\s+)?a\s+",
+        r"(?:small|simple|tiny)\s+(?:[\w.+#-]+\s+)?(?:cli|command[- ]line\s+(?:tool|utility|program))|",
+        r"(?:scrivi(?:mi)?|crea(?:mi)?|realizza(?:mi)?|prepara(?:mi)?)\s+un(?:a|o)?\s+",
+        r"(?:piccol[oa]|semplice)\s+(?:cli|(?:strumento|programma|utility|tool)(?:\s+[\w.+#-]+)?\s+(?:da|a)\s+riga\s+di\s+comando))\b"
+    ), I).is_search(request)
+}
+
 fn named_runtimes(intent: &str) -> Vec<&'static str> {
     [
         // A project named by its toolchain («a cargo project», «un pacchetto npm»), not a mention («svuota la cache di npm»).

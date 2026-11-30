@@ -560,7 +560,12 @@ fn model_reads_the_exact_file_bytes_and_reuses_the_same_message() {
 #[test]
 fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
     for (request, files, needs_brief) in [
+        ("Create a small Rust CLI to sort records, with integration tests.", vec![], false),
+        ("Make a simple Python command-line tool that lists labels, with tests.", vec![], false),
         ("Write a single Python file to rename the photos by date.", vec![], false),
+        ("Scrivimi un piccolo strumento da riga di comando per ordinare record, con test.", vec![], false),
+        ("Build a service that a small CLI can use.", vec![], true),
+        ("Create a small Rust CLI to sort records.", vec![("main.rs", "// existing")], true),
         ("Scrivi un unico script Bash che organizzi le foto per data.", vec![], false),
         ("Write a tool that reads a single Python file and reports errors.", vec![], true),
         ("Build a single file manager to browse the archive.", vec![], true),
@@ -575,9 +580,12 @@ fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
         let cancel = Flag::default();
         let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
         let checker = Script::new(vec![json!({"raise":"developer_deadline"})]);
-        let mut h = host(&ws, &cancel, None, None, None);
+        let actor = Script::new(vec![turn(vec![call("list_files", json!({}))])]);
+        let mut h = host(&ws, &cancel, Some(&actor), None, None);
         h.briefer = Some(&briefer);
         h.contract_generate = Some(&checker);
+        let progress = Replaced { value: Value::Null, seen: Mutex::default() };
+        h.progress_observer = Some(&progress);
         let mut c = contract("javascript");
         c["request"] = json!(request);
         let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
@@ -587,7 +595,35 @@ fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
         let _result = block(job.run_tool_loop(&h)).unwrap();
         assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
         assert_eq!(checker.seen.lock().unwrap().len(), 0, "no contract: {request}");
+        assert!(actor.seen.lock().unwrap()[0].to_string().contains(request), "actor lost the request: {request}");
+        let snapshots = progress.seen.lock().unwrap();
+        assert_eq!(snapshots.iter().any(|args| args[0]["phase"] == "brief"), needs_brief, "{request}");
+        assert!(snapshots.iter().any(|args| args[0]["phase"] == "first_action" && args[0]["round"] == 1), "{request}");
     }
+}
+
+#[test]
+fn the_brief_checker_reports_its_own_phase_before_the_actor_starts() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![turn(vec![call("list_files", json!({}))])]);
+    let plan = Script::new(vec![
+        json!({"content": three_part_brief().to_string()}),
+        json!({"content": "{\"contradictions\":[]}"}),
+    ]);
+    let progress = Replaced { value: Value::Null, seen: Mutex::default() };
+    let mut h = host(&ws, &cancel, Some(&actor), None, None);
+    h.chat_turn_module = Some(&plan);
+    h.progress_observer = Some(&progress);
+    let attrs = ClassAttrs { brief_first: true, delegate: false, ..ClassAttrs::default() };
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), contract("python"), s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    block(job.run_tool_loop(&h)).unwrap();
+    let snapshots = progress.seen.lock().unwrap();
+    let phase_at = |name: &str| snapshots.iter().position(|args| args[0]["phase"] == name).expect(name);
+    assert!(phase_at("brief") < phase_at("checking_brief"));
+    assert!(phase_at("checking_brief") < phase_at("first_action"));
 }
 
 /// Live test 2026-11-30, item 8 «redo» (journal of progetto-74f39de813c2): «Make a JPEG chart of these
