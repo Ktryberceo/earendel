@@ -535,7 +535,7 @@ pub fn tool_version(path: &str) -> Option<String> {
         return known.clone();
     }
     let asked = (|| {
-        let mut child = std::process::Command::new(path)
+        let mut child = earendel_child::command(path)
             .arg("--version")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())

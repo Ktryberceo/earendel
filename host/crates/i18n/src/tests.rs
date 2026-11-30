@@ -605,6 +605,7 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/task_loop/handle.rs", "verifiche totali concluse"),
     ("host/src/task_loop/handle.rs", "Ultimo dato dal modello"),
     ("host/src/task_loop/handle.rs", "Arc legge il documento: {} di {} token"),
+    ("host/src/task_loop/handle.rs", "Arc sta finendo un passo del lavoro nella chat {chat}, poi risponde qui"),
 ];
 
 /// Whether the literal at `at` is inside `const NAME … ;` and the file also has `const NAME_EN`.
