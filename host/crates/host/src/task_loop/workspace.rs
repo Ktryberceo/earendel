@@ -418,12 +418,11 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
         .flatten()
         .filter_map(|row| Some(json!({"step": row.get("step")?.as_str()?, "status": get(row, "status").as_str().unwrap_or("todo")})))
         .collect();
-    let doing = plan.iter().find(|r| r["status"] == json!("doing")).and_then(|r| r["step"].as_str());
     let line = status_line(live);
-    // A tool call in flight is what happens now, over the plan's step (live 2026-11-29: an npm install
-    // of 14 minutes left «ADESSO» on the step that asked for it, as if nothing ran).
-    let running = crate::task_loop::handle::tool_text(get(live, "tool"), crate::language::english());
-    let step = running.or_else(|| doing.map(str::to_string)).unwrap_or_else(|| line.split(" \u{b7} ").next().unwrap_or("").to_string());
+    // What happens now in plain words, the same in the message's live line, the line above the composer
+    // and the side panel (founder, 2026-11-30): the tool call in flight, else what the phase means; the
+    // plan's steps are the plan's own list.
+    let step = crate::task_loop::handle::now_text(live);
     let progress = get(live, "developer_progress");
     let checks = match (get(progress, "checks_passed").as_i64(), get(progress, "checks_failed").as_i64()) {
         (Some(passed), Some(failed)) if passed + failed > 0 => json!({"passed": passed, "failed": failed}),
@@ -594,7 +593,7 @@ fn chat_rows(host: &Host, auth: &Headers, now: f64, downloads: Option<&Value>) -
                 "status": "working",
                 "status_text": pick("Al lavoro", "Working"),
                 "elapsed_ms": get(&live, "elapsed_ms"),
-                "last_step": {"text": status_line(&live)},
+                "last_step": {"text": crate::task_loop::handle::now_text(&live)},
                 // Its Ferma sends the chat Stop (`POST /api/tasks/chat/{chat_id}/stop`), the only
                 // way a chat answer stops: no board, so `/earendel/agents/{id}/stop` cannot.
                 "stoppable": true,
@@ -742,14 +741,13 @@ fn turn_live(host: &Host, turn: &TurnRef, job: Option<&Value>, now: f64) -> Valu
     live
 }
 
-/// The running job's row says what happens now and for how long: the status line the stack shows
-/// («Project: generating the changes · step 1 of 80 · Time elapsed 0:23 …»). The board steps only on
+/// The running job's row says what happens now, in the plain words the stack shows («Thinking…»,
+/// «Running npm test…»; its card adds the time). The board steps only on
 /// tool calls, so live on de314b63 a job generating its first turn (1 min 45 s) showed no step at all
 /// in Background activity while the chat's job line counted.
 pub fn running_step(tree: &mut Value, live: &Value) {
-    let line = status_line(live);
-    if !line.is_empty() {
-        tree["last_step"] = json!({"text": line});
+    if !status_line(live).is_empty() {
+        tree["last_step"] = json!({"text": crate::task_loop::handle::now_text(live)});
     }
 }
 
@@ -1081,7 +1079,7 @@ mod tests {
             "developer_progress": {"phase": "check", "checks_started": 3, "checks_completed": 3, "checks_passed": 2, "checks_failed": 1}});
         let got = stack_payload(Some(&job), &live);
         assert_eq!(got["goal"], json!("Sommo le spese del CSV."));
-        assert_eq!(got["step"], json!("Scrivere i test"));
+        assert_eq!(got["step"], json!("Eseguo build e test…"), "what happens now, not the plan's step");
         assert_eq!(got["checks"], json!({"passed": 2, "failed": 1}));
         assert!(got["detail"].as_str().unwrap().starts_with("Progetto: eseguo build e test"));
         // A tool call in flight is what happens now, over the plan's step (live 2026-11-29).
@@ -1090,11 +1088,34 @@ mod tests {
         crate::language::FORCED.with(|f| f.set(Some(false)));
         let got = stack_payload(Some(&job), &busy);
         crate::language::FORCED.with(|f| f.set(None));
-        assert_eq!(got["step"], json!("Installo express… 1 min"));
+        assert_eq!(got["step"], json!("Installo express…"), "the request's clock is the one clock");
         let plain = stack_payload(None, &progress_of(&json!({"phase": "attesa", "started_at": 1.0}), 2.0, None));
         assert_eq!(plain["goal"], json!(""));
-        assert_eq!(plain["step"], json!("In attesa della risposta."));
+        assert_eq!(plain["step"], json!("In attesa della risposta…"));
         assert_eq!(plain["checks"], Value::Null);
+    }
+
+    /// The founder's run of 2026-11-30: 1 min 16 s into a job's brief, the stack and the panel said
+    /// «Project: preparing the tools · Time elapsed 1:17 · Phase 1:16 · Data received 5,779 B». Now
+    /// plain words in the request's language, never empty from the first second.
+    #[test]
+    fn what_happens_now_is_said_in_plain_words_in_both_languages() {
+        use crate::task_loop::handle::now_text;
+        let brief = json!({"phase": "progetto", "elapsed_ms": 76000,
+            "developer_progress": {"phase": "preparing", "round": 0, "round_limit": 80, "phase_elapsed_ms": 76000, "output_bytes": 5090, "thinking_bytes": 689}});
+        let first = progress_of(&json!({"kind": "chat", "started_at": 1.0}), 1.5, None);
+        let generating = json!({"phase": "progetto", "elapsed_ms": 9000, "developer_progress": {"phase": "generation", "round": 2, "round_limit": 80}});
+        for (english, said) in [(true, ["Reading the request…", "Thinking…", "Thinking…"]), (false, ["Leggo la richiesta…", "Sto pensando…", "Sto pensando…"])] {
+            crate::language::FORCED.with(|f| f.set(Some(english)));
+            let got = [now_text(&brief), now_text(&first), now_text(&generating)];
+            let step = stack_payload(None, &brief)["step"].clone();
+            crate::language::FORCED.with(|f| f.set(None));
+            assert_eq!(got, said);
+            assert_eq!(step, json!(said[0]));
+            for text in got {
+                assert!(!text.contains("Phase") && !text.contains("Fase") && !text.contains(" B") && !text.contains(':'), "{text}");
+            }
+        }
     }
 
     /// The real run of de314b63 (shot d3-job-line-1): a job generating its first turn, no tool yet.
@@ -1107,14 +1128,14 @@ mod tests {
         crate::language::FORCED.with(|f| f.set(Some(true)));
         running_step(&mut tree, &live);
         crate::language::FORCED.with(|f| f.set(None));
-        assert_eq!(tree["last_step"]["text"], json!("Project: generating the changes · step 1 of 80 · Time elapsed 0:23 · Phase 0:21 · Data received 1,970 B · Last data from the model 0 s ago"));
-        // A tool call in flight leads, with its time.
+        assert_eq!(tree["last_step"]["text"], json!("Thinking…"), "plain words, no phase clock or byte count");
+        // A tool call in flight leads; the card shows the time.
         let mut busy = live.clone();
         busy["tool"] = json!({"name": "run_command", "subject": "npm test", "elapsed_ms": 12000, "waiting": false});
         crate::language::FORCED.with(|f| f.set(Some(true)));
         running_step(&mut tree, &busy);
         crate::language::FORCED.with(|f| f.set(None));
-        assert!(tree["last_step"]["text"].as_str().unwrap().starts_with("Running npm test… 12 s"), "{}", tree["last_step"]);
+        assert_eq!(tree["last_step"]["text"], json!("Running npm test…"));
         // Nothing to say: the board's own step stays.
         let mut quiet = json!({"last_step": {"text": "read_file · main.py"}});
         running_step(&mut quiet, &json!({}));
@@ -1167,7 +1188,7 @@ mod tests {
         assert_eq!(ask(&host, &projects, "POST", "/earendel/sessions/c9/seen"), (200, json!({"seen": true})));
         assert!(get(&read_seen(&account.join(SEEN_FILE), 0.0)["seen"], "c9").is_number());
         let (code, stack) = ask(&host, &projects, "GET", "/earendel/sessions/c1/stack");
-        assert_eq!((code, stack["active"].clone(), stack["step"].clone()), (200, json!(true), json!("In attesa della risposta.")));
+        assert_eq!((code, stack["active"].clone(), stack["step"].clone()), (200, json!(true), json!("In attesa della risposta…")));
         assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/c2/stack"), (200, json!({"active": false})));
         assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/..%2Fx/stack").0, 404);
         assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/c9/stack").0, 404, "a chat Open WebUI does not show the caller");
@@ -1288,7 +1309,7 @@ mod tests {
         let row = &rows[0];
         assert_eq!((row["chat_id"].clone(), row["status"].clone(), row["role_text"].clone(), row["model_text"].clone()),
                    (json!("c1"), json!("working"), json!("Arc"), json!("Heavy")));
-        assert_eq!(row["last_step"]["text"], json!("In attesa della risposta."));
+        assert_eq!(row["last_step"]["text"], json!("In attesa della risposta…"), "plain words, as the stack says them");
         assert_eq!(row["stoppable"], json!(true), "a chat answer has its Ferma (the chat Stop)");
         assert_eq!(agents["active"], json!(false), "a chat turn is not a subagent: the Agenti panel stays as it was");
 

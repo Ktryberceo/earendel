@@ -225,6 +225,56 @@ pub fn status_line(live: &Value) -> String {
     std::iter::once(text).chain(detail).collect::<Vec<_>>().join(" \u{b7} ")
 }
 
+/// What Arc is doing now, in plain words and without a clock (founder, 2026-11-30: «Project: preparing
+/// the tools · Phase 1:16 · Data received 5,779 B» said nothing to a person): the tool call in flight,
+/// else what the job's phase means to the person, else the turn's own label; never empty while a turn
+/// runs, so the message's live line and the side panel say «Thinking…» from the first second. The
+/// request's clock is added by whoever shows it (the page, the panel card).
+pub fn now_text(live: &Value) -> String {
+    let en = crate::language::english();
+    let say = |italian: &str, english: &str| if en { english.to_string() } else { italian.to_string() };
+    let thinking = || say("Sto pensando…", "Thinking…");
+    if terminal_phase(live) {
+        return status_line(live).split(" \u{b7} ").next().unwrap_or("").to_string();
+    }
+    // The engine's own waits (a long prompt being read, a model busy elsewhere) as status_line says them.
+    if get(live, "reading").is_object() || get(live, "queued_job_chat").is_string() || truthy(get(live, "queued")) {
+        let line = status_line(live);
+        if let Some(head) = line.split(" \u{b7} ").next().filter(|h| !h.is_empty()) {
+            return head.to_string();
+        }
+    }
+    if let Some(tool) = tool_text(get(live, "tool"), en) {
+        // «Installing express… 2 min»: the words, not the tool's own clock.
+        return match tool.rfind('\u{2026}') {
+            Some(at) => tool[..at + '\u{2026}'.len_utf8()].to_string(),
+            None => tool,
+        };
+    }
+    let progress = get(live, "developer_progress");
+    if progress.is_object() {
+        // A model turn («generation») is Arc thinking and choosing its next action: its byte counters
+        // add up across turns, so they cannot tell reasoning from writing.
+        return match get(progress, "phase").as_str() {
+            Some("preparing") => say("Leggo la richiesta…", "Reading the request…"),
+            Some("check") => say("Eseguo build e test…", "Running the build and tests…"),
+            Some("review") => say("Rivedo le modifiche…", "Reviewing the changes…"),
+            Some("export") => say("Controllo i file prodotti…", "Checking the files it made…"),
+            _ => thinking(),
+        };
+    }
+    let notice = get(live, "notice");
+    let label = if truthy(notice) { notice } else { get(live, "label") };
+    match label.as_str().map(str::trim).filter(|l| !l.is_empty()) {
+        // «Waiting for the answer.» reads as a running action: «Waiting for the answer…».
+        Some(text) => match text.strip_suffix('.') {
+            Some(words) if !words.ends_with('.') => format!("{words}\u{2026}"),
+            _ => text.to_string(),
+        },
+        None => thinking(),
+    }
+}
+
 fn terminal_phase(live: &Value) -> bool {
     truthy(get(live, "outcome")) || matches!(get(live, "phase").as_str(), Some("annullata" | "fallita" | "scaduta" | "risposta"))
 }
