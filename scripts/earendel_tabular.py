@@ -623,7 +623,11 @@ def _row_supports(entry, values, labels_here, symbol, sentence):
             cells = {c.strip().casefold() for c in row if isinstance(c, str)}
             if labels_here and not all(label.casefold() in cells for label in labels_here):
                 continue
-            if labels_here and not result['grouped'] and not ROW_WORDS.search(sentence):
+            # A row-level result supports a labelled figure when the label names only this row there (the
+            # item's own row); a label on several rows (a client's invoices) needs a grouping.
+            if labels_here and not result['grouped'] and not ROW_WORDS.search(sentence) and \
+                    any(sum(1 for r in result['rows'] if label.casefold() in {c.strip().casefold() for c in r if isinstance(c, str)}) != 1
+                        for label in labels_here):
                 continue
             currency = _currency_of(result, row)
             if symbol and currency and symbol != currency:
@@ -646,7 +650,9 @@ def unverified(chat_id, answer):
     wrong = []
     for start, end in _sentences(answer):
         sentence = answer[start:end]
-        here = [l for l in labels if re.search(r'(?<!\w)' + re.escape(l) + r'(?!\w)', sentence, re.I)]
+        # Where each label is named («oak dowels» names «Oak dowel»).
+        named = {l: [m.span() for m in re.finditer(r'(?<!\w)' + re.escape(l) + r'(?:e?s)?(?!\w)', sentence, re.I)] for l in labels}
+        here = [l for l in labels if named[l]]
         for match in NUMBER.finditer(sentence):
             token = match.group(0).rstrip('.,')
             if NOT_A_FIGURE.match(token):
@@ -657,9 +663,16 @@ def unverified(chat_id, answer):
             after, before = sentence[match.end():match.end() + 12], sentence[max(0, match.start() - 3):match.start()]
             near = SYMBOL_NEAR.search(after) or SYMBOL_NEAR.search(before)
             symbol = SYMBOLS.get((near.group(1) or near.group(2)).lower()) if near else None
-            # The labels of this figure: those named in its sentence nearest before it (one row each).
-            own = [l for l in here if sentence.lower().find(l.lower()) < match.start()] or here
-            nearest = sorted(own, key=lambda l: match.start() - sentence.lower().rfind(l.lower(), 0, max(match.start(), 1)))[:1]
+            # The label of this figure: one named right after it («120 oak dowels»); else the one named
+            # nearest before it in its sentence; else the one nearest after it.
+            before = {l: min(match.start() - e for s, e in named[l] if e <= match.start()) for l in here
+                      if any(e <= match.start() for s, e in named[l])}
+            after = {l: min(s - match.end() for s, e in named[l] if s >= match.end()) for l in here
+                     if any(s >= match.end() for s, e in named[l])}
+            gap = sentence[match.end():]
+            adjacent = {l: d for l, d in after.items() if not gap[:d].strip()}
+            distance = adjacent or before or after
+            nearest = sorted(distance, key=distance.get)[:1]
             if entry.get('rows') and (nearest or symbol):
                 if not _row_supports(entry, values, nearest, symbol, sentence):
                     wrong.append(token)
