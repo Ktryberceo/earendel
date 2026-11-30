@@ -1766,6 +1766,24 @@ fn read_file_returns_an_attached_document_page_by_page() {
     assert_eq!(read(&job, &h, json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
 }
 
+#[test]
+fn attached_document_errors_and_legacy_csv_are_readable() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    attach(&job, &h, vec![("damaged.pdf", b"%PDF-incomplete".to_vec()),
+        ("cities.csv", b"City;Fee\nForl\xec;12.75\n".to_vec()), ("raw.widget", vec![0, 1, 2, 3]), ("broken.heic", vec![0, 1, 2, 3])]);
+    let damaged = read(&job, &h, json!({"path": "build/in/damaged.pdf"}));
+    assert!(damaged["detail"].as_str().unwrap().contains("damaged"), "{damaged}");
+    let csv = read(&job, &h, json!({"path": "build/in/cities.csv"}));
+    assert_eq!(csv["content"], "City;Fee\nForlì;12.75\n");
+    assert_eq!(read(&job, &h, json!({"path": "build/in/raw.widget"}))["reason"], "binary_file");
+    assert_eq!(read(&job, &h, json!({"path": "build/in/broken.heic"}))["reason"], "image_unreadable");
+}
+
 /// Audit 2026-11-29: six attached files reached the job as four, and the other two were named
 /// nowhere. Files past the count are listed as not copied, with what the person can do.
 #[test]
