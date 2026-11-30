@@ -1077,6 +1077,8 @@ fn thanks_a_question_or_an_unrelated_request_do_not_reopen_the_project() {
         "Thanks, I'll test it tomorrow",
         "How do I make it start at login?",
         "How do I update it?",
+        "Why did you make the button blue?",
+        "Should I make the button larger?",
         "Come faccio a farlo partire all'avvio?",
     ] {
         assert_ne!(rescued(text), json!("project_followup"), "{text}");
@@ -1265,4 +1267,36 @@ fn a_file_only_a_program_makes_is_the_project_job_by_rule() {
     ] {
         assert!(!di::asks_for_program_made_file(text), "{text}");
     }
+}
+
+#[test]
+fn edits_and_unrelated_builds_after_delivery_get_separate_contracts() {
+    let mut errors = Vec::new();
+    for (first, next, expected_continuation) in [
+        ("Create a Python app for inventory", "Make the button blue", true),
+        ("Create a Python app for inventory", "Write a test for the script", true),
+        ("Create a Python app for inventory", "Write a helper script for this project", true),
+        ("Create a Python app for inventory", "It crashes when the file is missing, fix it", true),
+        ("Create a Python app for inventory", "Build a Python script to convert miles to kilometers", false),
+        ("Create a Python app for inventory", "Make me a countdown timer", false),
+        ("Crea una app Python per il magazzino", "Crea una pagina web per il mio negozio", false),
+        ("Crea una app Python per il magazzino", "Se manca il file si blocca, correggilo", true),
+        ("Crea una app Python per il magazzino", "Scrivi uno script Python per convertire miglia in chilometri", false),
+    ] {
+        let mut routes = Routes::new();
+        let mut decide = |_: Value, _: bool| Ok(Value::Object(empty_action("chat")));
+        let mut stream = Script::new(vec![]);
+        let mut messages = Vec::new();
+        for text in [first, next] {
+            messages.push(json!({"role":"user", "content": text}));
+            let mut body = json!({"messages": messages, "user_message": text});
+            let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut stream).unwrap().unwrap();
+            let contract = di::developer_request(&body, true, &routes).unwrap_or_default();
+            if route["route"] != "develop" || (contract["continues"] == true) != (text == next && expected_continuation) {
+                errors.push(format!("{text}: {} / continues={}", route["route"], contract["continues"]));
+            }
+            messages.push(json!({"role":"assistant", "content":"Delivered."}));
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
 }

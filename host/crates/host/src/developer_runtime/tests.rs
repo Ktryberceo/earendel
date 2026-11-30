@@ -969,7 +969,11 @@ fn diff_cards_stay_bounded_and_fenced() {
 
 /// The loop as `dispatch` reaches it for one message: one turn dict (`TURN`), an Open WebUI chat
 /// with a plain answer as the parent, and a record of what the runtime finished.
+#[derive(Default)]
 struct ChatFollowupEnv {
+    projects: Option<String>,
+    chats: RefCell<Value>,
+    routes: RefCell<di::Routes>,
     turn: RefCell<Map<String, Value>>,
     /// The turn's `diagnostics` each time the loop was asked to finish its trace.
     finished: RefCell<Vec<Value>>,
@@ -995,6 +999,8 @@ impl Env for ChatFollowupEnv {
                 self.finished.borrow_mut().push(self.turn.borrow().get("diagnostics").cloned().unwrap_or(Value::Null));
                 Ok(Value::Null)
             }
+            Some("declare_message") if self.projects.is_some() => Ok(json!(true)),
+            Some("reply") if self.projects.is_some() => { assert_eq!(args[0], 200, "{args:?}"); Ok(Value::Null) }
             Some("turn_busy") => Ok(json!(false)),
             _ => Ok(Value::Null),
         }
@@ -1041,6 +1047,7 @@ impl Env for ChatFollowupEnv {
     }
     fn attr(&self, _: &Value, name: &str, default: Option<Value>, _: bool) -> R<Value> {
         Ok(match name {
+            "CHAT_MODELS" => json!(["qwen3.6:35b-coding"]),
             "WINDOW_HEADER" => json!("x-earendel-window"),
             "ACTIVE" => obj_ref("active"),
             _ => default.unwrap_or(Value::Null),
@@ -1067,8 +1074,24 @@ impl Env for ChatFollowupEnv {
     fn current_task(&self) -> Value {
         obj_ref("task")
     }
-    fn create_task(&self, _: &Value, _: Vec<Value>, _: Map<String, Value>) -> R<Value> {
-        unimplemented!()
+    fn create_task(&self, _: &Value, args: Vec<Value>, _: Map<String, Value>) -> R<Value> {
+        use earendel_sandbox::workspace::{HostConfig, Workspace};
+        let body = &args[1];
+        let root = std::path::Path::new(args[3].as_str().unwrap());
+        let mut workspace = Workspace::new(root, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None }).unwrap();
+        let mut text = if root.join("main.py").exists() { workspace.read_file("main.py").unwrap() } else { String::new() };
+        text.push_str(&format!("# {}\n", body["user_message"]["content"].as_str().unwrap()));
+        workspace.write_file("main.py", &text).unwrap();
+        let receipt = py::path_of(&args[4], "test").unwrap();
+        let mut delivery: Value = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+        delivery["state"] = json!("verified_build");
+        delivery["file"] = json!({"id":"fixture-artifact"});
+        delivery["sha256"] = json!(pycompat::text::sha256_hex(b"fixture"));
+        private_write(&args[4], &delivery)?;
+        let chat = body["chat_id"].as_str().unwrap();
+        let id = body["id"].as_str().unwrap();
+        self.chats.borrow_mut()[chat]["history"]["messages"][id]["content"] = json!("Delivered.");
+        Ok(obj_ref("scripted-job"))
     }
     fn closure(&self, _: &str, _: Map<String, Value>, _: bool) -> R<Value> {
         unimplemented!()
@@ -1077,7 +1100,7 @@ impl Env for ChatFollowupEnv {
         unimplemented!()
     }
     fn on_done_finish_owned(&self, _: &Value, _: Vec<Value>) -> R<()> {
-        unimplemented!()
+        Ok(())
     }
     fn wait_task(&self, _: &Value, _: f64) -> R<()> {
         unimplemented!()
@@ -1091,14 +1114,14 @@ impl Env for ChatFollowupEnv {
     fn release(&self, _: &Value) -> R<()> {
         Ok(())
     }
-    fn environ(&self, _: &str) -> R<Option<String>> {
-        Ok(None)
+    fn environ(&self, name: &str) -> R<Option<String>> {
+        Ok(self.projects.clone().filter(|_| name == "EARENDEL_PROJECTS_DIR"))
     }
     fn home(&self) -> R<String> {
         Ok("/nonexistent-home".into())
     }
     fn routes(&self) -> R<di::Routes> {
-        Ok(di::Routes::new())
+        Ok(self.routes.borrow().clone())
     }
     fn engine(&self) -> R<Value> {
         Ok(json!("tools"))
@@ -1107,16 +1130,17 @@ impl Env for ChatFollowupEnv {
         Ok(json!("qwen3.6:35b-coding"))
     }
     fn heavy_inventory(&self) -> R<Value> {
-        unimplemented!()
+        Ok(json!([]))
     }
     fn job_class(&self, choice: &JobChoice) -> R<Value> {
         Ok(choice.to_value())
     }
-    fn workspace(&self, _: &str) -> R<Value> {
-        unimplemented!()
+    fn workspace(&self, root: &str) -> R<Value> {
+        std::fs::create_dir_all(root).unwrap();
+        Ok(json!(root))
     }
     fn sessions_stop_project(&self, _: &str) -> R<()> {
-        unimplemented!()
+        Ok(())
     }
     fn sessions_migration_binding(&self, _: &Value, _: &Value) -> R<Value> {
         unimplemented!()
@@ -1130,7 +1154,24 @@ impl Env for ChatFollowupEnv {
     fn rea_aggregate_mode(&self) -> R<Value> {
         unimplemented!()
     }
-    fn exchange(&self, _: &Value, method: &str, path: &str, _: &Value, _: Option<Vec<u8>>, _: Option<f64>, _: Option<f64>) -> R<(Value, Value)> {
+    fn exchange(&self, _: &Value, method: &str, path: &str, _: &Value, body: Option<Vec<u8>>, _: Option<f64>, _: Option<f64>) -> R<(Value, Value)> {
+        if self.projects.is_some() {
+            let response = match (method, path) {
+                ("GET", "/api/tasks") => json!({"tasks":[]}),
+                ("GET", "/api/v1/files/fixture-artifact/content") => return Ok((json!(200), py::bytes_value(b"fixture"))),
+                ("GET", "/api/v1/auths/") => json!({"id":"fixture-user"}),
+                _ => {
+                    let chat = path.strip_prefix("/api/v1/chats/").unwrap();
+                    if chat.contains('/') { json!({}) }
+                    else if method == "POST" {
+                        let value: Value = serde_json::from_slice(body.as_ref().unwrap()).unwrap();
+                        self.chats.borrow_mut()[chat] = value["chat"].clone();
+                        json!({})
+                    } else { json!({"chat":self.chats.borrow()[chat]}) }
+                }
+            };
+            return Ok((json!(200), json!(response.to_string())));
+        }
         assert_eq!((method, path), ("GET", "/api/v1/chats/c1"));
         let saved = json!({"id": "c1", "chat": {"history": {"currentId": "a1", "messages": {
             "u1": {"id": "u1", "parentId": null, "role": "user", "content": "Che differenza c'è tra TCP e UDP?"},
@@ -1149,7 +1190,7 @@ const WINDOW: &str = "0123abcd-0123-4567-89ab-0123456789ab";
 /// A turn given back to the chat never ends the request's trace.
 #[test]
 fn a_followup_given_back_to_the_chat_leaves_the_request_trace_open() {
-    let env = ChatFollowupEnv { turn: RefCell::new(Map::new()), finished: RefCell::new(Vec::new()) };
+    let env = ChatFollowupEnv::default();
     let body = json!({"id": "m1", "chat_id": "c1", "model": "cloud/anthropic/claude-haiku-5-5",
                       "user_message": {"id": "u2", "parentId": "a1", "content": "Ok, e per lo streaming video quale conviene?"},
                       "messages": [{"role": "user", "content": "Ok, e per lo streaming video quale conviene?"}]});
@@ -1173,7 +1214,7 @@ fn a_cloud_chats_project_job_runs_locally_without_consent_and_says_why() {
     std::fs::create_dir_all(&project).unwrap();
     let root = project.to_string_lossy().to_string();
     let body = json!({"model": "qwen3.6:35b-coding", crate::cloud_projects::JOB_KEY: "cloud/anthropic/claude-haiku-5-5"});
-    let fresh = || ChatFollowupEnv { turn: RefCell::new(Map::new()), finished: RefCell::new(Vec::new()) };
+    let fresh = || ChatFollowupEnv::default();
 
     let env = fresh();
     let model = Rt::new(&env).cloud_job_model(&obj_ref("turn"), &body, &root).unwrap();
@@ -1764,4 +1805,103 @@ fn the_pictures_sounds_and_videos_a_job_made_are_handed_to_the_chat() {
         ("out/tone.wav".to_string(), "audio/wav"),
     ]);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The classifier always says chat and the job always appends the user's words to main.py.
+/// Everything between those two seams is the host's router, saved branch, admission and receipts.
+#[test]
+fn conversations_edit_only_the_delivered_project_in_english_and_italian() {
+    use crate::chat_agent::{self, ModelStream, StreamError};
+    struct Offline;
+    impl ModelStream for Offline {
+        fn start(&mut self, _: &Value, _: f64) -> Result<(), StreamError> { panic!("unexpected model call") }
+        fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> { unreachable!() }
+    }
+    // Chat, first turn of the expected project (None means ordinary chat), English and Italian text.
+    let steps = [
+        ("a", Some(0), ["Create a Python app for inventory", "Crea una app Python per il magazzino"]),
+        ("a", Some(0), ["Make the button blue", "Rendi blu il pulsante"]),
+        ("a", Some(0), ["Add a test for empty input", "Aggiungi un test per l'input vuoto"]),
+        ("a", Some(0), ["It crashes when the file is missing, fix it", "Se manca il file si blocca, correggilo"]),
+        ("a", None, ["What language did you use?", "In che linguaggio lo hai scritto?"]),
+        ("a", None, ["Thanks, that works", "Grazie, funziona"]),
+        ("a", None, ["What is the capital of Peru?", "Qual è la capitale del Perù?"]),
+        ("b", Some(7), ["Create a Python game about the moon", "Crea un gioco Python sulla Luna"]),
+        ("a", Some(0), ["Change the title to Inventory", "Cambia il titolo in Magazzino"]),
+        ("a", Some(9), ["Build a Python script to convert miles to kilometers", "Scrivi uno script Python per convertire miglia in chilometri"]),
+        ("a", Some(9), ["Add a test for negative miles", "Aggiungi un test per le miglia negative"]),
+    ];
+    for language in 0..2 {
+        let dir = scratch("conversation");
+        let base = std::fs::canonicalize(&dir).unwrap();
+        let projects = base.join("projects").to_str().unwrap().to_owned();
+        let routes_file = base.join("routes.json");
+        let mut env = ChatFollowupEnv { projects: Some(projects.clone()), ..Default::default() };
+        let empty_chat = json!({"history":{"currentId":null, "messages":{}}});
+        env.chats.replace(json!({"a":empty_chat,"b":empty_chat}));
+        let headers = json!({"authorization":"Bearer t", "x-earendel-window":WINDOW});
+        let owner = std::path::Path::new(&projects).join(&pycompat::text::sha256_hex(b"fixture-user")[..24]);
+        let mut expected = std::collections::BTreeMap::<String,String>::new();
+        for (i, (chat, project, words)) in steps.into_iter().enumerate() {
+            let text = words[language];
+            // Visit B, restart the host, then return to A.
+            if i == 8 {
+                let saved = base.join("chats.json");
+                std::fs::write(&saved, serde_json::to_vec(&*env.chats.borrow()).unwrap()).unwrap();
+                env = ChatFollowupEnv { projects: Some(projects.clone()), ..Default::default() };
+                env.chats.replace(serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap());
+                chat_agent::load_routes(routes_file.to_str().unwrap(), &mut env.routes.borrow_mut());
+            }
+            let assistant = format!("a{i}");
+            let user_id = format!("u{i}");
+            let previous = env.chats.borrow()[chat]["history"]["currentId"].clone();
+            let user = json!({"role":"user", "id":user_id, "parentId":previous, "content":text});
+            let mut body = json!({"id":assistant, "chat_id":chat, "model":"qwen3.6:35b-coding",
+                "user_message":user, "messages":[user]});
+            let mut history = Vec::new();
+            let mut cursor = previous;
+            while let Some(id) = cursor.as_str() {
+                let message = env.chats.borrow()[chat]["history"]["messages"][id].clone();
+                cursor = message["parentId"].clone();
+                history.push(message);
+            }
+            history.reverse();
+            let mut decide = |_: Value, _: bool| Ok(json!({"route":"chat", "reply":"answer", "task":""}));
+            let route = chat_agent::route_request(&mut body, false, Some(&json!(history)), Some(&mut decide),
+                &mut env.routes.borrow_mut(), Some(&routes_file), &mut Offline).unwrap().unwrap();
+            assert_eq!(route["route"], if project.is_some() { "develop" } else { "chat" }, "{text}");
+            env.turn.borrow_mut().clear();
+            let handled = Rt::new(&env).dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap();
+            assert_eq!(handled, project.is_some(), "{text}");
+            if let Some(first) = project {
+                let slug = format!("progetto-{}", &pycompat::text::sha256_hex(format!("a{first}").as_bytes())[..12]);
+                assert_eq!(env.turn.borrow()["developer_receipt"]["workspace_slug"], slug, "{text}");
+                let contract = env.turn.borrow()["developer_contract"].clone();
+                let request = contract["request"].as_str().unwrap();
+                assert!(request.contains(steps[first].2[language]), "missing original brief: {contract}");
+                for (_, other_first, words) in steps.iter().take(i) {
+                    if *other_first != project {
+                        assert!(!request.contains(words[language]), "foreign context in {contract}");
+                    }
+                }
+                expected.entry(slug).or_default().push_str(&format!("# {text}\n"));
+                if i == 2 {
+                    // A retry of the completed edit serves the receipt without writing the file again.
+                    env.turn.borrow_mut().clear();
+                    assert!(Rt::new(&env).dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap());
+                }
+            } else {
+                let mut chats = env.chats.borrow_mut();
+                let messages = &mut chats[chat]["history"]["messages"];
+                messages[&user_id] = user;
+                messages[&assistant] = json!({"role":"assistant","id":assistant,"parentId":user_id,"content":"Answer."});
+            }
+            env.chats.borrow_mut()[chat]["history"]["currentId"] = json!(assistant);
+            assert_eq!(std::fs::read_dir(&owner).unwrap().count(), expected.len() + 1, "{text}: projects and receipt directory");
+            for (slug, contents) in &expected {
+                assert_eq!(std::fs::read_to_string(owner.join(slug).join("main.py")).unwrap(), *contents, "{text}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

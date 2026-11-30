@@ -28,7 +28,7 @@ mod http;
 pub(crate) mod support;
 
 use earendel_core::developer_context::pyobj;
-use earendel_core::developer_intent::{self as di, Routes};
+use earendel_core::developer_intent::{self as di, Routes, MADE_THINGS};
 use earendel_core::file_contract;
 use earendel_core::py::get;
 use earendel_i18n::{tr, trf};
@@ -1033,14 +1033,6 @@ const MAKE_VERBS: [&str; 48] = [
     "create", "write", "develop", "code", "need", "want", "generate", "prepare", "progetta", "progettami", "inventa",
     "scrivermi", "farmi", "prepararmi", "crearmi", "costruirmi", "realizzarmi",
 ];
-/// Things a person asks to be made that are delivered as files to try.
-const MADE_THINGS: [&str; 46] = [
-    "programma", "programmino", "gioco", "giochino", "videogioco", "app", "applicazione", "pagina", "sito", "tool", "strumento",
-    "script", "utility", "convertitore", "calcolatrice", "calcolatore", "simulatore", "simulazione", "animazione", "visualizzazione",
-    "dashboard", "bot", "gestionale", "quiz", "timer", "cronometro", "orologio", "editor", "cli", "programmi", "giochi", "applicazioni",
-    "game", "page", "website", "site", "program", "application", "simulator", "simulation", "animation", "visualization", "widget",
-    "webapp", "player", "generatore",
-];
 /// Words that ask for an explanation or a piece of code in the answer, not for files.
 const ANSWER_ONLY: [&str; 16] = [
     "snippet", "frammento", "spiegami", "spiega", "spiegare", "esempio", "esempi", "cos", "cosa", "perché", "perche", "come",
@@ -1149,8 +1141,13 @@ const KNOW_VERBS: [&str; 20] = [
 fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<Option<Value>, Raise> {
     let words = plain_words(current);
     let broken = has_phrase(&words, &["non funziona", "non va", "non parte", "non compila", "non si apre", "non si sente", "non si vede",
-        "doesn t work", "does not work", "isn t working", "is not working"]);
-    let wish = has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "make it"]);
+        "doesn t work", "does not work", "isn t working", "is not working", "it crashes", "si blocca"]);
+    // "Make the button blue" changes an existing control, as does "make it blue".
+    let edit = words.iter().map(String::as_str).skip_while(|w| matches!(*w, "please" | "now")).collect::<Vec<_>>();
+    let alter_control = matches!(edit.as_slice(),
+        ["make", "the", control, _, ..] | ["can" | "could", "you", "make", "the", control, _, ..]
+        if matches!(*control, "button" | "background" | "window" | "title" | "font" | "text" | "menu" | "label"));
+    let wish = alter_control || has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "make it"]);
     // «Traduci/riscrivi» changes the project only when the message names it (a program, a thing it
     // made, a file), not «traduci questa frase» (audit 2026-11-29).
     let names_project = words.iter().any(|w| PROGRAM_WORDS.contains(&w.as_str()) || MADE_THINGS.contains(&w.as_str()))
@@ -1169,7 +1166,7 @@ fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes
     let question = current.trim_end().ends_with('?')
         && words.iter().find(|w| !QUESTION_LEADS.contains(&w.as_str())).is_some_and(|w| QUESTION_STARTS.contains(&w.as_str()));
     // «fai che / fallo / make it / invece di» ask for a change even after praise; «dovrebbe» alone does not.
-    let asks = has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "invece di", "make it"]);
+    let asks = alter_control || has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "invece di", "make it"]);
     let praise = words.iter().any(|w| PRAISE_WORDS.contains(&w.as_str())) || has_phrase(&words, &["va bene", "va benissimo"]);
     let but = words.iter().any(|w| matches!(w.as_str(), "ma" | "però" | "pero" | "but" | "however"));
     let praise_alone = praise && !broken && !change && !asks && !but;

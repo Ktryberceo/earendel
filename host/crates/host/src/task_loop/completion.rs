@@ -809,7 +809,15 @@ async fn to_the_running_job(host: &Arc<Host>, writer: &Writer, headers: &Headers
         return Ok(false);
     }
     let until = monotonic() + JOB_START_WAIT_S;
-    while !host.services.runtime.correct(&job, &text) {
+    loop {
+        {
+            let mut accepted = lock(&job.correction_ids);
+            if accepted.contains(&message_id) { break; }
+            if host.services.runtime.correct(&job, &text) {
+                accepted.insert(message_id.clone());
+                break;
+            }
+        }
         if monotonic() >= until || job.truthy("cancelled") || !turn_busy(Some(&job)) {
             return Ok(false);
         }

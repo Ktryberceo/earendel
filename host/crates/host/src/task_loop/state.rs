@@ -300,6 +300,8 @@ impl Drop for OpenPrefixOnDrop {
 /// One turn: Python's turn dict. JSON fields in `data`; objects beside it.
 pub struct Turn {
     pub data: Mutex<Value>,
+    /// Follow-ups already passed to this running job, keyed by the completion id.
+    pub correction_ids: Mutex<std::collections::HashSet<String>>,
     /// `turn["provider_tasks"]`: a set (insertion order kept).
     pub provider_tasks: Mutex<Vec<String>>,
     /// `turn['file_attempt_tasks']`, when set.
@@ -322,6 +324,7 @@ impl Turn {
     pub fn new(data: Value, stopped_event: bool) -> TurnRef {
         Arc::new(Turn {
             data: Mutex::new(data),
+            correction_ids: Mutex::new(Default::default()),
             provider_tasks: Mutex::new(Vec::new()),
             file_attempt_tasks: Mutex::new(None),
             task: Mutex::new(None),

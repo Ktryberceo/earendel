@@ -1044,12 +1044,37 @@ fn insert(v: &mut Value, key: &str, value: Value) {
     v.as_object_mut().unwrap().insert(key.to_string(), value);
 }
 
+/// Things a person asks to be made that are delivered as files to try.
+pub const MADE_THINGS: [&str; 46] = [
+    "programma", "programmino", "gioco", "giochino", "videogioco", "app", "applicazione", "pagina", "sito", "tool", "strumento",
+    "script", "utility", "convertitore", "calcolatrice", "calcolatore", "simulatore", "simulazione", "animazione", "visualizzazione",
+    "dashboard", "bot", "gestionale", "quiz", "timer", "cronometro", "orologio", "editor", "cli", "programmi", "giochi", "applicazioni",
+    "game", "page", "website", "site", "program", "application", "simulator", "simulation", "animation", "visualization", "widget",
+    "webapp", "player", "generatore",
+];
+
 /// "crea un nuovo gioco": a new program, even in a chat that already has one.
 ///
 /// «add a new level», «aggiungi un altro nemico» change the program they are in (routing corpus
 /// probes, 2026-11-26): «new/another» names a new program only next to a word for one.
 pub fn asks_for_new_program(current: &str) -> bool {
-    pyre!(r"\b(?:da\s+zero|from\s+scratch|ricominci\w*|start\s+over)\b", I).is_search(current)
+    // A self-contained creation request can start another project without saying "new".
+    // A script explicitly requested inside this project remains part of it.
+    let creation = pyre!(concat!(
+        r"^(?:(?:please|per favore|ora|now|puoi|can you|could you)\s+)*(?:build|create|write|make|develop|",
+        r"crea(?:mi)?|scrivi(?:mi)?|costruisci(?:mi)?|prepara(?:mi)?|fammi|realizza(?:mi)?)\s+",
+        r"(?:me\s+)?(?:(?:a|an|un|una|uno)\s+|un['’])"), I);
+    let request = current.trim().to_lowercase();
+    let makes_artifact = creation.match_(&request).is_some_and(|prefix| {
+        request[prefix.end()..].split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(5)
+            .take_while(|w| !matches!(*w, "for" | "of" | "in" | "to" | "per" | "del" | "di" | "nel"))
+            .any(|w| MADE_THINGS.contains(&w) || matches!(w, "project" | "progetto"))
+    });
+    let in_project = pyre!(concat!(
+        r"\b(?:for it|to it|inside it)\b|\b(?:in|for|to|inside|into|within)\s+(?:the|this|my|our|existing|current)\s+(?:(?:current|existing)\s+)?(?:project|app|game|site|script|program|tool)\b|",
+        r"\b(?:nel|nello|nella|per il|per la|per lo|in questo|in questa|al|alla)\s+(?:progetto|app|gioco|sito|script|programma)\b"), I);
+    (makes_artifact && !in_project.is_search(current))
+        || pyre!(r"\b(?:da\s+zero|from\s+scratch|ricominci\w*|start\s+over)\b", I).is_search(current)
         || pyre!(concat!(
             r"\b(?:nuov[oaie]|altr[oaie]|new|another|different|diversa|diverso)\s+(?:\w+\s+)?",
             r"(?:programm\w*|program|script|app\w*|applicazion\w*|gioc\w*|game|progett\w*|project|tool|strument\w*|pagin\w*|page|",
@@ -1098,10 +1123,15 @@ pub fn continued_project(body: &Value, current: &str, route: &Value, routes: &Ro
             break;
         }
         match route_of(&json!({}), Some(&prior), routes) {
-            Some(r) if get(&r.value, "route").as_str() == Some("develop") => priors.push((prior, r.value)),
-            // A question, a command or a chat turn in between: the project goes on past it.
-            Some(_) => continue,
-            None => break,
+            Some(r) if get(&r.value, "route").as_str() == Some("develop") => {
+                let start = asks_for_new_program(&prior);
+                priors.push((prior, r.value));
+                if start { break; }
+            }
+            // Only project routes are persisted. After a restart, intervening chat turns
+            // have no entry, but the original project brief is still on the saved branch.
+            None if asks_for_new_program(&prior) => break,
+            _ => continue,
         }
     }
     let first = &priors.last()?.1;
