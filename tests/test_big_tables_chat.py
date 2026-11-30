@@ -59,6 +59,21 @@ class CardInThePrompt(unittest.TestCase):
         self.assertEqual(self.asked, [('/uploads/f_movimenti.csv', 'movimenti.csv', None)])
         self.assertIn('query_table', cb.QUERY_NOTE)
 
+    def test_copies_of_one_upload_share_one_card_in_one_request(self):
+        name = "ledger.xlsx"
+        item = {"type": "file", "id": "ledger", "name": name}
+        body = {"files": [dict(item)], "metadata": {"files": [dict(item)]}}
+
+        async def lookup(file_id):
+            return {"status": "completed", "name": name, "path": "/uploads/ledger.xlsx"}
+
+        found = asyncio.run(cb.choose_file_context(body, lookup))
+        self.assertEqual(body["files"], body["metadata"]["files"])
+        self.assertEqual(body["files"][0]["content"], CARD["card_text"])
+        self.assertEqual(found["cards"], 1)
+        self.assertEqual(found["card_texts"], [CARD["card_text"]])
+        self.assertEqual(len(self.asked), 1)
+
     def test_a_workbook_goes_as_the_hosts_card(self):
         body, _, found = self.inlet('registro.xlsx', content='Sheet: Fatture\nCliente\tImporto')
         self.assertEqual(body['files'][0]['content'], CARD['card_text'])
