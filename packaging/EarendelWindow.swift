@@ -2805,7 +2805,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       // (its classes and icon, in the same place); no composer, no Stop (Giuseppe, 2026-11-05: the
       // floating red pill was detached from the composer and styled outside the theme).
       (function() {
-        let button = null, chat = null, stopping = null, failed = null, misses = 0;
+        let button = null, chat = null, stopping = null, failed = null, misses = 0, polling = null;
         // The note: its element, the chat it speaks of, and the chat whose stop the host accepted.
         let note = null, noteChat = null, accepted = null;
         const say = function(text, target, kind) {
@@ -2927,12 +2927,16 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         const poll = function() {
           const id = openChat();
           if (noteChat !== null && noteChat !== id) say('', null);
-          if (!id) { chat = null; show(false); return; }
+          if (!id) { polling = null; chat = null; show(false); return; }
+          if (polling && polling.id === id) return;
+          const probe = {id};
+          polling = probe;
           // One slow or failed answer keeps what the window last knew; three in a row, or another
           // chat open, and no Stop is offered for a job the window cannot see.
-          originalFetch('/earendel/running', {headers: login()})
+          originalFetch('/earendel/running', {headers: login(), signal: AbortSignal.timeout(5000)})
             .then(r => { if (!r.ok) throw new Error('running ' + r.status); return r.json(); })
             .then(v => {
+              if (polling !== probe || openChat() !== id) return;
               misses = 0;
               const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
               chat = running ? id : null;
@@ -2948,9 +2952,10 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
               show(running);
             })
             .catch(() => {
+              if (polling !== probe || openChat() !== id) return;
               misses += 1;
               if (misses >= 3 || chat !== id) { chat = null; show(false); }
-            });
+            }).finally(() => { if (polling === probe) polling = null; });
         };
         setInterval(poll, 2000);
         // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.
