@@ -256,6 +256,88 @@ class RichPdfTests(unittest.TestCase):
             self.assertIn(words, text)
 
 
+# Live 2026-11-30 (item 4): every cell an inline string, typed totals, the sheet named «Foglio» in English.
+BUDGET = """# Monthly Budget — Illustrative 2026 (replace values with actual figures)
+
+| Category | Jan | Feb | Mar | Total |
+|---|---:|---:|---:|---:|
+| Housing | 1,500 | 1500 | 1550 | 4550 |
+| Groceries | 520.50 | 540 | 560 | 1620.5 |
+| **Total** | **2020.5** | **2040** | **2110** | **6170.5** |
+
+# Rates
+
+| Item | Rate | Price | Due | Code | Formula |
+|---|---|---|---|---|---|
+| VAT | 22% | € 1.234,50 | 2026-12-31 | 00123 | =C2*B2 |
+| Fee | 5.5% | $80 | 31/12/2026 | A-7 | =SUM(C2:C3) |
+"""
+
+
+def sheet_xml(payload):
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        return {name: archive.read(name).decode() for name in archive.namelist()}
+
+
+class XlsxTests(unittest.TestCase):
+    def test_numbers_are_numbers_and_typed_totals_become_sums(self):
+        parts = sheet_xml(writer.prepare('budget.xlsx', BUDGET)[1])
+        first = parts['xl/worksheets/sheet1.xml']
+        self.assertRegex(first, r'<c r="B2"[^>]*><v>1500</v></c>', 'a number, not a string')
+        self.assertRegex(first, r'<c r="B3"[^>]*><v>520.5</v></c>')
+        self.assertRegex(first, r'<c r="B4"[^>]*><f>SUM\(B2:B3\)</f><v>2020.5</v></c>', 'the typed total row is a sum')
+        self.assertRegex(first, r'<c r="E2"[^>]*><f>SUM\(B2:D2\)</f><v>4550</v></c>', 'the typed total column is a sum')
+        self.assertIn('state="frozen"', first)
+        self.assertIn('<cols>', first)
+        self.assertIn('fullCalcOnLoad="1"', parts['xl/workbook.xml'])
+
+    def test_headings_name_the_sheets_and_formulas_dates_percent_currency(self):
+        parts = sheet_xml(writer.prepare('budget.xlsx', BUDGET)[1])
+        names = re.findall(r'<sheet name="([^"]+)"', parts['xl/workbook.xml'])
+        self.assertEqual(names, ['Monthly Budget — Illustrative', 'Rates'])
+        second = parts['xl/worksheets/sheet2.xml']
+        self.assertRegex(second, r'<c r="B2"[^>]*><v>0.22</v></c>')
+        self.assertRegex(second, r'<c r="C2"[^>]*><v>1234.5</v></c>')
+        self.assertRegex(second, r'<c r="D2"[^>]*><v>46387</v></c>', 'a date is a date serial')
+        self.assertRegex(second, r'<c r="D3"[^>]*><v>46387</v></c>')
+        self.assertRegex(second, r'<c r="E2" [^>]*t="inlineStr"><is><t[^>]*>00123</t>', 'a code keeps its zeros')
+        self.assertIsNone(writer.xlsx_number('4111111111111111'), 'sixteen digits stay text, not a rounded number')
+        self.assertEqual(writer.xlsx_number('123456789012345'), (123456789012345, 'int'))
+        self.assertRegex(second, r'<c r="F2"[^>]*><f>C2\*B2</f><v>271.59</v></c>')
+        self.assertRegex(second, r'<c r="F3"[^>]*><f>SUM\(C2:C3\)</f><v>1314.5</v></c>')
+
+    def test_a_sheet_without_a_heading_is_named_in_the_apps_language(self):
+        with patch.object(writer, 'earendel_english', lambda: True):
+            english = sheet_xml(writer.prepare('a.xlsx', 'a,b\n1,2\n')[1])['xl/workbook.xml']
+        with patch.object(writer, 'earendel_english', lambda: False):
+            italian = sheet_xml(writer.prepare('a.xlsx', 'a,b\n1,2\n')[1])['xl/workbook.xml']
+        self.assertIn('<sheet name="Sheet1"', english)
+        self.assertIn('<sheet name="Foglio1"', italian)
+
+    @unittest.skipUnless(importlib.util.find_spec('openpyxl'), "the bundle's openpyxl")
+    def test_openpyxl_reads_types_formulas_styles_and_sheets(self):
+        import openpyxl
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            book = openpyxl.load_workbook(io.BytesIO(writer.prepare('budget.xlsx', BUDGET)[1]))
+        first, second = book.worksheets
+        self.assertEqual(book.sheetnames, ['Monthly Budget — Illustrative', 'Rates'])
+        self.assertEqual(first['B2'].value, 1500)
+        self.assertEqual(first['B4'].value, '=SUM(B2:B3)')
+        self.assertTrue(first['A1'].font.b)
+        self.assertTrue(first['A4'].font.b)
+        self.assertEqual(first.freeze_panes, 'A2')
+        self.assertGreater(first.column_dimensions['A'].width, 10)
+        self.assertEqual(second['B2'].number_format, '0%')
+        self.assertIn('€', second['C2'].number_format)
+        self.assertIn('$', second['C3'].number_format)
+        self.assertEqual(str(second['D2'].value)[:10], '2026-12-31')
+        self.assertEqual(second['E2'].value, '00123')
+        values = openpyxl.load_workbook(io.BytesIO(writer.prepare('budget.xlsx', BUDGET)[1]), data_only=True)
+        self.assertEqual(values.worksheets[0]['E4'].value, 6170.5, 'a cached value for viewers that do not compute')
+
+
 class ResultTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         writer.WRITTEN.clear()

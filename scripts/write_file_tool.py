@@ -367,7 +367,7 @@ class Tools:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
         :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
-        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e pptx scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga *** per una linea, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per xlsx e csv righe CSV o una tabella Markdown.
+        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e pptx scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga *** per una linea, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         supplied = metadata.get('earendel_file_contract')
@@ -743,7 +743,7 @@ def md_document(text: str) -> list:
     return blocks
 
 
-NUMBER = re.compile(r'[-+(]?\s*(?:[€$£]|EUR|USD|GBP|CHF)?\s*[-+]?\d[\d.,\'  ]*\s*(?:%|[€$£]|EUR|USD|GBP|CHF)?\)?', re.I)
+NUMBER = re.compile(r'[-+(]?\s*(?:[€$£]|EUR|USD|GBP|CHF)?\s*[-+]?\d[\d.,\' \u00a0]*\s*(?:%|[€$£]|EUR|USD|GBP|CHF)?\)?', re.I)
 
 
 def numeric(text: str) -> bool:
@@ -1122,66 +1122,390 @@ def docx_bytes(text: str) -> bytes:
     )
 
 
+# Excel (live 2026-11-30, item 4: every cell was text, the totals typed values, the sheet «Foglio» in an
+# English chat). Cells are typed: numbers, percentages, amounts and dates as numbers with a format, a
+# cell starting with = as a formula (with its computed value, for viewers that do not compute), a typed
+# total row or column that is exactly the sum of the cells before it as =SUM(...). Header row bold and
+# frozen, columns as wide as their content; each Markdown table under its own heading is a sheet.
+XLSX_CURRENCY = {'€': '€', 'eur': '€', '$': '$', 'usd': '$', '£': '£', 'gbp': '£', 'chf': 'CHF'}
+XLSX_AMOUNT = re.compile(r'(?P<neg>-|\()?\s*(?P<pre>€|\$|£|EUR|USD|GBP|CHF)?\s*(?P<sign>[-+])?(?P<num>\d[\d.,\' \u00a0]*)'
+                         r'\s*(?P<post>%|€|\$|£|EUR|USD|GBP|CHF)?\s*\)?', re.I)
+XLSX_DATE = re.compile(r'(\d{4})-(\d{1,2})-(\d{1,2})|(\d{1,2})[/.](\d{1,2})[/.](\d{4})')
+TOTAL_WORDS = re.compile(r'\b(tot|total[ei]?|totals|subtotal|sum|somma|gesamt)\b', re.I)
+XLSX_FORMATS = {'int': 0, 'thousands': 3, 'decimal2': 4, 'percent': 9, 'percent2': 10}
+
+
+def xlsx_number(text: str):
+    """(value, format) when `text` is a number, an amount, a percentage or a date; None otherwise.
+    A digit string with leading zeros (a code, a postcode) stays text."""
+    import datetime
+    text = text.strip()
+    date = XLSX_DATE.fullmatch(text)
+    if date:
+        if date.group(1):
+            year, month, day, shape = int(date.group(1)), int(date.group(2)), int(date.group(3)), 'yyyy-mm-dd'
+        else:
+            first, second, year = int(date.group(4)), int(date.group(5)), int(date.group(6))
+            month_first = second > 12 or (first <= 12 and earendel_english() and '/' in text)
+            day, month = (second, first) if month_first else (first, second)
+            shape = 'mm/dd/yyyy' if month_first else 'dd/mm/yyyy'
+        try:
+            return (datetime.date(year, month, day) - datetime.date(1899, 12, 30)).days, shape
+        except ValueError:
+            return None
+    amount = XLSX_AMOUNT.fullmatch(text)
+    if not amount or (amount.group('pre') and amount.group('post') and amount.group('post') != '%'):
+        return None
+    digits = amount.group('num').strip()
+    if re.fullmatch(r'0\d+', digits) or sum(c.isdigit() for c in digits) > 15:
+        return None  # a code, or more digits than a spreadsheet number keeps (an order or card number)
+    grouped = r'\d{1,3}(?:[.,\' \u00a0]\d{3})+'
+    if re.fullmatch(grouped + r'(?:[.,]\d+)?', digits) and len(re.findall(r'[.,\' \u00a0]', digits)) > 1:
+        tail = re.search(r'([.,])\d{1,2}$', digits)
+        decimal = tail.group(1) if tail else None
+    elif re.fullmatch(r'\d{1,3}[.,\' \u00a0]\d{3}', digits):
+        decimal = None  # «1.500» or «1,500»: thousands
+    elif re.fullmatch(r'\d+(?:[.,]\d+)?', digits):
+        decimal = re.search(r'[.,]', digits).group() if re.search(r'[.,]', digits) else None
+    else:
+        return None
+    whole, _, fraction = digits.rpartition(decimal) if decimal else (digits, '', '')
+    whole = re.sub(r'[.,\' \u00a0]', '', whole if decimal else digits)
+    value = float(f'{whole}.{fraction}') if decimal else int(whole)
+    if amount.group('neg') or amount.group('sign') == '-':
+        value = -value
+    places = len(fraction)
+    if amount.group('post') == '%':
+        return value / 100, 'percent2' if places else 'percent'
+    sign = XLSX_CURRENCY.get((amount.group('pre') or amount.group('post') or '').lower())
+    if sign:
+        return value, (f'"{sign}" #,##0.00' if amount.group('pre') else f'#,##0.00 "{sign}"')
+    if places == 2:
+        return value, 'decimal2'
+    if decimal is None and re.search(r'[.,\' \u00a0]', digits):
+        return value, 'thousands'
+    return value, 'int'
+
+
+def xlsx_formula(text: str) -> str:
+    """A formula as Excel stores it: no «=», English function names and «,» between arguments."""
+    body = text.strip()[1:].strip()
+    for local, name in (('SOMMA', 'SUM'), ('MEDIA', 'AVERAGE'), ('ARROTONDA', 'ROUND'), ('SE', 'IF')):
+        body = re.sub(rf'\b{local}\s*\(', f'{name}(', body, flags=re.I)
+    return re.sub(r';(?=(?:[^"]*"[^"]*")*[^"]*$)', ',', body)
+
+
+def xlsx_reference(name: str):
+    match = re.fullmatch(r'\$?([A-Z]{1,3})\$?(\d+)', name)
+    if not match:
+        return None
+    column = 0
+    for letter in match.group(1):
+        column = column * 26 + ord(letter) - 64
+    return int(match.group(2)) - 1, column - 1
+
+
+def xlsx_evaluate(formula: str, value_of):
+    """The value of a formula made of numbers, cell references, + - * / ( ) and SUM(...); None for
+    anything else (Excel computes it on opening: fullCalcOnLoad)."""
+    tokens = re.findall(r'\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+|\$?[A-Z]{1,3}\$?\d+|SUM|\d+(?:\.\d+)?|[-+*/(),]|\S', formula.upper())
+    at = [0]
+
+    def peek():
+        return tokens[at[0]] if at[0] < len(tokens) else None
+
+    def take():
+        at[0] += 1
+        return tokens[at[0] - 1]
+
+    def cells(token):
+        if ':' in token:
+            (r1, c1), (r2, c2) = (xlsx_reference(part) for part in token.split(':'))
+            return [value_of(r, c) for r in range(min(r1, r2), max(r1, r2) + 1) for c in range(min(c1, c2), max(c1, c2) + 1)]
+        return [value_of(*xlsx_reference(token))]
+
+    def atom():
+        token = take()
+        if token == '(':
+            value = expr()
+            if take() != ')':
+                raise ValueError
+            return value
+        if token == '-':
+            return -atom()
+        if token == '+':
+            return atom()
+        if token == 'SUM':
+            if take() != '(':
+                raise ValueError
+            total = 0
+            while True:
+                part = peek()
+                if part and re.fullmatch(r'\$?[A-Z]{1,3}\$?\d+(:\$?[A-Z]{1,3}\$?\d+)?', part):
+                    take()
+                    total += sum(v for v in cells(part) if isinstance(v, (int, float)))
+                else:
+                    total += expr()
+                separator = take()
+                if separator == ')':
+                    return total
+                if separator != ',':
+                    raise ValueError
+        if re.fullmatch(r'\d+(?:\.\d+)?', token):
+            return float(token)
+        if xlsx_reference(token):
+            value = cells(token)[0]
+            if value is None:
+                return 0
+            if not isinstance(value, (int, float)):
+                raise ValueError
+            return value
+        raise ValueError
+
+    def term():
+        value = atom()
+        while peek() in ('*', '/'):
+            value = value * atom() if take() == '*' else value / atom()
+        return value
+
+    def expr():
+        value = term()
+        while peek() in ('+', '-'):
+            value = value + term() if take() == '+' else value - term()
+        return value
+
+    try:
+        value = expr()
+        return None if at[0] != len(tokens) else round(value, 10)
+    except (ValueError, ZeroDivisionError, TypeError, IndexError, RecursionError):
+        return None
+
+
+def xlsx_cells(rows: list) -> list:
+    """Each cell as {'text', 'value', 'format', 'formula', 'bold'}; typed totals become sums."""
+    grid = []
+    for row in rows:
+        out = []
+        for raw in row:
+            runs = md_runs(raw)
+            text = plain(runs).strip()
+            bold = bool(runs) and all(run[1] for run in runs if run[0].strip())
+            cell = {'text': text, 'value': None, 'format': None, 'formula': None, 'bold': bold}
+            if len(text) > 1 and text.startswith('='):
+                cell['formula'] = xlsx_formula(text)
+            else:
+                number = xlsx_number(text) if text else None
+                if number:
+                    cell['value'], cell['format'] = number
+            out.append(cell)
+        grid.append(out)
+    width = max((len(row) for row in grid), default=0)
+    for row in grid:
+        row.extend({'text': '', 'value': None, 'format': None, 'formula': None, 'bold': False} for _ in range(width - len(row)))
+
+    def number(r, c):
+        return grid[r][c]['value'] if grid[r][c]['formula'] is None else None
+
+    def same(a, b):
+        return a is not None and b is not None and abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+
+    # A total column: on every data row, the sum of the numbers from the row's first number up to it.
+    data = range(1, len(grid))
+    for c in range(width):
+        spans = []
+        for r in data:
+            if number(r, c) is None:
+                continue
+            first = next((k for k in range(c) if number(r, k) is not None), None)
+            if first is None or c - first < 2 or any(number(r, k) is None for k in range(first, c)):
+                spans = None
+                break
+            if not same(sum(number(r, k) for k in range(first, c)), number(r, c)):
+                spans = None
+                break
+            spans.append((r, first))
+        if spans and len(spans) >= 2:
+            for r, first in spans:
+                grid[r][c]['formula'] = f'SUM({column_name(first)}{r + 1}:{column_name(c - 1)}{r + 1})'
+    # A total row: the last row, named a total (or all bold), each of its numbers the sum of the
+    # numbers above it in its column.
+    last = len(grid) - 1
+    if last >= 3:
+        columns = [c for c in range(width) if grid[last][c]['value'] is not None]
+        sums = {}
+        for c in columns:
+            above = [grid[r][c]['value'] for r in range(1, last) if grid[r][c]['value'] is not None]
+            sums[c] = sum(above) if len(above) >= 2 else None
+        label = ' '.join(cell['text'] for cell in grid[last] if cell['value'] is None)
+        named = all(cell['bold'] for cell in grid[last] if cell['text']) or TOTAL_WORDS.search(label)
+        if columns and named and all(same(sums[c], grid[last][c]['value']) for c in columns):
+            for c in columns:
+                grid[last][c]['formula'] = f'SUM({column_name(c)}2:{column_name(c)}{last})'
+                grid[last][c]['format'] = grid[last][c]['format'] or next(
+                    (grid[r][c]['format'] for r in range(1, last) if grid[r][c]['format']), None)
+    # Computed values of the formulas, a formula's own references first.
+    done, busy = {}, set()
+
+    def value_of(r, c):
+        if r >= len(grid) or c >= width or r < 0 or c < 0:
+            return None
+        cell = grid[r][c]
+        if cell['formula'] is None:
+            return cell['value'] if cell['value'] is not None else (cell['text'] or None)
+        if (r, c) in busy:
+            raise ValueError
+        if (r, c) not in done:
+            busy.add((r, c))
+            done[(r, c)] = xlsx_evaluate(cell['formula'], value_of)
+            busy.discard((r, c))
+        return done[(r, c)]
+
+    for r, row in enumerate(grid):
+        for c, cell in enumerate(row):
+            if cell['formula'] is not None:
+                try:
+                    cell['value'] = value_of(r, c)
+                except ValueError:
+                    cell['value'] = None
+                if cell['format'] is None:
+                    referenced = [xlsx_reference(ref) for ref in re.findall(r'\$?[A-Z]{1,3}\$?\d+', cell['formula'])]
+                    formats = {grid[k][j]['format'] for k, j in filter(None, referenced)
+                               if k < len(grid) and j < width and grid[k][j]['format'] not in (None, 'int')}
+                    cell['format'] = formats.pop() if len(formats) == 1 else None
+    return grid
+
+
+def sheet_name(text: str, taken: set) -> str:
+    """A valid, unique Excel sheet name (31 characters, no []:*?/\\) cut at a word."""
+    name = re.sub(r'[\[\]:*?/\\]', ' ', text).split(' (')[0]
+    name = re.sub(r'\s+', ' ', name).strip(" '")
+    if len(name) > 31:
+        name = name[:32].rsplit(' ', 1)[0].rstrip(' —–-,;') or name[:31]
+    base, number = name or 'Sheet', 2
+    while name.casefold() in taken:
+        suffix = f' ({number})'
+        name, number = base[:31 - len(suffix)] + suffix, number + 1
+    taken.add(name.casefold())
+    return name
+
+
+def xlsx_sheets(text: str) -> list:
+    """[(name or None, rows, notes)]: one per Markdown table, named by the heading above it; the
+    section's other lines are kept under the table. Content with no Markdown table is CSV rows."""
+    sheets, heading, notes = [], None, []
+    for block in md_document(text):
+        if block[0] == 'heading':
+            heading = plain(block[2]).strip() or heading
+        elif block[0] == 'table':
+            sheets.append([heading, block[1], []])
+            heading = None
+        elif block[0] == 'lines' and sheets:
+            sheets[-1][2].extend(plain(runs) for runs in block[1])
+    if sheets:
+        return sheets
+    rows = list(csv.reader(io.StringIO(text if text.strip() else ''))) or [['']]
+    return [[None, rows, []]]
+
+
 def xlsx_bytes(text: str) -> bytes:
-    rows = md_rows(text) or list(csv.reader(io.StringIO(text if text.strip() else "")))
-    if not rows:
-        rows = [[""]]
-    sheet_rows = []
-    for row_index, row in enumerate(rows, start=1):
-        cells = []
-        for column_index, value in enumerate(row):
-            ref = f"{column_name(column_index)}{row_index}"
-            cells.append(
-                f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{xml_escape(value)}</t></is></c>'
-            )
-        sheet_rows.append(f'<row r="{row_index}">{"".join(cells)}</row>')
-    last_column = column_name(max(len(row) for row in rows) - 1)
-    sheet = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        f'<dimension ref="A1:{last_column}{len(rows)}"/>'
-        f"<sheetData>{''.join(sheet_rows)}</sheetData>"
-        "</worksheet>"
-    )
-    content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-<Default Extension="xml" ContentType="application/xml"/>
-<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-</Types>"""
+    styles = {(False, 0): 0}
+    custom = {}
+
+    def style(bold, shape):
+        number = XLSX_FORMATS.get(shape, 0) if shape in XLSX_FORMATS or shape is None else None
+        if number is None:
+            number = custom.setdefault(shape, 164 + len(custom))
+        return styles.setdefault((bold, number), len(styles))
+
+    taken, sheets = set(), []
+    default = 'Sheet' if earendel_english() else 'Foglio'
+    for index, (heading, rows, notes) in enumerate(xlsx_sheets(text), start=1):
+        grid = xlsx_cells(rows)
+        name = sheet_name(heading or f'{default}{index}', taken)
+        sheet_rows, widths = [], {}
+        for r, row in enumerate(grid):
+            cells = []
+            for c, cell in enumerate(row):
+                ref = f'{column_name(c)}{r + 1}'
+                bold = cell['bold'] or r == 0
+                if not cell['text']:
+                    if bold and r == 0:
+                        cells.append(f'<c r="{ref}" s="{style(True, None)}"/>')
+                    continue
+                s = style(bold, cell['format'] if r else None)
+                shown = cell['text']
+                if cell['formula'] is not None:
+                    value = '' if cell['value'] is None or isinstance(cell['value'], str) else f'<v>{format(cell["value"], ".15g")}</v>'
+                    cells.append(f'<c r="{ref}" s="{s}"><f>{xml_escape(cell["formula"])}</f>{value}</c>')
+                    shown = format(cell['value'], ',.2f') if isinstance(cell['value'], (int, float)) else shown
+                elif cell['value'] is not None and r > 0:
+                    cells.append(f'<c r="{ref}" s="{s}"><v>{format(cell["value"], ".15g")}</v></c>')
+                else:
+                    cells.append(f'<c r="{ref}" s="{s}" t="inlineStr"><is><t xml:space="preserve">{xml_escape(cell["text"])}</t></is></c>')
+                widths[c] = max(widths.get(c, 0), len(shown) * (1.1 if bold else 1.0))
+            sheet_rows.append(f'<row r="{r + 1}">{"".join(cells)}</row>')
+        for offset, note in enumerate(notes, start=len(grid) + 2):
+            sheet_rows.append(f'<row r="{offset}"><c r="A{offset}" t="inlineStr"><is><t xml:space="preserve">'
+                              f'{xml_escape(note)}</t></is></c></row>')
+        last_row = len(grid) + (len(notes) + 1 if notes else 0)
+        cols = ''.join(f'<col min="{c + 1}" max="{c + 1}" width="{min(max(w + 2.5, 8), 60):.1f}" customWidth="1"/>'
+                       for c, w in sorted(widths.items()))
+        frozen = ('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+                  'state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>'
+                  if len(grid) > 1 else '<sheetViews><sheetView workbookViewId="0"/></sheetViews>')
+        sheets.append((name, (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            f'<dimension ref="A1:{column_name(max(len(grid[0]), 1) - 1)}{max(last_row, 1)}"/>{frozen}'
+            f'<sheetFormatPr defaultRowHeight="15"/>{"<cols>" + cols + "</cols>" if cols else ""}'
+            f"<sheetData>{''.join(sheet_rows)}</sheetData>"
+            '</worksheet>')))
+    overrides = ''.join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                        for i in range(1, len(sheets) + 1))
+    content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                     f'{overrides}'
+                     '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+                     '</Types>')
     root_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>"""
-    workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="Foglio" sheetId="1" r:id="rId1"/></sheets>
-</workbook>"""
-    workbook_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>"""
-    styles = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
-<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
-<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
-<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>
-</styleSheet>"""
-    return zip_bytes(
-        {
-            "[Content_Types].xml": content_types,
-            "_rels/.rels": root_rels,
-            "xl/workbook.xml": workbook,
-            "xl/_rels/workbook.xml.rels": workbook_rels,
-            "xl/styles.xml": styles,
-            "xl/worksheets/sheet1.xml": sheet,
-        }
-    )
+    listed = ''.join(f'<sheet name="{xml_escape(name, {chr(34): "&quot;"})}" sheetId="{i}" r:id="rId{i}"/>'
+                     for i, (name, _xml) in enumerate(sheets, start=1))
+    workbook = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                f'<sheets>{listed}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>')
+    links = ''.join(f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                    for i in range(1, len(sheets) + 1))
+    workbook_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                     f'{links}<Relationship Id="rId{len(sheets) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+                     '</Relationships>')
+    formats = ''.join(f'<numFmt numFmtId="{number}" formatCode="{xml_escape(code, {chr(34): "&quot;"})}"/>'
+                      for code, number in custom.items())
+    xfs = ''.join(f'<xf numFmtId="{number}" fontId="{1 if bold else 0}" fillId="0" borderId="0" xfId="0"'
+                  f'{" applyNumberFormat=" + chr(34) + "1" + chr(34) if number else ""}{" applyFont=" + chr(34) + "1" + chr(34) if bold else ""}/>'
+                  for (bold, number), _index in sorted(styles.items(), key=lambda item: item[1]))
+    stylesheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                  '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                  f'{"<numFmts count=" + chr(34) + str(len(custom)) + chr(34) + ">" + formats + "</numFmts>" if custom else ""}'
+                  '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+                  '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+                  '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+                  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+                  f'<cellXfs count="{len(styles)}">{xfs}</cellXfs>'
+                  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+                  '</styleSheet>')
+    parts = {'[Content_Types].xml': content_types, '_rels/.rels': root_rels, 'xl/workbook.xml': workbook,
+             'xl/_rels/workbook.xml.rels': workbook_rels, 'xl/styles.xml': stylesheet}
+    for i, (_name, xml) in enumerate(sheets, start=1):
+        parts[f'xl/worksheets/sheet{i}.xml'] = xml
+    return zip_bytes(parts)
 
 
 def pptx_bytes(text: str) -> bytes:
@@ -1254,7 +1578,7 @@ TOOL_DOCS_EN = {
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
 :param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py
-:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and pptx write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a *** line for a rule, a --- line for a new page or slide): the tool makes the real file. For xlsx and csv, CSV rows or a Markdown table.
+:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and pptx write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a *** line for a rule, a --- line for a new page or slide): the tool makes the real file. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
 """,
 }
 if earendel_english():
