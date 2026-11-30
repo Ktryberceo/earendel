@@ -136,7 +136,7 @@ fn link_or_missing(dir: &OwnedFd, name: &str) -> &'static str {
 }
 
 /// The project folder itself, opened from `/` without following a link (so its path must be real).
-fn open_dir(root: &Path) -> Result<OwnedFd, &'static str> {
+pub(crate) fn open_dir(root: &Path) -> Result<OwnedFd, &'static str> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     if !root.is_absolute() {
         return Err("no_project");

@@ -987,8 +987,12 @@ impl ChatFollowupEnv {
 }
 
 impl Env for ChatFollowupEnv {
-    fn call(&self, _: &Value, method: Option<&str>, args: Vec<Value>, _: Map<String, Value>, _: Mode, _: Option<f64>) -> R<Value> {
+    fn call(&self, _: &Value, method: Option<&str>, args: Vec<Value>, kwargs: Map<String, Value>, _: Mode, _: Option<f64>) -> R<Value> {
         match method {
+            Some("declare_message") => {
+                self.turn.borrow_mut().insert("declared".into(),json!({"args":args,"kwargs":kwargs}));
+                Ok(json!(true))
+            }
             Some("auth_from") => Ok(json!({"authorization": "Bearer t"})),
             Some("messages_of") => Ok(crate::task_loop::view::messages_of(&args[0])),
             Some("remember" | "trace_finish") if args.first().is_some_and(Self::is_turn) => {
@@ -1764,4 +1768,31 @@ fn the_pictures_sounds_and_videos_a_job_made_are_handed_to_the_chat() {
         ("out/tone.wav".to_string(), "audio/wav"),
     ]);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn interrupted_terminal_publisher_uses_the_stopped_jobs_own_receipt() {
+    let dir = crate::task_loop::testing::scratch("terminal-publisher").canonicalize().unwrap();
+    std::fs::write(dir.join("script.js"), "/* test */").unwrap();
+    for (english, cancelled, reason, expected) in [
+        (false, true, "", "fermato"), (false, false, "developer_failed", "errore"),
+        (false, false, "local_model_unreachable", "modello"), (true, true, "", "stopped"),
+        (true, false, "developer_failed", "error"), (true, false, "engine_silent", "model"),
+    ] {
+        let previous = crate::language::FORCED.with(|f| f.replace(Some(english)));
+        let fields = json!({"chat_id":"c","message_id":"a","auth":{},"cancelled":cancelled,
+                            "developer_project_root":dir,"developer_failure_reason":reason});
+        let env = ChatFollowupEnv { turn: RefCell::new(fields.as_object().unwrap().clone()), finished: RefCell::default() };
+        let rt = Rt::new(&env);
+        rt.terminal_message(&obj_ref("loop"), &obj_ref("turn"), &json!("Diagnostic detail.")).unwrap();
+        let turn = env.turn.borrow();
+        let declaration = &turn["declared"];
+        assert_eq!(declaration["kwargs"]["guard"], obj_ref("turn"));
+        assert_eq!(declaration["kwargs"]["terminal"], true);
+        assert_eq!(turn["developer_terminal_ack"], true);
+        let text = declaration["args"][3].as_str().unwrap();
+        crate::language::FORCED.with(|f| f.set(previous));
+        assert!(text.contains(expected) && text.contains("script.js") && text.contains("Diagnostic detail."), "{text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -512,7 +512,7 @@ fn epoch() -> f64 {
 }
 
 /// Open WebUI chat ids are UUIDs; anything else never reaches a path or a file.
-fn chat_id_ok(id: &str) -> bool {
+pub(super) fn chat_id_ok(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
