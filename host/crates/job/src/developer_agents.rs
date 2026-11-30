@@ -48,12 +48,9 @@ pub const AGENT_TASK: &str = "<request>
 </request>
 
 <host_contract>
-You are working in an offline project directory on the user's Mac. There is no
-network and no package installation; use only what is installed.
+{workdir}
 {runtime_rules}
-When you finish, the host copies the text source files from this directory and
-runs the build and the tests itself with exactly the commands above. If they
-fail, you get their output and work again; when they pass, the work goes to the
+{handoff}
 person, who tries it and asks for changes in the chat. Build outputs and hidden
 directories are not copied.
 </host_contract>
@@ -344,6 +341,9 @@ pub fn remaining_processes(workdir: &[u8]) -> Vec<i32> {
 
 /// What `ExternalAgentJob` inherits from `ToolLoopJob` and receives as collaborators.
 pub trait AgentHost {
+    fn terminal(&self) -> &str {
+        earendel_sandbox::terminal::DEFAULT_LEVEL
+    }
     fn prepare_support(&self) -> JR<()>;
     /// `self.support` (`None` or `{'path', 'api', ...}`).
     fn support(&self) -> JR<Value>;
@@ -478,17 +478,26 @@ impl ExternalAgentJob {
         if !py::has(&contract, "runtime") {
             return Err(JobError::raise("KeyError", "'runtime'"));
         }
-        let rules = match runtime.as_str() {
-            Some("rust") => RUST_RULES.replace("{support_note}", &note),
-            Some("python") => PYTHON_RULES.to_string(),
-            Some("node") => NODE_RULES.to_string(),
-            Some("shell") => SHELL_RULES.to_string(),
-            _ => return Err(JobError::raise("KeyError", pyobj::repr(runtime))),
-        };
         if !py::has(&contract, "request") {
             return Err(JobError::raise("KeyError", "'request'"));
         }
         let request = str_of(py::get(&contract, "request"));
+        let open = h.terminal() == "open";
+        let rules = match (runtime.as_str(), open) {
+            (Some("rust"), true) if note.is_empty() && !crate::developer_job::rust_single_file(&request) =>
+                "Rust: use Cargo.toml and src/main.rs. Declare dependencies in Cargo.toml. Build with cargo build and test with cargo test; run with cargo run -- ARGS.".into(),
+            (Some("rust"), true) =>
+                format!("Rust: compile main.rs{note} with rustc --edition=2021. Compile its unit tests with rustc --edition=2021 --test main.rs and run the test executable."),
+            (Some("python"), true) =>
+                "Python: declare dependencies in requirements.txt. In the project use a venv and pip install -r requirements.txt; use pytest or unittest discovery in tests/.".into(),
+            (Some("node"), true) =>
+                "Node.js: declare dependencies and the test script in package.json. In the project use npm install and npm test, or node --test for built-in tests.".into(),
+            (Some("rust"), false) => RUST_RULES.replace("{support_note}", &note),
+            (Some("python"), false) => PYTHON_RULES.to_string(),
+            (Some("node"), false) => NODE_RULES.to_string(),
+            (Some("shell"), _) => SHELL_RULES.to_string(),
+            _ => return Err(JobError::raise("KeyError", pyobj::repr(runtime))),
+        };
         // str.format substitutes each field once, never re-scanning substituted text.
         let mut out = String::new();
         let mut rest = AGENT_TASK;
@@ -496,6 +505,19 @@ impl ExternalAgentJob {
             out.push_str(&rest[..at]);
             let end = rest[at..].find('}').map(|e| at + e).unwrap_or(rest.len() - 1);
             match &rest[at + 1..end] {
+                "workdir" => out.push_str(if open {
+                    "Work in the external agent's scratch directory on the Mac. Its network reaches only the model; use the tools available there."
+                } else {
+                    "You are working in an offline project directory on the user's Mac. There is no
+network and no package installation; use only what is installed."
+                }),
+                "handoff" => out.push_str(if open {
+                    "The host copies text sources and dependency manifests into the project and runs its checks there. The work goes to the"
+                } else {
+                    "When you finish, the host copies the text source files from this directory and
+runs the build and the tests itself with exactly the commands above. If they
+fail, you get their output and work again; when they pass, the work goes to the"
+                }),
                 "request" => out.push_str(&request),
                 "runtime_rules" => out.push_str(&rules),
                 "support" => out.push_str(&support),

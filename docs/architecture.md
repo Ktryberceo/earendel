@@ -25,7 +25,9 @@ The API name identifies the role and can survive a change of weights. The engine
 
 ## Developer jobs
 
-A project request enters the [job crate](../host/crates/job/src/). The tool loop lets the model inspect and edit project files, run commands and delegate parts of a build. The [job implementation](../host/crates/job/src/developer_job.rs) chooses checks for the actual project, including Cargo build and test for a Rust package. Tool availability and command restrictions depend on the project and terminal settings. The job can run on a slow model without a job-wide wall-clock limit. Individual commands and verification cases can still have their own limits. A finished job reports its files, checks and errors. A person decides whether the result meets the request. See [what a delivery establishes](acceptance-checks.md).
+A project request enters the [job crate](../host/crates/job/src/). The tool loop lets the model inspect and edit project files, run commands and delegate parts of a build. The [job implementation](../host/crates/job/src/developer_job.rs) chooses checks for the actual project, including Cargo build and test for a Rust package. By default, commands run with the Mac account’s shell environment, tools and network. In Open, package installation and checks use ordinary project commands such as `npm install` and `npm test`. Settings › Security also offers Protected and Ask. [Terminal levels](../host/crates/sandbox/src/terminal.rs)
+
+The job can run on a slow model without a job-wide wall-clock limit. Individual commands and verification cases can still have their own limits. A finished job reports its files, checks and errors. A person decides whether the result meets the request. See [what a delivery establishes](acceptance-checks.md).
 
 ## Workspace, history and review
 

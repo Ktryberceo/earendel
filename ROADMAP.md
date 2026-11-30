@@ -91,25 +91,19 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-### First public alpha · 2026-11-29
+### First public alpha · 2026-11-30
 
-**Next task:** finish the native-app trial on the integrated candidate. Start with the npm board-game job stopped on the previous build. Exercise the delivered files, the remaining demo requests, follow-ups, reasoning controls, window close, quit/reopen, backup/restore and occupied engine port. Record the build for each result. Run the full checks on the final source, verify the signed and notarized archive and record its checksum before publication. Opening the repository is the founder's decision.
+**Next task:** repeat outstanding defects on the integrated release candidate, including sample-folder handling, service startup instructions and shutdown during work. Run the complete checks on the final source, verify the signed and notarized archive and record its checksum. Public release requires the founder’s decision.
 
-| Work | Status on main through `35dcc957` | Remaining evidence or work |
-|---|---|---|
-| Repository and runtime | **Done on main.** Clean-clone tests and repository cleanup merged. Rust owns the host. Its frozen Python sources were removed after porting tests of shipped behaviour. The former Docker backend was removed, retaining the one-time chat upgrade (`51a1e21e`, `a947df72`, `a93fc49e`). | Final public history, archive and publication remain separate release steps. |
-| Audit and candidate | **Fixes merged, qualification in progress.** The initial inventory classified 46 of 124 findings as confirmed, 2 as refuted and 76 as awaiting independent verification. The completeness pass added 4. Four rounds covered the engine, first start, jobs, workspace, chat, Swift and package tools. The version is 0.3.1-alpha (`e1b2eccf`). | Later merges changed the Swift checks and model menu. Finish checks and live trials against the final revision. |
-| Defaults and reasoning | **Done on main.** Light Gemma 4 E4B + MTP, Medium Qwen3.8 27B and Heavy Inkling 2 Mini, all Q8_0. Reasoning controls and capability-based selection merged (`f785933f`, `f26cc1cb`). | On the 64 GB M2 Max, the upgraded app loaded Inkling alone at 262,144 tokens and 38.8 GB within 30 s on `e1b2eccf`. A comparable multi-model job benchmark remains open. |
-| 1, 10 · Tools on a clean Mac | **Partial.** Missing Node and Rust have official download paths (`76dd884d`, `eb9a245d`). | Test first start on a clean macOS user. Installation of arbitrary requested toolchains remains open. |
-| 2 · Quit | **Done for idle quit.** On `7d24670d` the engine, host and chat server exited within 11 s and no model server remained. | Close during a job and reopen with history remain in the trial. |
-| 3, 11 · Guided test | **Implementation merged.** Guided fixes, one-time introduction, literal punctuation and three transcript views reached main (`aa8576fa`, `5d4e38a4`). | Finish native checks of guided items 8 and 10–14, including voice, in English and Italian. |
-| 4 · Delivery | **Implementation merged.** Delivery facts, the Python interpreter and portable Three.js assets were corrected (`d74ede48`, `553d56a2`, `9cf41447`). | Repeat the weather CLI and open the planet page in an ordinary browser. Those paths failed on the first build. |
-| 5 · Heavy on small jobs | **Measured, still open.** On `7d24670d` Inkling delivered the maze in 20.6 min and the Rust JSON checker in 28.0 min. | Use journals and comparable real-loop attempts for performance decisions. |
-| 6, 7 · Chat size and Rust refactoring | **Chat slimming paused. R0 pending integration.** The R0 branch contains the refactor (`f5abf067`). | Qualify each branch against current main before merging. R1 follows R0. |
-| 8 · Language | **Text fixes merged** (`45660c48`). | Exercise the Settings language switch and restart in the app. |
-| 9, 9b · Terminal levels and shell work | **Levels merged** (`5ee4f70f`). Shell and package tools received fixes, including registry certificates (`f2151067`). | Repeat the npm job, test the outstanding Ask/undo controls and compare shell failures on the saved journals. |
+| Work | State at `cae964bc` | Remaining evidence |
+| --- | --- | --- |
+| Repository, runtime and audit | Clean-clone and audit work merged. Rust owns the host. The former Docker chat is supported through its conversation importer. Rust cleanup R0 merged in `208b3c82`. | Final public history, archive and publication. Chat slimming remains paused. R1 follows R0. |
+| Models and first start | The upgraded M2 Max loaded Inkling 2 Mini alone at 256K and ran native chat and jobs. Light Gemma 4 E4B and Medium Qwen3.8 27B remain the other catalog defaults. Missing Node and Rust have download paths. | First start under a clean macOS account, physical memory sizes other than 64 GB and matched multi-model job trials. Installation of arbitrary requested toolchains remains open. |
+| Jobs and delivery | The Node lending service and its history change worked over HTTP. The Rust counter ran as a Cargo project. File follow-ups, media, notebooks and a browser page have per-build results. Service usage text changed after the Node trial (`f8f84ab4`). | Recheck service instructions, unfinished plans, weather CLI and the exported planet page. Slow jobs and incorrect edits remain possible. |
+| Chat, workspace and language | Five tabs restored after relaunch. The job line opened its steps, and menu counts followed the selected chat. Italian job steps appeared in Italian on `00f62257`. | A raw file-tool response included an English sentence. Finish bilingual Settings, voice and guided checks. |
+| Terminal and lifecycle | Open uses the Mac account’s shell. A repeated backup job used a sample after an earlier run left 14.4 GB on the Desktop. A resident process survived quit on `f711d93c`. Backup and port-ownership fixes merged (`67dfab17`, `d6510744`). | Recheck shutdown, backup/restore and occupied ports on the integrated candidate. Exercise Ask/undo and inspect any writes outside the project. |
 
-The live report records an upgrade, with existing user data. On `7d24670d` the document and web search worked, the window crashed during the weather job and the board-game job was stopped after 95 min. On `e1b2eccf` the model names appeared in the menu, an English fact question completed locally in 19.9 s and Settings › Models produced no new model-server crash during the 25 s observation. Evidence on the development Mac: `output/prova-dal-vivo-2026-11-29/RISULTATI.md`, `output/revisione-2026-11-29/`, `output/ragionamento-2026-11-29/TABELLA.md` and `output/pre-public-2026-11-29/`. M1 remains active pending its benchmark criteria.
+[Per-build results and limits](docs/releases/0.3.1-alpha.md). The underlying local records are `output/prova-dal-vivo-2026-11-29/RISULTATI.md` and `output/prova-dal-vivo-2026-11-30/RISULTATI.md`. M1 remains active pending its benchmark criteria.
 
 ## Previous roadmap snapshots
 

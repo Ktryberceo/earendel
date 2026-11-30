@@ -95,6 +95,23 @@ pub fn with_mirror_note(environment: &str, runtime: &Value, mirror: Option<&std:
     }
 }
 
+/// Both brief calls see the same workspace. Reading the package mirror is a fenced operation.
+fn job_environment(request: &Value, runtime: &Value, open: bool) -> String {
+    let environment = environment_for(request, runtime);
+    if !open {
+        return with_mirror_note(environment, runtime, mirror_now().as_deref());
+    }
+    if request.as_str().is_some_and(|r| earendel_core::developer_intent::asks_for_window(r) && pycompat::pyre!(r"\b(?:swift|swiftui)\b", pycompat::re::I).is_search(r)) {
+        return "A native Swift window app on the Mac. Build the Swift sources with swift build or swiftc and keep a project launcher when the runtime checks require one.".to_string();
+    }
+    if request.as_str().and_then(crate::static_delivery::format).is_none() {
+        if let Some((_, open_text)) = OPEN_ENVIRONMENT.iter().find(|(name, _)| Some(*name) == runtime.as_str()) {
+            return (*open_text).to_string();
+        }
+    }
+    environment.to_string()
+}
+
 /// The mirror a job reads now; none in a test that did not name one (`EARENDEL_TEST_ISOLATION`
 /// without `EARENDEL_OFFLINE_PACKAGES`), so a brief's text never depends on the Mac it runs on.
 fn mirror_now() -> Option<std::path::PathBuf> {
@@ -170,11 +187,7 @@ pub fn brief_messages_for(request: &Value, runtime: &Value, files: &Value, writt
     // Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
     // The open terminal is the Mac's own (founder decision 2026-11-30): libraries install with the
     // ordinary commands, and the brief reads nothing of the local package copy.
-    let open_text = OPEN_ENVIRONMENT.iter().find(|(name, _)| Some(*name) == runtime.as_str()).map(|(_, text)| *text);
-    let mut environment = match open_text.filter(|_| open && request.as_str().and_then(crate::static_delivery::format).is_none()) {
-        Some(text) => text.to_string(),
-        None => with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref()),
-    };
+    let mut environment = job_environment(request, runtime, open);
     let language = request_language(request);
     // The brief guides the work in English, whatever the person's language: on Italian requests it passed
     // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
@@ -412,16 +425,12 @@ pub fn sanitize(brief: &Value, request: &Value, runtime: &Value) -> Result<(Valu
     sanitize_for(brief, request, runtime, false)
 }
 
-/// [`sanitize`] for a job whose terminal is `open`: there a Rust program is a Cargo package, so an
-/// item naming cargo or Cargo.toml is what its environment says (2026-11-30), not a missing tool.
+/// The fenced tool list applies only there. An open job discovers its tools on the Mac.
 pub fn sanitize_for(brief: &Value, request: &Value, _runtime: &Value, open: bool) -> Result<(Value, Vec<Value>), PyFail> {
     let mut brief = deep_copy(brief);
     let mut dropped: Vec<Value> = Vec::new();
     let request = request.as_str().ok_or_else(|| not_str(request, "expected string or bytes-like object, got"))?;
-    let mut asked: BTreeSet<String> = unavailable().finditer(request).iter().filter_map(|m| m.group(1)).map(text::lower).collect();
-    if open {
-        asked.extend(["cargo".to_string(), "cargo.toml".to_string()]);
-    }
+    let asked: BTreeSet<String> = unavailable().finditer(request).iter().filter_map(|m| m.group(1)).map(text::lower).collect();
     let clean = |field: &str, item: &Value, dropped: &mut Vec<Value>| -> Result<Value, PyFail> {
         let Some(t) = item.as_str() else {
             return Err(PyFail::raise("TypeError", format!("object of type '{}' has no len()", pyv::type_name(item))));
@@ -430,12 +439,13 @@ pub fn sanitize_for(brief: &Value, request: &Value, _runtime: &Value, open: bool
             dropped.push(json!({"field": field, "item": t, "why": "cut_at_limit"}));
             return Ok(Value::Null);
         }
-        let found: Vec<String> =
-            unavailable().finditer(t).iter().filter_map(|m| m.group(1)).filter(|g| !asked.contains(&text::lower(g))).map(str::to_string).collect();
-        if !found.is_empty() {
-            let tools: BTreeSet<String> = found.into_iter().collect();
-            dropped.push(json!({"field": field, "item": t, "why": "unavailable_tool", "tools": tools.into_iter().collect::<Vec<_>>()}));
-            return Ok(Value::Null);
+        if !open {
+            let tools: BTreeSet<String> = unavailable().finditer(t).iter().filter_map(|m| m.group(1))
+                .filter(|name| !asked.contains(&text::lower(name))).map(str::to_string).collect();
+            if !tools.is_empty() {
+                dropped.push(json!({"field": field, "item": t, "why": "unavailable_tool", "tools": tools.into_iter().collect::<Vec<_>>()}));
+                return Ok(Value::Null);
+            }
         }
         let repaired = repair_literals(t, request);
         if repaired != t {
@@ -493,8 +503,12 @@ pub fn numbered_items(brief: &Value) -> Result<Map<String, Value>, PyFail> {
 }
 
 pub fn check_messages(request: &Value, brief: &Value, runtime: &Value) -> Result<Value, PyFail> {
+    check_messages_for(request, brief, runtime, false)
+}
+
+fn check_messages_for(request: &Value, brief: &Value, runtime: &Value, open: bool) -> Result<Value, PyFail> {
     let rows: Vec<String> = numbered_items(brief)?.iter().map(|(key, t)| format!("{key}. {}", pyv::fstr(t))).collect();
-    let environment = with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref());
+    let environment = job_environment(request, runtime, open);
     let mut user = format!("<request>\n{}\n</request>\n", pyv::fstr(request));
     if !environment.is_empty() {
         user += &format!("<environment>{environment}</environment>\n");
@@ -534,6 +548,10 @@ fn py_min(timeout: &Value, limit: i64) -> Value {
 /// Heavy drops the reworded record numbering (3/3) and one default, Medium nothing. Thinking with the
 /// schema timed out or broke the JSON.
 pub async fn check_brief(model: &Value, request: &Value, brief: &Value, chat: &dyn Chat, timeout: &Value, runtime: &Value) -> Result<(Value, Vec<Value>), PyFail> {
+    check_brief_for(model, request, brief, chat, timeout, runtime, false).await
+}
+
+async fn check_brief_for(model: &Value, request: &Value, brief: &Value, chat: &dyn Chat, timeout: &Value, runtime: &Value, open: bool) -> Result<(Value, Vec<Value>), PyFail> {
     let call = ChatCall {
         timeout: timeout.clone(),
         timeout_keyword: false,
@@ -543,7 +561,7 @@ pub async fn check_brief(model: &Value, request: &Value, brief: &Value, chat: &d
         num_predict: json!(CHECK_TOKENS),
         think_budget: None,
     };
-    let messages = check_messages(request, brief, runtime)?;
+    let messages = check_messages_for(request, brief, runtime, open)?;
     let (reply, _) = chat.chat(model, messages, json!([]), call).await?;
     let bad = || PyFail::raise("ValueError", "invalid_brief_check");
     let content = match pyv::get(&reply, "content") {
@@ -759,7 +777,7 @@ pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, tim
         _ => Map::new(),
     };
     if check {
-        match check_brief(model, request, &brief, chat, &py_min(timeout, CHECK_LIMIT_S), runtime).await {
+        match check_brief_for(model, request, &brief, chat, &py_min(timeout, CHECK_LIMIT_S), runtime, open).await {
             Ok((checked, contradicted)) => {
                 brief = checked;
                 metrics.insert("check".into(), json!(format!("dropped {}", contradicted.len())));
@@ -1019,6 +1037,18 @@ mod tests {
             self.1.lock().unwrap().push(messages);
             let reply = self.0.lock().unwrap().remove(0);
             Box::pin(async move { Ok((json!({"content": reply.to_string()}), json!({}))) })
+        }
+    }
+
+    #[test]
+    fn open_level_leftovers_brief_checker_gets_the_open_environment() {
+        let chat = Scripted(std::sync::Mutex::new(vec![brief(), json!({"contradictions":[]})]), std::sync::Mutex::new(vec![]));
+        crate::bridge::block_on(make_brief_for(&json!("m"), &json!("Make a program."), &json!("node"), &json!(60), &chat, &Value::Null, None, true, &[], true)).unwrap();
+        let calls = chat.1.into_inner().unwrap();
+        assert_eq!(calls.len(), 2);
+        for messages in calls {
+            let user = messages[1]["content"].as_str().unwrap();
+            assert!(user.contains("npm install") && !user.contains("offline mirror"), "{user}");
         }
     }
 
@@ -1291,6 +1321,16 @@ mod tests {
         // open_questions that is not a list stays as it was (Python changes the questions in place).
         let odd = json!({"goal": "G", "requirements": ["R"], "open_questions": {}});
         assert_eq!(sanitize(&odd, &json!("x"), &json!("rust")).unwrap().0["open_questions"], json!({}));
+    }
+
+    #[test]
+    fn open_level_leftovers_keep_package_manager_steps() {
+        let items = json!(["npm install express", "npx jest", "pip install pandas", "pip3 install click", "poetry install", "yarn test"]);
+        let brief = json!({"goal": "G", "requirements": items, "interfaces": [], "open_questions": []});
+        for open in [false, true] {
+            let (cleaned, _) = sanitize_for(&brief, &json!("Make the project"), &json!("python"), open).unwrap();
+            assert_eq!(cleaned["requirements"], if open { items.clone() } else { json!([]) });
+        }
     }
 
     /// At the open level the brief's environment says Cargo package and `cargo run`: an item that says

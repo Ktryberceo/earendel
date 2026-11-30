@@ -176,12 +176,14 @@ pub const TERMINAL_OPEN: &str = "- Paths are relative to the project folder. run
 pub const TERMINAL_PASSAGE: &str = "- Paths are relative to the project workspace. run_check builds and tests the project.\n  run_command is a normal terminal in the project folder: a POSIX shell (pipes, redirects,\n  globs) with the Mac's usual programs (python3, pip, pytest, node, npm, npx, cargo, git, the\n  Unix tools) and your built program. Commands may create and change files anywhere in the project.\n  Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).\n  python3, pip and pytest are one Python, the project's own (build/venv).\n  Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).\n  Programs and tests may call the installed programs as child processes.\n";
 /// The (fenced, open) passages the open terminal's opening swaps ([`instruction_with`]): the terminal
 /// passage, Rust's and Python's libraries, and two of the no-shell instruction (the bench's).
-pub const OPEN_PASSAGES: [(&str, &str); 5] = [
+pub const OPEN_PASSAGES: [(&str, &str); 7] = [
     (TERMINAL_PASSAGE, TERMINAL_OPEN),
     // A Rust program is a Cargo package at the open level (live 2026-11-30: a loose main.rs had no
     // `cargo run`); one main.rs only for a window app on host_support or a request for one main.rs.
     (OPEN_RUST_FENCED, OPEN_RUST),
-    ("- Python: standard library, or libraries installed in build/venv.", "- Python: standard library, or libraries in the project's venv."),
+    ("For a window app, use observe_app", "For a Rust window app using host_support, use observe_app"),
+    ("- Python: standard library, or libraries installed in build/venv. Tests are unittest files in tests/; python_test\n  with an empty path runs them.", "- Python: standard library or libraries in your venv. Use pytest or unittest in tests/."),
+    ("Tests use node:test in *.test.js or *.test.mjs files.", "Use the project’s npm test script or node:test."),
     ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
     ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
 ];
@@ -305,6 +307,12 @@ pub fn open_tools() -> &'static Value {
                     "description": "Optional: how the person uses it beyond the command that starts it: a service's routes (METHOD /path), a library's import and one call (at most 300 characters)."});
             }
             for tool in list.iter_mut() {
+                if tool["function"]["name"] == "run_command" {
+                    let properties = &mut tool["function"]["parameters"]["properties"];
+                    properties["command"]["description"] = json!("Command line, e.g. cargo run -- --count 3 or python3 main.py data.csv | head.");
+                    properties["background"]["description"] = json!("true: start the command and return its id immediately. Read its output and any server address with command_status. One at a time.");
+                    properties["on"]["description"] = json!("previous: run a script on the files as they were before your last change (optional).");
+                }
                 let description = tool["function"]["description"].as_str().unwrap_or("").to_string();
                 let open = OPEN_TOOL_WORDS.iter().fold(description, |text, (fenced, open)| text.replace(fenced, open));
                 tool["function"]["description"] = json!(open);
@@ -315,7 +323,10 @@ pub fn open_tools() -> &'static Value {
 }
 
 /// The (fenced, open) words of the tool descriptions ([`open_tools`]).
-pub const OPEN_TOOL_WORDS: [(&str, &str); 3] = [
+pub const OPEN_TOOL_WORDS: [(&str, &str); 6] = [
+    ("The Mac's usual programs are there (python3, pip, pytest, node, npm, npx, cargo, git, the Unix tools)", "Use programs on the Mac’s PATH"),
+    ("For a window app: run the built app (after rust_build)", "For a Rust window app using host_support: run the built app (after rust_build)"),
+    (" and your built program build/app (rebuilt first when the source changed)", ""),
     (" Outside the project it reaches only what the instructions say (network, folders).", ""),
     ("Build or test the project in the host sandbox and return the real output.", "Build or test the project with its own commands and return the real output."),
     ("how to test in this sandbox", "how to test"),
@@ -334,12 +345,23 @@ pub const OPEN_SKILL_PASSAGES: &[(&str, &str, &str)] = &[
     ("node-http-server", "await listen(server, PORTS[0] ?? 0);          // 0 only outside Earendel: any free port", "await listen(server, 0);                      // any free port"),
     ("node-http-server", "const port = PORTS[1] ?? 8091;", "const port = 8091;"),
     ("node-http-server", "(verified in the sandbox: 4 pass)", "(verified: 4 pass)"),
+    ("debugging", "`ModuleNotFoundError` for your own sibling module: in the strictest terminal, or\n  without a shell, `run_command python3 tool.py` runs Python isolated (`-I`), which does not see\n  the script's folder; keep the code in one file or load the module by path.", "`ModuleNotFoundError` for a sibling module: check its filename and the directory containing the script."),
+    ("python-cli", "A small tool fits in one script. In the job's usual terminal `python3 script.py` runs as in\n  any terminal, so `import helpers` of a sibling file works; in the strictest terminal, and\n  where the instructions say there is no shell, `run_command python3 script.py` starts Python\n  isolated (`-I`) and the script's folder is NOT on `sys.path`. So when a sibling import fails\n  with `ModuleNotFoundError`, keep the code in one file or load the sibling by path (as the test\n  below loads the script); a program meant for others is safest in one file anyway.", "When running `python3 script.py`, the script's directory is on the import path; import sibling modules normally."),
+    ("python-cli", "`python_test` runs `unittest` discovery on `tests/`;", "`python_test` uses pytest when installed in the project's venv and otherwise discovers unittest tests in `tests/`;"),
+    ("rust-tests", "files only under build/", "temporary test files"),
+    ("rust-tests", "never write to `/tmp` (permission denied). Writing a new or changed file anywhere in\n  the project outside `build/` makes the whole check fail with `sources_changed`. Use\n  `std::env::current_dir()?.join(\"build\")` and a name unique to the test (tests run in\n  parallel threads, so two tests must never share one file).", "use a temporary directory or a scratch folder in the project and give each parallel test its own filename."),
+    ("debugging", "`build/app --mode x`", "`cargo run -- --mode x`"),
+    ("debugging", "stale build/app: run rust_build again", "rebuild the executable or use cargo run"),
+    ("debugging", "`build/app` with the smallest stdin", "run it with the smallest stdin"),
+    ("rust-cli", "`build/app --top 3 words.txt`, or `build/app -i`", "`cargo run -- --top 3 words.txt`, or `cargo run -- -i`"),
+    ("verify-like-the-user", "`build/app --top 2 build/one.txt`", "`cargo run -- --top 2 build/one.txt`"),
+    ("verify-like-the-user", "stale build/app: run rust_build again", "rebuild the executable or use cargo run"),
     ("debugging", "not in `EARENDEL_TEST_PORTS`, a child server", "already in use, a child server"),
     ("debugging", "an environment limit (the terminal is closed outside the project: no network beyond the leased loopback ports, no /tmp, only the libraries of the offline mirror);", "an environment limit (a program that is not installed, a port already in use, no network);"),
     ("python-cli", "pandas, click, requests work from `build/venv` (skill offline-packages).", "for pandas, click or requests make a venv (`python3 -m venv .venv`, then `.venv/bin/pip install pandas`)."),
     // A Rust program is a Cargo package at the open level; one main.rs only when the request asks for it.
     ("rust-cli", "Rust command-line program in one main.rs with the standard library:", "Rust command-line program with the standard library:"),
-    ("rust-cli", "The project is a single `main.rs` compiled by `rustc --edition=2021` (profile `rust_build`,\nbinary `build/app`). Everything below is std; when the request names a crate (clap, regex, serde,\nrand), use a Cargo.toml with crates from the offline mirror instead (skill offline-packages).", "The project is a Cargo package: `Cargo.toml` and `src/main.rs` (`cargo build` also writes\n`build/app`; the person runs `cargo run -- ARGS`). A request for one `main.rs` is that one file,\ncompiled by rustc (profile `rust_build`). Everything below is std; for a crate the request names\n(clap, regex, serde, rand), `cargo add clap`."),
+    ("rust-cli", "The project is a single `main.rs` compiled by `rustc --edition=2021` (profile `rust_build`,\nbinary `build/app`). Everything below is std; when the request names a crate (clap, regex, serde,\nrand), use a Cargo.toml with crates from the offline mirror instead (skill offline-packages).", "The project is a Cargo package: `Cargo.toml` and `src/main.rs` (build with `cargo build`, run with `cargo run -- ARGS`). A request for one `main.rs` is that one file,\ncompiled by rustc (profile `rust_build`). Everything below is std; for a crate the request names\n(clap, regex, serde, rand), `cargo add clap`."),
     ("rust-tests", "Rust unit tests in main.rs under #[cfg(test)]:", "Rust unit tests under #[cfg(test)]:"),
     ("rust-tests", "`rust_test` compiles main.rs with `rustc --test` into `build/tests` and runs it. The tests live\nin the same file,", "`cargo test` runs them (`rust_test` compiles a single main.rs with `rustc --test`). The tests live\nin the file they test,"),
     ("rust-tests", "# Rust unit tests that pass in the sandbox", "# Rust unit tests that pass"),
@@ -734,6 +756,61 @@ pub const RUN_ONLY_REFUSAL: &str = "Not done: this request reads as only running
 /// (read 32 KiB, command output 16 KiB per stream), for tools without one (connectors, delegate, rea). The largest
 /// real tool message measured was 34 KB (docs/design/job-context.md).
 pub const TOOL_RESULT_MAX_BYTES: usize = 128 * 1024;
+
+/// A model message has length-labelled verbatim text sections followed by the tool's metadata.
+/// Keeping the metadata last also protects final whitespace in templates that trim the message.
+pub fn model_tool_result(name: &str, result: &Value) -> JR<String> {
+    let mut metadata = result.clone();
+    let mut sections = String::new();
+    let mut section = |key: &str, body: &str| {
+        use std::fmt::Write;
+        writeln!(sections, "{key} {}", body.len()).unwrap();
+        sections.push_str(body);
+        sections.push('\n');
+    };
+    // Repeated calls can include output from an earlier command.
+    for prefix in ["", "earlier."] {
+        let object = if prefix.is_empty() { metadata.as_object_mut() } else { metadata.get_mut("earlier").and_then(Value::as_object_mut) };
+        let Some(fields) = object else { continue };
+        for key in ["content", "stdout", "stderr", "output", "tail", "text"] {
+            if let Some(body) = fields.get(key).and_then(Value::as_str) {
+                section(&format!("{prefix}{key}"), body);
+                fields.remove(key);
+            }
+        }
+    }
+    if name == crate::search_files::NAME {
+        for key in ["matches", "files"] {
+            if let Some(rows) = metadata[key].as_array() {
+                let lines: Vec<_> = rows.iter().filter_map(Value::as_str).collect();
+                if lines.len() == rows.len() {
+                    section(key, &lines.join("\n"));
+                    metadata.as_object_mut().unwrap().remove(key);
+                }
+            }
+        }
+    }
+    if name == "web_search" {
+        if let Some(hits) = metadata["results"].as_array() {
+            let hits: Vec<_> = hits.iter().map(|hit| {
+                ["title", "url", "snippet"].map(|key| hit[key].as_str().unwrap_or("")).join("\n")
+            }).collect();
+            section("results", &hits.join("\n\n"));
+            metadata.as_object_mut().unwrap().remove("results");
+        }
+    }
+    if sections.is_empty() {
+        sections = py::dumps_utf8(result)?;
+    } else {
+        sections.push_str(&py::canonical(&metadata)?);
+    }
+    if sections.len() <= TOOL_RESULT_MAX_BYTES {
+        return Ok(sections);
+    }
+    // The global cap may cut across fields. Label the remaining head and tail as one excerpt.
+    let excerpt = capped_tool_result(&sections);
+    Ok(format!("excerpt {}\n{excerpt}\n{{\"truncated\":true}}", excerpt.len()))
+}
 
 /// A tool message cut to TOOL_RESULT_MAX_BYTES: head and tail, the omitted bytes, how to get the rest.
 pub fn capped_tool_result(text_value: &str) -> String {

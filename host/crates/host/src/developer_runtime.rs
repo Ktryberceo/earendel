@@ -981,7 +981,7 @@ pub fn chained_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<
                         Some(next) => cwd = next,
                         None => continue 'rows,
                     },
-                    [program, file, rest @ ..] if INTERPRETERS.contains(program) && script.is_match(file) && !file.starts_with('/') && !is_test(file) => {
+                    [program, file, rest @ ..] if ((INTERPRETERS.contains(program) && script.is_match(file)) || open_script(program, file, row["backend"] == "open")) && !file.starts_with('/') && !is_test(file) => {
                         if !std::iter::once(file).chain(rest.iter()).filter(|w| *w == file || names_file(w)).all(|w| found(&cwd, w)) {
                             continue 'rows;
                         }
@@ -1390,7 +1390,7 @@ pub fn service_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Valu
         let words: Vec<&str> = line.split_whitespace().collect();
         let skip = words.iter().take_while(|w| pycompat::pyre!(r"^[A-Za-z_]\w*=").is_search(w)).count();
         let names_script = words.get(skip + 1).is_some_and(|w| pycompat::pyre!(r"\.(?:py|js|mjs|cjs|sh|bash|zsh)$").is_search(w));
-        if !and_parts(line).is_some_and(|p| p.len() == 1) || words.len() <= skip || (names_script && script_of(&words[skip..], &[], exists).is_none()) {
+        if !and_parts(line).is_some_and(|p| p.len() == 1) || words.len() <= skip || (names_script && script_of(&words[skip..], &[], exists, row["backend"] == "open").is_none()) {
             continue;
         }
         // Reached by a later clean run while it ran: then it is a service. The address is the person's
@@ -1438,11 +1438,21 @@ fn and_parts(command: &str) -> Option<Vec<String>> {
     (quote.is_none() && parts.iter().all(|p| !p.is_empty())).then_some(parts)
 }
 
+fn open_script(program: &str, file: &str, open: bool) -> bool {
+    open && match program {
+        ".venv/bin/python" | ".venv/bin/python3" | "venv/bin/python" | "venv/bin/python3" => file.ends_with(".py"),
+        "swift" => file.ends_with(".swift"),
+        _ => false,
+    }
+}
+
 /// The words that run a project script: its interpreter and the script's project path.
-fn script_of(words: &[&str], cwd: &[String], exists: &dyn Fn(&str) -> bool) -> Option<(String, String)> {
+fn script_of(words: &[&str], cwd: &[String], exists: &dyn Fn(&str) -> bool, open: bool) -> Option<(String, String)> {
     const INTERPRETERS: [&str; 7] = ["python3", "python", "node", "bash", "sh", "zsh", "build/venv/bin/python3"];
     let (program, file) = (words.first()?, words.get(1)?);
-    if !INTERPRETERS.contains(program) || file.starts_with('/') || !pycompat::pyre!(r"^[\w./-]+\.(?:py|js|mjs|cjs|sh|bash|zsh)$").is_match(file) {
+    let known = INTERPRETERS.contains(program) && pycompat::pyre!(r"^[\w./-]+\.(?:py|js|mjs|cjs|sh|bash|zsh)$").is_match(file);
+    let project_interpreter = open_script(program, file, open) && pycompat::pyre!(r"^[\w./-]+$").is_match(file);
+    if file.starts_with('/') || !(known || project_interpreter) {
         return None;
     }
     let path = joined(cwd, file)?;
@@ -1493,7 +1503,7 @@ fn script_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
             }
             // Leading assignments (`HOME=build/sample bash main.sh`): kept unless they name a removed sample.
             let skip = words.iter().take_while(|w| pycompat::pyre!(r"^[A-Za-z_]\w*=").is_search(w)).count();
-            let Some((program, script)) = script_of(&words[skip..], &cwd, exists) else { continue };
+            let Some((program, script)) = script_of(&words[skip..], &cwd, exists, row["backend"] == "open") else { continue };
             let arguments = &words[skip + 2..];
             if arguments.is_empty() || earendel_job::developer_tools::asks_help(part) {
                 continue;
@@ -1534,7 +1544,7 @@ fn usage_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
         let Some(parts) = and_parts(line) else { continue };
         let Some((program, script)) = parts.iter().find_map(|part| {
             let words: Vec<&str> = part.split_whitespace().collect();
-            (earendel_job::developer_tools::asks_help(part)).then(|| script_of(&words, &[], exists)).flatten()
+            (earendel_job::developer_tools::asks_help(part)).then(|| script_of(&words, &[], exists, row["backend"] == "open")).flatten()
         }) else { continue };
         if script.rsplit('/').next() != name.rsplit('/').next() {
             continue;
@@ -1548,6 +1558,22 @@ fn usage_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
     None
 }
 
+/// A unique app bundle in the project or its build folder, as a shell argument.
+fn window_bundle(root: &std::path::Path) -> Option<String> {
+    let mut matches = [root.to_path_buf(), root.join("build")].into_iter()
+        .filter(|folder| std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()))
+        .filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()) && entry.path().extension().is_some_and(|e| e == "app"))
+        .filter(|entry| entry.path().join("Contents/Info.plist").is_file())
+        .filter_map(|entry| entry.path().strip_prefix(root).ok()?.to_str().map(str::to_string));
+    let name = matches.next()?;
+    if matches.next().is_some() || name.chars().any(char::is_control) {
+        return None;
+    }
+    let escaped = shell_path(&name, "");
+    Some(if name.contains('/') { escaped } else { format!("./{escaped}") })
+}
+
 /// `delivery_parts(contract, desktop_name, example, project_dir)`: what a delivered project is, in a
 /// sentence for the person (S4, 2026-10-28), and how to use it where it already is, in Earendel's project
 /// folder: the Terminal command, with the output of a run the job really made, never an invented one.
@@ -1557,7 +1583,9 @@ fn usage_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
 /// does not apply to this kind of project, no internal terms.
 pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<(String, Vec<String>)> {
     let runtime = py::dget(contract, "runtime")?;
-    let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
+    let packaged_window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
+    let open = contract["open_terminal"] == true;
+    let window = packaged_window || (open && contract["window_app"] == true);
     // A web page at the project's top (prova guidata 2026-11-27, «pong»: an index.html and a
     // small server.py read as a Python command-line program): the page opens by itself beside the
     // chat (ChatBrowser.swift), so the delivery says that, and no Terminal command.
@@ -1568,6 +1596,8 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     if !window && (has_page || py::dget(contract, "role")?.as_str() == Some("frontend")) {
         return Ok((tr("È una pagina web: si apre da sola nel browser accanto alla chat; il globo in alto la riapre, e la trovi anche in Artifacts.").to_string(), Vec::new()));
     }
+    let swift_sources = open && window && root.as_ref().and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|entries|
+        entries.flatten().any(|e| e.path().extension().is_some_and(|ext| ext == "swift") && e.file_type().is_ok_and(|t| t.is_file())));
     let kind = if window {
         tr("un’app con finestra")
     } else {
@@ -1580,6 +1610,8 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         }
     };
     let language = match runtime.as_str() {
+        _ if swift_sources => Some("Swift"),
+        Some("shell") if window => None,
         Some("rust") => Some("Rust"),
         Some("python") => Some("Python"),
         Some("node") => Some("Node"),
@@ -1592,7 +1624,13 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         None => ".".into(),
     });
     let project_dir = project_dir.filter(|d| !d.is_empty());
-    if window {
+    if open && window && !packaged_window {
+        if let (Some(dir), Some(bundle)) = (project_dir, root.as_deref().and_then(window_bundle)) {
+            let how = trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\nopen {bundle}"));
+            return Ok((text, vec![how.trim_start().to_string()]));
+        }
+    }
+    if packaged_window {
         if let Some(name) = desktop_name.filter(|n| !n.is_empty()) {
             return Ok((trf!("{} L’app è sulla Scrivania: {}. Aprila con doppio clic; i sorgenti sono anche in Scarica.", text, name), Vec::new()));
         }
@@ -1662,18 +1700,25 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     };
     // Without a command the host saw run, it does not say what kind of program it is (a library, a
     // program that needs a file): only that it is a project in its language.
-    if command.is_none() && !starts && role.as_str() != Some("frontend") {
+    if command.is_none() && !window && !starts && role.as_str() != Some("frontend") {
         text = trf!("È {}", tr("un progetto"));
         text.push_str(&language.map_or(".".to_string(), |l| format!(" in {l}.")));
     }
+    let root = local_dir(dir, &std::env::var("HOME").unwrap_or_default());
     let (ran, notes) = match &command {
-        Some(c) => person_command(c, &local_dir(dir, &std::env::var("HOME").unwrap_or_default())),
+        Some(c) if open => (c.clone(), Vec::new()),
+        Some(c) => person_command(c, &root),
         None => (String::new(), Vec::new()),
     };
+    let setup = setup_command(&root, cargo).filter(|_| notes.is_empty());
+    let python_setup = open && setup == Some("pip install -r requirements.txt");
+    let project_venv = [".venv", "venv"].into_iter().find(|d| python_setup && root.join(d).join("bin/python").is_file());
+    let venv = project_venv.unwrap_or(".venv");
     // What the person types; the run quoted below stays the one the job made.
     let shown = match ran.strip_prefix("./build/app").filter(|rest| cargo && (rest.is_empty() || rest.starts_with(' '))) {
         Some("") => "cargo run".to_string(),
         Some(args) => format!("cargo run --{args}"),
+        None if python_setup && (ran.starts_with("python3 ") || ran.starts_with("python ")) => format!("{venv}/bin/{ran}"),
         None => ran.clone(),
     };
     // The answer says the one command; the details say where to type it (the `cd` into Application
@@ -1691,11 +1736,18 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     let mut how = Vec::new();
     // The one setup command first, when the project declares dependencies and the person's Terminal does
     // not already find them where the job put them (a fenced level's build/venv, build/node_modules).
-    let setup = setup_command(&local_dir(dir, &std::env::var("HOME").unwrap_or_default()), cargo).filter(|_| notes.is_empty());
+    let setup = setup.map(|cmd| {
+        if python_setup {
+            let create = if project_venv.is_some() { "" } else { "python3 -m venv .venv\n" };
+            format!("{create}. {venv}/bin/activate\npython -m pip install -r requirements.txt")
+        } else {
+            cmd.to_string()
+        }
+    });
     // The `cd` only before the command the answer shows; without one, nothing to type (live 2026-11-30:
     // «Per usarlo, apri il Terminale e scrivi: cd …» over a lone `cd`).
     if command.is_some() {
-        let typed = setup.iter().copied().chain([shown.as_str()]).collect::<Vec<_>>().join("\n");
+        let typed = setup.as_deref().into_iter().chain([shown.as_str()]).collect::<Vec<_>>().join("\n");
         how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{typed}")).trim_start().to_string());
     } else if let Some(setup) = setup {
         how.push(trf!("Per prepararlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{setup}")));
@@ -2538,12 +2590,13 @@ impl<'e> Rt<'e> {
 
     /// [`delivery_parts`] on the turn's contract (a live dict or its JSON).
     /// `cargo_run`: the job built a Cargo package with cargo at the open level.
-    pub fn delivery_parts(&self, contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, cargo_run: bool) -> R<(String, Vec<String>)> {
+    pub fn delivery_parts(&self, contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, cargo_run: bool, open: bool) -> R<(String, Vec<String>)> {
         let mut plain = Map::new();
-        for key in ["runtime", "needs_launch", "role"] {
+        for key in ["runtime", "needs_launch", "role", "window_app"] {
             plain.insert(key.into(), self.get(contract, key)?);
         }
         plain.insert("cargo_run".into(), json!(cargo_run));
+        plain.insert("open_terminal".into(), json!(open));
         delivery_parts(&Value::Object(plain), desktop_name, example, project_dir)
     }
 

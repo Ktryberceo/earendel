@@ -432,7 +432,7 @@ impl Transport for NoTransport {
     }
 }
 
-fn host<'a>(ws: &'a MemWs, cancel: &'a Flag, chat: Option<&'a dyn Callable>, reviewer: Option<&'a dyn Callable>, generator: Option<&'a dyn Callable>) -> Host<'a> {
+fn host<'a>(ws: &'a dyn Workspace, cancel: &'a Flag, chat: Option<&'a dyn Callable>, reviewer: Option<&'a dyn Callable>, generator: Option<&'a dyn Callable>) -> Host<'a> {
     Host {
         workspace: ws,
         cancel,
@@ -493,16 +493,66 @@ fn block<F: std::future::Future>(f: F) -> F::Output {
     crate::bridge::block_on(f)
 }
 
+/// Inspect the actual message, using its byte lengths even if the body contains a host note.
+fn message_result(mut message: &str) -> Value {
+    let mut sections = Vec::new();
+    while !message.starts_with('{') {
+        let (header, rest) = message.split_once('\n').expect("section header");
+        let (name, length) = header.split_once(' ').unwrap();
+        let (body, rest) = rest.split_at(length.parse().unwrap());
+        sections.push((name, body));
+        message = rest.strip_prefix('\n').unwrap();
+    }
+    // The host may append a note after the metadata.
+    let mut result = serde_json::Deserializer::from_str(message).into_iter::<Value>().next().unwrap().unwrap();
+    for (name, body) in sections {
+        if let Some(key) = name.strip_prefix("earlier.") {
+            result["earlier"][key] = json!(body);
+        } else {
+            result[name] = json!(body);
+        }
+    }
+    result
+}
+
 fn tool_results(messages: &Value) -> Vec<Value> {
-    py::list(messages)
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        // A host note ([`crate::tool_loop::Job::host_note`]) follows the result's JSON on its own line.
-        .map(|m| {
-            let content = m["content"].as_str().unwrap();
-            serde_json::from_str(content.split("\n[host] ").next().unwrap_or(content)).unwrap()
-        })
-        .collect()
+    py::list(messages).iter().filter(|m| m["role"] == "tool").map(|m| message_result(m["content"].as_str().unwrap())).collect()
+}
+
+#[test]
+fn model_reads_the_exact_file_bytes_and_reuses_the_same_message() {
+    let source = "α = \"c:\\d\"\t# città\r\n\\n\r\n";
+    let root = std::env::temp_dir().join(format!("earendel-raw-text-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("sample.txt"), source).unwrap();
+    let config = earendel_sandbox::HostConfig { python: "python3".into(), support_dir: None };
+    let ws = crate::job_runner::RustWs::open(&root, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("read_file", json!({"path": "sample.txt"}))]),
+        turn(vec![call("search_files", json!({"pattern": "città"}))]),
+        turn(vec![call("run_command", json!({"command": "cat sample.txt; cat sample.txt >&2"}))]),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(6);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = chat.seen.lock().unwrap();
+    let messages = seen[1].as_array().unwrap();
+    let index = messages.iter().position(|m| m["tool_name"] == "read_file").unwrap();
+    let message = messages[index]["content"].as_str().unwrap();
+    assert!(message.as_bytes().windows(source.len()).any(|window| window == source.as_bytes()), "{message:?}");
+    assert_eq!(message_result(message)["content"].as_str().unwrap().as_bytes(), source.as_bytes());
+    assert_eq!(seen[2].as_array().unwrap()[..=index], messages[..=index]);
+    let found = last_result(&seen[2]);
+    assert_eq!(found["matches"], json!(format!("sample.txt:1: {}", source.lines().next().unwrap())));
+    let command = last_result(&seen[3]);
+    assert_eq!(command["exit_code"], json!(0));
+    assert_eq!(command["stdout"].as_str().unwrap().as_bytes(), source.as_bytes());
+    assert_eq!(command["stderr"].as_str().unwrap().as_bytes(), source.as_bytes());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// A new standalone page or single source file needs no brief; existing work and inputs do. No acceptance contract is
@@ -987,10 +1037,7 @@ fn a_misread_page_contract_does_not_hold_the_program_back() {
 
 /// The newest tool result the model saw in one request.
 fn last_result(messages: &Value) -> Value {
-    let content = py::list(messages).iter().rev().find(|m| m["role"] == "tool").expect("a tool result")["content"].clone();
-    // A host note ("[host] 3 turns are left ...") may follow the JSON on its own line.
-    let text = content.as_str().unwrap();
-    serde_json::from_str(text.split("\n[host]").next().unwrap()).unwrap_or(content)
+    tool_results(messages).pop().expect("a tool result")
 }
 
 /// Diagnostics after a write: the compiler's errors for the written file come back with the
@@ -1508,15 +1555,6 @@ fn a_check_that_left_files_in_its_working_directory_says_why_it_failed() {
     assert_eq!(feedback["detail"], json!(crate::developer_tools::WORKING_DIRECTORY_NOTE));
 }
 
-/// tool_results for replies that may carry text after their JSON (observe_app).
-fn leading_results(messages: &Value) -> Vec<Value> {
-    py::list(messages)
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .map(|m| serde_json::Deserializer::from_str(m["content"].as_str().unwrap()).into_iter::<Value>().next().unwrap().unwrap())
-        .collect()
-}
-
 /// tempi-lavori: a turbine job refused 23 times in a row by a node_check on a main.js the page did
 /// not need. A mandatory check that does not apply to the delivery (its file is missing) never
 /// sends the work back; an observed failure goes back once, never with the same detail twice.
@@ -1592,7 +1630,7 @@ fn a_window_app_that_saves_into_its_working_directory_is_delivered_with_a_note()
     job.init_tool_loop(6);
     let result = block(job.run_tool_loop(&h)).unwrap();
     let seen = chat.seen.lock().unwrap();
-    let observed = leading_results(&seen[3]).last().unwrap().clone();
+    let observed = tool_results(&seen[3]).last().unwrap().clone();
     assert_eq!(observed["working_directory_writes"], json!(["spese.dat"]), "{observed}");
     assert_eq!(observed["detail"], json!(crate::developer_tools::WORKING_DIRECTORY_NOTE));
     assert_eq!(result["ok"], json!(true), "the first finish delivers: {result}");
@@ -1667,11 +1705,11 @@ fn a_job_with_the_web_searches_reads_and_names_its_sources() {
     let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
     assert!(offered.contains(&"web_search".to_string()) && offered.contains(&"read_web_page".to_string()), "{offered:?}");
     let seen = chat.seen.lock().unwrap();
-    let found = leading_results(&seen[1]).last().unwrap().clone();
+    let found = tool_results(&seen[1]).last().unwrap().clone();
     assert_eq!(found["ok"], json!(true), "{found}");
     assert_eq!(found["provider"], json!("duckduckgo"));
-    assert_eq!(found["results"][0]["url"], json!("https://docs.example.org/serde"));
-    let read = leading_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(found["results"], json!("Serde docs\nhttps://docs.example.org/serde\nSerialization."));
+    let read = tool_results(&seen[2]).last().unwrap().clone();
     assert_eq!(read["source"], json!(page_url), "{read}");
     assert!(read["text"].as_str().unwrap().contains("Use serde_json 1.0."));
     assert_eq!(job.st().tl.finish_summary, json!(format!("Uses serde_json.\n\nFonti web: {page_url}")));
@@ -2447,10 +2485,12 @@ fn files_are_written_while_a_background_command_runs() {
 /// Review 2026-11-29: every call but run_command was refused while a background command ran, check_web
 /// included, so the page of a server the job started could not be opened. check_web of a loopback address
 /// (its port) goes through beside it, to the workspace; a check_web of a project page still waits, and
-/// its refusal says how to open the served page.
+/// its refusal says how to open the served page. Leased ports exist only at a fenced level; at the open
+/// level the refusal says to reach the service with curl instead (integration 2026-11-30).
 #[test]
 fn check_web_opens_the_page_a_background_command_serves() {
     let ws = MemWs::with(&[("index.html", "<!DOCTYPE html><html><body>Hi</body></html>"), ("app.py", "print('ok')\n")]);
+    *ws.level.lock().unwrap() = "protected".into();
     *ws.web.lock().unwrap() = Some(json!({"ok": true, "text": "Clic: 1", "status": 200}));
     *ws.background.lock().unwrap() = Some(Arc::new(FakeRun { ports: vec![40001, 40002, 40003], ..FakeRun::default() }));
     let cancel = Flag::default();
@@ -2470,6 +2510,11 @@ fn check_web_opens_the_page_a_background_command_serves() {
     let page = call("check_web", json!({"path": "index.html", "steps": []}));
     assert_eq!(page["reason"], json!("background_running"), "{page}");
     assert!(page["detail"].as_str().unwrap().contains("http://127.0.0.1:PORT/"), "{page}");
+    *ws.level.lock().unwrap() = "open".into();
+    let page = call("check_web", json!({"path": "index.html", "steps": []}));
+    assert_eq!(page["reason"], json!("background_running"), "{page}");
+    let detail = page["detail"].as_str().unwrap();
+    assert!(detail.contains("curl") && !detail.contains("http://127.0.0.1:PORT/"), "{page}");
 }
 
 #[test]
@@ -3248,6 +3293,10 @@ fn delegate_experiment_runs_natively_and_restores_the_sources() {
     let opening = py::list(&seen[1]);
     assert_eq!(opening.len(), 2);
     assert!(opening[1]["content"].as_str().unwrap().contains("Does the build pass with x = 2?"));
+    let tables = chat.tools.lock().unwrap();
+    let helper_run = py::list(&tables[1]).iter().find(|t| t["function"]["name"] == "run_command").unwrap();
+    assert!(helper_run["function"]["description"].as_str().unwrap().contains("PATH"));
+    assert!(!helper_run.to_string().contains("build/app"));
     let report = tool_results(&seen[3]).into_iter().filter(|r| py::has(r, "kind")).last().unwrap();
     assert_eq!(report, json!({"ok": true, "result": "Yes, rust_build passes with x = 2.", "kind": "experiment", "turns": 2,
                               "restored": ["main.rs", "probe.rs"]}));
@@ -4225,6 +4274,19 @@ fn the_plan_stays_in_the_view_after_elision_and_dropping() {
     // A newer plan still in the view: the note does not repeat an old one.
     job.st().tl.plan_exchange = 12;
     assert!(!shown(&job).contains("Your current plan"));
+}
+
+/// A connector can return more than the global cap. Its excerpt still has a valid frame.
+#[test]
+fn a_capped_model_result_names_the_excerpt_and_its_actual_byte_length() {
+    use crate::developer_tools::{model_tool_result, TOOL_RESULT_MAX_BYTES};
+    let large = json!({"ok":true, "content": format!("HEAD{}TAIL", "é".repeat(100_000))});
+    let message = model_tool_result("connector_read", &large).unwrap();
+    assert!(message.len() <= TOOL_RESULT_MAX_BYTES);
+    let shown = message_result(&message);
+    assert_eq!(shown["truncated"], json!(true));
+    let excerpt = shown["excerpt"].as_str().unwrap();
+    assert!(["HEAD", "TAIL", "bytes omitted", "smaller parts"].iter().all(|s| excerpt.contains(s)));
 }
 
 /// ds4 study, idea 5: a tool message over TOOL_RESULT_MAX_BYTES keeps its head and tail and says
@@ -7365,6 +7427,12 @@ fn what_the_model_reads(level: &str) -> (String, String, Value, Vec<(String, Str
 }
 
 fn what_the_model_reads_for(level: &str, runtime: &str, request: &str) -> (String, String, Value, Vec<(String, String)>) {
+    let mut job_contract = contract(runtime);
+    job_contract["request"] = s(request);
+    what_the_model_reads_with_contract(level, job_contract)
+}
+
+fn what_the_model_reads_with_contract(level: &str, job_contract: Value) -> (String, String, Value, Vec<(String, String)>) {
     // One folder per call: two tests reading the same level at once removed each other's manifest
     // (the strict pin then lacked its <packages> line, now and then).
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -7375,14 +7443,13 @@ fn what_the_model_reads_for(level: &str, runtime: &str, request: &str) -> (Strin
     std::fs::write(&manifest, json!({"npm": [{"name": "express", "version": "5.3.0", "ok": true}, {"name": "jest", "version": "30.5.2", "ok": true}]}).to_string()).unwrap();
     let ws = MemWs::with(&[]);
     *ws.level.lock().unwrap() = level.to_string();
+    *ws.web.lock().unwrap() = Some(json!({"ok":true}));
     *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true, "python3": true, "cargo": true, "ffmpeg": false},
         "versions": {"node": "v26.13.1", "npm": "11.20.0", "python3": "Python 3.12.12", "cargo": "cargo 1.95.0"},
         "mirror_manifest": manifest.to_string_lossy()}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
-    let mut board_games = contract(runtime);
-    board_games["request"] = s(request);
-    let job = tool_job(board_games);
+    let job = tool_job(job_contract);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
     let opening = job.opening(&h).unwrap();
@@ -8035,4 +8102,58 @@ fn finish_says_how_to_use_it() {
             assert!(!notes.iter().any(|n| n.contains("an earlier draft")), "replaced: {notes:?}");
         });
     }
+}
+
+#[test]
+fn open_level_leftovers_full_job_texts() {
+    let mut defects = Vec::new();
+    for (kind, runtime, request) in [
+        ("script", "python", "Write a Python script that prints the current date."),
+        ("service", "node", BOARD_GAMES_REQUEST),
+        ("tool", "rust", RUST_CLI_REQUEST),
+        ("page", "python", "Make a single HTML page to display a timetable."),
+        ("window", "shell", "Make a Swift window app with a button."),
+        ("data", "python", "Write a Python script that reads sales.csv and prints monthly totals."),
+    ] {
+        let route = json!({"runtime":runtime, "graphical":kind == "window"});
+        let mut contract = earendel_core::developer_intent::routed_contract(request, &route);
+        if kind == "service" { contract["role"] = s("backend"); }
+        let (system, user, tools, guides) = what_the_model_reads_with_contract("open", contract);
+        let brief = crate::developer_brief::brief_messages_for(&json!(request), &json!(runtime), &Value::Null, None, true).unwrap();
+        if kind == "window" {
+            assert!(user.contains("window app in the requested language") && !user.contains("<shell>"), "{user}");
+            assert!(brief[1]["content"].as_str().unwrap().contains("Swift window app"), "{brief}");
+        }
+        let mut text = format!("{system}\n\n{user}\n\n{}\n\n{}", serde_json::to_string_pretty(&brief).unwrap(), serde_json::to_string_pretty(&tools).unwrap());
+        for (name, body) in guides {
+            text.push_str(&format!("\n\n## {name}\n{body}"));
+        }
+        if let Some(dir) = std::env::var_os("EARENDEL_OPEN_AUDIT_DIR") {
+            std::fs::write(Path::new(&dir).join(format!("{kind}.txt")), &text).unwrap();
+        }
+        for wrong in ["your built program build/app", "stale build/app", "cargo build` also writes", "Tests use node:test in", "Tests are unittest files in tests/",
+                      "files only under build/", "never write to `/tmp`", "in the strictest terminal", "The Mac's usual programs are there",
+                      "For a window app: run the built app (after rust_build)", "with an id and its ports", "on one of its ports"] {
+            if text.contains(wrong) { defects.push(format!("{kind}: {wrong}")); }
+        }
+    }
+    assert!(defects.is_empty(), "{}", defects.join("\n"));
+}
+
+#[test]
+fn open_level_leftovers_reports_actual_server_errors_and_browser_scope() {
+    let ws = MemWs::with(&[("index.html","<title>Clock</title>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"not_a_leased_port"}));
+    ws.results.lock().unwrap().insert("node_test".into(), json!({"ok":false,"exit_code":1,"stderr":"listen EPERM","stdout":""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("node");
+    c["role"] = json!("frontend");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(10);
+    let web = guarded(&job, &h, "check_web", json!({"path":"http://127.0.0.1:3000/","steps":[]}), 1);
+    assert!(web["detail"].as_str().unwrap_or("").contains("curl") && !web.to_string().contains("leased"), "{web}");
+    let result = guarded(&job, &h, "run_check", json!({"profile":"node_test","path":""}), 2);
+    assert!(result["sandbox"].is_null() && result.to_string().contains("EPERM"), "{result}");
 }

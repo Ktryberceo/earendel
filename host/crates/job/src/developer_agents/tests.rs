@@ -213,6 +213,8 @@ fn close_drops_in_flight_streams_promptly() {
 // committed 331522a8 code) and is refused now. Agent passes run under the real sandbox-exec.
 
 struct TestHost {
+    level: String,
+    contract: Value,
     support: Value,
     files: Mutex<Vec<(String, String)>>,
     script: Mutex<Vec<String>>,
@@ -221,6 +223,8 @@ struct TestHost {
 impl TestHost {
     fn new(support: Value, files: &[(&str, &str)], scripts: &[String]) -> TestHost {
         TestHost {
+            level: earendel_sandbox::terminal::DEFAULT_LEVEL.into(),
+            contract: json!({"request": "r", "runtime": "rust"}),
             support,
             files: Mutex::new(files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect()),
             script: Mutex::new(scripts.to_vec()),
@@ -229,6 +233,7 @@ impl TestHost {
 }
 
 impl AgentHost for TestHost {
+    fn terminal(&self) -> &str { &self.level }
     fn prepare_support(&self) -> JR<()> {
         Ok(())
     }
@@ -236,7 +241,7 @@ impl AgentHost for TestHost {
         Ok(self.support.clone())
     }
     fn contract(&self) -> JR<Value> {
-        Ok(json!({"request": "r", "runtime": "rust"}))
+        Ok(self.contract.clone())
     }
     fn model(&self) -> JR<Value> {
         Ok(json!("m"))
@@ -495,4 +500,21 @@ fn the_agents_policy_names_a_folder_with_an_accent_as_itself() {
     let quoted = quote(dir.as_os_str().as_encoded_bytes()).unwrap();
     assert!(quoted.contains("caffè") && !quoted.contains("\\u"), "{quoted}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn open_level_leftovers_external_actor_describes_the_project_checks() {
+    let agent = job(b"/unused");
+    for (runtime, expected) in [("rust", "cargo test"), ("python", "requirements.txt"), ("node", "npm test")] {
+        let mut host = TestHost::new(Value::Null, &[], &[]);
+        host.contract = json!({"runtime":runtime, "request":"Make a program."});
+        let prompt = agent.task(&host).unwrap();
+        assert!(prompt.contains(expected) && !prompt.contains("offline mirror") && !prompt.contains("no npm packages"), "{runtime}: {prompt}");
+        for level in ["protected", "ask", "strict"] {
+            host.level = level.into();
+            let rules = match runtime { "rust" => RUST_RULES.replace("{support_note}", ""), "node" => NODE_RULES.into(), _ => PYTHON_RULES.into() };
+            let prompt = agent.task(&host).unwrap();
+            assert!(prompt.contains(&rules) && prompt.contains("no package installation"), "{runtime} {level}: {prompt}");
+        }
+    }
 }

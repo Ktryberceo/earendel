@@ -1424,8 +1424,15 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         panel.directoryURL = backupsFolder()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        if let type = UTType(filenameExtension: "earendel-backup") { panel.allowedContentTypes = [type] }
+        panel.allowedContentTypes = ["earendel-backup", "gpg"].compactMap { UTType(filenameExtension: $0) }
         guard panel.runModal() == .OK, let archive = panel.url else { return }
+        if archive.lastPathComponent.lowercased().hasSuffix(".tar.gpg") {
+            let legacy = NSAlert()
+            legacy.messageText = L("Ripristina una copia")
+            legacy.informativeText = legacyBackupRecovery()
+            legacy.runModal()
+            return
+        }
         let ask = NSAlert()
         ask.messageText = L("Ripristino questa copia?")
         ask.informativeText = L("Chat, progetti, memoria di Arc e impostazioni tornano come in \(archive.lastPathComponent). Quello che c’è adesso non si cancella: lo sposto in Application Support/Earendel/backups. Earendel ferma la chat, ripristina la copia e si riapre.")

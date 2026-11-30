@@ -1039,7 +1039,11 @@ pub(crate) fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
     }
     if job.web_job(h) {
         if let Some(list) = tools.as_array_mut() {
-            list.push(dt::web_tool());
+            let mut tool = dt::web_tool();
+            if h.workspace.terminal() == "open" {
+                tool["function"]["parameters"]["properties"]["path"]["description"] = json!("Project-relative HTML path (optional for the only HTML page or index.html). For a running service use run_command with curl at the address the service prints.");
+            }
+            list.push(tool);
         }
     }
     crate::connector_tool::extend(&mut tools, h.connectors);
@@ -2073,7 +2077,8 @@ impl Job {
         if !runs.is_empty() {
             parts.push(format!("<check_commands>{}</check_commands>", runs.join(" ")));
         }
-        if self.contract_get("runtime").as_str() == Some("shell") {
+        let window = open && contract["window_app"] == true;
+        if self.contract_get("runtime").as_str() == Some("shell") && !window {
             // What shell_check and shell_test run (collaudo-unica, 2026-11-25): the model has no other source.
             parts.push(crate::developer_agents::SHELL_RULES.replace('\n', " ").replace("Runtime: ", "<shell>").to_string() + "</shell>");
         }
@@ -2103,6 +2108,8 @@ impl Job {
             };
             let verification = if check["profile"] == "check_web" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
             parts.push(format!("<delivery>{destination} Keep the filename the user requested. Paths start at the project root. build/in/ holds read-only attachments. {verification} Call finish when the file is ready.</delivery>"));
+        } else if window {
+            parts.push("<verification>Build the window app in the requested language. Keep a project launcher for the selected runtime when its checks require one. Try opening the window with the command the person will use and report what you observed.</verification>".to_string());
         } else if self.script_only() && !self.tests_wanted() {
             parts.push(format!("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks.{}</verification>", if self.data_inputs().is_empty() { "" } else { " At finish the host runs your last command on the person's file once more." }));
             parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());
@@ -2888,7 +2895,7 @@ impl Job {
         }
         if matches!(name, "run_check" | "run_command") && !py::truthy(get(&result, "ok")) {
             let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
-            if let Some(note) = listen_note(&output) {
+            if let Some(note) = (h.workspace.terminal() != "open").then(|| listen_note(&output)).flatten() {
                 result = py::merge(&result, &dict(vec![("sandbox", s(note))]));
             }
             if let Some(note) = still_open_note(&output, py::truthy(get(&result, "timed_out")), get(&result, "reason").as_str()) {
@@ -3190,7 +3197,7 @@ impl Job {
                     && !(name == "check_web" && earendel_sandbox::web::loopback_port(&py::str_or_empty(&arg("path"))).is_some()) =>
             {
                 let id = self.background_running().unwrap_or(0);
-                let web = if name == "check_web" { " check_web can open the page it serves: path http://127.0.0.1:PORT/ on one of its ports." } else { "" };
+                let web = if name == "check_web" && h.workspace.terminal() == "open" { " Use run_command with curl at the service address, or stop the service and check its project HTML." } else if name == "check_web" { " check_web can open the page it serves: path http://127.0.0.1:PORT/ on one of its ports." } else { "" };
                 Ok((Some(dict(vec![
                     ("ok", json!(false)),
                     ("reason", Reason::BackgroundRunning.value()),
@@ -3979,7 +3986,11 @@ impl Job {
         };
         let started = monotonic();
         let print = crate::static_delivery::print_requested(self.contract_get("request").as_str().unwrap_or(""));
-        let result = h.workspace.check_web(path.clone(), steps, h.cancel.as_value(), print).await?;
+        let mut result = h.workspace.check_web(path.clone(), steps, h.cancel.as_value(), print).await?;
+        if h.workspace.terminal() == "open" && result["reason"] == "not_a_leased_port" {
+            result["reason"] = json!("project_page_required");
+            result["detail"] = json!("Give check_web the project-relative HTML path. To test a running service, use run_command with curl at the address it prints.");
+        }
         self.spent("web", started);
         self.history_push(dict(vec![
             ("phase", s("web")),
@@ -4044,6 +4055,9 @@ impl Job {
 
     pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
         if !py::truthy(&self.contract_get("needs_launch")) || !h.workspace.has("observe_app") {
+            if h.workspace.terminal() == "open" && self.contract_get("window_app") == true {
+                return Ok(dict(vec![("ok", json!(false)), ("reason", s("observation_unavailable")), ("detail", s("observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."))]));
+            }
             return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_window_app")), ("detail", s("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."))]));
         }
         let raw = py::str_of(seconds);
@@ -4764,7 +4778,7 @@ impl Job {
             py::set(&mut feedback, "host_note", s(&note));
         } else if let Some(note) = (opened && !py::truthy(get(&result, "ok"))).then(|| self.offline_copy_note(h, command, &output)).flatten() {
             py::set(&mut feedback, "host_note", s(&note));
-        } else if let Some(note) = (!py::truthy(get(&result, "ok"))).then(|| self.served_port_note(&output)).flatten() {
+        } else if let Some(note) = (!opened && !py::truthy(get(&result, "ok"))).then(|| self.served_port_note(&output)).flatten() {
             py::set(&mut feedback, "host_note", s(&note));
         } else if let Some(kind) = wall {
             let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
@@ -6499,7 +6513,7 @@ impl Job {
                             let assistant = json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": path, "content": placeholder}}}]});
                             let mut shown = refusal.clone();
                             py::set(&mut shown, "refused_before_content", json!(true));
-                            let text_value = py::dumps_utf8(&shown)?;
+                            let text_value = dt::model_tool_result("write_file", &shown)?;
                             self.add_exchange(vec![
                                 (assistant.clone(), Some(assistant)),
                                 (dict(vec![("role", s("tool")), ("tool_name", s("write_file")), ("content", s(&text_value))]), None),
@@ -6815,7 +6829,7 @@ impl Job {
                     }
                 }
                 self.history_push(row);
-                let text_value = dt::capped_tool_result(&py::dumps_utf8(&result)?);
+                let text_value = dt::model_tool_result(&name, &result)?;
                 let mut short = Map::new();
                 for key in ["ok", "reason", "path", "stage", "profile", "exit_code", "sha256"] {
                     if py::has(&result, key) {

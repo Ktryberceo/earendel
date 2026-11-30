@@ -6,7 +6,7 @@ contribution today.
 ## Reporting a problem
 
 Open an issue with: what you asked Arc, what you got, what you expected, the Earendel version
-(Earendel › About), your Mac (chip and memory), the selected role and the actual model name.
+(Earendel › About), your Mac (chip and memory), the selected role and the actual model name. Include the build revision if known, the terminal level for a job, and how you opened or exercised the delivered file. For a follow-up, include the original request and whether the change reached the same project.
 For a project job, check its [action journal](host/crates/job/src/journal.rs) under `.earendel/journal/`. Review any excerpt for personal content before sharing it. For a security issue, follow the [private reporting guidance](SECURITY.md).
 
 ## Changing the code
