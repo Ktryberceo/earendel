@@ -2399,9 +2399,15 @@ impl Job {
     /// What a writer's refusal code means and what to do next, in plain words (audit 2026-11-29: the
     /// model read `restricted_file` alone and tried other names for several slow turns). None for a
     /// code that needs no sentence.
-    pub fn write_refusal_detail(&self, reason: &str) -> Option<String> {
+    pub fn write_refusal_detail(&self, reason: &str, open: bool) -> Option<String> {
         let cfg = self.cfg();
         Some(match reason {
+            // At the open level only the tool folders are refused (paths::open_parts): the sentence
+            // says that and where the file goes (live test 2026-11-30: it named .env, written freely there).
+            "restricted_file" if open => {
+                let make = if self.a().shell { ", or make it in build/ with run_command" } else { "" };
+                format!("write_file never writes in build/, node_modules/, target/, __pycache__/ or .earendel/ (the commands', the tools' and the host's folders): put the file elsewhere in the project, test data in tests/data/ or samples/{make}.")
+            }
             "restricted_file" => {
                 let build = if self.a().shell {
                     "a file under build/ (test data, scratch output) is made with run_command, for example mkdir -p build/data && printf 'a,b\\n' > build/data/sample.csv"
@@ -2455,11 +2461,11 @@ impl Job {
                     py::set(&mut failure, "detail", detail.clone());
                     // A content over the size of one file is caught by the plan's own limits.
                     if get(detail, "reason").as_str() == Some("limit_exceeded") && py::str_of(get(detail, "field")).ends_with(".content") {
-                        if let Some(hint) = self.write_refusal_detail("file_too_large") {
+                        if let Some(hint) = self.write_refusal_detail("file_too_large", h.workspace.terminal() == "open") {
                             py::set(&mut failure, "hint", s(&hint));
                         }
                     }
-                } else if let Some(detail) = self.write_refusal_detail(error.message()) {
+                } else if let Some(detail) = self.write_refusal_detail(error.message(), h.workspace.terminal() == "open") {
                     py::set(&mut failure, "detail", s(&detail));
                 }
                 return Ok(Some(failure));
@@ -3744,7 +3750,7 @@ impl Job {
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
-                if let Some(detail) = self.write_refusal_detail(&reason) {
+                if let Some(detail) = self.write_refusal_detail(&reason, h.workspace.terminal() == "open") {
                     py::set(&mut failure, "detail", s(&detail));
                 }
                 return Ok(failure);

@@ -41,7 +41,9 @@ real compiler and test output after each step, and fixing what fails.
    fix their cause, and run the check again.
 3. Use apply_edit for local fixes. Its old text must be copied exactly from the
    current file and occur exactly once. Use write_file for new files; a file holds
-   at most 128 KB, so split a larger program into modules.
+   at most 128 KB, so split a larger program into modules. write_file never writes in build/,
+   node_modules/, target/, __pycache__/ or .earendel/ (the commands', the tools' and the host's
+   folders): test data goes in tests/data/ or samples/.
    A file the project had before this job, or any file once the work came back
    for a problem, is changed with apply_edit, one call per place: its whole
    rewrite (40 lines or more) costs minutes and is refused at first, as soon as

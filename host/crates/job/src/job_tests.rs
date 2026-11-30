@@ -6691,7 +6691,14 @@ fn a_refused_write_says_why_and_what_to_do() {
     let build = guarded(&job, &h, "write_file", json!({"path": "build/test_data.txt", "content": "a,b\n"}), 1);
     assert_eq!(build["reason"], json!("restricted_file"), "{build}");
     let detail = py::str_of(&build["detail"]);
-    assert!(detail.contains("build/") && detail.contains("run_command") && detail.contains(".env"), "{detail}");
+    // At the open level (the default) .env is written like any file: the sentence names only the tool
+    // folders (live test 2026-11-30); a fenced level still names the hidden and secret names it refuses.
+    assert!(detail.contains("build/") && detail.contains("run_command") && !detail.contains(".env"), "{detail}");
+    *ws.level.lock().unwrap() = "strict".into();
+    let fenced = guarded(&job, &h, "write_file", json!({"path": "build/test_data2.txt", "content": "a,b\n"}), 5);
+    let fenced_detail = py::str_of(&fenced["detail"]);
+    assert!(fenced_detail.contains("build/") && fenced_detail.contains(".env"), "{fenced_detail}");
+    *ws.level.lock().unwrap() = String::new();
     let dotted = guarded(&job, &h, "write_file", json!({"path": "./util.py", "content": "X = 1\n"}), 2);
     assert_eq!(dotted["ok"], json!(true), "{dotted}");
     assert!(ws.files.lock().unwrap().contains_key("util.py"));
@@ -7449,4 +7456,24 @@ fn a_media_request_is_told_the_file_is_the_delivery() {
     assert!(user.contains(crate::tool_loop::MEDIA_NOTE), "{user}");
     let (_, user, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
     assert!(!user.contains("<deliverable>"), "{user}");
+}
+
+/// Live test 2026-11-30, item 7 (turns T8-T9, 4.7 min): at the open level `write_file build/make_sample.py`
+/// was refused with a sentence naming `.env` and secret-looking names (written freely at that level), and
+/// nothing had said before that write_file never writes in build/. The opening says where test data
+/// goes, and the open level's refusal says in one sentence why and where to put the file instead.
+#[test]
+fn a_write_under_build_is_explained_before_and_after_at_the_open_level() {
+    let (system, _, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+    assert!(system.contains("write_file never writes in build/") && system.contains("tests/data/"), "{system}");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let build = guarded(&job, &h, "write_file", json!({"path": "build/make_sample.py", "content": "print(2)\n"}), 1);
+    assert_eq!(build["reason"], json!("restricted_file"), "{build}");
+    let detail = py::str_of(&build["detail"]);
+    assert!(detail.contains("tests/data/") && detail.contains("run_command") && !detail.contains(".env"), "{detail}");
 }
