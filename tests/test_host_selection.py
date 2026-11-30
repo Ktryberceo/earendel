@@ -487,6 +487,59 @@ class EngineStart(unittest.TestCase):
             self.assertEqual((support / 'engine.log').read_text(), 'started\n')
 
 
+class StaleHelpers(unittest.TestCase):
+    """Live 2026-11-30: after quitting dist-alpha-f711d93c its `earendel-host resident hold` lived for hours
+    beside the next build. A start ends Earendel's own helpers left by another bundle whose app no longer
+    runs, and nothing else: its own bundle's, a running build's, a program outside a bundle. The processes
+    are copies of /bin/sleep in a scratch folder; the scan sees only them (earendel_processes replaced)."""
+
+    def test_only_helpers_of_a_bundle_whose_app_is_gone_are_ended(self):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp).resolve()
+            def program(path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy('/bin/sleep', path)
+                return subprocess.Popen([str(path), '120'])
+            own = temp / 'Own.app/Contents/Resources'
+            started = {
+                'stale host': program(temp / 'Old.app/Contents/Resources/earendel-host'),
+                'stale engine': program(temp / 'Old.app/Contents/Resources/earendel-engine'),
+                'own engine': program(own / 'earendel-engine'),
+                'running build app': program(temp / 'Live.app/Contents/MacOS/Earendel'),
+                'running build host': program(temp / 'Live.app/Contents/Resources/earendel-host'),
+                'outside a bundle': program(temp / 'loose/Contents/Resources/earendel-host'),
+            }
+            # The stale engine's own child (its llama-server guard, the same executable): its parent ends it.
+            guard_parent = temp / 'Older.app/Contents/Resources/earendel-engine'
+            guard_parent.parent.mkdir(parents=True)
+            shutil.copy('/bin/bash', guard_parent)
+            started['stale engine with a guard'] = subprocess.Popen(
+                [str(guard_parent), '-c', f'"{guard_parent}" -c "sleep 120; :" & echo $! > "{temp}/guard"; wait'])
+            try:
+                time.sleep(0.5)
+                guard = int((temp / 'guard').read_text())
+                pids = ','.join([str(p.pid) for p in started.values()] + [str(guard)])
+                script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={own}',
+                                    function('bundle_app_running'), function('retire_stale_helpers'),
+                                    f'earendel_processes() {{ /bin/ps -ww -o pid=,ppid=,comm= -p {pids}; }}',
+                                    'retire_stale_helpers'])
+                result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin'},
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                ended = {name for name, p in started.items() if p.poll() is not None}
+                self.assertEqual(ended, {'stale host', 'stale engine', 'stale engine with a guard'})
+                os.kill(guard, 0)  # not signalled: still there (its parent would have ended it)
+            finally:
+                try:
+                    os.kill(int((temp / 'guard').read_text()), signal.SIGKILL)
+                except (OSError, ValueError):
+                    pass
+                for p in started.values():
+                    if p.poll() is None:
+                        p.kill()
+                    p.wait()
+
+
 class ModelPortTaken(unittest.TestCase):
     """The embedded engine's address is one setting (host/crates/address): when another program
     (Ollama) holds 11434 the engine binds the next free port and records it, and the setup waits for

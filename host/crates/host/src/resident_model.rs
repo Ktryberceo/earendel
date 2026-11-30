@@ -531,11 +531,9 @@ impl Resident<'_> {
         if std::env::var("EARENDEL_RESIDENT_ASSUME_OPEN").as_deref() == Ok("1") {
             return Ok(true);
         }
-        match self.sys.run(&["pgrep", "-x", "Earendel"], 5.0) {
-            Ok(done) => Ok(done.returncode == 0),
-            Err(e) if e.is("OSError") || e.is("TimeoutExpired") => Ok(false),
-            Err(e) => Err(e),
-        }
+        // The app of this monitor's own bundle, not any app named Earendel (live 2026-11-30: a
+        // monitor outlived its app by hours beside a newer build).
+        Ok(crate::app_watch::app_running("Earendel"))
     }
 
     fn present(&self) -> PyResult<Vec<Value>> {
