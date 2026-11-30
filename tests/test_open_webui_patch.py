@@ -181,7 +181,7 @@ class OpenWebUIPatch(unittest.TestCase):
         chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}' + pw.QUEUE_OLD + 'x){}', encoding='utf-8')
         (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;', encoding='utf-8')
         markdown = site / pw.FRONTEND / 'chunks' / 'Md34Ef.js'
-        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};', encoding='utf-8')
+        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};' + pw.GROUP_NAME_OLD, encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
         self.assertIn(pw.TILDE_NEW, markdown.read_text(encoding='utf-8'))
         self.assertIn('if(q||Q||g()){if(g())', chunk.read_text(encoding='utf-8'))
@@ -194,6 +194,17 @@ class OpenWebUIPatch(unittest.TestCase):
         self.assertNotEqual(pw.apply(site), [], 'applied twice: the anchors are gone, the build stops')
         self.assertIn('patch_open_webui.py', (ROOT / 'scripts/bundle-open-webui.sh').read_text(encoding='utf-8'))
 
+
+    def test_explored_displays_the_decoded_name_once(self):
+        import subprocess
+        anchor = 'const ae=((Ze=ve==null?void 0:ve.attributes)==null?void 0:Ze.name)??"tool";'
+        code = next((new for _, old, new in pw.FRONTEND_PATCHES if old == anchor), anchor)
+        # Gt is the pinned chunk's HTML-entity decoder, already used for arguments and results.
+        script = ("const Gt=s=>s.replaceAll('&quot;', '\"').replaceAll('&amp;', '&');"
+                  "const ve={attributes:{name:'ls &quot;A &amp; B&quot; &amp;quot;'}}; let Ze;"
+                  + code + "process.stdout.write(ae)")
+        result = subprocess.check_output(['node', '-e', script], text=True)
+        self.assertEqual(result, 'ls "A & B" &quot;')
 
     def test_stop_always_asks_the_server_to_stop_a_saved_chat(self):
         """Build 23: Stop on a project job sent nothing, because Open WebUI asked the server only with
