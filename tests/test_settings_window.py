@@ -137,7 +137,9 @@ class ModelCatalogEnglish(unittest.TestCase):
         badges = ['Ci sta sul tuo Mac', 'Troppo grande per questo Mac', 'Contesto 256K pieno', 'Contesto fino a %@K', 'Vede le immagini', 'Consigliato']
         missing = [t for t in abouts + badges if f'"{t}" =' not in table]
         self.assertEqual(missing, [], 'add these to packaging/en.lproj/Localizable.strings')
-        section = (root / 'packaging/SettingsSections.swift').read_text()
-        self.assertIn('func catalogText(', section)
+        # The helper lives with the language code (L10n.swift) so every check program that reads cloud
+        # models compiles with it.
+        language = (root / 'packaging/L10n.swift').read_text()
+        self.assertIn('func catalogText(', language)
         window = (root / 'packaging/SettingsWindow.swift').read_text()
         self.assertIn('catalogText(offer.about)', window)
