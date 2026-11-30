@@ -420,4 +420,80 @@ class ResultTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('PowerPoint', result)
 
 
+class ReplaceTests(unittest.IsolatedAsyncioTestCase):
+    """Live 2026-11-30 (item 2): «make the total bold and add VAT at 22%» produced a second invoice.pdf beside
+    the first. The same name written again in the same chat replaces the file the tool made: one file."""
+
+    async def asyncSetUp(self):
+        writer.WRITTEN.clear()
+        writer.IN_FLIGHT.clear()
+
+    async def write(self, message, content, emitted):
+        async def emit(event):
+            emitted.append(event)
+        return json.loads(await writer.Tools().write_file(
+            'invoice.pdf', content, __user__={'id': 'user'}, __event_emitter__=emit,
+            __metadata__={'chat_id': 'chat-1', 'message_id': message}))
+
+    async def test_the_same_name_in_the_same_chat_replaces_the_earlier_file(self):
+        stored, replaced, asked, emitted = [], [], [], []
+        async def store(name, data, user):
+            stored.append(data)
+            return 'first-id'
+        async def earlier(chat_id, user_id, name):
+            asked.append((chat_id, user_id, name))
+            return 'first-id' if stored else None
+        async def replace(file_id, name, data):
+            replaced.append((file_id, name, data))
+            return file_id
+        with patch.object(writer, 'store', store), patch.object(writer, 'earlier_file', earlier), \
+                patch.object(writer, 'replace', replace):
+            first = await self.write('answer-1', '# Invoice\n\nTotal due: EUR 240', emitted)
+            second = await self.write('answer-2', '# Invoice\n\n**Total due: EUR 292.80**', emitted)
+        self.assertNotIn('replaced', first)
+        self.assertEqual(len(stored), 1, 'no second file is stored')
+        self.assertEqual([(f, n) for f, n, _d in replaced], [('first-id', 'invoice.pdf')])
+        self.assertTrue(replaced[0][2].startswith(b'%PDF'))
+        self.assertEqual(asked[-1], ('chat-1', 'user', 'invoice.pdf'))
+        self.assertTrue(second['replaced'])
+        self.assertEqual(second['file']['id'], 'first-id')
+        self.assertIn('replaced', second['note'] if writer.earendel_english() else writer.ENGLISH[writer.REPLACED_NOTE])
+        self.assertIn('[invoice.pdf](/api/v1/files/first-id/content)', second['note'])
+        self.assertEqual([e['data']['files'][0]['id'] for e in emitted], ['first-id', 'first-id'],
+                         'the latest answer shows the one file')
+
+    async def test_only_a_file_this_tool_wrote_in_this_chat_for_this_person_is_found(self):
+        from types import ModuleType, SimpleNamespace
+        history = {'messages': {
+            'u1': {'role': 'user', 'timestamp': 1, 'files': [{'type': 'file', 'id': 'upload', 'name': 'invoice.pdf'}]},
+            'a1': {'role': 'assistant', 'timestamp': 2, 'files': [{'type': 'file', 'id': 'made-1', 'name': 'invoice.pdf'}]},
+            'a2': {'role': 'assistant', 'timestamp': 3, 'files': [{'type': 'file', 'id': 'other', 'name': 'notes.pdf'},
+                                                                  {'type': 'file', 'id': 'image', 'name': 'invoice.pdf'}]}}}
+        files = {'upload': SimpleNamespace(user_id='user', meta={'name': 'invoice.pdf'}),
+                 'made-1': SimpleNamespace(user_id='user', meta={writer.WRITTEN_MARK: True}),
+                 'image': SimpleNamespace(user_id='user', meta={}),
+                 'other': SimpleNamespace(user_id='user', meta={writer.WRITTEN_MARK: True})}
+        chats = ModuleType('open_webui.models.chats')
+        async def get_chat(chat_id):
+            return SimpleNamespace(user_id='user', chat={'history': history}) if chat_id == 'chat-1' else None
+        chats.Chats = SimpleNamespace(get_chat_by_id=get_chat)
+        models = ModuleType('open_webui.models.files')
+        async def get_file(file_id):
+            return files.get(file_id)
+        models.Files = SimpleNamespace(get_file_by_id=get_file)
+        with patch.dict(sys.modules, {'open_webui': ModuleType('open_webui'), 'open_webui.models': ModuleType('open_webui.models'),
+                                      'open_webui.models.chats': chats, 'open_webui.models.files': models}):
+            self.assertEqual(await writer.earlier_file('chat-1', 'user', 'invoice.pdf'), 'made-1')
+            self.assertIsNone(await writer.earlier_file('chat-2', 'user', 'invoice.pdf'), 'another chat')
+            self.assertIsNone(await writer.earlier_file('chat-1', 'someone-else', 'invoice.pdf'), 'another person')
+            self.assertIsNone(await writer.earlier_file('chat-1', 'user', 'budget.xlsx'))
+            files['made-1'].meta = {}
+            self.assertIsNone(await writer.earlier_file('chat-1', 'user', 'invoice.pdf'),
+                              'a file the tool did not write (an upload, an image) is never replaced')
+
+    async def test_without_open_webui_nothing_is_found(self):
+        with patch.dict(sys.modules, {'open_webui': None}):
+            self.assertIsNone(await writer.earlier_file('chat-1', 'user', 'invoice.pdf'))
+
+
 if __name__ == '__main__': unittest.main()

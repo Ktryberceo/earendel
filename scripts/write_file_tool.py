@@ -215,6 +215,9 @@ NO_PPTX = ('Non ho creato il file: PowerPoint (.pptx) non è disponibile qui. Po
 PDF_UNREADABLE = 'Non ho creato il file: il PDF prodotto non si riapre con il suo testo.'
 CREATED_NOTE = ('Il file {name} esiste ed è allegato alla risposta: non chiamare di nuovo write_file per questo file. '
                 'Nella risposta metti questo link, che lo apre: [{name}]({link})')
+REPLACED_NOTE = ('Il file {name} ha sostituito quello con lo stesso nome già in questa chat: la chat ha un solo {name}, '
+                 'questo. Non chiamare di nuovo write_file per questo file. Nella risposta di\' che l\'hai aggiornato e '
+                 'metti questo link, che lo apre: [{name}]({link})')
 # What the tools answer the model and the person in the English app (2026-11-29), keyed by the Italian.
 ENGLISH = {
     TOTALS_NOTE: 'The sums in "totals" are exact sums over all {} rows found, the ones not shown included: use them as they are.',
@@ -239,6 +242,9 @@ ENGLISH = {
     PDF_UNREADABLE: 'I did not create the file: the PDF produced does not open again with its text.',
     CREATED_NOTE: 'The file {name} exists and is attached to the answer: do not call write_file again for this file. '
                   'Put this link, which opens it, in your answer: [{name}]({link})',
+    REPLACED_NOTE: 'The file {name} replaced the one with the same name already in this chat: the chat has one {name}, '
+                   'this one. Do not call write_file again for this file. In your answer say you updated it and '
+                   'put this link, which opens it: [{name}]({link})',
     'Non ho creato niente: serve un nome di file, per esempio nota.txt.': 'I created nothing: a file name is needed, for example note.txt.',
     'Non ho creato niente: il testo è troppo lungo.': 'I created nothing: the text is too long.',
 }
@@ -366,7 +372,7 @@ class Tools:
     ) -> str:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
-        :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
+        :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py; per cambiare un file già creato in questa chat usa lo stesso nome: lo sostituisce
         :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e pptx scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga *** per una linea, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
@@ -437,8 +443,12 @@ class Tools:
             if guarded and not matches_skill_receipt(result, skill, payload):
                 return denied('input_mismatch')
             return completed(result)
+        # The same name written again in this chat replaces the file the tool made before (live
+        # 2026-11-30: «make the total bold» gave a second invoice.pdf beside the first): one file, the latest.
+        chat_id = str(metadata.get('chat_id') or '')
         try:
-            file_id = await store(name, payload, __user__)
+            earlier = None if guarded or not chat_id else await earlier_file(chat_id, user_id, name)
+            file_id = await replace(earlier, name, payload) if earlier else await store(name, payload, __user__)
         except asyncio.CancelledError:
             fail_write(key)
             raise
@@ -455,7 +465,9 @@ class Tools:
         # The model reads that the file exists and how the person opens it, so it links it and stops
         # retrying (live 2026-11-29: three calls for one PDF). The loader opens this link in the app.
         link = f"/api/v1/files/{file_id}/content"
-        opened = {} if guarded else {'link': link, 'note': say(CREATED_NOTE).format(name=name, link=link)}
+        opened = {} if guarded else {'link': link, 'note': say(REPLACED_NOTE if earlier else CREATED_NOTE).format(name=name, link=link)}
+        if earlier:
+            opened['replaced'] = True
         result = json.dumps({'ok': True, 'operation': 'write_file', 'file': card,
                              'sha256': hashlib.sha256(payload).hexdigest(), **opened,
                              **({'skill_id': skill['skill_id'], 'skill_version': skill['skill_version']} if guarded else {})}, ensure_ascii=False)
@@ -529,6 +541,48 @@ def prepare(path: str, content: str) -> tuple[str, bytes]:
     return name, payload
 
 
+# Marks a file this tool stored, so that only its own files are ever replaced (never a person's upload).
+WRITTEN_MARK = 'earendel_written'
+
+
+async def earlier_file(chat_id: str, user_id: str, name: str):
+    """The id of the latest file named `name` this tool wrote in this chat for this person, or None.
+    Read from the saved chat: the files attached to its answers, each checked in Open WebUI's files."""
+    try:
+        from open_webui.models.chats import Chats
+        from open_webui.models.files import Files
+        chat = await Chats.get_chat_by_id(chat_id)
+        if chat is None or str(getattr(chat, 'user_id', '')) != user_id:
+            return None
+        messages = (((chat.chat or {}).get('history') or {}).get('messages') or {}).values()
+        found = sorted(((message.get('timestamp') or 0, item['id']) for message in messages
+                        if isinstance(message, dict) and message.get('role') == 'assistant'
+                        for item in message.get('files') or []
+                        if isinstance(item, dict) and item.get('type') == 'file' and item.get('name') == name and item.get('id')),
+                       reverse=True)
+        for _when, file_id in found:
+            file = await Files.get_file_by_id(file_id)
+            if file is not None and str(file.user_id) == user_id and (file.meta or {}).get(WRITTEN_MARK):
+                return file_id
+    except Exception:
+        return None
+    return None
+
+
+async def replace(file_id: str, name: str, payload: bytes) -> str:
+    """The stored bytes of the earlier file `file_id` replaced by `payload`; its id stays, so every link
+    and card of it in the chat opens the latest."""
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+
+    file = await Files.get_file_by_id(file_id)
+    if file is None:
+        raise RuntimeError("File to replace is gone")
+    Storage.upload_file(io.BytesIO(payload), os.path.basename(file.path), {"OpenWebUI-File-Id": file_id})
+    await Files.update_file_metadata_by_id(file_id, {"size": len(payload), "name": name})
+    return file_id
+
+
 async def store(name: str, payload: bytes, user) -> str:
     from open_webui.models.files import FileForm, Files
     from open_webui.storage.provider import Storage
@@ -556,6 +610,7 @@ async def store(name: str, payload: bytes, user) -> str:
                 "name": name,
                 "content_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
                 "size": len(payload),
+                WRITTEN_MARK: True,
             },
         ),
     )
@@ -1712,7 +1767,7 @@ TOOL_DOCS_EN = {
 :param limit: Optional: how many rows to show, at most 200
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
-:param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py
+:param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py; to change a file already made in this chat use the same name: it replaces it
 :param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and pptx write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a *** line for a rule, a --- line for a new page or slide): the tool makes the real file. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
 """,
 }
