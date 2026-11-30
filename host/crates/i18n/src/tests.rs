@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 fn forced<T>(english: bool, f: impl FnOnce() -> T) -> T {
@@ -402,52 +402,43 @@ fn placeholders(text: &str) -> Vec<String> {
 }
 
 fn same_values(key: &str, english: &str, formatted: bool) -> Result<(), String> {
-    let (it, en) = (placeholders(key), placeholders(english));
-    if formatted {
-        if let Some(named) = it.iter().find(|p| {
-            let index = p.split(':').next().unwrap();
-            !index.is_empty() && index.parse::<usize>().is_err()
-        }) {
-            return Err(format!("trf! key uses a named value {{{named}}}: pass it as an argument"));
-        }
-        // The values the Italian takes: `{}` in order, `{N}` by number (`{0}` twice is one value).
-        let indices = |ps: &[String]| -> Result<BTreeSet<usize>, String> {
-            let mut next = 0;
-            let mut out = BTreeSet::new();
-            for p in ps {
-                let index = p.split(':').next().unwrap();
-                out.insert(if index.is_empty() {
+    fn arguments(text: &str, formatted: bool) -> Result<Vec<String>, String> {
+        let mut values = placeholders(text);
+        if formatted {
+            let mut next = 0usize;
+            let mut used = HashSet::new();
+            for value in &mut values {
+                let (index, precision) = value.split_once(':').unwrap_or((value, ""));
+                let at = if index.is_empty() {
                     next += 1;
                     next - 1
                 } else {
-                    index.parse::<usize>().map_err(|_| format!("named value {{{p}}}"))?
-                });
+                    index.parse::<usize>().map_err(|_| format!("trf! uses a named argument {{{value}}}"))?
+                };
+                used.insert(at);
+                *value = format!("{at}:{precision}");
             }
-            Ok(out)
-        };
-        let count = indices(&it)?.len();
-        let mut next = 0;
-        let mut used = BTreeSet::new();
-        for p in &en {
-            let index = p.split(':').next().unwrap();
-            let at = if index.is_empty() {
-                next += 1;
-                next - 1
-            } else {
-                index.parse::<usize>().map_err(|_| format!("English uses a named value {{{p}}}"))?
-            };
-            used.insert(at);
+            if used.iter().any(|&index| index >= used.len()) {
+                return Err(format!("trf! skips an argument: {used:?}"));
+            }
         }
-        if used != (0..count).collect::<BTreeSet<_>>() {
-            return Err(format!("English takes values {used:?}, the Italian has {count}"));
-        }
-    } else {
-        let (a, b): (BTreeSet<_>, BTreeSet<_>) = (it.into_iter().collect(), en.into_iter().collect());
-        if a != b {
-            return Err(format!("placeholders differ: {a:?} vs {b:?}"));
-        }
+        values.sort();
+        Ok(values)
+    }
+    let (it, en) = (arguments(key, formatted)?, arguments(english, formatted)?);
+    if it != en {
+        return Err(format!("placeholders differ: {it:?} vs {en:?}"));
     }
     Ok(())
+}
+
+#[test]
+fn translations_preserve_precision_repetition_and_argument_indices() {
+    assert!(same_values("{} {:.1}", "{1:.1} {0}", true).is_ok());
+    assert!(same_values("{2}", "{2}", true).is_err());
+    assert!(same_values("{} {:.1}", "{0} {1:.2}", true).is_err());
+    assert!(same_values("{0} {0} {1}", "{0} {1}", true).is_err());
+    assert!(same_values("{count} {count}", "{count}", false).is_err());
 }
 
 #[test]
@@ -595,12 +586,14 @@ const KEEP: &[(&str, &str)] = &[
     // translated where it is written); never shown.
     ("engine/src/facade.rs", " non raggiungibile ("),
     ("host/src/at_references.rs", "checked non-empty"),
+    // The English preposition in an internal English package instruction.
+    ("job/src/tool_loop.rs", ", one list per Python"),
     // handle.rs: the job phase's Italian names, matched to their English beside them (`if en`).
     ("host/src/task_loop/handle.rs", "Progetto: preparo gli strumenti"),
     ("host/src/task_loop/handle.rs", "Progetto: genero le modifiche"),
     ("host/src/task_loop/handle.rs", "Progetto: eseguo la review statica"),
     ("host/src/task_loop/handle.rs", "Progetto: verifico gli artefatti"),
-    ("host/src/task_loop/handle.rs", "tentativo {round} di {limit}"),
+    ("host/src/task_loop/handle.rs", "passo {round} di {limit}"),
     ("host/src/task_loop/handle.rs", "verifiche totali concluse"),
     ("host/src/task_loop/handle.rs", "Ultimo dato dal modello"),
     ("host/src/task_loop/handle.rs", "Arc legge il documento: {} di {} token"),
@@ -698,6 +691,19 @@ fn done_files_have_no_untranslated_italian() {
     let keys: HashSet<_> = uses.iter().map(|u| u.key.as_str()).collect();
     let mut problems = Vec::new();
     let shipped: Vec<&str> = sources.iter().map(|s| s.path.as_str()).filter(|p| !TEST_ONLY.contains(p) && !APP_TRANSLATES.contains(p)).collect();
+    for &(key, english) in en::EN {
+        assert_eq!(forced(false, || tr(key)), key);
+        assert_eq!(forced(true, || tr(key)), english);
+        let words: HashSet<_> = key.split(|c: char| !c.is_alphabetic()).map(str::to_lowercase).collect();
+        let english_words = ["the", "are", "you", "your", "was", "with", "this", "that", "they"];
+        let italian_words = ["dalla", "della", "nella", "delle", "degli", "questo", "questa", "puoi", "nessun", "sono", "premi", "perché", "rispondi", "nello", "viene", "errore", "richiesta"];
+        if english.split(|c: char| !c.is_alphabetic()).any(|w| italian_words.contains(&w.to_lowercase().as_str())) {
+            problems.push(format!("Italian prose in the English translation: {english}"));
+        }
+        if english_words.iter().filter(|word| words.contains(**word)).count() >= 3 {
+            problems.push(format!("English prose in the Italian key: {key}"));
+        }
+    }
     for path in &shipped {
         let s = sources.iter().find(|s| s.path == *path).unwrap_or_else(|| panic!("missing file {path}"));
         for lit in literals(&s.code) {
@@ -715,6 +721,20 @@ fn done_files_have_no_untranslated_italian() {
             // `pick("italiano", "English")`: both written at the call site.
             // handle.rs's `say(italian, english)` is the same.
             // `let t = earendel_i18n::pick;` then `t("italiano", "English")`.
+            // tool_text's with(Italian, English, Italian alone, English alone).
+            if *path == "host/src/task_loop/handle.rs" {
+                let start = s.code[..lit.start].rfind('\n').map_or(0, |i| i + 1);
+                let line = s.code[start..].lines().next().unwrap();
+                if let Some(call) = line.find("with(") {
+                    let args = literals(&line[call + 5..]);
+                    if args.len() == 4 && [0, 2].iter().any(|&i| {
+                        start + call + 5 + args[i].start == lit.start
+                            && !args[i + 1].value.is_empty() && !italian_looking(&args[i + 1].value)
+                    }) {
+                        continue;
+                    }
+                }
+            }
             let alias = s.code.contains("let t = earendel_i18n::pick;") && s.code[..lit.start].trim_end().ends_with("t(");
             if alias || s.code[..lit.start].trim_end().ends_with("pick(") || (*path == "host/src/task_loop/handle.rs" && s.code[..lit.start].trim_end().ends_with("say(")) {
                 continue;
@@ -723,5 +743,5 @@ fn done_files_have_no_untranslated_italian() {
             problems.push(format!("{path}:{line}: {:?}", lit.value.chars().take(90).collect::<String>()));
         }
     }
-    assert!(problems.is_empty(), "Italian texts without English (tr/trf!, or KEEP with a reason):\n{}", problems.join("\n"));
+    assert!(problems.is_empty(), "Incorrect bilingual texts (tr/trf!, or KEEP with a reason):\n{}", problems.join("\n"));
 }

@@ -193,6 +193,97 @@ class EnglishSources(unittest.TestCase):
                 left.append(f'{name}:{node.lineno}: {text[:90]!r}')
         self.assertEqual(left, [], 'give these an English counterpart, or add them to KEEP with the reason')
 
+    def test_plugin_tables_resolve_from_the_language_file_in_both_directions(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        import context_budget
+        import earendel_tabular
+        import see_image_filter
+        import write_file_tool
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+                'EARENDEL_LANGUAGE': '', 'EARENDEL_ARC_SETTINGS': str(Path(folder) / 'arc-settings.json')}):
+            for language in ('en', 'it'):
+                (Path(folder) / 'language').write_text(language)
+                for module in (context_budget, earendel_tabular, see_image_filter, write_file_tool):
+                    for source, translation in module.ENGLISH.items():
+                        with self.subTest(module=module.__name__, source=source, language=language):
+                            english_words = set(re.findall(r'\w+', source.lower())) & ENGLISH
+                            self.assertLess(len(english_words), 3, source)
+                            self.assertNotRegex(translation.lower(), r'\b(dalla|della|nella|rispondi|questa|questo|puoi|nessun|richiesta)\b')
+                            self.assertEqual(module.say(source), translation if language == 'en' else source)
+                            self.assertEqual(sorted(re.findall(r'\{\w*\}', source)),
+                                             sorted(re.findall(r'\{\w*\}', translation)))
+                note = context_budget.answer_note({'reading': True})
+                failed = context_budget.say(context_budget.UNPREPARED_NOTE)
+                warning = earendel_tabular.weekday_note('Scade lunedì 3 novembre 2026')
+                english_warning = earendel_tabular.weekday_note('Due Monday, November 3, 2026')
+                self.assertEqual(warning, english_warning)
+                self.assertEqual(warning, earendel_tabular.weekday_note('Due Monday 3 November 2026'))
+                self.assertIsNone(earendel_tabular.weekday_note('Due Monday, November 2026'))
+                self.assertIsNone(earendel_tabular.weekday_note('Due FRİDAY 3 November 2026'))
+                table = write_file_tool.search_table('Name;Amount\nAda;12\nLin;17', 'Ada', '', True)
+                if language == 'it':
+                    self.assertIn('3 novembre 2026 è martedì, non lunedì', warning)
+                    self.assertIn('una sola riga', table['note'])
+                    self.assertIn('Hai davanti solo una parte', note)
+                    self.assertIn('Inizia la risposta', failed)
+                else:
+                    self.assertIn('November 3, 2026 is a Tuesday, not Monday', warning)
+                    self.assertIn('one matching row', table['note'])
+                    self.assertIn('Only part', note)
+                    self.assertIn('Begin the answer', failed)
+
+    def test_prompt_pairs_keep_the_tools_limits_and_protocol_fields_in_order(self):
+        import json
+        import file_contract as files
+        import frontend_prototype as frontend
+        from test_chat_language import rust_prompt
+
+        def check(left, right, tokens, name):
+            self.assertEqual(re.findall(tokens, left), re.findall(tokens, right), name)
+
+        pairs = [(rust_prompt('ARC_SYSTEM'), rust_prompt('ARC_SYSTEM_EN'), 'Arc'),
+                 (files.FILE_INSTRUCTION, files.FILE_INSTRUCTION_EN, 'file'),
+                 (files.SKILL_FILE_INSTRUCTION, files.SKILL_FILE_INSTRUCTION_EN, 'exact file'),
+                 (frontend.FRONTEND_INSTRUCTION, frontend.FRONTEND_INSTRUCTION_EN, 'prototype')]
+        for left, right, name in pairs:
+            check(left, right, r'\b(?:write_file|search_web|fetch_url|search_document|\d+)\b|\{\w+\}', name)
+
+        def compare(left, right, path):
+            if isinstance(left, dict):
+                self.assertEqual(left.keys(), right.keys(), path)
+                for key in left:
+                    compare(left[key], right[key], path + '/' + key)
+            elif isinstance(left, list):
+                self.assertEqual(len(left), len(right), path)
+                for i, (a, b) in enumerate(zip(left, right)):
+                    compare(a, b, path + '/' + str(i))
+            elif isinstance(left, str):
+                check(left, right, r'\b\d+\b|\b\w+_\w+\b|\{\w*\}', path)
+
+        folder = ROOT / 'host/crates/job/src/rea_job'
+        compare(json.loads((folder / 'texts.json').read_text()),
+                json.loads((folder / 'texts_en.json').read_text()), 'REA')
+
+    def test_catalog_announces_one_result_in_each_language(self):
+        import subprocess
+        import frontend_prototype as fp
+        # Execute the actual exported script with one visible card and an empty filter.
+        browser = """
+const statusNode = {};
+const field = {value: "", addEventListener() {}};
+const card = {textContent: "Test", dataset: {}};
+global.document = {
+    getElementById: id => ({status: statusNode, search: field, filter: field})[id],
+    querySelectorAll: selector => selector === ".card" ? [card] : []
+};
+"""
+        for ui, expected in ((fp._fp_UI, "1 risultato"), (fp._fp_UI_EN, "1 result")):
+            program = browser + ui['js'] + "\nconsole.log(statusNode.textContent);"
+            result = subprocess.run(['node', '-e', program], capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.strip(), expected)
+
     def test_the_tools_the_model_reads_have_english_descriptions(self):
         import write_file_tool
         tree = ast.parse((ROOT / 'scripts' / 'write_file_tool.py').read_text())
@@ -205,6 +296,7 @@ class EnglishSources(unittest.TestCase):
             self.assertEqual([p.split(':')[1] for p in re.findall(r':param \w+:', it)],
                              [p.split(':')[1] for p in re.findall(r':param \w+:', en)], name)
             self.assertFalse(italian(en.split(':param')[0]), name)
+            self.assertNotRegex(en, r'\b(oggi|Importo|Cliente|Scadenza)\b', name)
 
 
 class EnglishBehaviour(unittest.TestCase):

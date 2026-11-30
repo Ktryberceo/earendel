@@ -176,14 +176,14 @@ _fp_CSS = '''*{box-sizing:border-box} :root{font-family:system-ui,-apple-system,
 _fp_JS = '''"use strict";
 const status=document.getElementById("status");
 const search=document.getElementById("search");
-if(search){const filter=document.getElementById("filter");const cards=Array.from(document.querySelectorAll(".card"));const apply=()=>{let shown=0;const q=search.value.toLocaleLowerCase().trim();for(const card of cards){const visible=(!q||card.textContent.toLocaleLowerCase().includes(q))&&(!filter.value||card.dataset.tag===filter.value);card.hidden=!visible;if(visible)shown++;}status.textContent=shown?shown+" risultati":"Nessun risultato. Modifica la ricerca o la categoria.";};search.addEventListener("input",apply);filter.addEventListener("change",apply);document.querySelectorAll(".detail").forEach(button=>button.addEventListener("click",()=>{status.textContent="Selezionato: "+button.closest(".card").querySelector("h2").textContent+". Dimostrazione locale: nessun acquisto o invio effettuato.";}));apply();}
+if(search){const filter=document.getElementById("filter");const cards=Array.from(document.querySelectorAll(".card"));const apply=()=>{let shown=0;const q=search.value.toLocaleLowerCase().trim();for(const card of cards){const visible=(!q||card.textContent.toLocaleLowerCase().includes(q))&&(!filter.value||card.dataset.tag===filter.value);card.hidden=!visible;if(visible)shown++;}status.textContent=shown===1?"1 risultato":shown?shown+" risultati":"Nessun risultato. Modifica la ricerca o la categoria.";};search.addEventListener("input",apply);filter.addEventListener("change",apply);document.querySelectorAll(".detail").forEach(button=>button.addEventListener("click",()=>{status.textContent="Selezionato: "+button.closest(".card").querySelector("h2").textContent+". Dimostrazione locale: nessun acquisto o invio effettuato.";}));apply();}
 const form=document.getElementById("demo-form");
 if(form){form.addEventListener("submit",event=>{event.preventDefault();status.textContent="Dati validi. Dimostrazione completata localmente: nessun dato inviato o salvato.";});form.addEventListener("reset",()=>{status.textContent="Modulo ripristinato.";});}
 document.querySelectorAll(".question").forEach(button=>button.addEventListener("click",()=>{const expanded=button.getAttribute("aria-expanded")==="true";button.setAttribute("aria-expanded",String(!expanded));document.getElementById(button.getAttribute("aria-controls")).hidden=expanded;}));'''
 _fp_JS_EN = '''"use strict";
 const status=document.getElementById("status");
 const search=document.getElementById("search");
-if(search){const filter=document.getElementById("filter");const cards=Array.from(document.querySelectorAll(".card"));const apply=()=>{let shown=0;const q=search.value.toLocaleLowerCase().trim();for(const card of cards){const visible=(!q||card.textContent.toLocaleLowerCase().includes(q))&&(!filter.value||card.dataset.tag===filter.value);card.hidden=!visible;if(visible)shown++;}status.textContent=shown?shown+" results":"No results. Change the search or the category.";};search.addEventListener("input",apply);filter.addEventListener("change",apply);document.querySelectorAll(".detail").forEach(button=>button.addEventListener("click",()=>{status.textContent="Selected: "+button.closest(".card").querySelector("h2").textContent+". Local demonstration: nothing bought or sent.";}));apply();}
+if(search){const filter=document.getElementById("filter");const cards=Array.from(document.querySelectorAll(".card"));const apply=()=>{let shown=0;const q=search.value.toLocaleLowerCase().trim();for(const card of cards){const visible=(!q||card.textContent.toLocaleLowerCase().includes(q))&&(!filter.value||card.dataset.tag===filter.value);card.hidden=!visible;if(visible)shown++;}status.textContent=shown===1?"1 result":shown?shown+" results":"No results. Change the search or the category.";};search.addEventListener("input",apply);filter.addEventListener("change",apply);document.querySelectorAll(".detail").forEach(button=>button.addEventListener("click",()=>{status.textContent="Selected: "+button.closest(".card").querySelector("h2").textContent+". Local demonstration: nothing bought or sent.";}));apply();}
 const form=document.getElementById("demo-form");
 if(form){form.addEventListener("submit",event=>{event.preventDefault();status.textContent="Valid data. Demonstration completed locally: no data sent or saved.";});form.addEventListener("reset",()=>{status.textContent="Form reset.";});}
 document.querySelectorAll(".question").forEach(button=>button.addEventListener("click",()=>{const expanded=button.getAttribute("aria-expanded")==="true";button.setAttribute("aria-expanded",String(!expanded));document.getElementById(button.getAttribute("aria-controls")).hidden=expanded;}));'''
@@ -319,7 +319,15 @@ def verify_prototype(payload, contract):
         data = _fp_json(matches[0])
         _fp_keys(data, ('binding', 'spec'))
         # Rendered in either language: the app's language may have changed since the file was written.
-        return data['binding'] == _fp_binding(contract) and any(
-            render_prototype(data['spec'], contract, ui) == payload for ui in (_fp_UI, _fp_UI_EN))
+        if data['binding'] != _fp_binding(contract):
+            return False
+        for ui in (_fp_UI, _fp_UI_EN):
+            if render_prototype(data['spec'], contract, ui) == payload:
+                return True
+            # The previous exporter used the plural for one match. Keep its exact bytes and CSP valid.
+            legacy_js = ui['js'].replace('shown===1?"1 risultato":', '').replace('shown===1?"1 result":', '')
+            if render_prototype(data['spec'], contract, dict(ui, js=legacy_js)) == payload:
+                return True
+        return False
     except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         return False

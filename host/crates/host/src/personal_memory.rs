@@ -459,7 +459,7 @@ pub fn import_open_webui(dir: &Path, rows: &[(String, String, String)], now: i64
 /// ricordato" for a proposal; final22: "Ho aggiunto alla memoria" after "it is saved as a proposal").
 pub fn proposed_note(text: &str) -> String {
     trf!(
-        "<memoria>The person asked to remember: «{}». Nothing was added to the memory: it is only a proposal, and it counts once the person confirms it on the Memoria page (sidebar, Memoria). Say exactly that in one short sentence in the person's language (Italian: «L'ho proposto: confermalo nella pagina Memoria.»). Never write that you added, saved, stored, memorised or will remember it. Do not call the ricorda tool: it is already proposed.</memoria>",
+        "<memoria>La persona ha chiesto di ricordare: «{}». Non è stato aggiunto nulla alla memoria: è solo una proposta e vale quando la persona la conferma nella pagina Memoria (barra laterale, Memoria). Dillo esattamente in una frase breve nella lingua della persona (in italiano: «L'ho proposto: confermalo nella pagina Memoria.»). Non scrivere mai che l'hai aggiunto, salvato, registrato, memorizzato o che lo ricorderai. Non chiamare lo strumento ricorda: la proposta esiste già.</memoria>",
         text
     )
 }
@@ -470,7 +470,7 @@ pub fn proposed_note(text: &str) -> String {
 /// is the person's to fix (live final28r H-082); other errors stay in the log.
 pub fn refused_note(error: &str) -> Option<String> {
     (error == "too_many_pending").then(|| trf!(
-        "<memoria>The person asked to remember something, but nothing was proposed: the Memoria page already holds {0} proposals waiting for the person. Say exactly that in one short sentence in the person's language (Italian: «Non l'ho proposto: ci sono già {0} proposte da confermare nella pagina Memoria; conferma o elimina quelle, poi ripetimelo.»). Never write that you added, saved, stored, recorded or will remember it. Do not call the ricorda tool.</memoria>",
+        "<memoria>La persona ha chiesto di ricordare qualcosa, ma non è stata fatta alcuna proposta: nella pagina Memoria ci sono già {0} proposte in attesa di conferma. Dillo esattamente in una frase breve nella lingua della persona (in italiano: «Non l'ho proposto: ci sono già {0} proposte da confermare nella pagina Memoria; conferma o elimina quelle, poi ripetimelo.»). Non scrivere mai che l'hai aggiunto, salvato, memorizzato, registrato o che lo ricorderai. Non chiamare lo strumento ricorda.</memoria>",
         MAX_PENDING
     ))
 }
@@ -586,7 +586,9 @@ mod tests {
         let refused = keep_explicit(&file, "Tieni a mente che preferisco i grafici a barre", 2, Some("c1")).unwrap_err();
         let note = refused_note(&refused).expect("a note for a full list");
         assert!(note.contains(&format!("{MAX_PENDING} proposte")) && note.contains("pagina Memoria"), "{note}");
-        assert!(note.contains("Never write that you added"), "{note}");
+        assert!(note.contains("Non scrivere mai che l'hai aggiunto"), "{note}");
+        let en = earendel_i18n::in_english(|| refused_note(&refused).unwrap());
+        assert!(en.contains(&format!("{MAX_PENDING} proposals")) && en.contains("Memory page") && en.contains("Never write that you added"), "{en}");
         assert_eq!(refused_note("disk on fire"), None, "other errors stay in the log");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -860,7 +862,9 @@ mod tests {
         let m = body["messages"].as_array().unwrap();
         assert_eq!(m.len(), 2, "no system message in the middle: the chat templates refuse it");
         let note = m[0]["content"].as_str().unwrap();
-        assert!(note.starts_with("Arc.\n") && note.contains("«uso il punto e virgola»") && note.contains("Nothing was added to the memory") && note.contains("Memoria page"), "{note}");
+        assert!(note.starts_with("Arc.\n") && note.contains("«uso il punto e virgola»") && note.contains("Non è stato aggiunto nulla alla memoria") && note.contains("pagina Memoria"), "{note}");
+        let en = earendel_i18n::in_english(|| proposed_note("uso il punto e virgola"));
+        assert!(en.contains("«uso il punto e virgola»") && en.contains("Nothing was added to the memory") && en.contains("Memory page"), "{en}");
         let mut bare = json!({"messages": [{"role": "user", "content": "Ricorda che x"}]});
         add_proposed_note(&mut bare, "x");
         assert_eq!(bare["messages"][0]["role"], "system");

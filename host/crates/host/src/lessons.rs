@@ -127,7 +127,16 @@ impl Kind {
         if self.domains.is_empty() {
             self.runtime.clone()
         } else {
-            format!("{} · {}", self.runtime, self.domains.join(", "))
+            let domains: Vec<_> = self.domains.iter().map(|name| match name.as_str() {
+                "game" => crate::language::pick("gioco", "game"),
+                "graphics" => crate::language::pick("grafica", "graphics"),
+                "page" => crate::language::pick("pagina", "page"),
+                "data" => crate::language::pick("dati", "data"),
+                "network" => crate::language::pick("rete", "network"),
+                "systems" => crate::language::pick("sistemi", "systems"),
+                other => other,
+            }).collect();
+            format!("{} · {}", self.runtime, domains.join(", "))
         }
     }
 }
@@ -458,7 +467,7 @@ fn what_ran(facts: &Value) -> String {
     }
     let passed = list("passed");
     if !passed.is_empty() {
-        parts.push(format!("riusciti: {passed}"));
+        parts.push(trf!("riusciti: {}", passed));
     }
     parts.join("; ")
 }
@@ -780,10 +789,10 @@ pub trait Writer {
     fn write(&self, prompt: &str) -> Option<String>;
 }
 
-pub const WRITER_INSTRUCTION: &str = "You turn one record of a coding job into a short, general rule for similar future requests. \
-Write one or two sentences, at most 300 characters, in the language of the person's words. Start with the type of request \
-(for example «Per un gioco HTML con suoni:»). Say what went wrong and what worked, as a rule a developer can apply. \
-No file names of the project, no paths, no personal data, no quotes of the request. Reply with the rule only.";
+pub const WRITER_INSTRUCTION: &str = "Trasforma il resoconto di un lavoro di programmazione in una regola breve e generale per richieste simili. \
+Scrivi una o due frasi, al massimo 300 caratteri, nella lingua usata dalla persona. Inizia con il tipo di richiesta \
+(per esempio «Per un gioco HTML con suoni:»). Indica cosa è andato storto e cosa ha funzionato, come regola applicabile da uno sviluppatore. \
+Ometti nomi dei file del progetto, percorsi, dati personali e citazioni della richiesta. Rispondi solo con la regola.";
 /// [`WRITER_INSTRUCTION`] in the English app: the same, with an English example.
 pub const WRITER_INSTRUCTION_EN: &str = "You turn one record of a coding job into a short, general rule for similar future requests. \
 Write one or two sentences, at most 300 characters, in the language of the person's words. Start with the type of request \
@@ -792,14 +801,14 @@ No file names of the project, no paths, no personal data, no quotes of the reque
 
 fn writer_prompt(item: &Value) -> String {
     let class = Kind::from_value(&item["kind"]);
-    let mut lines = vec![format!("Type: {}", class.label())];
+    let mut lines = vec![trf!("Tipo: {}", class.label())];
     if str_of(item, "type") == "lesson" {
-        lines.push(format!("The person corrected the delivery: {}", str_of(item, "correction")));
+        lines.push(trf!("La persona ha corretto la consegna: {}", str_of(item, "correction")));
         let worked = str_of(item, "worked");
-        lines.push(if worked.is_empty() { "No later fix confirmed yet.".to_string() } else { format!("The iteration the person confirmed: {worked}") });
+        lines.push(if worked.is_empty() { tr("Nessuna correzione successiva è stata ancora confermata.").to_string() } else { trf!("La modifica confermata dalla persona: {}", worked) });
     } else {
-        lines.push("The person confirmed the delivery works.".into());
-        lines.push(format!("What ran: {}", what_ran(&json!({"files": item["steps"]["files"], "passed": item["steps"]["passed"]}))));
+        lines.push(tr("La persona ha confermato che la consegna funziona.").into());
+        lines.push(trf!("Cosa è stato eseguito: {}", what_ran(&json!({"files": item["steps"]["files"], "passed": item["steps"]["passed"]}))));
     }
     lines.join("\n")
 }

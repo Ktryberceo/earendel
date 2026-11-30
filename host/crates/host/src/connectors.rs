@@ -302,12 +302,28 @@ struct Flow {
     at: Instant,
 }
 
+#[derive(Clone)]
+struct StateReason {
+    italian: String,
+    english: String,
+}
+
+impl StateReason {
+    fn new(render: impl Fn() -> String) -> Self {
+        Self { italian: earendel_i18n::in_language(false, &render), english: earendel_i18n::in_language(true, render) }
+    }
+
+    fn selected(&self) -> &str {
+        if earendel_i18n::english() { &self.english } else { &self.italian }
+    }
+}
+
 #[derive(Default)]
 struct State {
     /// `tools/list` per connector, as the service answered it.
     tools: HashMap<String, Vec<Value>>,
     /// The last failure per connector, for the page.
-    errors: HashMap<String, String>,
+    errors: HashMap<String, StateReason>,
     pending: Vec<Pending>,
     /// Answers to pending writes (id → allowed, when), kept for [`PENDING_TTL`] so a waiting job
     /// reads them.
@@ -514,19 +530,24 @@ impl Service {
 
     /// `off`, `needs_auth`, `unavailable` or `connected`, with the reason a person reads.
     pub fn state_of(&self, connector: &Connector) -> (&'static str, Option<String>) {
+        let (state, reason) = self.state_with_reason(connector);
+        (state, reason.map(|r| r.selected().to_string()))
+    }
+
+    fn state_with_reason(&self, connector: &Connector) -> (&'static str, Option<StateReason>) {
         if !self.enabled(&connector.id) {
             return ("off", None);
         }
         if !self.visible(connector) {
-            return ("unavailable", Some(trf!("{} non è installato su questo Mac.", connector.title)));
+            return ("unavailable", Some(StateReason::new(|| trf!("{} non è installato su questo Mac.", connector.title))));
         }
         if !self.installed(connector) {
             if let Transport::Local { program, .. } = &connector.transport {
                 if !program.is_file() && self.app_installed(connector) {
-                    return ("unavailable", Some(tr("Manca il Python di Earendel: riapri l'app.").into()));
+                    return ("unavailable", Some(StateReason::new(|| tr("Manca il Python di Earendel: riapri l'app.").into())));
                 }
             }
-            return ("unavailable", Some(tr("Il programma del connettore non è ancora installato su questo Mac.").into()));
+            return ("unavailable", Some(StateReason::new(|| tr("Il programma del connettore non è ancora installato su questo Mac.").into())));
         }
         if !self.authorized(connector) {
             return ("needs_auth", None);
@@ -546,7 +567,7 @@ impl Service {
             .iter()
             .filter(|c| self.visible(c))
             .filter_map(|c| {
-                let (state, reason) = self.state_of(c);
+                let (state, reason) = self.state_with_reason(c);
                 if state == "connected" {
                     return None;
                 }
@@ -558,7 +579,7 @@ impl Service {
                         match state {
                             "off" => trf!("{} ha un connettore in Earendel, ora spento: accendilo in {} e potrò leggere da {} in questa chat.", c.title, place, c.title),
                             "needs_auth" => trf!("Il connettore {} è acceso ma non collegato: collegalo in {}.", c.title, place),
-                            _ => trf!("Il connettore {} non è disponibile ora: {}", c.title, reason.clone().unwrap_or_else(|| trf!("controlla {}.", place))),
+                            _ => trf!("Il connettore {} non è disponibile ora: {}", c.title, reason.as_ref().map(|r| r.selected().to_string()).unwrap_or_else(|| trf!("controlla {}.", place))),
                         }
                     })
                 };
@@ -924,7 +945,7 @@ impl Service {
         }
         if let Transport::Local { program, args, env, reads, own, ports } = &connector.transport {
             let wire = mcp_client::StdioWire::spawn_local(program, args, env, own, reads, ports, CALL_TIMEOUT)
-                .map_err(|e| self.failed(&connector.id, "start_failed", trf!("Il programma del connettore non parte: {}", e)))?;
+                .map_err(|e| self.failed(&connector.id, "start_failed", || trf!("Il programma del connettore non parte: {}", e)))?;
             let client = Client::connect(Box::new(wire)).map_err(|e| self.mcp_failed(connector, e))?;
             let client = Arc::new(Mutex::new(client));
             self.clients.lock().unwrap_or_else(|e| e.into_inner()).insert(connector.id.clone(), client.clone());
@@ -941,7 +962,7 @@ impl Service {
             Transport::Stdio { program, args, token_env, hosts } => {
                 let dir = mcp_client::server_dir(&self.support, &connector.id);
                 let wire = mcp_client::StdioWire::spawn_sandboxed(program, args, &[(token_env.clone(), token)], &dir, hosts, CALL_TIMEOUT, self.public_only)
-                    .map_err(|e| self.failed(&connector.id, "start_failed", trf!("Il programma del connettore non parte: {}", e)))?;
+                    .map_err(|e| self.failed(&connector.id, "start_failed", || trf!("Il programma del connettore non parte: {}", e)))?;
                 Box::new(wire)
             }
         };
@@ -954,21 +975,23 @@ impl Service {
     /// A new access token from the refresh token, sent only to the token endpoint that issued it.
     fn refreshed(&self, connector: &Connector, credential: &Value) -> Result<Value, Refusal> {
         let fresh = oauth::refresh(credential, self.public_only).map_err(|e| {
-            self.failed(&connector.id, "reauthorize", trf!("L'accesso a {} è scaduto: collegalo di nuovo ({}).", connector.title, e))
+            self.failed(&connector.id, "reauthorize", || trf!("L'accesso a {} è scaduto: collegalo di nuovo ({}).", connector.title, e))
         })?;
         self.save_credential(&connector.id, &fresh).map_err(|e| Refusal::new("keychain_failed", e))?;
         Ok(fresh)
     }
 
-    fn failed(&self, id: &str, reason: &'static str, detail: String) -> Refusal {
-        self.lock().errors.insert(id.to_string(), detail.clone());
-        Refusal::new(reason, detail)
+    fn failed(&self, id: &str, reason: &'static str, render: impl Fn() -> String) -> Refusal {
+        let detail = StateReason::new(render);
+        let refusal = Refusal::new(reason, detail.selected());
+        self.lock().errors.insert(id.to_string(), detail);
+        refusal
     }
 
     fn mcp_failed(&self, connector: &Connector, error: McpError) -> Refusal {
         self.drop_client(&connector.id);
         match error {
-            McpError::Unauthorized => self.failed(&connector.id, "reauthorize", trf!("{} non accetta più l'accesso: collegalo di nuovo.", connector.title)),
+            McpError::Unauthorized => self.failed(&connector.id, "reauthorize", || trf!("{} non accetta più l'accesso: collegalo di nuovo.", connector.title)),
             McpError::Network(e) => Refusal::new("offline", trf!("{} non è raggiungibile ({}).", connector.title, e)),
             McpError::Timeout => Refusal::new("timeout", trf!("{} non ha risposto in tempo.", connector.title)),
             McpError::Rpc(code, message) => Refusal::new("service_error", trf!("{} ha risposto con un errore ({}): {}", connector.title, code, message)),

@@ -230,8 +230,10 @@ OPEN_QUESTION = re.compile(r"\b(insight\w*|consigl\w*|analisi|analizz\w*|suggeri
 OPEN_REMINDER = (" [Per una domanda aperta: una query per ogni cifra che citerai, raggruppata come la frase la presenta "
                  "(un totale per cliente: GROUP BY cliente; una singola fattura: dillo), e la valuta della riga.]")
 UNPREPARED_LINE = "Non riesco a preparare la tabella"
-UNPREPARED_NOTE = ("<earendel>An attached table could not be prepared. Begin the answer with exactly this sentence, "
-                   "with the reason given in the attachment: «{line}: <motivo>». Give no figure from it.</earendel>")
+UNPREPARED_NOTE = ("<earendel>Non è stato possibile preparare una tabella allegata. Inizia la risposta con questa frase esatta, "
+                   "usando il motivo indicato nell’allegato: «{line}: <motivo>». Non dare cifre tratte dalla tabella.</earendel>")
+PARTIAL_NOTE = ("<earendel>Hai davanti solo una parte di un documento allegato. Inizia la risposta esattamente "
+                "con questa frase: «{line}»</earendel>")
 # At the end of the person's message on a table turn: local models weigh the last words of the turn
 # far more than the system note. Live final28i: on follow-ups Heavy wrote totals without calling
 # query_table («Residuo totale 3.969.968,08 €», true 2.959.459.212,91) and the guard refused them.
@@ -381,9 +383,7 @@ def answer_note(found):
     line = READING_LINE if found.get("reading") else PARTIAL_LINE if found.get("partial") else None
     if line is None:
         return None
-    line = say(line)
-    return (f"<earendel>Only part of an attached document is in front of you. Begin the answer with exactly this "
-            f"sentence: «{line}»</earendel>")
+    return say(PARTIAL_NOTE).format(line=say(line))
 
 
 # A label from the table (a column, a value) reaches the system message only when it is a short plain
@@ -642,12 +642,22 @@ ENGLISH = {
     "Prototipo frontend non disponibile: verifica modello locale e strumenti Earendel aggiornati.":
         "Frontend prototype not available: check the local model and that Earendel's tools are up to date.",
     "motivo sconosciuto": "unknown reason",
+    # Older profile files contained only the heading and the person's original words.
+    "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei):":
+        "What the person asked to remember about themselves (Memory, written by them):",
+    "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Serve a risponderle: non scrivere "
+    "il suo nome né questi dati in titoli, testi, file o firme, se la richiesta non lo chiede:":
+        "What the person asked to remember about themselves (Memory, written by them). It is for answering them: "
+        "do not write their name or these details in titles, texts, files or signatures, unless the request asks for it:",
     # What the model is told (2026-11-29: Italian notes and reminders reached the model in the English app).
     OPEN_REMINDER: " [For an open question: one query for every figure you will cite, grouped as the sentence "
                    "presents it (a total per client: GROUP BY client; a single invoice: say so), and the row's currency.]",
     TABLE_REMINDER: "\n\n[Earendel: the rows of the attached table are not here. For every figure call query_table "
                     "with a SELECT and answer only from its result; if there is a currency column, filter or group by currency.]",
-    UNPREPARED_NOTE: UNPREPARED_NOTE.replace("<motivo>", "<reason>"),
+    UNPREPARED_NOTE: "<earendel>An attached table could not be prepared. Begin the answer with exactly this sentence, "
+                     "with the reason given in the attachment: «{line}: <reason>». Give no figure from it.</earendel>",
+    PARTIAL_NOTE: "<earendel>Only part of an attached document is in front of you. Begin the answer with exactly this "
+                  "sentence: «{line}»</earendel>",
     NO_TOOLS_NOTE: "[In this chat you have no tools that change or run files. Do not write steps, plans, diffs or "
                    "command results, and do not say you changed, created or ran something. If the person asks to "
                    "change the program, say in one sentence that it was not changed and that they can ask again; "
@@ -730,8 +740,14 @@ def person_line(user=None, model=None):
         return ""
     # The host writes the profile in both languages (personal_memory.rs `prompt`, `prompt_en`); a file
     # an older host wrote has only the Italian one.
-    prompt = saved.get("prompt_en") if app_language() == "en" else None
-    prompt = prompt if isinstance(prompt, str) and prompt else saved.get("prompt")
+    prompt = saved.get("prompt")
+    if app_language() == "en":
+        translated = saved.get("prompt_en")
+        if isinstance(translated, str) and translated:
+            prompt = translated
+        elif isinstance(prompt, str):
+            heading, newline, entries = prompt.partition("\n")
+            prompt = say(heading) + newline + entries
     return prompt[:PERSON_MAX_CHARS] if isinstance(prompt, str) else ""
 
 

@@ -53,6 +53,13 @@ class MemoryInTheChat(unittest.TestCase):
         self.assertTrue(system.endswith(PROFILE), system)
         self.assertLess(system.index(budget.today_line(NOW, 'Europe/Rome')), system.index(PROFILE))
 
+    def test_old_profiles_keep_the_persons_words_under_the_localized_heading(self):
+        self.file.write_text(json.dumps({'prompt': PROFILE}))
+        with mock.patch.dict(os.environ, {'EARENDEL_LANGUAGE': 'en'}):
+            prompt = budget.person_line(USER, 'qwen3.5:9b')
+            self.assertTrue(prompt.startswith('What the person asked to remember'), prompt)
+            self.assertTrue(prompt.endswith('\n- lavoro con Rust e Swift'), prompt)
+
     def test_it_is_added_once_across_the_calls_of_a_turn(self):
         self.file.write_text(json.dumps({'prompt': PROFILE}))
         body = self.body()

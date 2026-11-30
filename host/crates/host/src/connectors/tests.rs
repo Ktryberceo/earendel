@@ -543,6 +543,12 @@ fn a_revoked_credential_shows_on_the_page_and_disconnect_forgets_it() {
     let row = &service.listing()["connectors"][0];
     assert_eq!(row["state"], json!("unavailable"));
     assert!(row["reason"].as_str().unwrap().contains("collegalo di nuovo"), "{row}");
+    for en in [true, false] {
+        let state = earendel_i18n::in_language(en, || service.chat_state());
+        let row = &state["connectors"][0];
+        assert!(row["how"].as_str().unwrap().contains("collegalo di nuovo"), "{row}");
+        assert!(row["how_en"].as_str().unwrap().contains("connect it again"), "{row}");
+    }
     service.disconnect("tracker").unwrap();
     assert_eq!(store.get("tracker"), None);
     assert_eq!(service.listing()["connectors"][0]["state"], json!("needs_auth"));
