@@ -119,7 +119,9 @@ enum ProjectFileGuard {
     static func writable(_ file: URL, project: URL, allowMissing: Bool = false) -> Bool {
         guard let root = realPath(project) else { return false }
         let base = project.standardizedFileURL.path
-        let path = file.standardizedFileURL.path
+        // Standardized through its folder: standardizing drops a leading /private only for a path that
+        // exists, so a deleted file under /private/var kept it and fell «outside» its own project.
+        let path = file.deletingLastPathComponent().standardizedFileURL.path + "/" + file.lastPathComponent
         guard path.hasPrefix(base + "/") else { return false }
         // Every component from the project down to the file, by lstat: no link anywhere.
         var walked = base

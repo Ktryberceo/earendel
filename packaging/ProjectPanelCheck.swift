@@ -877,6 +877,38 @@ enum ProjectPanelCheck {
         // Elsewhere (the chat page): the items are off and the chat keeps its own keys.
         window.makeFirstResponder(chat)
         expect(!perform("find") && !perform("toggleWrap"), "with the focus in the chat the editor's items are off")
+
+        // The file removed from disk under an unsaved edit (tester C5): the tree's refresh keeps the
+        // edit, and ⌘S in the page writes it back at its own path inside the project.
+        window.makeFirstResponder(editor.web)
+        press(window, 53, "\u{1b}", "\u{1b}", [])
+        _ = js("EarendelEditor.focus(); document.execCommand('insertText', false, '# ancora qui\\n'); return 1")
+        wait(3) { editor.editor.dirty }
+        let draft = js("return EarendelEditor.text()") as? String
+        let moved = folder.appendingPathComponent("spostato-\(getpid()).py")
+        try! FileManager.default.moveItem(at: file, to: moved)
+        panel.reloadTree(nil)
+        expect(editor.editor.dirty && editor.editor.file?.lastPathComponent == "lungo.py" && !rows(panel.outline).contains("lungo.py"),
+               "the file gone from disk: the tree drops it, the editor keeps the edit")
+        _ = js("EarendelEditor.focus(); return 1")
+        press(window, 1, "s", "s", [.command])
+        wait(3) { FileManager.default.fileExists(atPath: file.path) }
+        expect(draft?.contains("# ancora qui") == true && (try? String(contentsOf: file, encoding: .utf8)) == draft && !editor.editor.dirty
+               && (try? String(contentsOf: moved, encoding: .utf8)) == text,
+               "⌘S recreates the file at its path inside the project with the edit, and leaves the moved copy alone")
+        panel.reloadTree(nil)
+        expect(rows(panel.outline).contains("lungo.py"), "the refreshed tree lists it again")
+        // Opened again from the tree, the next ⌘S writes as before.
+        panel.outline.selectRowIndexes([rows(panel.outline).firstIndex(of: "lungo.py")!], byExtendingSelection: false)
+        wait(3) { count(".cm-line") >= 30 }
+        window.makeFirstResponder(editor.web)  // a click in the editor
+        _ = js("EarendelEditor.focus(); document.execCommand('insertText', false, '# di nuovo\\n'); return 1")
+        wait(3) { editor.editor.dirty }
+        let again = js("return EarendelEditor.text()") as? String
+        press(window, 1, "s", "s", [.command])
+        wait(3) { !editor.editor.dirty }
+        expect(again?.contains("# di nuovo") == true && (try? String(contentsOf: file, encoding: .utf8)) == again && !editor.editor.dirty,
+               "⌘S after reopening the file writes it")
         withExtendedLifetime(window) {}
     }
 
