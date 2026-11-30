@@ -118,5 +118,11 @@ for (const level of ['normal', 'reasoning', 'detailed']) {
     page.state.steps = [redrawn];
     page.view.apply();
     assert.equal(redrawn.open(), false, 'a re-render does not open it');
+    // The panel's details() opens a step's header with a click to read its text: the next passes keep it
+    // open (hidden in the chat), so the text is there when read.
+    redrawn.head.click();
+    page.view.apply();
+    page.view.apply();
+    assert.equal(redrawn.open(), true, 'a step the panel opened to read stays open');
   });
 }

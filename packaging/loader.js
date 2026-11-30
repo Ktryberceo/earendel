@@ -2884,6 +2884,19 @@
 (function () {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   var t = window.__earendelText || function (text) { return text; };
+  // The host's status line in the answer and the stack's step and detail are computed at different
+  // moments, and carry clocks («Installing express… 2 min», «… 14 s ago», 1d2acbfe): they are compared
+  // with every figure taken out, whole or by their first part («what happens now · …»).
+  function bare(text) { return String(text || "").replace(/\d+(?:[.,]\d+)*/g, "#").replace(/\s+/g, " ").trim(); }
+  function isStatus(text, data) {
+    var line = bare(text);
+    if (!line || !data) return false;
+    var head = line.split(" · ")[0];
+    return [data.step, data.detail].some(function (known) {
+      var said = bare(known);
+      return !!said && (said === line || said.split(" · ")[0] === head);
+    });
+  }
   function scan(root, chat) {
     if (!root.querySelectorAll) return;
     var rendered = root.querySelectorAll("[id^='message-']");
@@ -2950,9 +2963,7 @@
       var active = window.__earendelActiveStack;
       if (active && active.chat === chat) {
         answer.querySelectorAll("p > em:only-child").forEach(function (line) {
-          if ([active.data.step, active.data.detail].includes(line.textContent.trim())) {
-            line.parentElement.classList.add("earendel-activity-block");
-          }
+          if (isStatus(line.textContent, active.data)) line.parentElement.classList.add("earendel-activity-block");
         });
       }
       // The live stack already links the current answer.
@@ -2982,7 +2993,7 @@
       (data.requirements || []).concat(data.connectors || []).map(function (r) { return r.text; }),
       [data.step, data.detail]).filter(Boolean).join("\n");
   }
-  window.__earendelPanelTranscript = {scan: scan, details: details};
+  window.__earendelPanelTranscript = {scan: scan, details: details, isStatus: isStatus};
 })();
 // End native right panels.
 
