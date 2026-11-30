@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; font-src 'none'">
+<title>Editor</title>
+<style>
+  /* The colours come from Swift's CodePalette (EarendelEditor.theme); these are only the first frame's. */
+  :root {
+    --background: #ffffff; --text: #24292f; --gutter: #f6f8fa; --gutterText: #6e7781; --selection: #b6d7ff;
+    --activeLine: #f2f5f8; --keyword: #770088; --string: #aa1111; --comment: #8a4500; --number: #116644;
+    --type: #006b4f; --function: #0000ff; --constant: #221199; --property: #3a5a8c; --tag: #116611;
+    --meta: #555555; --link: #2a4fd6; --invalid: #cc0000; --match: #ffe69a;
+  }
+  html, body { margin: 0; height: 100%; background: var(--background); }
+  #editor { height: 100%; }
+  .cm-editor { height: 100%; background: var(--background); color: var(--text); font-size: 12px; }
+  .cm-editor.cm-focused { outline: none; }
+  .cm-scroller { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace; line-height: 1.55; }
+  .cm-content { caret-color: var(--text); padding: 6px 0; }
+  .cm-cursor { border-left-color: var(--text); }
+  .cm-gutters { background: var(--gutter); color: var(--gutterText); border-right: 1px solid color-mix(in srgb, var(--gutterText) 25%, transparent); }
+  .cm-lineNumbers .cm-gutterElement { padding: 0 8px 0 12px; min-width: 24px; }
+  .cm-activeLine { background: var(--activeLine); }
+  .cm-activeLineGutter { background: var(--activeLine); color: var(--text); }
+  .cm-selectionBackground, .cm-focused .cm-selectionBackground, ::selection { background: var(--selection) !important; }
+  .cm-searchMatch { background: var(--match); outline: 1px solid color-mix(in srgb, var(--text) 30%, transparent); }
+  .cm-searchMatch-selected { background: var(--selection); }
+  .cm-selectionMatch { background: color-mix(in srgb, var(--selection) 50%, transparent); }
+  .cm-matchingBracket { outline: 1px solid var(--gutterText); }
+  .cm-foldPlaceholder { background: var(--gutter); color: var(--gutterText); border: 1px solid var(--gutterText); }
+  .cm-panels { background: var(--gutter); color: var(--text); border-color: var(--gutterText); }
+  .cm-panels input, .cm-panels button { font: 12px -apple-system, system-ui, sans-serif; color: var(--text); }
+  .cm-textfield { background: var(--background); border: 1px solid var(--gutterText); border-radius: 4px; }
+  .cm-button { background: var(--background); border: 1px solid var(--gutterText); border-radius: 4px; background-image: none; }
+  .tok-keyword { color: var(--keyword); }
+  .tok-string { color: var(--string); }
+  .tok-comment { color: var(--comment); font-style: italic; }
+  .tok-number { color: var(--number); }
+  .tok-type { color: var(--type); }
+  .tok-function { color: var(--function); }
+  .tok-constant { color: var(--constant); }
+  .tok-property { color: var(--property); }
+  .tok-tag { color: var(--tag); }
+  .tok-meta { color: var(--meta); }
+  .tok-heading { color: var(--keyword); font-weight: bold; }
+  .tok-link { color: var(--link); text-decoration: underline; }
+  .tok-emphasis { font-style: italic; }
+  .tok-strong { font-weight: bold; }
+  .tok-invalid { color: var(--invalid); }
+</style>
+</head>
+<body>
+<div id="editor"></div>
+<script src="code-editor.js"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 kind	component	version	licence	source	notices	existing bundle locations
 bundle-notice	calamine-MIT.txt	alpha	as provided	Resources/licenses	f0cf9b1c62bbe3bd3a69f5f79c7158f513f612b4940a0a812d1db39d605318bc.txt	licenses/calamine-MIT.txt
+bundle-notice	codemirror-6-MIT.txt	alpha	as provided	Resources/licenses	679cfd68de728a65a10de4e0b27057025b44315252fb0d86b459dfee68ad874c.txt	licenses/codemirror-6-MIT.txt
 bundle-notice	csv-MIT.txt	alpha	as provided	Resources/licenses	0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt	licenses/csv-MIT.txt
 bundle-notice	duckdb-MIT.txt	alpha	as provided	Resources/licenses	e00a318e49c9ff90254194864b2b695efc04c0384a8682c93ef51518e77ff5ea.txt	licenses/duckdb-MIT.txt
 bundle-notice	encoding_rs-MIT.txt	alpha	as provided	Resources/licenses	3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c.txt	licenses/encoding_rs-MIT.txt
@@ -22,6 +23,7 @@ bundle-notice	three-r128-MIT.txt	alpha	as provided	Resources/licenses	7dddf7c5b8
 bundle-notice	voice-NOTICE.txt	alpha	as provided	Resources/licenses	f2148cc8d0a6c0fed2fd12c52057204bcb83c239220a98dbdfbd475d8018d283.txt	licenses/voice-NOTICE.txt
 bundle-notice	whisper.cpp-MIT.txt	alpha	as provided	Resources/licenses	94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d.txt	licenses/whisper.cpp-MIT.txt
 bundle-notice	zip-MIT.txt	alpha	as provided	Resources/licenses	58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79.txt	licenses/zip-MIT.txt
+bundled	CodeMirror 6	view 6.40.0, state 6.6.0, language 6.12.2 (all packages and versions in the notice; packaging/code-editor/package-lock.json)	MIT	scripts/licenses	679cfd68de728a65a10de4e0b27057025b44315252fb0d86b459dfee68ad874c.txt	licenses/codemirror-6-MIT.txt
 bundled	FFmpeg (OpenCV)	7.1.1_3	GPL-3.0-or-later	https://raw.githubusercontent.com/FFmpeg/FFmpeg/n7.1.1/COPYING.GPLv3	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt	-
 bundled	Hermes Agent	see shipped notice	MIT	scripts/licenses	821556e6336796450ab852d375117b48a4887e71d255794fd6318d99982a5ab6.txt	licenses/hermes-agent-MIT.txt
 bundled	Inter	3.019 (font metadata)	OFL-1.1	https://raw.githubusercontent.com/rsms/inter/v3.19/LICENSE.txt	4d7d9c95e7d7f2f0ebf76d5e0b344826b74e903a34028ee18ab54bb639e45906.txt	-
