@@ -273,14 +273,19 @@ def _ensure_system(body, text):
     messages.insert(0, {"role": "system", "content": text})
 
 
-def apply_request(body):
-    """Set thinking on this request and name a verified value when there is one."""
+def apply_request(body, sent=None):
+    """Set thinking on this request and name a verified value when there is one.
+
+    `sent`: the request as the host sent it, when the caller has since added to the person's message (the
+    host's route is bound to the text it routed; live test 2026-11-30, item 20: with the language reminder
+    appended an SQL file request read as a project and lost write_file). Decided on it, applied to `body`."""
     if not isinstance(body, dict):
         return choose("")
-    rea = rea_request(body)
-    developer = rea or developer_request(body)
-    contract = None if rea else requested_file(body)
-    decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body), routed=route_of(body) is not None)
+    source = sent if isinstance(sent, dict) else body
+    rea = rea_request(source)
+    developer = rea or developer_request(source)
+    contract = None if rea else requested_file(source)
+    decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(source), has_files=has_files(source), routed=route_of(source) is not None)
     options = body.get("options")
     if not isinstance(options, dict):
         options = {}
@@ -300,7 +305,7 @@ def apply_request(body):
         body['tool_ids'] = ['write_file']
         features = body.get('features') or {}
         # A file made from a web page keeps the web tools (fetch_url, search_web come with web_search).
-        web = not contract.get('skill_id') and names_web_source(latest_user_text(body))
+        web = not contract.get('skill_id') and names_web_source(latest_user_text(source))
         body['features'] = {**features, 'web_search': bool(web), 'memory': False}
         _ensure_system(body, file_instruction(contract) + (' ' + web_file_note() if web else ''))
     if decision.kind == CALCULATION:

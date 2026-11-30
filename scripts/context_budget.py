@@ -8,6 +8,7 @@ change. UTF-8 bytes are a conservative text-token bound, not a tokenizer.
 """
 
 import asyncio
+import copy
 import hashlib
 import json
 import os
@@ -1180,6 +1181,10 @@ class Filter:
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             return body
+        # apply_request below decides on the person's message as the host sent it: the reminders appended to
+        # it here detach the host's route, bound to the text it routed (live test 2026-11-30, item 20).
+        last = max((i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "user"), default=None)
+        sent = {**body, "messages": [copy.deepcopy(m) if i == last else m for i, m in enumerate(messages)]}
         contract = requested_file(body)
         if contract and contract.get('skill_id'):
             if contract.get('skill_error'):
@@ -1227,7 +1232,7 @@ class Filter:
             if __event_emitter__ is not None:
                 line = say(READING_LINE if found["reading"] else PARTIAL_LINE)
                 await __event_emitter__({"type": "status", "data": {"description": line, "done": True}})
-        decision = apply_request(body)
+        decision = apply_request(body, sent)
         apply_chat_thinking(body)
         # The engine keeps the level this turn ran at under its message id: the page shows it beside
         # the answer's model (GET /earendel/reasoning/applied). Only the engine reads it.

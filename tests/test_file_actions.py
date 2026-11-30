@@ -289,6 +289,29 @@ class OrdinaryFileRequestTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(json.loads(result)['ok'], result)
                     self.assertEqual(stored[-1], name)
 
+    async def test_a_routed_file_turn_keeps_its_tool_after_the_inlet_reminds_the_language(self):
+        """Live test 2026-11-30, item 20 in its own chat (defect 18): «Write an SQL file that creates the tables
+        of a small library database…» was routed file, yet the model called no tool twice and the chat said
+        «none was saved». The inlet appended the language reminder to the person's message, so the host's route
+        (bound to the text as sent) no longer matched, and apply_request read the keywords: a project. The model
+        got no write_file and the project's input help instead of the file instruction."""
+        for language in ('en', 'it'):
+            for text in ('Write an SQL file that creates the tables of a small library database (books, members, '
+                         'loans) and inserts a few sample rows.',
+                         'Scrivi un file SQL che crea le tabelle di un piccolo database di una biblioteca e inserisce qualche riga.'):
+                with self.subTest(language=language, text=text), patch.dict(os.environ, {'EARENDEL_LANGUAGE': language}):
+                    route = {'route': 'file', 'source': 'model', 'file_format': '',
+                             'text_sha256': hashlib.sha256(text.encode()).hexdigest()}
+                    sent = {'model': 'qwen3.6:35b-coding', 'earendel_route': route, 'tool_ids': ['write_file'],
+                            'messages': [{'role': 'user', 'content': text}]}
+                    metadata = {'chat_id': 'chat', 'message_id': 'reply'}
+                    with patch('context_budget.file_record', AsyncMock(return_value=None)):
+                        await Filter().inlet(sent, __metadata__=metadata)
+                    self.assertNotEqual(sent['messages'][-1]['content'], text, 'the language reminder is added')
+                    self.assertEqual(sent['tool_ids'], ['write_file'])
+                    self.assertIn('write_file', sent['messages'][0]['content'])
+                    self.assertNotIn('runtime', sent['messages'][0]['content'])
+
     def test_the_inlet_reads_these_requests_as_no_file_when_the_router_said_chat_or_was_silent(self):
         """Why the refusal came: the contract the inlet stores is None for these wordings. The writer
         must not depend on it for an ordinary file."""

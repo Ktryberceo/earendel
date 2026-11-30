@@ -145,7 +145,10 @@ class FormatTests(unittest.TestCase):
                 self.assertIn('EPUB', said)
                 self.assertIn('programma', said)
         for name in ('a.tex', 'a.sql', 'a.yaml', 'a.xml', 'a.ini', 'a.toml', 'a.sh', 'a.html', 'a.css', 'a.js', 'a.json',
-                     'a.svg', 'a.srt', 'a.vtt', 'a.ics', 'a.vcf', 'a.bib', 'a.rs', 'a.go', 'a.Makefile', 'Dockerfile'):
+                     'a.svg', 'a.srt', 'a.vtt', 'a.ics', 'a.vcf', 'a.bib', 'a.rs', 'a.go', 'a.Makefile', 'Dockerfile',
+                     # Every plain-text kind a person may ask for (live test 2026-11-30, item 20): never refused for its suffix.
+                     'a.py', 'a.ts', 'a.c', 'a.h', 'a.cpp', 'a.java', 'a.rb', 'a.php', 'a.swift', 'a.kt', 'a.log', '.env',
+                     'app.env', 'a.dot', 'a.gpx', 'a.geojson', 'a.ipynb', 'a.md', 'a.txt', 'a.tsv', 'a.yml', 'a.cfg'):
             with self.subTest(name=name):
                 self.assertEqual(writer.prepare(name, 'x = 1\n')[1], b'x = 1\n')
 
