@@ -48,11 +48,6 @@ pub fn plain_dict(v: &Value) -> Option<&Map<String, Value>> {
     }
 }
 
-/// `isinstance(v, list)`.
-pub fn is_list(v: &Value) -> bool {
-    v.is_array()
-}
-
 /// `isinstance(v, str)`.
 pub fn is_str(v: &Value) -> bool {
     pyobj::py_str(v).is_some()

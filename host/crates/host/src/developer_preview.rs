@@ -783,16 +783,5 @@ fn proxy(shared: &Arc<Shared>, session: &Arc<Session>, method: &str, path: &str,
 // ---------------------------------------------------------------------------------------------
 // Bridge (differential tooling: the pure parts)
 
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    match function {
-        "_path" => match preview_path(p["target"].as_str().unwrap_or("")) {
-            Ok((relative, target)) => Ok(json!({"$tuple": [relative, target]})),
-            Err(error) => Err(format!("PreviewError: {}", error.code())),
-        },
-        "_content_type" => Ok(json!(p["value"].as_str().is_some_and(valid_content_type))),
-        other => Err(format!("developer_preview.{other} is not ported as a function")),
-    }
-}
-
 #[cfg(test)]
 mod tests;

@@ -5,7 +5,7 @@
 use crate::report::{self, clean_report, counts, grouped_timings, readable, row, suite_for};
 use crate::val::{self, item, iterate, s};
 use crate::zlib::{read_archive, ZipWriter};
-use earendel_data::pyjson::{self, Val};
+use earendel_data::pyjson::Val;
 use earendel_host::resident_model::io::{self, PyExc, PyResult};
 use earendel_host::runtime_diagnostics::{self, Build, NativeSeams, Store};
 use std::path::{Path, PathBuf};
@@ -229,9 +229,4 @@ pub fn main(args: &[String], here: PathBuf) -> i32 {
         // except (OSError, ValueError, KeyError): return 1 — and any other exception exits 1 too.
         Err(_) => 1,
     }
-}
-
-/// `json.loads` of a report file (for tooling).
-pub fn load_report(path: &Path) -> PyResult<Val> {
-    pyjson::loads_str(&io::read_text(path)?).map_err(|_| PyExc::new("JSONDecodeError", "report"))
 }

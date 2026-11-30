@@ -15,7 +15,6 @@
 //! `tests/rust_port/rea/extract_texts.py`; the skill text is `docs/skills/rea-static/SKILL.md`.
 
 use earendel_core::rea_contract::{self as contract, pyv, Exc, Limits, REVIEW_FIELDS};
-use earendel_core::rpc::PyObject;
 use pycompat::json::Dumps;
 use pycompat::text;
 use serde_json::{json, Map, Value};
@@ -2219,19 +2218,6 @@ pub fn run_owned(h: &dyn OwnedHost, presence_penalty: &Value, thinking: &Value, 
     })();
     finally?;
     outcome
-}
-
-// ---- bridge ----------------------------------------------------------------------------------------
-
-pub mod py;
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    py::bridge(function, p, state)
-}
-
-/// Register the `rea_job.ReaJob` class the Python proxy constructs.
-pub fn register() {
-    py::register();
 }
 
 #[cfg(test)]

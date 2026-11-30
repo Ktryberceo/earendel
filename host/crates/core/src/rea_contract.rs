@@ -444,11 +444,6 @@ fn path(value: &Value) -> R<String> {
     Ok(v.to_string())
 }
 
-/// `_path(value)`.
-pub fn checked_path(value: &Value) -> R<String> {
-    path(value)
-}
-
 /// Validate the public Evidence envelope, preserving every original field.
 ///
 /// REA itself authenticates semantic IDs when re-importing Evidence. Here IDs
@@ -2560,85 +2555,8 @@ pub fn bytes_value(raw: &[u8]) -> Value {
     json!({"__bytes__": b64encode(raw)})
 }
 
-fn limits_of(state: &Value) -> Limits {
-    let n = |k: &str, d: usize| state.get(k).and_then(Value::as_u64).map(|v| v as usize).unwrap_or(d);
-    Limits {
-        max_record_bytes: n("MAX_RECORD_BYTES", MAX_RECORD_BYTES),
-        max_records_bytes: n("MAX_RECORDS_BYTES", MAX_RECORDS_BYTES),
-        max_zip_bytes: n("MAX_ZIP_BYTES", MAX_ZIP_BYTES),
-    }
-}
-
-fn wrap(result: R<Value>) -> Value {
-    match result {
-        Ok(v) => json!({"result": v}),
-        Err(e) => e.to_value(),
-    }
-}
-
-/// `read_fn` handed over as a Python handle: its answer is `{"__bytes__": …}` for bytes.
-fn python_reader(handle: &Value) -> impl FnMut(&str) -> R<Read> + '_ {
-    move |path: &str| {
-        let object = crate::rpc::PyObject::from_value(handle).ok_or(Exc::Type)?;
-        match object.invoke(vec![s(path)], Map::new()) {
-            Ok(v) => Ok(bytes_of(&v).map(Read::Bytes).unwrap_or(Read::NotBytes)),
-            Err(e) => Err(Exc::Raised(e.kind, e.message)),
-        }
-    }
-}
-
 pub fn export_value(e: Export) -> Value {
     json!({"payload": bytes_value(&e.payload), "sha256": e.sha256, "name": e.name, "sources": e.sources, "manifest": e.manifest})
-}
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    let limits = limits_of(state);
-    let rs = |k: &str| p.get(k).cloned().unwrap_or(Value::Null);
-    Ok(match function {
-        "validate_evidence" => wrap(validate_evidence(&p["record"], &limits).map(|()| Value::Null)),
-        "_records" => wrap(records_list(&p["records"], &limits).map(Value::Array)),
-        "_graph" => wrap(graph_of(&p["record"])),
-        "_path" => wrap(path(&p["value"]).map(Value::String)),
-        "_json" => json!({"result": bytes_value(&canonical_json(&p["value"]))}),
-        "_inert" => json!({"result": inert(&p["value"])}),
-        "seed_candidates" => wrap(seed_candidates(&p["application"], &rs("view"), &limits)),
-        "seed_schema" => wrap(seed_schema(&p["candidates"])),
-        "source_citations" => {
-            let mut reader = python_reader(&p["read_fn"]);
-            wrap(source_citations(&p["source_rows"], &mut reader, &p["evidence_records"], &limits))
-        }
-        "semantic_review_projection" => wrap(semantic_review_projection(&p["application"], &p["citations"], &limits)),
-        "explanation_schema" => wrap(explanation_schema(&p["citations"], &rs("review_sources"))),
-        "validate_explanation" => {
-            let mut provenance = rs("range_provenance");
-            let has = !provenance.is_null();
-            match validate_explanation(&p["value"], &p["citations"], &rs("review_sources"), if has { Some(&mut provenance) } else { None }) {
-                Ok(v) => json!({"result": v, "range_provenance": if has { provenance } else { Value::Null }}),
-                Err(e) => e.to_value(),
-            }
-        }
-        "explanation_review_schema" => wrap(explanation_review_schema(&p["review_name"], &p["citations"], &rs("review_sources"))),
-        "validate_explanation_review" => {
-            wrap(validate_explanation_review(&p["review_name"], &p["value"], &p["citations"], &rs("review_sources")))
-        }
-        "named_explanation_review_schema" => {
-            wrap(named_explanation_review_schema(&p["review_name"], &p["citations"], &rs("review_sources")))
-        }
-        "validate_named_explanation_review" => {
-            wrap(validate_named_explanation_review(&p["review_name"], &p["value"], &p["citations"], &rs("review_sources")))
-        }
-        "validate_claims" => wrap(validate_claims(&p["value"], &p["citations"])),
-        "export_report" => {
-            let raw: Option<Vec<(String, Option<Vec<u8>>)>> = match &p["raw_records"] {
-                Value::Null => None,
-                Value::Object(o) => Some(o.iter().map(|(k, v)| (k.clone(), bytes_of(v))).collect()),
-                // Not a dict: Python raises invalid_evidence after the record checks.
-                _ => Some(vec![("\u{0}not-a-dict".into(), None)]),
-            };
-            wrap(export_report(&p["metadata"], &p["records"], &p["claims"], &p["citations"], raw.as_deref(), &limits).map(export_value))
-        }
-        _ => return Err(format!("unknown function rea_contract.{function}")),
-    })
 }
 
 #[cfg(test)]

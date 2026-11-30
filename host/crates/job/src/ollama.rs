@@ -10,11 +10,10 @@
 
 use earendel_core::developer_context::pyobj;
 use earendel_core::ollama_stream::{
-    self as stream, code, dict_get, BodyReader, ChatStream, Fail, HookRaise, PlanStream, Sink, MAX_PLAN_BYTES, READER_LIMIT,
+    self as stream, code, dict_get, BodyReader, ChatStream, Fail, HookRaise, PlanStream, Sink, READER_LIMIT,
     READ_PIECE,
 };
 use earendel_core::py;
-use earendel_core::rpc::PyObject;
 use pycompat::json::Dumps;
 use pycompat::text;
 use serde_json::{json, Map, Value};
@@ -998,191 +997,10 @@ pub async fn thinking_supported(model: &str, port: u16, cache: &Map<String, Valu
     }
 }
 
-// ---- bridge ------------------------------------------------------------------------------------
-
-/// The live view, progress observer and cancellation probe passed by handle.
-struct PySink {
-    live: Option<PyObject>,
-    observer: Option<PyObject>,
-}
-
-fn hook_from(v: &Value) -> HookRaise {
-    HookRaise {
-        object: v["raised"].clone(),
-        value_error: v["value_error"].as_bool().unwrap_or(false),
-        timeout: v["timeout"].as_bool().unwrap_or(false),
-        incomplete: v["incomplete"].as_bool().unwrap_or(false),
-    }
-}
-
-impl Sink for PySink {
-    fn live(&mut self, kind: &'static str, text: &str) {
-        if let Some(live) = &self.live {
-            // The view never breaks a turn.
-            let _ = live.invoke(vec![json!(kind), json!(text)], Map::new());
-        }
-    }
-
-    fn progress(&mut self, outputbytes: usize, thinkingbytes: usize) -> Result<(), Fail> {
-        let Some(observer) = &self.observer else { return Ok(()) };
-        match observer.invoke(vec![json!({"outputbytes": outputbytes, "thinkingbytes": thinkingbytes})], Map::new()) {
-            Ok(Value::Null) => Ok(()),
-            Ok(v) => Err(Fail::Hook(hook_from(&v))),
-            Err(e) => Err(Fail::Value(format!("observer callback failed: {e}"))),
-        }
-    }
-}
-
-/// Resolves when the probe (`threading.Event.is_set`) says the awaiting task was cancelled.
-async fn cancelled(probe: Option<PyObject>) {
-    let Some(probe) = probe else {
-        return std::future::pending().await;
-    };
-    loop {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        if probe.invoke(vec![], Map::new()).ok().and_then(|v| v.as_bool()) == Some(true) {
-            return;
-        }
-    }
-}
-
-struct PyPlanHooks {
-    schema: Option<PyObject>,
-    finish: Option<PyObject>,
-}
-
-impl PlanHooks for PyPlanHooks {
-    fn schema(&mut self, profile: &str) -> Result<Value, Raised> {
-        let hook = self.schema.as_ref().ok_or_else(|| Raised(json!({"kind": "RuntimeError", "args": ["no schema hook"]})))?;
-        match hook.invoke(vec![json!(profile)], Map::new()) {
-            Ok(v) if v.get("raised").is_some() => {
-                let h = hook_from(&v);
-                let mut m = raised("object", vec![]);
-                m.insert("object".into(), h.object);
-                Err(Raised(Value::Object(m)))
-            }
-            Ok(v) => Ok(v["ok"].clone()),
-            Err(e) => Err(Raised(json!({"kind": "RuntimeError", "args": [e.to_string()]}))),
-        }
-    }
-
-    fn finish(&mut self, value: Value, migration_allowed: Option<bool>) -> Result<Value, HookRaise> {
-        let fail = |message: String| HookRaise { object: json!(message), value_error: false, timeout: false, incomplete: false };
-        let hook = self.finish.as_ref().ok_or_else(|| fail("no finish hook".into()))?;
-        match hook.invoke(vec![value, json!(migration_allowed)], Map::new()) {
-            Ok(v) if v.get("raised").is_some() => Err(hook_from(&v)),
-            Ok(v) => Ok(v["ok"].clone()),
-            Err(e) => Err(fail(e.to_string())),
-        }
-    }
-}
-
-fn handle(p: &Value, name: &str) -> Option<PyObject> {
-    PyObject::from_value(&p[name])
-}
-
-/// The engine's live ports (earendel-address). The bridge is test tooling: a test that falls through to the default port
-/// (the tool-loop tests call `thinking_supported(model)`) must not reach the Ollama that other
-/// sessions' model jobs use, so the bridge sends it nowhere (port 1: connection refused)
-/// unless `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`. For those tests the outcome is the same as an
-/// unknown model on a live Ollama (HTTP 404, an OSError).
-fn port_of(p: &Value) -> Result<u16, String> {
-    let port = p["port"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or("port must be an int in 0..65535")?;
-    if earendel_address::is_live(port) && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1") {
-        return Ok(1);
-    }
-    Ok(port)
-}
-
-fn seconds(v: &Value) -> Result<Option<f64>, String> {
-    match v {
-        Value::Null => Ok(None),
-        Value::Number(n) => Ok(n.as_f64()),
-        _ => Err("timeout must be a number or None".into()),
-    }
-}
-
-fn limit(state: &Value, name: &str, default: usize) -> usize {
-    state[name].as_u64().map(|n| n as usize).unwrap_or(default)
-}
-
-fn reply(outcome: Result<Value, Raised>) -> Value {
-    match outcome {
-        Ok(v) => json!({"result": v}),
-        Err(Raised(e)) => json!({"raise": e}),
-    }
-}
-
-fn chat_turn_bridge(p: &Value, state: &Value) -> Result<Value, String> {
-    let think_budget = match &p["think_budget"] {
-        Value::Null | Value::Bool(false) => None,
-        Value::Bool(true) => Some(1.0),
-        Value::Number(n) => n.as_f64(),
-        _ => return Err("think_budget must be a number or None".into()),
-    };
-    let t = ChatTurn {
-        model: p["model"].as_str().ok_or("model must be a str")?.to_string(),
-        messages: p["messages"].clone(),
-        tools: p["tools"].clone(),
-        timeout: seconds(&p["timeout"])?,
-        port: port_of(p)?,
-        format_schema: (!p["format_schema"].is_null()).then(|| p["format_schema"].clone()),
-        think: p["think"].clone(),
-        num_predict: p["num_predict"].clone(),
-        num_ctx: p["num_ctx"].clone(),
-        model_sampling: py::truthy(&p["model_sampling"]),
-        think_budget,
-        actor_num_ctx: if state["ACTOR_NUM_CTX"].is_null() { json!(crate::developer_tools::actor_num_ctx()) } else { state["ACTOR_NUM_CTX"].clone() },
-        keep_alive: if state["KEEP_ALIVE"].is_null() { json!(KEEP_ALIVE) } else { state["KEEP_ALIVE"].clone() },
-        stream_limit: limit(state, "STREAM_LIMIT_BYTES", stream::STREAM_LIMIT_BYTES),
-        max_plan_bytes: limit(state, "MAX_PLAN_BYTES", MAX_PLAN_BYTES),
-        silence_s: None,
-    };
-    let mut sink = PySink { live: handle(p, "_live"), observer: handle(p, "_observer") };
-    let outcome = crate::bridge::block_on(chat_turn(&t, &mut sink, cancelled(handle(p, "_cancelled"))));
-    Ok(reply(outcome.map(|(r, m)| json!([r, Value::Object(m)]))))
-}
-
-fn generate_plan_bridge(p: &Value, state: &Value) -> Result<Value, String> {
-    let c = PlanCall {
-        model: p["model"].as_str().ok_or("model must be a str")?.to_string(),
-        messages: p["messages"].clone(),
-        timeout: seconds(&p["timeout"])?,
-        port: port_of(p)?,
-        model_default_thinking: p["model_default_thinking"].clone(),
-        response_profile: p["response_profile"].clone(),
-        response_schema: p["response_schema"].clone(),
-        validator: p["_validator"].as_str().unwrap_or("none").to_string(),
-        structured_presence_penalty: p["structured_presence_penalty"].clone(),
-        structured_thinking: p["structured_thinking"].clone(),
-        max_plan_bytes: limit(state, "MAX_PLAN_BYTES", MAX_PLAN_BYTES),
-    };
-    let mut hooks = PyPlanHooks { schema: handle(p, "_schema"), finish: handle(p, "_finish") };
-    let mut sink = PySink { live: None, observer: handle(p, "_observer") };
-    let outcome = crate::bridge::block_on(generate_plan(&c, &mut hooks, &mut sink, cancelled(handle(p, "_cancelled"))));
-    Ok(reply(outcome.map(|(r, m)| json!([r, Value::Object(m)]))))
-}
-
-fn thinking_supported_bridge(p: &Value, state: &Value) -> Result<Value, String> {
-    let model = p["model"].as_str().ok_or("model must be a str")?;
-    let cache = state["_THINKS"].as_object().cloned().unwrap_or_default();
-    let outcome = crate::bridge::block_on(thinking_supported(model, port_of(p)?, &cache));
-    Ok(reply(outcome.map(|t| json!({"value": t.value, "cache": t.cache}))))
-}
-
-pub fn bridge(function: &str, params: &Value, state: &Value) -> Result<Value, String> {
-    // Python's json.loads nests ~10,000 levels; parse and drop such values on a big stack.
-    pyobj::with_big_stack(|| match function {
-        "chat_turn" => chat_turn_bridge(params, state),
-        "generate_plan" => generate_plan_bridge(params, state),
-        "thinking_supported" => thinking_supported_bridge(params, state),
-        _ => Err(format!("ollama.{function} is not ported")),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use earendel_core::ollama_stream::MAX_PLAN_BYTES;
     use earendel_core::ollama_stream::NoSink;
     use tokio::net::TcpListener;
 

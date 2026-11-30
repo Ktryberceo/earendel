@@ -324,37 +324,6 @@ Input files may use any format.</preferences>",
     )))
 }
 
-fn int_arg(p: &Value, name: &str) -> Result<i64, String> {
-    p[name].as_i64().ok_or_else(|| format!("{name} must be an int"))
-}
-
-fn usize_arg(p: &Value, name: &str) -> Result<usize, String> {
-    p[name].as_u64().map(|n| n as usize).ok_or_else(|| format!("{name} must be a non-negative int"))
-}
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    let _ = state;
-    Ok(match function {
-        "declarative" => json!(declarative(&p["text"])?),
-        "_clean" => json!(clean(&p["text"], usize_arg(p, "limit")?)?),
-        "_one_line" => json!(one_line(&p["text"], usize_arg(p, "limit")?)?),
-        "_fit" => json!(fit(p["text"].as_str().ok_or("text must be a str")?, usize_arg(p, "limit")?)),
-        "first_lines" => json!(first_lines(&p["text"], int_arg(p, "lines")?)?),
-        "render" => {
-            let corrections = p["corrections"].as_array().cloned().unwrap_or_default();
-            json!(render(&p["fields"], &corrections)?)
-        }
-        "parse" => Value::Object(parse(&p["text"])?),
-        "follow_up" => json!(follow_up(&p["request"])?),
-        "with_correction" => {
-            json!(with_correction(&p["text"], &p["reply"], p["today"].as_str().ok_or("today must be an ISO date")?)?)
-        }
-        "derive_preferences" => derive_preferences(&p["language"], &p["previous"]),
-        "preferences_block" => json!(preferences_block(&p["value"])?),
-        _ => return Err(format!("developer_memory.{function} is not ported")),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

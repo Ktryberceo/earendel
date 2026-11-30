@@ -11,6 +11,7 @@ use crate::developer_job::{py_min, Generator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
 use crate::pyshared::Fut;
 use crate::developer_tools::{self as dt, ToolsConfig};
+use crate::refusals::Reason;
 use crate::write_diagnostics as wd;
 use crate::jobs_host::{monotonic, JobError, Scope, JR};
 use crate::jobs_py::{self as py, dict, get, s};
@@ -1157,7 +1158,7 @@ fn base64(data: &[u8]) -> String {
 fn not_executed(cfg: &ToolsConfig) -> Value {
     dict(vec![
         ("ok", json!(false)),
-        ("reason", s("not_executed")),
+        ("reason", Reason::NotExecuted.value()),
         ("detail", s(&format!(
             "Not run: a turn runs at most {} calls that change or run something and {} reads, and none after finish. Send it again in your next turn if you still need it.",
             cfg.max_calls_per_turn,
@@ -1430,7 +1431,7 @@ impl Job {
         let sha = py::sha256_hex(&bytes);
         let Some(kind) = earendel_documents::Kind::of(path) else {
             let Some(t) = get(&item, "text").as_str() else {
-                return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s("binary_file")), ("detail", s("read_file returns text; this attached file is binary."))]));
+                return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::BinaryFile.value()), ("detail", s("read_file returns text; this attached file is binary."))]));
             };
             let limit = self.tcfg().read_limit_bytes;
             let mut out = dict(vec![("ok", json!(true)), ("path", s(path)), ("sha256", s(&sha)), ("content", s(&dt::excerpt(t, limit)))]);
@@ -1441,12 +1442,12 @@ impl Job {
         };
         let start = if page.is_null() { Some(1) } else { text::strip(&py::str_of(page)).parse::<usize>().ok() };
         let Some(start) = start else {
-            return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s("invalid_page")), ("detail", s("page is a page number, such as \"2\"."))]));
+            return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::InvalidPage.value()), ("detail", s("page is a page number, such as \"2\"."))]));
         };
         let cached = self.st().tl.documents.get(&sha).cloned();
         let doc = match cached.map(Ok).unwrap_or_else(|| earendel_documents::extract(kind, &bytes)) {
             Ok(doc) => doc,
-            Err(reason) => return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s("document_unreadable")), ("detail", s(&reason))])),
+            Err(reason) => return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::DocumentUnreadable.value()), ("detail", s(&reason))])),
         };
         self.tl(|t| {
             t.documents.insert(sha.clone(), doc.clone());
@@ -2678,7 +2679,7 @@ impl Job {
             } else {
                 self.tl(|t| t.run_only_refused = true);
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
-                return Ok((dict(vec![("ok", json!(false)), ("reason", s("run_only")), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
+                return Ok((dict(vec![("ok", json!(false)), ("reason", Reason::RunOnly.value()), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
             }
         }
         if self.st().source_readonly && (crate::journal::effect(name) == "files" || name == "delegate") {
@@ -2747,7 +2748,7 @@ impl Job {
                     let where_ = if shown { ", its output is in `earlier`" } else { "" };
                     let mut refusal = dict(vec![
                         ("ok", json!(false)),
-                        ("reason", s("repeated_call")),
+                        ("reason", Reason::RepeatedCall.value()),
                         ("detail", s(&format!("Identical to your call in turn {seen_turn}, and nothing changed since (no file, no command that succeeded): it would give the same result ({short}){where_}. Change the code or do something different."))),
                     ]);
                     if let (Some(earlier), true) = (earlier, shown) {
@@ -2996,7 +2997,7 @@ impl Job {
                         );
                         return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("not_a_source")), ("path", path.clone()), ("detail", s(&detail))])), None));
                     }
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", sorted_paths())])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::FileMissing.value()), ("files", sorted_paths())])), None));
                 };
                 let content = h.workspace.read_file(&path)?;
                 let t = py::text_of(&content).unwrap_or_default();
@@ -3022,7 +3023,7 @@ impl Job {
                 return Ok((
                     Some(dict(vec![
                         ("ok", json!(false)),
-                        ("reason", s("placeholder_content")),
+                        ("reason", Reason::PlaceholderContent.value()),
                         ("path", arg("path")),
                         ("detail", s("The text \"[N bytes elided]\" only marks an earlier call that was shortened in your history; it is not file content. Read the file with read_file and write the real, complete content.")),
                     ])),
@@ -3036,7 +3037,7 @@ impl Job {
                 let before = find(&py::str_of(&path)).map(|r| get(&r, "sha256").clone()).unwrap_or(Value::Null);
                 let after = py::sha_text(&content)?;
                 if py::eq(&before, &s(&after)) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("no_change")), ("path", path), ("detail", s("The file already has exactly this content."))])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", path), ("detail", s("The file already has exactly this content."))])), None));
                 }
                 let plan = dict(vec![("files", json!([{"path": path.clone(), "content": content.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
                 if let Some(failure) = self.write(h, &plan)? {
@@ -3056,10 +3057,10 @@ impl Job {
             "apply_edit" => {
                 let path = arg("path");
                 let Some(row) = find(&py::str_of(&path)) else {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("edit_file_missing")), ("files", sorted_paths())])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
                 };
                 if py::eq(&arg("old"), &arg("new")) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("no_change")), ("path", path), ("detail", s("old and new are identical: the edit would change nothing."))])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", path), ("detail", s("old and new are identical: the edit would change nothing."))])), None));
                 }
                 let plan = dict(vec![
                     ("files", json!([])),
@@ -3118,7 +3119,7 @@ impl Job {
                 let web = if name == "check_web" { " check_web can open the page it serves: path http://127.0.0.1:PORT/ on one of its ports." } else { "" };
                 Ok((Some(dict(vec![
                     ("ok", json!(false)),
-                    ("reason", s("background_running")),
+                    ("reason", Reason::BackgroundRunning.value()),
                     ("id", json!(id)),
                     ("detail", s(&format!("Background command {id} is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\".{web}"))),
                 ])), None))
@@ -3132,10 +3133,10 @@ impl Job {
                 let path = arg("path");
                 let shown = py::str_of(&path);
                 if !shown.to_lowercase().ends_with(".ipynb") {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("not_a_notebook")), ("detail", s("notebook_edit changes .ipynb files; use apply_edit for other files."))])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::NotANotebook.value()), ("detail", s("notebook_edit changes .ipynb files; use apply_edit for other files."))])), None));
                 }
                 if find(&shown).is_none() {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("edit_file_missing")), ("files", sorted_paths())])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
                 }
                 let current = py::text_of(&h.workspace.read_file(&path)?).unwrap_or_default();
                 let opt = |k: &str| if py::has(arguments, k) { Some(py::str_or_empty(&arg(k))) } else { None };
@@ -3145,7 +3146,7 @@ impl Job {
                     Err((reason, detail)) => return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s(reason)), ("detail", s(&detail))])), None)),
                 };
                 if dt::elided_marker(&changed) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("placeholder_content")), ("path", path)])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::PlaceholderContent.value()), ("path", path)])), None));
                 }
                 let plan = dict(vec![("files", json!([{"path": path.clone(), "content": changed.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
                 if let Some(mut failure) = self.write_plan(h, &plan, true)? {
@@ -3176,7 +3177,7 @@ impl Job {
             }
             dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
             "run_check" | "run_command" if !(on == "current" || on == "previous") => {
-                Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_on")), ("allowed", json!(["current", "previous"]))])), None))
+                Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidOn.value()), ("allowed", json!(["current", "previous"]))])), None))
             }
             "run_check" => {
                 let check = dict(vec![("profile", arg("profile")), ("path", if py::has(arguments, "path") { arg("path") } else { s("") })]);
@@ -3184,13 +3185,13 @@ impl Job {
                 let recipe_step = arg("profile").as_str() == Some(crate::developer_job::RECIPE_PROFILE)
                     && h.workspace.read_recipe()?.is_some_and(|r| r["commands"].get(py::str_of(&check["path"])).is_some());
                 if !recipe_step && !arg("profile").as_str().is_some_and(|p| dt::TOOL_PROFILES.contains(&p)) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("unsupported_profile")), ("allowed", json!(dt::TOOL_PROFILES))])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::UnsupportedProfile.value()), ("allowed", json!(dt::TOOL_PROFILES))])), None));
                 }
                 if on == "previous" {
                     let profile = py::str_of(&arg("profile"));
                     if !(profile.ends_with("_test") || profile.ends_with("_check")) {
                         // A build on the old files would leave build/app older than the source.
-                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("previous_only_for_tests_and_commands"))])), None));
+                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::PreviousOnlyForTestsAndCommands.value())])), None));
                     }
                     let shown = self
                         .on_previous(h, turn, || self.run_one_check(h, &check, turn, "previous"), |row| self.check_feedback(h, &check, &row))
@@ -3211,7 +3212,7 @@ impl Job {
                         return Ok((
                             Some(dict(vec![
                                 ("ok", json!(false)),
-                                ("reason", s("previous_only_for_tests_and_commands")),
+                                ("reason", Reason::PreviousOnlyForTestsAndCommands.value()),
                                 ("detail", s("build/app is built from the current files; use run_check rust_test with on=previous to run tests on the old code.")),
                             ])),
                             None,
@@ -3343,7 +3344,7 @@ impl Job {
     /// deadline. No answer, «Decidi tu» or a refusal is a result the model reads.
     async fn ask_person(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(gate) = crate::person_questions::installed() else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         self.ask_person_with(gate, h, arguments, turn).await
     }
@@ -3553,7 +3554,7 @@ impl Job {
     /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).
     async fn web_tool(&self, h: &Host<'_>, name: &str, arguments: &Value) -> JR<Value> {
         let Some(web) = h.web else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         if !self.st().tl.connector_calls.is_empty() {
             return Ok(dict(vec![
@@ -3615,7 +3616,7 @@ impl Job {
     /// `connector_read`, run off the job's loop (the host's HTTP to the service is blocking).
     async fn connector_tool(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -3643,7 +3644,7 @@ impl Job {
     /// is a result the model reads.
     async fn connector_write(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -3724,10 +3725,10 @@ impl Job {
         paths.dedup();
         let support = self.st().support.clone();
         if py::truthy(&support) && py::eq(path, py::idx(&support, "path")?) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("read_only_host_support")), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::ReadOnlyHostSupport.value()), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
         }
         if !path.as_str().is_some_and(|p| paths.iter().any(|q| q == p)) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", json!(paths))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::FileMissing.value()), ("files", json!(paths))]));
         }
         // The file of the run the person will be shown (the last clean run of the program): said
         // once before it goes, because the delivery repeats that command and it would fail for them
@@ -3738,8 +3739,8 @@ impl Job {
         if let Some(command) = shown.filter(|c| dt::file_arguments(c).iter().any(|f| *f == wanted)) {
             let first = self.tl(|t| t.kept_examples.insert(wanted.clone()));
             if first {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s("file_of_the_shown_run"))]));
-                return Ok(dict(vec![("ok", json!(false)), ("reason", s("file_of_the_shown_run")), ("path", path.clone()),
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value())]));
+                return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value()), ("path", path.clone()),
                     ("detail", s(&format!("The person will be shown your run `{command}` as the example to repeat, and it needs {wanted}. Keep the file, or run the program on a file that stays. To delete it anyway, call delete_file again.")))]));
             }
         }
@@ -3960,7 +3961,7 @@ impl Job {
         } else {
             match parse_float(&raw) {
                 Some(x) => py::float(x),
-                None => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_seconds")), ("detail", s("seconds is a number, such as \"6\"."))])),
+                None => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidSeconds.value()), ("detail", s("seconds is a number, such as \"6\"."))])),
             }
         };
         let (rebuilt, failure) = self.rebuild_if_stale(h, turn).await?;
@@ -4227,14 +4228,14 @@ impl Job {
             return Ok(refuse("background_running", &format!("Background command {id} is still running: read it with command_status, or stop it first.")));
         }
         if text::strip(command).is_empty() || command.contains('\0') {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
         }
         if !stdin.is_null() && !py::is_str(stdin) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input")), ("detail", s("stdin is the text the program reads, as one string."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommandInput.value()), ("detail", s("stdin is the text the program reads, as one string."))]));
         }
         let argv = match self.command_argv(command) {
             Ok(argv) => argv,
-            Err(e) if e.is_exception() => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
+            Err(e) if e.is_exception() => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
             Err(e) => return Err(e),
         };
         if let Some(denied) = self.approve(h, &argv, command, turn).await? {
@@ -4278,7 +4279,7 @@ impl Job {
         let found = id.trim().parse::<u64>().ok().and_then(|n| self.st().tl.background.iter().find(|r| r.id == n).cloned());
         let Some(run) = found else {
             let ids: Vec<u64> = self.st().tl.background.iter().map(|r| r.id).collect();
-            return dict(vec![("ok", json!(false)), ("reason", s("unknown_command_id")), ("running", json!(ids))]);
+            return dict(vec![("ok", json!(false)), ("reason", Reason::UnknownCommandId.value()), ("running", json!(ids))]);
         };
         if stop {
             run.handle.stop();
@@ -4524,11 +4525,11 @@ impl Job {
     pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool, handover: bool) -> JR<Value> {
         let argv = match self.command_argv(command) {
             Ok(argv) => argv,
-            Err(e) if e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
+            Err(e) if e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
             Err(e) => return Err(e),
         };
         if !stdin.is_null() && !py::is_str(stdin) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input")), ("detail", s("stdin is the text the program reads, as one string."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommandInput.value()), ("detail", s("stdin is the text the program reads, as one string."))]));
         }
         // A library is installed with install_package: it prepares build/venv with its own Python,
         // the one the delivery tells the person to use. `pip install --target` (i2) left the person's
@@ -4732,7 +4733,7 @@ impl Job {
     pub async fn try_input_variants(&self, h: &Host<'_>, command: &str, path: &Value, how: &str, turn: i64) -> JR<Value> {
         use earendel_core::developer_variants as variants;
         if how != "file" && how != "stdin" {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_how")), ("allowed", json!(["file", "stdin"]))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidHow.value()), ("allowed", json!(["file", "stdin"]))]));
         }
         let rows = h.workspace.list_files()?;
         let mut files: Vec<String> = py::list(&rows).iter().map(|r| py::str_of(get(r, "path"))).collect();
@@ -4743,18 +4744,18 @@ impl Job {
         if !in_files && !(path_text.starts_with("build/") && self.build_text(h, path)?.is_some()) {
             return Ok(dict(vec![
                 ("ok", json!(false)),
-                ("reason", s("file_missing")),
+                ("reason", Reason::FileMissing.value()),
                 ("files", json!(listed_paths(files))),
                 ("detail", s("input must be a project file or a text file you wrote under build/.")),
             ]));
         }
         let Ok(argv) = pycompat::shlex::split(command, false) else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
         };
         if how == "file" && !argv.contains(&path_text) {
             return Ok(dict(vec![
                 ("ok", json!(false)),
-                ("reason", s("input_not_in_command")),
+                ("reason", Reason::InputNotInCommand.value()),
                 ("detail", s(&format!("{path_text} must appear as its own argument of command, or pass how=stdin."))),
             ]));
         }
@@ -4763,7 +4764,7 @@ impl Job {
             Ok(Some(t)) => t,
             // str(None) of a build/ file that went away between the two reads, as Python would use it.
             Ok(None) => "None".to_string(),
-            Err(e) if e.is("OSError") || e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", s("unreadable_input"))])),
+            Err(e) if e.is("OSError") || e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnreadableInput.value())])),
             Err(e) => return Err(e),
         };
         if argv.iter().any(|a| a == "build/app") {
@@ -5737,7 +5738,7 @@ impl Job {
         let why = if rework { "the work came back for a specific problem" } else { "the person asked for a change to it" };
         Some(dict(vec![
             ("ok", json!(false)),
-            ("reason", s("edit_required")),
+            ("reason", Reason::EditRequired.value()),
             ("path", s(path)),
             ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. {after}"))),
         ]))
@@ -5848,7 +5849,7 @@ impl Job {
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("second_implementation")), ("path", s(&path)), ("entry", s(&entry))]));
         Some(dict(vec![
             ("ok", json!(false)),
-            ("reason", s("second_implementation")),
+            ("reason", Reason::SecondImplementation.value()),
             ("detail", s(&format!("The person opens {entry}: the request is delivered there, as one page. Do not write a second version of it in another language; make the change in {entry} (apply_edit). If this file is really a separate part the request asks for, call write_file again."))),
         ]))
     }

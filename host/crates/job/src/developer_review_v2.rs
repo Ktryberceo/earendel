@@ -36,9 +36,7 @@ pub use crate::pyshared::{handle, pyv, Chat, ChatCall, Fut, Generated, PyChat, P
 pub const REVIEW_V2_CONTEXT_BYTES: usize = 64 * 1024;
 pub const CHECK_EXCERPT_BYTES: usize = 1500;
 pub const MIN_QUOTE_CHARS: usize = 8;
-pub const MAX_REQUIREMENTS: usize = 32;
 pub const MAX_CLAIMS: usize = 40;
-pub const MAX_DEFECTS: usize = 8;
 /// Qwen's thinking can run without end. A thinking call is cut off after this limit
 /// (closing the stream makes Ollama stop) and repeated once without thinking.
 pub const THINK_CALL_LIMIT_S: i64 = 300;
@@ -130,7 +128,6 @@ pub fn schema_name(schema: &Value) -> Option<&'static str> {
     .find(|(_, s)| std::ptr::eq(*s, schema))
     .map(|(name, _)| name)
 }
-
 
 // ---------------------------------------------------------------------------------------------
 // Schemas and their checker
@@ -608,7 +605,6 @@ fn concat_str(a: &Value, b: &Value) -> Result<String, PyFail> {
     Ok(format!("{a}{b}"))
 }
 
-
 fn row(pairs: Vec<(&str, Value)>) -> Value {
     let mut out = Map::new();
     for (k, v) in pairs {
@@ -935,7 +931,6 @@ async fn review_steps(generate: &dyn Generate, request: &Value, runtime: &Value,
 // ---------------------------------------------------------------------------------------------
 // Bounded local generation
 
-
 /// `ollama_generate(model, think_limit, port, chat)`: bounded structured local generation —
 /// time and output caps, thinking with one fallback.
 pub struct OllamaGenerate<'c> {
@@ -1101,114 +1096,6 @@ pub struct PyValidator(pub PyObject);
 impl Validator for PyValidator {
     fn validate(&self, value: Value) -> Result<Value, PyFail> {
         Ok(self.0.invoke(vec![value], Map::new())?)
-    }
-}
-
-
-fn reply(result: Result<Value, PyFail>) -> Result<Value, String> {
-    Ok(result.unwrap_or_else(PyFail::into_reply))
-}
-
-fn constants() -> Value {
-    json!({
-        "REVIEW_V2_CONTEXT_BYTES": REVIEW_V2_CONTEXT_BYTES, "CHECK_EXCERPT_BYTES": CHECK_EXCERPT_BYTES,
-        "MIN_QUOTE_CHARS": MIN_QUOTE_CHARS, "MAX_REQUIREMENTS": MAX_REQUIREMENTS, "MAX_CLAIMS": MAX_CLAIMS,
-        "MAX_DEFECTS": MAX_DEFECTS, "THINK_CALL_LIMIT_S": THINK_CALL_LIMIT_S,
-        "OUTPUT_TOKENS": Value::Object(OUTPUT_TOKENS.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()),
-        "HOST_INPUT_DIR": HOST_INPUT_DIR, "THINK_TOKENS": THINK_TOKENS, "GENERATION_LIMIT_S": GENERATION_LIMIT_S,
-        "EXTRACT_INSTRUCTION": EXTRACT_INSTRUCTION, "TRACE_INSTRUCTION": TRACE_INSTRUCTION,
-        "MISMATCH_INSTRUCTION": MISMATCH_INSTRUCTION, "JUDGE_INSTRUCTION": JUDGE_INSTRUCTION,
-        "EXTRACT_SCHEMA": extract_schema(), "TRACE_SCHEMA": trace_schema(), "MISMATCH_SCHEMA": mismatch_schema(),
-        "JUDGE_SCHEMA": judge_schema(),
-    })
-}
-
-fn group_value(g: &ProblemGroup) -> Value {
-    row(vec![
-        ("words", json!({pyobj::PY: "set", "items": g.words.iter().collect::<Vec<_>>()})),
-        ("detail", g.detail.clone()),
-        ("kind", g.kind.clone()),
-        ("count", json!(g.count)),
-    ])
-}
-
-fn set_value(names: BTreeSet<String>) -> Value {
-    json!({pyobj::PY: "set", "items": names.into_iter().collect::<Vec<_>>()})
-}
-
-fn strings(v: &Value) -> Result<Vec<String>, PyFail> {
-    let items = match v {
-        Value::Object(_) if pyobj::kind(v) == Some("set") => v["items"].clone(),
-        other => other.clone(),
-    };
-    pyv::iter(&items)?
-        .iter()
-        .map(|x| pyv::str_method(x, "lower").map(str::to_string))
-        .collect()
-}
-
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    match function {
-        "constants" => Ok(constants()),
-        "_text" => Ok(text_schema(p["max_chars"].as_u64().unwrap_or(0) as usize, p["min_chars"].as_u64().unwrap_or(0) as usize)),
-        "_check" => reply(check(&p["value"], &p["schema"]).map(|()| p["value"].clone())),
-        "validator_for" => Ok(json!({"validator_for": true})),
-        "quote_found" => reply(quote_found(&p["quote"], &p["source"]).map(Value::Bool)),
-        "fingerprint" => reply(fingerprint(&p["request"], &p["runtime"], &p["role"], &p["source"], &p["host_support"]).map(Value::String)),
-        "check_view" => reply(check_view(&p["checks"]).map(Value::Array)),
-        "brief_block" => reply(brief_block(&p["brief"]).map(Value::String)),
-        "render_context" => reply(
-            render_context(&p["request"], &p["runtime"], &p["role"], &p["source"], &p["host_support"], &p["checks"], &p["brief"])
-                .map(Value::String),
-        ),
-        "numbered" => reply(numbered(&p["requirements"]).map(Value::String)),
-        "extract_messages" => Ok(extract_messages(&p["request"], &p["runtime"])),
-        "trace_messages" => reply(pyv::as_str(&p["context"], "context").and_then(|c| trace_messages(c, &p["requirements"]))),
-        "check_messages" => reply((|| {
-            Ok(check_messages(pyv::as_str(&p["instruction"], "instruction")?, pyv::as_str(&p["context"], "context")?, pyv::as_str(&p["claim"], "claim")?))
-        })()),
-        "_words" => reply(pyv::str_method(&p["text"], "split").map(|t| set_value(words(t)))),
-        "distinct_problems" => reply((|| {
-            let threshold = pyv::num(&p["threshold"]).unwrap_or(f64::NAN);
-            let groups = distinct_problems(&pyv::iter(&p["reasons"])?, threshold)?;
-            Ok(Value::Array(groups.iter().map(group_value).collect()))
-        })()),
-        "passed_tests" => reply(passed_tests(&p["checks"]).map(set_value)),
-        "contradicts_checks" => reply((|| {
-            let text = pyv::str_method(&p["text"], "lower")?;
-            Ok(Value::Bool(contradicts_checks(text, &strings(&p["passing"])?)))
-        })()),
-        "traced_count" => reply(traced_count(&p["requirements"], &p["trace"]).map(|n| json!(n))),
-        "merge_traces" => reply(merge_traces(&p["requirements"], &p["trace"]).map(Value::Array)),
-        "run_review_v2" => {
-            let generate = PyGenerate { obj: handle(p, "generate")?, schemas: p["_schemas"].clone(), validators: p["_validators"].clone() };
-            let options = ReviewOptions {
-                thinking: p["thinking"].clone(),
-                check_thinking: p["check_thinking"].clone(),
-                timeout: p["timeout"].clone(),
-                brief: p["brief"].clone(),
-                web_evidence: None, cli_evidence: None,
-                no_thinking: Vec::new(),
-            };
-            reply(crate::bridge::block_on(run_review_v2(
-                &generate, &p["request"], &p["runtime"], &p["role"], &p["source"], &p["host_support"], &p["checks"], &options,
-            )))
-        }
-        "ollama_generate" => Ok(json!({"model": p["model"], "think_limit": p["think_limit"], "port": p["port"], "chat": p["chat"]})),
-        // The coroutine ollama_generate returns: one call of it.
-        "generate" => {
-            let chat = PyChat { obj: handle(p, "chat")?, schema: None };
-            let validator = PyValidator(handle(p, "validator")?);
-            let generator = ollama_generate(p["model"].clone(), p["think_limit"].clone(), p["port"].clone(), &chat);
-            reply(crate::bridge::block_on(async {
-                let step = p["step"].as_str().ok_or_else(|| PyFail::raise("KeyError", pyv::repr(&p["step"])))?;
-                let (value, metrics) = generator
-                    .generate(p["messages"].clone(), &p["schema"], &validator, p["timeout"].clone(), p["thinking"].clone(), step)
-                    .await?;
-                Ok(json!([value, metrics]))
-            }))
-        }
-        _ => Err(format!("developer_review_v2.{function} is not ported")),
     }
 }
 

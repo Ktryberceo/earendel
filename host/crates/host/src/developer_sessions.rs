@@ -26,7 +26,6 @@ use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-pub mod bridge;
 pub mod control;
 pub mod native;
 pub mod paths;
