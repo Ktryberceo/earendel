@@ -270,6 +270,7 @@ enum FirstRunCheck {
                      "Arc Medium (Gemma 4 26B-A4B) non è pronto in questo avvio: bad file. Intanto rispondo con Arc Light (Qwen3.5 4B).",
                      "Arc Medium (Gemma 4 26B-A4B) si scarica in background: intanto rispondo con Arc Light (Qwen3.5 4B), poi Arc Medium prende il suo posto da solo.",
                      "Arc Light ha bisogno di 11.0 GB liberi per caricarsi; macOS ne ha liberi 6.4 adesso.",
+                     "Nel Terminale esegui «sudo lsof -nP -iTCP:47321 -sTCP:LISTEN» per identificare il programma che occupa la porta, poi chiudilo e riapri Earendel.",
                      "LM Studio usa 38 GB di memoria: chiudi LM Studio per fare spazio ad Arc.",
                      "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.",
                      "Arc Light ha bisogno di 14,2 GB, più dei 9,2 che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per Arc Light un modello più piccolo, poi premi Riprova.",

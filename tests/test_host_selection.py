@@ -9,6 +9,8 @@ the same way, and mac_setup.rs tests the real one. The functions run unchanged, 
 free port (EARENDEL_TEST_TASK_LOOP_PORT) with a scratch HOME: the live 47321, Docker and Ollama are
 never touched.
 """
+import http.server
+import threading
 import hashlib
 import json
 import os
@@ -315,6 +317,29 @@ class HostSelection(unittest.TestCase):
                 self.assertIsNone(listener.poll())
             finally:
                 listener.terminate()
+
+    def test_a_listener_hidden_from_lsof_still_blocks_startup(self):
+        hidden = self.fake_bin / 'lsof'
+        hidden.write_text('#!/bin/sh\nexit 1\n')
+        hidden.chmod(0o755)
+        class Foreign(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'An unrelated service')
+            def log_message(self, *args):
+                pass
+
+        with http.server.HTTPServer(('127.0.0.1', self.port), Foreign) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                result = self.run_setup(code=1)
+                self.assertIn(f'sudo lsof -nP -iTCP:{self.port} -sTCP:LISTEN', result.stderr)
+                self.assertEqual(self.starts(), [])
+            finally:
+                server.shutdown()
+                worker.join()
 
     def test_another_program_on_the_port_is_never_stopped(self):
         with socket.socket() as other:

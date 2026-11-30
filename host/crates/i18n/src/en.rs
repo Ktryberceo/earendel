@@ -563,6 +563,8 @@ pub static EN: &[(&str, &str)] = &[
     ("in attesa della tua conferma", "waiting for your confirmation"),
     ("un programma che non vedo", "a program I cannot see"),
     ("un programma", "a program"),
+    ("Nel Terminale esegui «sudo lsof -nP -iTCP:{} -sTCP:LISTEN» per identificare il programma che occupa la porta, poi chiudilo e riapri Earendel.",
+     "In Terminal, run “sudo lsof -nP -iTCP:{} -sTCP:LISTEN” to identify the program holding the port, then quit it and reopen Earendel."),
     ("Chiudi {} (pid {}) per liberare la porta {} della chat, poi riapri Earendel.",
      "Quit {} (pid {}) to free chat port {}, then reopen Earendel."),
     ("Libera la porta {} della chat in Docker Desktop ({} pid {}, controlla il contenitore earendel-open-webui), poi riapri Earendel.",

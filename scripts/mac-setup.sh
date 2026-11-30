@@ -298,6 +298,11 @@ ensure_task_loop() {
       kill -KILL "$pid" 2>/dev/null || true
     fi
   done
+  # lsof may not be allowed to name a system listener.
+  if /usr/bin/nc -z -w 1 127.0.0.1 "$TASK_PORT" >/dev/null 2>&1; then
+    failure "Nel Terminale esegui «sudo lsof -nP -iTCP:${TASK_PORT} -sTCP:LISTEN» per identificare il programma che occupa la porta, poi chiudilo e riapri Earendel."
+    return 1
+  fi
   local support="$SUPPORT"
   mkdir -p "$support"
   export EARENDEL_OPENWEBUI_DIR="$CHAT_BUNDLE" EARENDEL_OPENWEBUI_DATA="${support}/open-webui" \

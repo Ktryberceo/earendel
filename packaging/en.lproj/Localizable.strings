@@ -1568,6 +1568,7 @@
 "Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui." = "Earendel needs a Mac with at least %@ GB of memory; this one has %@ GB. Arc’s models cannot load here.";
 "Arc Light ha bisogno di %@ GB liberi per caricarsi; macOS ne ha liberi %@ adesso." = "Arc Light needs %@ GB free to load; macOS has %@ GB free now.";
 "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti." = "Close the apps you do not need before the model loads: the download goes on meanwhile.";
+"Nel Terminale esegui «sudo lsof -nP -iTCP:%@ -sTCP:LISTEN» per identificare il programma che occupa la porta, poi chiudilo e riapri Earendel." = "In Terminal, run “sudo lsof -nP -iTCP:%@ -sTCP:LISTEN” to identify the program holding the port, then quit it and reopen Earendel.";
 "Per liberare la porta %@ di Earendel, chiudi %@ (pid %@) e %@." = "To free Earendel’s port %@, quit %@ (pid %@) and %@.";
 "Qualcosa è andato storto: %@, riprende da dove era arrivato." = "Something went wrong: %@, it picks up where it stopped.";
 "Ollama non risponde. Aprilo dalle app e %@." = "Ollama does not respond. Open it from Applications and %@.";

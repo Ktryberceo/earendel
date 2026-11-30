@@ -614,6 +614,9 @@ pub fn owner_from(mut listeners: impl FnMut() -> Vec<i32>, in_use: impl Fn() -> 
 /// What the person reads when another program holds the chat's port.
 pub fn refusal(port: u16, owner: &Owner) -> Option<String> {
     match owner {
+        Owner::Other { pid: 0, .. } => Some(crate::language::trf!(
+            "Nel Terminale esegui «sudo lsof -nP -iTCP:{} -sTCP:LISTEN» per identificare il programma che occupa la porta, poi chiudilo e riapri Earendel.", port
+        )),
         Owner::Other { pid, name } if name != "com.docker.backend" => Some(crate::language::trf!(
             "Chiudi {} (pid {}) per liberare la porta {} della chat, poi riapri Earendel.", name, pid, port
         )),

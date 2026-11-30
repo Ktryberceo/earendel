@@ -646,6 +646,10 @@ fn the_refusal_names_the_port_and_the_program() {
     let text = refusal(47322, &Owner::Other { pid: 4242, name: "com.docker.backend".into() }).unwrap();
     assert!(text.contains("47322") && text.contains("com.docker.backend") && text.contains("4242"), "{text}");
     assert!(text.contains("earendel-open-webui"), "{text}");
+    for english in [true, false] {
+        let unseen = earendel_i18n::in_language(english, || refusal(47322, &Owner::Other { pid: 0, name: "unknown".into() })).unwrap();
+        assert!(unseen.contains("sudo lsof -nP -iTCP:47322 -sTCP:LISTEN") && !unseen.contains("pid 0"), "{unseen}");
+    }
     assert_eq!(refusal(47322, &Owner::Ours), None);
     assert_eq!(refusal(47322, &Owner::Nobody), None);
 }
