@@ -2699,6 +2699,13 @@
       // Open WebUI's streaming caret (ResponseMessage.svelte: a pulsing <span> alone in a row) stood on a
       // line of its own above the live line (live 2026-11-30): the live line says Arc is working.
       ".chat-assistant:has(.earendel-live-line) #response-content-container > div:has(> span.animate-pulse:only-child){display:none!important}",
+      // An opened step group shows each command and its output as plain monospace text, never Open
+      // WebUI's code box with Collapse, Save, Copy and line numbers (live 2026-11-30, A-it-light-3).
+      "html[data-earendel-panels=right] .earendel-step-group .sticky:has(.copy-code-button),html[data-earendel-panels=right] .earendel-step-group .cm-gutters{display:none!important}",
+      "html[data-earendel-panels=right] .earendel-step-group .rounded-2xl.border{border:0!important;border-radius:0!important;background:transparent!important;margin:2px 0!important}",
+      "html[data-earendel-panels=right] .earendel-step-group :is(.cm-editor,.cm-scroller,.cm-content,.cm-activeLine,pre,.hljs,[class*=bg-white],[class*=bg-gray-50]){background:transparent!important}",
+      "html[data-earendel-panels=right] .earendel-step-group [class*=pt-6]{padding-top:0!important}html[data-earendel-panels=right] .earendel-step-group [class*=-mt-8]{margin-top:0!important}",
+      "html[data-earendel-panels=right] .earendel-step-group :is(.cm-content,pre,code){color:rgb(107 114 128)!important;font-size:12px!important}",
       ".earendel-thought,.earendel-live-line{display:flex;align-items:center;gap:6px;max-width:100%;padding:2px 0;border:0;background:transparent;color:rgb(107 114 128);font:inherit;font-size:.9375rem;text-align:left;cursor:pointer}",
       ".earendel-thought .words,.earendel-live-line .words{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;color:inherit;text-decoration:none}",
       ".earendel-thought .chevron,.earendel-live-line .chevron{flex:none;opacity:.7}",
@@ -2759,8 +2766,11 @@
       if (!holder || holder.id || !message || button.closest(".earendel-diff, [id^='earendel']")) continue;
       var title = words(button).replace(/\s+/g, " ").trim();
       var thought = REASONING.test(title);
-      holder.classList.toggle("earendel-activity-block", /^(?:(?:Plan|Piano) · \d+|Command run$|Command failed,|Comando eseguito$|Comando non riuscito,|(?:What Arc did|Cosa ha fatto Arc)(?: · |$))/.test(title));
+      var activity = /^(?:(?:Plan|Piano) · \d+|Command run$|Command failed,|Comando eseguito$|Comando non riuscito,|(?:What Arc did|Cosa ha fatto Arc)(?: · |$))/.test(title);
+      holder.classList.toggle("earendel-activity-block", activity);
       holder.classList.toggle("earendel-reasoning", thought);
+      // Any other plain block: the host's grey step lines while a job works (live.rs group_blocks).
+      holder.classList.toggle("earendel-step-group", !thought && !activity);
       // One count for both kinds, so a block keeps its key whatever its header says.
       counts[message.id] = (counts[message.id] || 0) + 1;
       found.push({key: message.id + ":reasoning-" + counts[message.id], kind: thought ? "reasoning" : "details", head: button, holder: holder, title: title, open: button.getAttribute("aria-expanded") === "true"});

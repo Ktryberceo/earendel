@@ -466,6 +466,16 @@ enum AppearanceCheck {
         expect(!shown("caretRow") && shown("caretText") && shown("caretLive"), "no stray caret above the live line")
         _ = run("document.getElementById('caretLive').remove(); 'ok'")
         expect(shown("caretRow"), "Open WebUI's caret as it is when no live line shows")
+        // An opened grey step group (a plain Collapsible the host writes) shows its command and output as
+        // plain text: no code box toolbar (Collapse, Save, Copy), no line numbers, no frame.
+        _ = run("""
+        (function(){ var m = document.createElement('div'); m.id = 'message-m10';
+          m.innerHTML = '<div class="chat-assistant"><div class="w-full space-y-2"><button type="button" aria-expanded="true">Ran 1 command</button><div><p>✓ runs: ls · 0 s</p><div id="cbBox" class="relative flex flex-col rounded-2xl border border-gray-100/30 my-0.5 overflow-clip"><div id="cbBar" class="sticky top-0 left-0 right-0 py-1.5 px-3.5 flex"><button class="copy-code-button">Copy</button></div><div class="language- rounded-t-2xl -mt-8"><div class="pt-6.5 bg-white"></div><div class="cm-editor"><div id="cbGutter" class="cm-gutters">1</div><div id="cbCode" class="cm-content">$ ls</div></div></div></div></div></div></div>';
+          document.getElementById('messages-container').appendChild(m);
+          window.__earendelTranscript.apply('chat-one'); return 'ok'; })()
+        """)
+        expect(!shown("cbBar") && !shown("cbGutter") && shown("cbCode") && run("getComputedStyle(document.getElementById('cbBox')).borderTopWidth") == "0px",
+               "an opened step shows its command and output as plain text: bar \(shown("cbBar")) gutter \(shown("cbGutter")) border \(run("getComputedStyle(document.getElementById('cbBox')).borderTopWidth"))")
     }
 
     /// The page in Impostazioni: every indexed row is on it, the controls save and apply at once.
