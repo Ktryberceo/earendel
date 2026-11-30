@@ -1681,10 +1681,16 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         });
     }
     let mut how = Vec::new();
+    // The one setup command first, when the project declares dependencies and the person's Terminal does
+    // not already find them where the job put them (a fenced level's build/venv, build/node_modules).
+    let setup = setup_command(&local_dir(dir, &std::env::var("HOME").unwrap_or_default()), cargo).filter(|_| notes.is_empty());
     // The `cd` only before the command the answer shows; without one, nothing to type (live 2026-11-30:
     // «Per usarlo, apri il Terminale e scrivi: cd …» over a lone `cd`).
     if command.is_some() {
-        how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{shown}")).trim_start().to_string());
+        let typed = setup.iter().copied().chain([shown.as_str()]).collect::<Vec<_>>().join("\n");
+        how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{typed}")).trim_start().to_string());
+    } else if let Some(setup) = setup {
+        how.push(trf!("Per prepararlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{setup}")));
     }
     if let Some(folder) = folder {
         how.push(trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
@@ -1704,6 +1710,30 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         how.push(trf!("\n\nDurante le prove `{}` ha stampato `{}`.", ran, output).trim_start().to_string());
     }
     Ok((text, how))
+}
+
+/// The one command that installs what the project in `root` declares it needs: `npm install` for a
+/// package.json with dependencies, `pip install -r requirements.txt` for a requirement, `cargo build`
+/// for a Cargo dependency when the person runs it with cargo (`cargo`); none without any.
+pub fn setup_command(root: &std::path::Path, cargo: bool) -> Option<&'static str> {
+    let read = |name: &str| std::fs::read_to_string(root.join(name)).ok();
+    if let Some(package) = read("package.json").and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        let declared = |key: &str| package[key].as_object().is_some_and(|m| !m.is_empty());
+        return (declared("dependencies") || declared("devDependencies")).then_some("npm install");
+    }
+    if read("requirements.txt").is_some_and(|t| t.lines().map(str::trim).any(|l| !l.is_empty() && !l.starts_with('#'))) {
+        return Some("pip install -r requirements.txt");
+    }
+    let manifest = read("Cargo.toml").filter(|_| cargo)?;
+    let mut section = "";
+    let declared = manifest.lines().map(str::trim).any(|line| {
+        if line.starts_with('[') {
+            section = line;
+            return false;
+        }
+        matches!(section, "[dependencies]" | "[dev-dependencies]") && line.contains('=') && !line.starts_with('#')
+    });
+    declared.then_some("cargo build")
 }
 
 /// The command of a package.json script (`start`) in the project folder `root`, when it has one.

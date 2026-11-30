@@ -526,3 +526,48 @@ fn a_library_job_answers_with_its_import_and_one_call() {
         });
     }
 }
+
+/// A project with dependencies: the details say the one setup command first, in the same block, only
+/// when the project declares some (package.json, requirements.txt, Cargo.toml).
+#[test]
+fn the_setup_command_comes_first_when_the_project_has_dependencies() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let block = |how: &[String]| how.join("\n\n");
+            // The lending service: npm install, then npm start.
+            let root = lending_project(true);
+            let dir = root.to_str().unwrap().to_string();
+            let run = super::delivery_run(&lending_rows("open"), &|p: &str| root.join(p).exists());
+            let (_, how) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &run, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\nnpm install\nnpm start\n```")), "{how:?}");
+            // A package.json without dependencies: no setup line.
+            std::fs::write(root.join("package.json"), r#"{"scripts": {"start": "node main.js"}, "dependencies": {}}"#).unwrap();
+            let (_, how) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &run, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\nnpm start\n```")), "{how:?}");
+            // Python: pip install -r requirements.txt, only with a requirement in it.
+            std::fs::write(root.join("main.py"), "import requests\n").unwrap();
+            std::fs::write(root.join("requirements.txt"), "# none\n").unwrap();
+            let _ = std::fs::remove_file(root.join("package.json"));
+            let ran = json!({"command": "python3 main.py", "output": "ok"});
+            let (_, how) = delivery_parts(&json!({"runtime": "python"}), None, &ran, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\npython3 main.py\n```")), "{how:?}");
+            std::fs::write(root.join("requirements.txt"), "# what it needs\nrequests==2.32.3\n").unwrap();
+            let (_, how) = delivery_parts(&json!({"runtime": "python"}), None, &ran, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\npip install -r requirements.txt\npython3 main.py\n```")), "{how:?}");
+            // A library with no command: the setup alone, said as setting it up.
+            let (_, how) = delivery_parts(&json!({"runtime": "python"}), None, &json!({"no_run": true}), Some(&dir)).unwrap();
+            let intro = if english { "To set it up, open Terminal and type:" } else { "Per prepararlo, apri il Terminale e scrivi:" };
+            assert!(block(&how).contains(&format!("{intro}\n\n```\ncd {dir}\npip install -r requirements.txt\n```")), "{how:?}");
+            // Rust built with cargo: cargo build, then cargo run, only with a dependency.
+            let _ = std::fs::remove_file(root.join("requirements.txt"));
+            std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"words\"\n\n[dependencies]\n").unwrap();
+            let cargo = json!({"runtime": "rust", "needs_launch": false, "cargo_run": true});
+            let (_, how) = delivery_parts(&cargo, None, &Value::Null, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\ncargo run\n```")), "{how:?}");
+            std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"words\"\n\n[dependencies]\nclap = \"4\"\n").unwrap();
+            let (_, how) = delivery_parts(&cargo, None, &Value::Null, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\ncargo build\ncargo run\n```")), "{how:?}");
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+}

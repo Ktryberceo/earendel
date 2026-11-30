@@ -558,6 +558,7 @@ pub static EN: &[(&str, &str)] = &[
      "{} Get the project with Download: the program and the sources are in the folder."),
     (" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```",
      " To use it, open Terminal and type:\n\n```\n{}\n```"),
+    ("Per prepararlo, apri il Terminale e scrivi:\n\n```\n{}\n```", "To set it up, open Terminal and type:\n\n```\n{}\n```"),
     ("\n\nDurante le prove `{}` ha stampato `{}`.", "\n\nDuring the checks `{}` printed `{}`."),
     ("{}\n\nSe vuoi una copia, usa Scarica.", "{}\n\nIf you want a copy, use Download."),
     ("Le librerie {} si stanno ancora scaricando ({}%): posso installare {} tra qualche minuto.",
