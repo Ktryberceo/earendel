@@ -576,7 +576,15 @@ pub fn asks_for_media_file(request: &str) -> bool {
         r"(?:animated|animat[ao])\s+(?:gif|image|immagine)|(?:animation|animazione)\s+(?:as|in|come)\s+(?:a\s+|un\s+)?(?:gif|video|file))\b"), I);
     let interface = pyre!(concat!(r"\b(?:interactive|interattiv\w*|html|web|page|pagina|app|dashboard|sito|website|",
                                   r"script|programm\w*|program|tool|strumento)\b"), I);
-    make.is_search(&intent) && (format.is_search(&intent) || noun.is_search(&intent)) && !interface.is_search(&intent)
+    // What is made: the words after the first make verb up to the first clause word. A picture, sound or
+    // video kind named there is the file, whatever interface it is for (live test 2026-11-30, item 27:
+    // «Make a 512 by 512 app icon PNG…» became a page because of «app»); «an app that converts PNG…» is not.
+    let clause = pyre!(r"[.,;:!?]|\b(?:with|that|which|who|where|to|for|from|of|showing|using|in|on|con|che|per|di|da|dove|su)\b", I);
+    let named = make.search(&intent).is_some_and(|verb| {
+        let rest = &intent[verb.end()..];
+        format.is_search(clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]))
+    });
+    named || (make.is_search(&intent) && (format.is_search(&intent) || noun.is_search(&intent)) && !interface.is_search(&intent))
 }
 
 /// A request to make a file only a program can produce: a database (SQLite), an archive (zip, tar), a
@@ -736,7 +744,8 @@ pub fn static_file_format(request: &str) -> Option<&'static str> {
 /// `_contract`: the developer contract a request selects by keywords.
 pub fn contract(request: &str) -> Value {
     let intent = selection_str(request);
-    let front = pyre!(r"\b(?:frontend|front[ -]end|sito|website|interfaccia)\b", I).is_search(&intent);
+    // A picture or a file only a program makes «for my website» is that file, not a site (live test 2026-11-30, item 27).
+    let front = !asks_for_program_made_file(request) && pyre!(r"\b(?:frontend|front[ -]end|sito|website|interfaccia)\b", I).is_search(&intent);
     let back = backend_requested(&intent);
     let role = if front && !back {
         "frontend"
@@ -1324,6 +1333,24 @@ mod tests {
             assert!(asks_for_media_file(text), "{text}");
             let c = routed(text, develop(Value::Null, false));
             assert_eq!((c["static_format"].clone(), c["runtime"].clone()), (Value::Null, json!("python")), "{text}: {c}");
+        }
+    }
+
+    /// Live test 2026-11-30, item 27 (defect 21): «Make a 512 by 512 app icon PNG…» became a page with a
+    /// Download button: «app» vetoed the picture although what is made is a PNG. A picture, sound or video
+    /// kind named in what is made is that file; an interface named as what is made keeps its page or project.
+    #[test]
+    fn a_picture_kind_named_in_what_is_made_is_that_file() {
+        for text in ["Make a 512 by 512 app icon PNG with a gradient and the letter E.", "Make a PNG logo for my website",
+                     "Create a GIF of a loading spinner for my web app", "Fammi un'icona PNG per la mia app"] {
+            assert!(asks_for_media_file(text), "{text}");
+            let c = routed(text, develop(Value::Null, false));
+            assert_eq!((c["static_format"].clone(), c["runtime"].clone()), (Value::Null, json!("python")), "{text}: {c}");
+        }
+        for text in ["Make an app that converts PNG to JPEG", "Make a web page with a PNG chart of my sales",
+                     "Write a script that resizes JPEG photos", "Make an interactive chart page for my sales",
+                     "Build an app to create PNG icons", "What is a PNG app icon?"] {
+            assert!(!asks_for_media_file(text), "{text}");
         }
     }
 
