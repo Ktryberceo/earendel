@@ -16,7 +16,7 @@ Open Settings with Command-comma. The window remembers the last section. Its sid
 
 [SettingsWindow.swift](../packaging/SettingsWindow.swift) handles navigation, searching and actions. [SettingsKit.swift](../packaging/SettingsKit.swift) defines reusable page, group and row styles. [AppearanceSettings.swift](../packaging/AppearanceSettings.swift) connects appearance preferences to the native window and the chat. Provider controls and local model rows can show setup actions when a provider or model is unavailable.
 
-The terminal level affects commands that Arc runs. Protected restricts access, Ask adds approval behavior, and Open runs commands with the account's permissions. The [native settings](../packaging/ArcSettings.swift) and [host settings](../host/crates/host/src/arc_settings.rs) define how saved choices and missing values are interpreted.
+Open is the default when no terminal level is saved. Arc runs commands with the permissions of the macOS account. Select Protected to restrict commands to the sandbox, or Ask to request approval when a command needs wider access. An existing explicit choice is preserved. The [native settings](../packaging/ArcSettings.swift) and [host settings](../host/crates/host/src/arc_settings.rs) define how saved choices and missing values are interpreted.
 
 ## Export, import and reset
 
