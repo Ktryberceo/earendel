@@ -1266,6 +1266,8 @@ fn an_epub_asked_for_is_the_file_path_with_its_format() {
     assert_eq!(asks_for_a_document("Make an EPUB of a three-chapter short story about a lighthouse."), Some("epub"));
     assert_eq!(asks_for_a_document("Crea un ebook in formato EPUB con tre capitoli"), Some("epub"));
     assert_eq!(asks_for_a_document("What is an EPUB file?"), None);
+    // f711d93c item 36: a file named by what it is, not by its extension, is still the file path.
+    assert_eq!(asks_for_a_document("Make a calendar file I can import with a meeting every Monday at 10 for the next four weeks."), Some("ics"));
 }
 
 /// Live test 2026-11-30, item 32: «Make a Jupyter notebook that loads a small table of numbers and plots it.»

@@ -1391,6 +1391,8 @@ fn and_parts(command: &str) -> Option<Vec<String>> {
                 chars.next();
                 parts.push(std::mem::take(&mut part).trim().to_string());
             }
+            // A line broken right after `&&` is the same chain (rows hold the run as typed).
+            None if c == '\n' && part.trim().is_empty() => part.push(' '),
             None if matches!(c, ';' | '|' | '&' | '<' | '>' | '\n' | '`') => return None,
             None => part.push(c),
         }
@@ -1436,8 +1438,8 @@ fn script_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
             (Some("command"), Some(line)) => line,
             _ => continue,
         };
-        // A command cut at the row's 200 characters may have lost its last words.
-        if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) || line.chars().count() >= 200 {
+        // Rows hold the run whole (live 2026-11-30): a long chain is as good as a short one.
+        if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) {
             continue;
         }
         let Some(parts) = and_parts(line) else { continue };
@@ -1619,9 +1621,11 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         text.push_str(&trf!("Per usarlo: {} nella cartella del progetto.", format!("{ticks}{shown}{ticks}")));
     }
     let mut how = Vec::new();
-    let mut lines = vec![format!("cd {dir}")];
-    lines.extend(command.as_ref().map(|_| shown.clone()));
-    how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")).trim_start().to_string());
+    // The `cd` only before the command the answer shows; without one, nothing to type (live 2026-11-30:
+    // «Per usarlo, apri il Terminale e scrivi: cd …» over a lone `cd`).
+    if command.is_some() {
+        how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{shown}")).trim_start().to_string());
+    }
     if let Some(folder) = folder {
         how.push(trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
     }

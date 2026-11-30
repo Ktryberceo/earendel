@@ -864,6 +864,8 @@ PDF_FONTS = {'Body': {'': 'Arial.ttf', 'B': 'Arial Bold.ttf', 'I': 'Arial Italic
                       'BI': 'Courier New Bold Italic.ttf'}}
 PDF_SIGNS = 'Arial Unicode.ttf'
 PDF_HEADING = {1: 20, 2: 16, 3: 13.5}
+# A heading that asks for a table of contents (or a [TOC] line): the real one, with page numbers, goes there.
+TOC_HEADINGS = {'contents', 'table of contents', 'indice', 'sommario', 'indice dei contenuti'}
 
 
 def fpdf_markdown(runs: list, base_bold=False) -> str:
@@ -922,22 +924,88 @@ def pdf_bytes(text: str) -> bytes:
         body, mono = 'helvetica', 'courier'
         pdf.core_fonts_encoding = 'windows-1252'
         clean = lambda value: inline_signs(value).encode('cp1252', 'replace').decode('cp1252')
-    pdf.add_page()
+    blocks = md_document(text)
+
+    def natural_widths(rows, count):
+        natural = []
+        for column in range(count):
+            widest = 0
+            for number, row in enumerate(rows):
+                pdf.set_font(body, 'B' if number == 0 else '', 10)
+                widest = max(widest, pdf.get_string_width(clean(plain(md_runs(row[column])))))
+            natural.append(widest + 4.5)
+        return natural
+
+    # A table that is the page's content (the one table, of four rows or more, little text around it: a
+    # month's calendar, a timetable, a planner; not an invoice's lines) takes the page's width and height (live 2026-11-30, item 39: a calendar grid in
+    # the top quarter of an A4 page), and a landscape page when its columns do not fit across a portrait one.
+    tables = [i for i, b in enumerate(blocks) if b[0] == 'table']
+    prose = (sum(len(plain(runs)) for b in blocks if b[0] == 'lines' for runs in b[1])
+             + sum(len(plain(b[3])) for b in blocks if b[0] == 'item') + sum(len(b[1]) for b in blocks if b[0] == 'code'))
+    main_table = tables[0] if len(tables) == 1 and len(blocks[tables[0]][1]) >= 5 and prose <= 600 else None
+    orientation = 'P'
+    if main_table is not None:
+        rows = blocks[main_table][1]
+        count = max(len(row) for row in rows)
+        rows = [row + [''] * (count - len(row)) for row in rows]
+        if sum(natural_widths(rows, count)) > pdf.w - pdf.l_margin - pdf.r_margin:
+            orientation = 'L'
+    pdf.add_page(orientation=orientation)
     width = pdf.w - pdf.l_margin - pdf.r_margin
 
     def gap(mm):
         if pdf.get_y() > pdf.t_margin + 0.5:
             pdf.ln(mm)
 
-    for block in md_document(text):
+    # Every heading is an entry of the PDF's outline (bookmarks); a contents heading or a [TOC] line gets
+    # fpdf2's own table of contents with page numbers and links, in place of the list written under it
+    # (live 2026-11-30, item 40: a bullet list, no page numbers, no outline).
+    top = min([b[1] for b in blocks if b[0] == 'heading'] or [1])
+    previous, contents_done, skip_items = -1, False, False
+
+    def is_contents(block):
+        if block[0] == 'heading':
+            return plain(block[2]).strip().rstrip(':').strip().lower() in TOC_HEADINGS
+        return block[0] == 'lines' and len(block[1]) == 1 and plain(block[1][0]).strip().upper() == '[TOC]'
+
+    def place_contents(index):
+        from fpdf.fonts import TextStyle
+        from fpdf.outline import TableOfContents
+        entries = sum(1 for b in blocks[index + 1:] if b[0] == 'heading')
+        room = pdf.h - pdf.b_margin - pdf.get_y()
+        need = entries * 6.5 - room
+        pages = 1 + (max(0, int(need // (pdf.h - pdf.t_margin - pdf.b_margin)) + 1) if need > 0 else 0)
+        toc = TableOfContents(text_style=TextStyle(font_family=body, font_size_pt=11), level_indent=6, line_spacing=1.6)
+        pdf.insert_toc_placeholder(toc.render_toc, pages=pages)
+
+    for index, block in enumerate(blocks):
         kind = block[0]
         pdf.set_x(pdf.l_margin)
+        if skip_items and kind == 'item':
+            continue
+        skip_items = False
+        if not contents_done and is_contents(block):
+            contents_done = True
+            if kind == 'heading':
+                size = PDF_HEADING.get(block[1], 12)
+                gap(size * 0.35)
+                pdf.set_font(body, 'B', size)
+                pdf.multi_cell(0, size * 0.48, clean(fpdf_markdown(block[2], base_bold=True)), markdown=True, align='L',
+                               new_x='LMARGIN', new_y='NEXT')
+                pdf.ln(size * 0.15)
+            pdf.set_font(body, '', 11)
+            place_contents(index)
+            skip_items = True
+            continue
         if kind == 'break':
             if pdf.get_y() > pdf.t_margin + 0.5:
                 pdf.add_page()
         elif kind == 'heading':
             size = PDF_HEADING.get(block[1], 12)
             gap(size * 0.35)
+            level = min(block[1] - top, previous + 1)
+            pdf.start_section(clean(plain(block[2]).strip()) or ' ', level)
+            previous = level
             pdf.set_font(body, 'B', size)
             pdf.multi_cell(0, size * 0.48, clean(fpdf_markdown(block[2], base_bold=True)), markdown=True, align='L',
                            new_x='LMARGIN', new_y='NEXT')
@@ -975,23 +1043,39 @@ def pdf_bytes(text: str) -> bytes:
             rows, aligns = block[1], column_aligns(block[1], block[2])
             count = len(aligns)
             rows = [row + [''] * (count - len(row)) for row in rows]
-            pdf.set_font(body, '', 10)
-            natural = []
-            for column in range(count):
-                widest = 0
-                for number, row in enumerate(rows):
-                    pdf.set_font(body, 'B' if number == 0 else '', 10)
-                    widest = max(widest, pdf.get_string_width(clean(plain(md_runs(row[column])))))
-                natural.append(widest + 4.5)
+            natural = natural_widths(rows, count)
             sizes = fit_columns(natural, width)
             pdf.set_font(body, '', 10)
             gap(1)
+            tall = None
+            if index == main_table:
+                # The whole width, in equal columns when each fits its share, else in proportion; the body rows share the height the page has left
+                # under the table's heading and above what follows it (at most 30 mm each).
+                if max(natural) <= width / count:
+                    sizes = [width / count] * count
+                elif sum(natural) < width:
+                    sizes = [size * width / sum(natural) for size in natural]
+                after = 0.0
+                for later in blocks[index + 1:]:
+                    if later[0] == 'lines':
+                        after += sum(5.6 * (1 + len(plain(runs)) // 95) for runs in later[1]) + 2.2
+                    elif later[0] == 'item':
+                        after += 6.4 * (1 + len(plain(later[3])) // 90)
+                    else:
+                        after += 10
+                pdf.set_font(body, 'B', 10)
+                header_lines = max(1 + int(pdf.get_string_width(clean(plain(md_runs(cell)))) // max(1.0, size - 4.5))
+                                   for cell, size in zip(rows[0], sizes))
+                pdf.set_font(body, '', 10)
+                room = pdf.h - pdf.b_margin - pdf.get_y() - 5.4 * header_lines - 2.4 - after - 4
+                share = room / max(1, len(rows) - 1)
+                tall = min(30.0, share) if share > 7.8 else None
             with pdf.table(col_widths=sizes, width=sum(sizes), align='LEFT', text_align=tuple(aligns),
                            markdown=True, line_height=5.4, padding=(1.2, 2.2), repeat_headings=1,
                            headings_style=FontFace(emphasis='BOLD', fill_color=(236, 236, 236)),
                            borders_layout='ALL') as table:
                 for number, row in enumerate(rows):
-                    cells = table.row()
+                    cells = table.row(min_height=tall if number and tall else None)
                     for cell in row:
                         cells.cell(clean(fpdf_markdown(md_runs(cell), base_bold=number == 0)))
             pdf.ln(3)

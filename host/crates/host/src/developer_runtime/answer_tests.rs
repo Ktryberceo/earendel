@@ -382,3 +382,43 @@ fn the_open_terminal_note_is_about_the_run_in_either_language() {
     }
     assert!(!answer::about_the_run("qr.png is unchanged"));
 }
+
+/// Live 2026-11-30 (dist-alpha-f711d93c): runs are now recorded whole (the job's history kept them cut at
+/// 200 characters with their lines joined). A long clean `&&` chain that runs the program is quoted; a
+/// two-line command is two runs, never one run of the program with the next line as its arguments.
+#[test]
+fn a_long_clean_chain_is_quoted_and_two_lines_are_not_one_run() {
+    let root = std::env::temp_dir().join(format!("earendel-answer-long-{}", uuid4_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.py"), "import sys\n").unwrap();
+    std::fs::write(root.join("notes.txt"), "a\n\nb\n").unwrap();
+    let exists = |p: &str| root.join(p).exists();
+    let command = |line: &str| json!({"phase": "command", "command": line, "ok": true, "exit_code": 0, "stdout_head": "Righe: 3", "with_stdin": false});
+    let copies = (0..8).map(|i| format!("cp notes.txt build/samples/copy{i}.txt")).collect::<Vec<_>>().join(" && ");
+    let long = format!("rm -rf build/samples && mkdir -p build/samples && {copies} && python3 main.py notes.txt");
+    assert!(long.chars().count() > 200);
+    assert_eq!(super::delivery_run(&[command(&long)], &exists)["command"], "python3 main.py notes.txt");
+    let broken = format!("rm -rf build/samples &&\n  mkdir -p build/samples &&\n  python3 main.py notes.txt");
+    assert_eq!(super::delivery_run(&[command(&broken)], &exists)["command"], "python3 main.py notes.txt", "a chain broken after `&&`");
+    let two = command("python3 main.py notes.txt\npython3 main.py --verbose notes.txt");
+    assert_ne!(super::delivery_run(&[two], &exists)["command"], "python3 main.py notes.txt python3 main.py --verbose notes.txt");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// What Arc did not run (finish's `not_run`, a delivery note) is among the answer's facts, before the closed line.
+#[test]
+fn what_arc_did_not_run_is_a_fact_of_the_answer() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let note = trf!("Cosa Arc non ha eseguito: {}", "the real backup of ~/Documents (40 GB).");
+            let accepted = acceptance(vec![ran("bash main.sh", true, 0, "ok")], vec![note.clone()]);
+            let d = Delivered {
+                headline: delivery_headline(&json!("x"), &Value::Null, &accepted).unwrap(), what: String::new(), how: vec![], made: vec![], file_asked: false,
+                request: "Write a shell script that backs up my Documents folder into a dated zip on the Desktop.",
+                summary: &json!("Created main.sh."), acceptance: &accepted, more_facts: vec![], more_details: vec![], sources: None,
+            };
+            let parts = answer::parts(&d);
+            assert!(parts.facts.contains(&note) && note.starts_with(if english { "What Arc did not run: " } else { "Cosa Arc non ha eseguito: " }), "{parts:?}");
+        });
+    }
+}

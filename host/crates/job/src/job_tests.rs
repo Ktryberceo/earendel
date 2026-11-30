@@ -572,7 +572,10 @@ fn a_new_request_for_a_media_file_starts_without_a_brief() {
 /// Live test 2026-11-30, jobs 23c, 25c, 26c and c9c: a change to a project made from a one-file or a
 /// picture request spent 112-297 s on a brief before Arc's first turn (295 s for «Make it a line chart
 /// instead»), and Arc then read the same files itself. A continued request of that kind starts at once;
-/// a continued request for anything larger, or for a page, still gets its brief.
+/// so does any change to a project of one file (dist-alpha-f711d93c: «Aggiungi anche il conteggio delle
+/// righe vuote.» spent 418 s of its 26 minutes on a brief whose goal restated the first request; the page
+/// changes 15c, 27c and 34c spent 375, 182 and 240 s, and each first turn read index.html again). A
+/// change to a project of several files keeps its brief (no journal measured one).
 #[test]
 fn a_change_to_a_single_file_or_picture_project_starts_without_a_brief() {
     for (request, files, needs_brief) in [
@@ -581,9 +584,11 @@ fn a_change_to_a_single_file_or_picture_project_starts_without_a_brief() {
         ("Write a single Python file to rename the photos by date.\n\nThe person's next request:\nPut the time in the names too.",
          vec![("main.py", "# existing")], false),
         ("Build a web shop with a server, a database and an admin page.\n\nThe person's next request:\nAdd a login.",
-         vec![("server.py", "# existing")], true),
+         vec![("server.py", "# existing"), ("db.py", "# existing"), ("admin.html", "<html></html>")], true),
         ("Create a single self-contained HTML page for a chess clock.\n\nThe person's next request:\nAdd a pause button.",
-         vec![("clock.html", "<html></html>")], true),
+         vec![("clock.html", "<html></html>")], false),
+        ("Scrivimi uno script Python che conta le righe, le parole e i caratteri di un file di testo che gli indico.\n\nThe person's next request:\nAggiungi anche il conteggio delle righe vuote.",
+         vec![("main.py", "# existing")], false),
     ] {
         let ws = MemWs::with(&files);
         let cancel = Flag::default();
@@ -5921,6 +5926,7 @@ fn quiet_turns_that_deliver_nothing_leave_the_job_going() {
     let _ = block(job.run_tool_loop(&h));
     let quiet: Vec<Value> = job.history().iter().filter(|r| r["phase"] == "checks_passed_quiet").map(|r| r["step"].clone()).collect();
     assert_eq!(quiet, vec![json!(7), json!(11)], "counted again after the empty delivery: {quiet:?}");
+    assert!(!py::truthy(&job.st().tl.finish_summary), "no host sentence kept from a delivery that did not happen");
     assert_eq!(chat.seen.lock().unwrap().len(), 12, "the job went on to its turn limit");
 }
 
@@ -7853,4 +7859,87 @@ fn a_database_request_is_told_the_file_is_the_delivery_and_finishes_once_it_exis
     ws.files.lock().unwrap().insert("data.db".into(), "SQLite format 3\u{0}".into());
     let (refused, _) = block(job.finish(&h, &s("Done: chart.jpg."), 1)).unwrap();
     assert_eq!(refused.expect("a .db is not the chart")["reason"], json!("media_file_required"));
+}
+
+/// Live 2026-11-30 (dist-alpha-f711d93c: the Italian change job, the backup script): a run was recorded
+/// cut at 200 characters with its lines joined, so the delivery found no usable run in a long `&&` chain,
+/// and a two-line command read as one with extra arguments. The history keeps each run as typed.
+#[test]
+fn a_run_is_recorded_whole_where_the_delivery_reads_it() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "Righe: 3\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let long = format!("mkdir -p build/samples && printf 'a\\n\\nb\\n' > build/samples/blank_lines.txt && {} && python3 main.py build/samples/blank_lines.txt",
+                       (0..8).map(|i| format!("printf 'x{i}' > build/samples/s{i}.txt")).collect::<Vec<_>>().join(" && "));
+    assert!(long.chars().count() > 200);
+    let two_lines = "python3 main.py a.txt\npython3 main.py b.txt";
+    for command in [long.as_str(), two_lines] {
+        call("run_command", json!({"command": command}));
+    }
+    let recorded: Vec<String> = job.history().iter().filter(|r| r["phase"] == "command").map(|r| py::str_of(&r["command"])).collect();
+    assert_eq!(recorded, vec![long.clone(), two_lines.to_string()]);
+}
+
+/// Live 2026-11-30 (E1, the backup script): the job ended on checks_passed_quiet without calling finish,
+/// so the answer had no «What I did» at all. The host says in one sentence what it knows was made: the
+/// files Arc wrote and the checks that ran, in the job's language.
+#[test]
+fn a_quiet_delivery_says_what_was_made() {
+    for english in [false, true] {
+        let ws = MemWs::with(&[]);
+        ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+        ws.results.lock().unwrap().insert("node_test".into(), jest_passed());
+        let (result, _, history) = earendel_i18n::in_language(english, || board_games_job(&ws, board_games_replay()));
+        assert!(history.iter().any(|r| r["phase"] == "checks_passed_quiet"));
+        let summary = py::str_of(&result["finish_summary"]);
+        let (wrote, passed) = if english { ("I wrote", "Checks that passed") } else { ("Ho scritto", "Controlli passati") };
+        assert!(summary.starts_with(wrote) && summary.contains("main.js") && summary.contains("tests/games.spec.js"), "{summary}");
+        assert!(summary.contains(passed) && summary.contains("node_check") && summary.contains("node_test"), "{summary}");
+    }
+}
+
+/// Live 2026-11-30 (E1, the backup script): the job tried the script only on sample folders it made, as
+/// the open terminal tells it to, but nothing told the person it had not run on the real Documents.
+/// finish takes what Arc did not run and why (at the open level), and the delivery lists it among its
+/// facts; a second finish replaces it.
+#[test]
+fn finish_says_what_was_not_run() {
+    let field = |table: &Value| py::list(table).iter().find(|t| t["function"]["name"] == "finish").map(|t| t["function"]["parameters"]["properties"]["not_run"].is_object());
+    assert_eq!(field(crate::developer_tools::open_tools()), Some(true), "offered at the open level");
+    assert_eq!(field(crate::developer_tools::tools()), Some(false), "the fenced tables stay as pinned");
+    let ws = MemWs::with(&[("main.sh", "zip -r \"$HOME/Desktop/d.zip\" \"$HOME/Documents\"\n")]);
+    *ws.level.lock().unwrap() = "open".into();
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "shell_check", "path": ""}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let job = tool_job(contract("shell"));
+            block(job.init(&h, Value::Null)).unwrap();
+            job.init_tool_loop(8);
+            job.st().tl.start_state = Some("before".into());
+            let finish = |not_run: &str| {
+                let arguments = job.tool_arguments("finish", &json!({"summary": "Backs up Documents.", "not_run": not_run})).unwrap();
+                block(job.call_tool(&h, "finish", &arguments, 1)).unwrap()
+            };
+            let _ = finish("an earlier draft");
+            let (_, done) = finish("the real backup of ~/Documents: it would zip 40 GB; I ran it on build/sample only.");
+            let done = done.expect("delivered");
+            let notes: Vec<String> = done["acceptance"]["notes"].as_array().unwrap().iter().map(py::str_of).collect();
+            let head = if english { "What Arc did not run: " } else { "Cosa Arc non ha eseguito: " };
+            assert!(notes.contains(&format!("{head}the real backup of ~/Documents: it would zip 40 GB; I ran it on build/sample only.")), "{notes:?}");
+            assert!(!notes.iter().any(|n| n.contains("an earlier draft")), "replaced: {notes:?}");
+        });
+    }
 }

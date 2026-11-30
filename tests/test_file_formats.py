@@ -344,6 +344,103 @@ class RichPdfTests(unittest.TestCase):
             self.assertIn(words, text)
 
 
+LIGHTHOUSES = """# Lighthouses
+
+## Table of Contents
+
+- Introduction
+- How they work
+- Today
+
+## Introduction
+
+Lighthouses guided ships along dangerous coasts for centuries.
+
+## How they work
+
+A lamp and a lens send a beam far out to sea.
+
+### The lens
+
+A Fresnel lens bends the light into one beam.
+
+## Today
+
+Most lighthouses are automated.
+"""
+
+DECEMBER = """# December 2026
+
+| Mon | Tue | Wed | Thu | Fri | Sat | Sun |
+|---|---|---|---|---|---|---|
+|  | 1 | 2 | 3 | 4 | 5 | 6 |
+| 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| 14 | 15 | 16 | 17 | 18 | 19 | 20 |
+| 21 | 22 | 23 | 24 | **25** | **26** | 27 |
+| 28 | 29 | 30 | 31 |  |  |  |
+
+- Friday 25 December: Christmas Day
+"""
+
+
+@unittest.skipUnless(fpdf_present(), 'the bundle\'s fpdf2 and pypdf (packaging/open-webui/requirements.txt)')
+class PdfOutlineAndTableTests(unittest.TestCase):
+    """Live 2026-11-30 (f711d93c, items 39 and 40): a PDF asked «with a table of contents» had a bullet list
+    with no page numbers and no outline; a one-month calendar table filled only the top quarter of the page."""
+
+    @staticmethod
+    def read(content, name='a.pdf'):
+        from pypdf import PdfReader
+        return PdfReader(io.BytesIO(writer.prepare(name, content)[1]))
+
+    def test_headings_are_the_outline_and_a_contents_heading_lists_them_with_pages(self):
+        reader = self.read(LIGHTHOUSES)
+        def titles(items):
+            return [titles(i) if isinstance(i, list) else i.title for i in items]
+        self.assertEqual(titles(reader.outline), ['Lighthouses', ['Introduction', 'How they work', ['The lens'], 'Today']])
+        contents = reader.pages[0].extract_text()
+        for name in ('Introduction', 'How they work', 'The lens', 'Today'):
+            self.assertRegex(contents, re.escape(name) + r'[ .]*\d', f'{name} with its page number')
+        self.assertNotIn('•', contents, 'the model\'s own list is replaced by the real contents')
+        body = ''.join(page.extract_text() for page in reader.pages[1:])
+        self.assertIn('Fresnel', body)
+        # Italian, and a [TOC] marker.
+        italian = self.read('# Fari\n\n## Indice\n\n## Storia\n\nTesto.\n')
+        self.assertRegex(italian.pages[0].extract_text(), r'Storia[ .]*\d')
+        marked = self.read('# Guide\n\n[TOC]\n\n## Part one\n\nText.\n')
+        self.assertRegex(marked.pages[0].extract_text(), r'Part one[ .]*\d')
+        self.assertNotIn('[TOC]', marked.pages[0].extract_text())
+        # Without a contents heading: the outline only, no extra page.
+        plain_doc = self.read('# Notes\n\n## One\n\nText.\n')
+        self.assertEqual(len(plain_doc.pages), 1)
+        self.assertEqual(titles(plain_doc.outline), ['Notes', ['One']])
+
+    def test_a_table_that_is_the_page_fills_its_width_and_height(self):
+        reader = self.read(DECEMBER, 'December-2026-calendar.pdf')
+        page = reader.pages[0]
+        width, height = float(page.mediabox.width), float(page.mediabox.height)
+        spots = {}
+        def visit(text, cm, tm, font, size):
+            if text.strip():
+                spots.setdefault(text.strip(), (tm[4] + cm[4], tm[5] + cm[5]))
+        page.extract_text(visitor_text=visit)
+        self.assertGreater(spots['Sun'][0] - spots['Mon'][0], 0.6 * width, 'the columns span the page')
+        self.assertGreater(spots['Mon'][1] - spots['28'][1], 0.45 * height, 'the rows fill the page')
+        self.assertEqual(len(reader.pages), 1)
+        # A table among long text keeps its own size.
+        prose = 'Text of a report. ' * 60
+        mixed = self.read(f'# Report\n\n{prose}\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n\n{prose}\n')
+        spots.clear()
+        mixed.pages[0].extract_text(visitor_text=visit)
+        self.assertLess(spots['b'][0] - spots['a'][0], 0.3 * width)
+        # Columns that do not fit across a portrait page: a landscape one, still one page.
+        head = '| Category | ' + ' | '.join(f'Month {m:02d} total' for m in range(1, 13)) + ' |'
+        body = '\n'.join(f'| Cat {i} | ' + ' | '.join(['1234.50'] * 12) + ' |' for i in range(6))
+        wide = self.read(f'# Budget\n\n{head}\n|' + '---|' * 13 + f'\n{body}\n')
+        self.assertGreater(float(wide.pages[0].mediabox.width), float(wide.pages[0].mediabox.height))
+        self.assertEqual(len(wide.pages), 1)
+
+
 # Live 2026-11-30 (item 4): every cell an inline string, typed totals, the sheet named «Foglio» in English.
 BUDGET = """# Monthly Budget — Illustrative 2026 (replace values with actual figures)
 

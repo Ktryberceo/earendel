@@ -831,6 +831,8 @@ pub struct ToolState {
     /// What a finish gate that only guesses (a form, an intention) found: written in the delivery for
     /// the person, never a refusal (coordinator's rule, 2026-11-25).
     pub delivery_notes: Vec<String>,
+    /// The delivery note made of finish's `not_run`, replaced by a later finish.
+    pub not_run_note: Option<String>,
     /// The tool calls running now, oldest first ([`Job::tool_in_flight`]): the status the person sees
     /// says what runs and for how long while a slow tool works.
     pub in_flight: Vec<InFlight>,
@@ -3386,6 +3388,17 @@ impl Job {
                 self.stop_background();
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
                 let summary = self.with_web_sources(&arg("summary"));
+                // What Arc did not run and why: a fact of the delivery, the latest finish's only.
+                let not_run = text::strip(&py::str_or_empty(&arg("not_run"))).to_string();
+                let note = (!not_run.is_empty()).then(|| trf!("Cosa Arc non ha eseguito: {}", text::head(&not_run, 300)));
+                self.tl(|t| {
+                    if let Some(old) = std::mem::replace(&mut t.not_run_note, note.clone()) {
+                        t.delivery_notes.retain(|n| *n != old);
+                    }
+                });
+                if let Some(note) = note {
+                    self.delivery_note(note);
+                }
                 self.tl(|t| {
                     t.memory_note = memory;
                     t.finish_summary = summary.clone();
@@ -4696,9 +4709,11 @@ impl Job {
                 }
             }
         }
-        // The run as typed and the head of what it printed: the delivery quotes a real run (S4, 2026-10-28).
+        // The run as typed, whole (its lines and its length: live 2026-11-30, a long `&&` chain cut at 200
+        // characters left the delivery no run to show), and the head of what it printed: the delivery
+        // quotes a real run (S4, 2026-10-28); the display shortens it.
         let stdout = if py::truthy(get(&result, "stdout")) { py::str_of(get(&result, "stdout")) } else { String::new() };
-        py::set(&mut row, "command", s(text::head(&text::split_ws(command).join(" "), 200)));
+        py::set(&mut row, "command", s(command.trim()));
         py::set(&mut row, "with_stdin", json!(!stdin.is_null()));
         py::set(&mut row, "stdout_head", s(text::head(&stdout.replace(&root, ""), 200)));
         self.history_push(row);
@@ -5483,6 +5498,16 @@ impl Job {
             return Ok(None);
         }
         self.tl(|t| t.limit_reached = Some(limit.to_string()));
+        // Arc did not call finish: the answer still says what was made, from what the host knows (live
+        // 2026-11-30, E1: a quiet delivery had no «What I did» at all).
+        let mut host_made = false;
+        if !py::truthy(&self.st().tl.finish_summary) {
+            let made = self.made_sentence();
+            if !made.is_empty() {
+                self.tl(|t| t.finish_summary = s(&made));
+                host_made = true;
+            }
+        }
         let (result, final_) = match self.finish(h, &s("The turns ran out; the host verifies the current source."), turn).await {
             Ok(pair) => pair,
             Err(error) if error.is("ValueError") || error.is("TimeoutError") => {
@@ -5502,7 +5527,53 @@ impl Job {
             py::set(&mut row, "stage", stage);
         }
         self.history_push(row);
+        // Nothing delivered and the job goes on: the sentence would miss what comes next.
+        if host_made && final_.is_none() {
+            self.tl(|t| t.finish_summary = Value::Null);
+        }
         Ok(final_)
+    }
+
+    /// The files Arc wrote and the checks that ran, in one sentence ("" when there is neither): what a
+    /// delivery says Arc did when Arc did not say it in finish.
+    fn made_sentence(&self) -> String {
+        let st = self.st();
+        let mut written: Vec<String> = Vec::new();
+        for row in &st.history {
+            let wrote = row["phase"] == "tool" && row["ok"] == json!(true)
+                && matches!(row["tool"].as_str(), Some("write_file" | "apply_edit" | crate::notebook_edit::NAME));
+            if let Some(path) = row["path"].as_str().filter(|p| wrote && !p.is_empty()) {
+                if !written.iter().any(|w| w == path) {
+                    written.push(path.to_string());
+                }
+            }
+        }
+        // Each check at its last run.
+        let mut last: Vec<(String, bool)> = Vec::new();
+        for row in st.history.iter().filter(|r| r["phase"] == "check") {
+            let profile = py::str_or_empty(get(row, "profile"));
+            if profile.is_empty() {
+                continue;
+            }
+            let ok = py::truthy(get(row, "ok"));
+            match last.iter_mut().find(|(p, _)| *p == profile) {
+                Some(entry) => entry.1 = ok,
+                None => last.push((profile, ok)),
+            }
+        }
+        let names = |ok: bool| last.iter().filter(|(_, o)| *o == ok).map(|(p, _)| p.clone()).collect::<Vec<_>>().join(", ");
+        let mut parts = Vec::new();
+        if !written.is_empty() {
+            parts.push(trf!("Ho scritto {}.", written.join(", ")));
+        }
+        let (passed, failed) = (names(true), names(false));
+        if !passed.is_empty() {
+            parts.push(trf!("Controlli passati: {}.", passed));
+        }
+        if !failed.is_empty() {
+            parts.push(trf!("Controlli non passati: {}.", failed));
+        }
+        parts.join(" ")
     }
 
     // Loop ---------------------------------------------------------------
@@ -6286,11 +6357,13 @@ impl Job {
             let one_file = earendel_core::developer_intent::single_source_request(asked)
                 || earendel_core::developer_intent::asks_for_program_made_file(asked);
             let single = self.single_html() || one_file;
-            // So is a change to a one-file or picture project: Arc reads its files itself (live test
-            // 2026-11-30: briefs of 112-297 s before the first turn of four such changes, 295 s for «Make
-            // it a line chart instead»). A change to a page keeps its brief.
+            // So is a change to a one-file or picture project, and any change to a project of one file:
+            // Arc reads its files itself (live test 2026-11-30: briefs of 112-418 s before the first turn
+            // of nine changes, programs and pages, each restating the first request). A change to a
+            // project of several files keeps its brief.
             let continues = py::truthy(&self.contract_get("continues"));
-            if !((single && self.empty_project(h)) || (one_file && continues)) {
+            let one_file_project = h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(|r| r.len() == 1));
+            if !((single && self.empty_project(h)) || (continues && (one_file || one_file_project))) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);
                 }
