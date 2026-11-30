@@ -39,3 +39,13 @@ test('without the table (the browser on 47322) the page keeps the Italian', () =
   const window = page('en-US', false);
   assert.equal(window.__earendelText('Scarica'), 'Scarica');
 });
+
+test('every shipped chat template resolves in both languages with the supplied values', () => {
+  const it = page('it-IT'), en = page('en-US');
+  for (const [key, translation] of Object.entries(table)) {
+    const values = Object.fromEntries(Array.from(key.matchAll(/{{(\w+)}}/g), ([, name]) => [name, 'test-' + name]));
+    const filled = template => template.replace(/{{(\w+)}}/g, (_, name) => values[name]);
+    assert.equal(it.__earendelText(key, values), filled(key), key);
+    assert.equal(en.__earendelText(key, values), filled(translation), key);
+  }
+});

@@ -19,11 +19,17 @@ import i18n_strings  # noqa: E402
 PLACEHOLDER = re.compile(r'%(?:(\d+)\$)?@')
 
 
-def placeholders(text: str) -> int:
-    """How many values a text takes: %@ in order, or the highest %N$@."""
-    found = PLACEHOLDER.findall(text.replace('%%', ''))
-    positional = [int(n) for n in found if n]
-    return max(positional) if positional else len(found)
+def placeholders(text: str) -> list[int]:
+    """The argument consumed by each placeholder, including repeated or reordered ones."""
+    next_index = 1
+    indices = []
+    for match in PLACEHOLDER.finditer(text.replace('%%', '')):
+        if match[1]:
+            indices.append(int(match[1]))
+        else:
+            indices.append(next_index)
+            next_index += 1
+    return sorted(indices)
 
 
 @unittest.skipUnless(shutil.which('plutil'), 'plutil (macOS) not installed')
@@ -41,9 +47,23 @@ class Table(unittest.TestCase):
         unused = sorted(key for key in self.table if key not in self.used)
         self.assertEqual(unused, [], 'remove these entries: no L("…") or t("…") uses them any more')
 
+    def test_positional_arguments_can_reorder_but_cannot_replace_each_other(self):
+        self.assertEqual(placeholders('%@ then %@'), placeholders('%2$@ then %1$@'))
+        self.assertNotEqual(placeholders('%@ then %@'), placeholders('%2$@ then %2$@'))
+
     def test_every_english_text_takes_the_same_values(self):
         wrong = {key: value for key, value in self.table.items() if placeholders(key) != placeholders(value)}
         self.assertEqual(wrong, {})
+
+    def test_display_strings_keep_each_language_on_its_own_side(self):
+        italian = {'dalla', 'della', 'nella', 'delle', 'degli', 'questo', 'questa', 'puoi', 'nessun',
+                   'sono', 'premi', 'perché', 'rispondi', 'nello', 'viene', 'richiesta'}
+        english = {'the', 'are', 'you', 'your', 'was', 'with', 'this', 'that', 'they'}
+        for table in (self.table, i18n_strings.table(i18n_strings.LOADER_TABLE)):
+            for source, translated in table.items():
+                self.assertTrue(translated.strip(), source)
+                self.assertFalse(italian.intersection(re.findall(r'\w+', translated.lower())), translated)
+                self.assertLess(len(english.intersection(re.findall(r'\w+', source.lower()))), 3, source)
 
     def test_no_italian_text_outside_L(self):
         left = [f'{path.name}:{lit.line}: {lit.text}' for path in i18n_strings.app_sources()

@@ -212,7 +212,9 @@ fn deleting_from_the_page_removes_it() {
     let ids: Vec<&str> = listed["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap()).collect();
     assert_eq!(ids, vec!["R2", "L1"], "newest first");
     assert_eq!(listed["jobs"], json!({"total": 2, "success": 1, "failure": 1, "pending": 0}));
-    assert_eq!(listed["items"][1]["kind"], json!("html · game, audio"));
+    assert_eq!(listed["items"][1]["kind"], json!("html · gioco, audio"));
+    let (_, en) = earendel_i18n::in_english(|| answer(&path, "GET", ROUTE));
+    assert_eq!(en["items"][1]["kind"], json!("html · game, audio"));
     let (code, after) = answer(&path, "DELETE", &format!("{ROUTE}/L1"));
     assert_eq!(code, 200);
     assert_eq!(after["items"].as_array().unwrap().len(), 1);
@@ -266,7 +268,18 @@ fn the_loaded_model_rewrites_pending_items_while_idle_and_bad_rules_are_refused(
     assert_eq!(write_pending(&path, &FakeWriter(RefCell::default(), "x"), &NoEmbed, &|| false, None), 0, "never while the person is active");
     let writer = FakeWriter(RefCell::default(), "Per un gioco HTML con suoni: generare i suoni con WebAudio, non con file audio esterni.");
     assert_eq!(write_pending(&path, &writer, &NoEmbed, &|| true, None), 1);
-    assert!(writer.0.borrow()[0].contains("The person corrected the delivery: non si sentono i suoni"));
+    assert!(writer.0.borrow()[0].contains("La persona ha corretto la consegna: non si sentono i suoni"));
+    let item = load(&path)["items"][0].clone();
+    assert!(earendel_i18n::in_english(|| writer_prompt(&item)).contains("The person corrected the delivery: non si sentono i suoni"));
+    for (text, rules) in [
+        (WRITER_INSTRUCTION, ["una o due frasi", "300 caratteri", "tipo di richiesta", "cosa ha funzionato", "dati personali", "solo con la regola"]),
+        (WRITER_INSTRUCTION_EN, ["one or two sentences", "300 characters", "type of request", "what worked", "personal data", "rule only"]),
+    ] {
+        let mut rest = text;
+        for rule in rules {
+            rest = rest.split_once(rule).expect("same rules in the same order").1;
+        }
+    }
     let store = load(&path);
     assert_eq!(store["items"][0]["written_by"], json!("model"));
     assert!(store["items"][0]["text"].as_str().unwrap().contains("WebAudio"));

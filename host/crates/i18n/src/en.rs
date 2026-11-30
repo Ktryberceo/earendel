@@ -2,6 +2,14 @@
 //! (`tr("…")`, `trf!("…", …)`, or a `const` handed to `tr`). Grouped by the file that writes it.
 //! Values keep the same `{}` / `{N}` / `{name}` placeholders as their key.
 pub static EN: &[(&str, &str)] = &[
+    // host/lessons.rs: the facts supplied to the lesson writer.
+    ("Tipo: {}", "Type: {}"),
+    ("La persona ha corretto la consegna: {}", "The person corrected the delivery: {}"),
+    ("Nessuna correzione successiva è stata ancora confermata.", "No later fix confirmed yet."),
+    ("La modifica confermata dalla persona: {}", "The iteration the person confirmed: {}"),
+    ("La persona ha confermato che la consegna funziona.", "The person confirmed the delivery works."),
+    ("Cosa è stato eseguito: {}", "What ran: {}"),
+    ("riusciti: {}", "passed: {}"),
     // engine/facade.rs: an unload the router refused
     ("{} non si carica: {} non ha lasciato la memoria ({}). Riprova tra poco; se succede ancora, riavvia Earendel.",
      "{} cannot load: {} did not leave memory ({}). Try again shortly; if it happens again, restart Earendel."),
@@ -30,6 +38,7 @@ pub static EN: &[(&str, &str)] = &[
      "This request stopped after {seconds} s: Arc had used {tools} tools but had not written an answer yet, then nothing arrived for {silence} s: no tool was running in the chat any more and the model engine was not working on the answer. I am not using a partial answer. Send the message again; if it stops again, restart Earendel."),
     ("Arc ha terminato senza scrivere una risposta{after}. Non invento un risultato: riprova la domanda.",
      "Arc finished without writing an answer{after}. I do not make up a result: ask the question again."),
+    (", dopo aver usato 1 strumento", ", after using 1 tool"),
     (", dopo aver usato {} strumenti", ", after using {} tools"),
     ("Richiesta annullata.", "Request cancelled."),
     ("Fermata prima della risposta: Arc non aveva ancora scritto niente.", "Stopped before the answer: Arc had not written anything yet."),
@@ -229,6 +238,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo.", "Rust is not installed on this Mac: install it from rustup.rs, then ask again."),
     ("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo.", "Building needs Apple's command line tools: run xcode-select --install in Terminal, then ask again."),
     ("Ecco cosa preparo: ", "Here is what I will make: "),
+    ("… e un altro requisito.", "… and one more requirement."),
     ("… e altri {} requisiti.", "… and {} more requirements."),
     ("Dove non l’hai detto, scelgo: {}.", "Where you did not say, I choose: {}."),
     ("Prima di scrivere il codice mi serve sapere:", "Before I write the code I need to know:"),
@@ -916,9 +926,9 @@ pub static EN: &[(&str, &str)] = &[
     // host/personal_memory.rs: what Arc's chat model is told about Memoria (English app: English).
     ("Propone una voce per la Memoria di Earendel: cosa Arc sa di questa persona in tutte le chat. Usalo quando la persona chiede di ricordare o tenere a mente qualcosa di sé per le prossime volte (preferenze, strumenti, come lavora). La persona la conferma nella pagina Memoria. Non serve quando il sistema dice già che è stato proposto.",
      "Proposes an entry for Earendel's Memory: what Arc knows about this person in every chat. Use it when the person asks to remember or keep in mind something about themselves for next time (preferences, tools, how they work). The person confirms it on the Memory page. Not needed when the system already says it was proposed."),
-    ("<memoria>The person asked to remember: «{}». Nothing was added to the memory: it is only a proposal, and it counts once the person confirms it on the Memoria page (sidebar, Memoria). Say exactly that in one short sentence in the person's language (Italian: «L'ho proposto: confermalo nella pagina Memoria.»). Never write that you added, saved, stored, memorised or will remember it. Do not call the ricorda tool: it is already proposed.</memoria>",
+    ("<memoria>La persona ha chiesto di ricordare: «{}». Non è stato aggiunto nulla alla memoria: è solo una proposta e vale quando la persona la conferma nella pagina Memoria (barra laterale, Memoria). Dillo esattamente in una frase breve nella lingua della persona (in italiano: «L'ho proposto: confermalo nella pagina Memoria.»). Non scrivere mai che l'hai aggiunto, salvato, registrato, memorizzato o che lo ricorderai. Non chiamare lo strumento ricorda: la proposta esiste già.</memoria>",
      "<memoria>The person asked to remember: «{}». Nothing was added to the memory: it is only a proposal, and it counts once the person confirms it on the Memory page (sidebar, Memory). Say exactly that in one short sentence in the person's language (English: «I proposed it: confirm it in the Memory page.»). Never write that you added, saved, stored, memorised or will remember it. Do not call the ricorda tool: it is already proposed.</memoria>"),
-    ("<memoria>The person asked to remember something, but nothing was proposed: the Memoria page already holds {0} proposals waiting for the person. Say exactly that in one short sentence in the person's language (Italian: «Non l'ho proposto: ci sono già {0} proposte da confermare nella pagina Memoria; conferma o elimina quelle, poi ripetimelo.»). Never write that you added, saved, stored, recorded or will remember it. Do not call the ricorda tool.</memoria>",
+    ("<memoria>La persona ha chiesto di ricordare qualcosa, ma non è stata fatta alcuna proposta: nella pagina Memoria ci sono già {0} proposte in attesa di conferma. Dillo esattamente in una frase breve nella lingua della persona (in italiano: «Non l'ho proposto: ci sono già {0} proposte da confermare nella pagina Memoria; conferma o elimina quelle, poi ripetimelo.»). Non scrivere mai che l'hai aggiunto, salvato, memorizzato, registrato o che lo ricorderai. Non chiamare lo strumento ricorda.</memoria>",
      "<memoria>The person asked to remember something, but nothing was proposed: the Memory page already holds {0} proposals waiting for the person. Say exactly that in one short sentence in the person's language (English: «I did not propose it: there are already {0} proposals to confirm on the Memory page; confirm or delete those, then tell me again.»). Never write that you added, saved, stored, recorded or will remember it. Do not call the ricorda tool.</memoria>"),
     // host/session_search.rs: the past-sessions tool, as Arc's chat model reads it.
     ("lavoro",

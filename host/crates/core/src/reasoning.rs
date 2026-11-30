@@ -685,7 +685,11 @@ pub fn ended_empty(turn: &Value, now: f64) -> Value {
         return resolution(turn, "", true, now);
     }
     let tools = num(get(turn, "tools_seen")).unwrap_or(0.0) as i64;
-    let after = if tools > 0 { trf!(", dopo aver usato {} strumenti", tools) } else { String::new() };
+    let after = match tools {
+        1 => tr(", dopo aver usato 1 strumento").to_string(),
+        n if n > 1 => trf!(", dopo aver usato {} strumenti", n),
+        _ => String::new(),
+    };
     outcome("fallita", &tr(ENDED_EMPTY).replace("{after}", &after), false, false, true)
 }
 
@@ -930,6 +934,13 @@ mod tests {
         };
         assert!(text(false).contains("aveva usato 1 strumento ma"), "{}", text(false));
         assert!(text(true).contains("had used 1 tool but"), "{}", text(true));
+        for (english, singular, plural) in [(false, "1 strumento.", "2 strumenti."), (true, "1 tool.", "2 tools.")] {
+            for (count, expected) in [(1, singular), (2, plural)] {
+                let state = json!({"kind": EXTRACTION, "tools_seen": count});
+                let message = earendel_i18n::in_language(english, || ended_empty(&state, 45.5));
+                assert!(message["text"].as_str().unwrap().contains(expected), "{message}");
+            }
+        }
         let two = json!({"kind": EXTRACTION, "started_at": 0.0, "tools_seen": 2});
         assert!(expired(&two, "", 45.5)["text"].as_str().unwrap().contains("2 strumenti ma"));
     }

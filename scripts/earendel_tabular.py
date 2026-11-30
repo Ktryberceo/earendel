@@ -677,21 +677,41 @@ DATED_WEEKDAY = re.compile(r'\b(luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]
                            r'(?:\s+(\d{4}))?', re.I)
 
 
+WEEKDAYS_EN = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+MONTH_NAMES_EN = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+                  'September', 'October', 'November', 'December')
+_EN_WEEKDAY = r'\b(' + '|'.join(WEEKDAYS_EN) + r'),?\s+'
+_EN_MONTH = '(' + '|'.join(MONTH_NAMES_EN) + ')'
+DATED_WEEKDAY_EN = re.compile(_EN_WEEKDAY + r'(\d{1,2})\s+' + _EN_MONTH + r'(?:,?\s+(\d{4}))?', re.I)
+MONTH_FIRST_WEEKDAY_EN = re.compile(_EN_WEEKDAY + _EN_MONTH + r'\s+(\d{1,2})(?:,?\s+(\d{4}))?', re.I)
+
+
 def weekday_note(answer, today=None):
-    """A note naming each «weekday day month [year]» of `answer` that the calendar contradicts (the
-    year, when not written, is the current one). Live final28k: «scade lunedì 3 novembre», a Tuesday."""
+    """Check dates written in either language and describe contradictions in the app's language."""
     import datetime as _dt
     today = today or _dt.date.today()
+    english = app_english()
+    out_days = WEEKDAYS_EN if english else WEEKDAYS
+    out_months = MONTH_NAMES_EN if english else MONTH_NAMES
     wrong = []
-    for match in DATED_WEEKDAY.finditer(answer or ''):
-        said = match.group(1).lower().replace('i', 'ì') if match.group(1).lower().endswith('di') else match.group(1).lower()
-        year = int(match.group(4) or today.year)
-        try:
-            day = _dt.date(year, MONTH_NAMES.index(match.group(3).lower()) + 1, int(match.group(2)))
-        except ValueError:
-            continue
-        if WEEKDAYS[day.weekday()] != said:
-            wrong.append(say('{} è {}, non {}').format(f'{match.group(2)} {match.group(3).lower()} {year}', WEEKDAYS[day.weekday()], said))
+    for pattern, days, months, day_group, month_group in (
+            (DATED_WEEKDAY, WEEKDAYS, MONTH_NAMES, 2, 3),
+            (DATED_WEEKDAY_EN, WEEKDAYS_EN, MONTH_NAMES_EN, 2, 3),
+            (MONTH_FIRST_WEEKDAY_EN, WEEKDAYS_EN, MONTH_NAMES_EN, 3, 2)):
+        for match in pattern.finditer(answer or ''):
+            weekday = match[1].casefold()
+            if pattern is DATED_WEEKDAY and weekday.endswith('di'):
+                weekday = weekday[:-1] + 'ì'
+            said = next(i for i, name in enumerate(days) if name.casefold() == weekday)
+            month = next(i for i, name in enumerate(months) if name.casefold() == match[month_group].casefold())
+            try:
+                date = _dt.date(int(match[4] or today.year), month + 1, int(match[day_group]))
+            except ValueError:
+                continue
+            if date.weekday() != said:
+                printed = (f'{out_months[month]} {date.day}, {date.year}' if english
+                           else f'{date.day} {out_months[month]} {date.year}')
+                wrong.append(say('{} è {}, non {}').format(printed, out_days[date.weekday()], out_days[said]))
     return say('_Attenzione al calendario: {}._').format('; '.join(wrong)) if wrong else None
 
 

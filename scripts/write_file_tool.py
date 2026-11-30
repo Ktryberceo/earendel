@@ -128,7 +128,7 @@ def search_table(original, text, also, ignore_case, offset=0, last=None, where=N
     notes = [found['note']] if found.get('note') else []
     if sums:
         found['totals'] = sums
-        notes.append(say(TOTALS_NOTE).format(len(rows)))
+        notes.append(say(SINGLE_TOTAL_NOTE) if len(rows) == 1 else say(TOTALS_NOTE).format(len(rows)))
     elif not matches:
         notes.append(say(NO_ROWS_NOTE).format(", ".join(columns)))
     if notes:
@@ -194,6 +194,7 @@ def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES, 
     return result
 
 
+SINGLE_TOTAL_NOTE = 'Le somme in "totals" sono esatte e calcolate su una sola riga trovata: usale così come sono.'
 TOTALS_NOTE = 'Le somme in "totals" sono somme esatte calcolate su tutte le {} righe trovate, anche quelle non mostrate: usale così come sono.'
 NO_ROWS_NOTE = ('Nessuna riga trovata: nessun totale calcolato, non dare numeri come calcolati dal file. '
                 'Colonne: {}; per sommare una colonna cerca il suo nome, con also per filtrare (per esempio un anno).')
@@ -216,6 +217,7 @@ CREATED_NOTE = ('Il file {name} esiste ed è allegato alla risposta: non chiamar
                 'Nella risposta metti questo link, che lo apre: [{name}]({link})')
 # What the tools answer the model and the person in the English app (2026-11-29), keyed by the Italian.
 ENGLISH = {
+    SINGLE_TOTAL_NOTE: 'The sums in "totals" are exact sums over one matching row: use them as they are.',
     TOTALS_NOTE: 'The sums in "totals" are exact sums over all {} rows found, the ones not shown included: use them as they are.',
     NO_ROWS_NOTE: 'No row found: no total computed, do not give numbers as computed from the file. '
                   'Columns: {}; to add up a column search for its name, with also to filter (for example a year).',
@@ -937,10 +939,10 @@ TOOL_DOCS_EN = {
 :param ignore_case: Whether to ignore upper and lower case (usually yes)
 :param offset: Optional: how many lines found to skip, to read the rest of a partial result
 :param last: Optional: show only the last N lines found
-:param where: Optional, tables only: keeps the rows that meet conditions "column operator value" separated by ";", with = != > >= < <= and a number, a date (dd/mm/yyyy or oggi) or a text, for example "Importo > 100; Data < oggi"
+:param where: Optional, tables only: keeps the rows that meet conditions "column operator value" separated by ";", with = != > >= < <= and a number, a date (dd/mm/yyyy or today) or a text, for example "Amount > 100; Date < today"
 """,
     'query_table': """Answers from an attached table (CSV, TSV, Excel, XML) of any size without reading all of it: without sql it gives the columns, types and first rows; with sql it runs a SELECT (DuckDB) on all the rows and gives exact results. Use it for every total, count, ranking, filter or grouping by date on a table, and answer from the result. If there is a currency column, filter or group by currency; if the result carries a warning, report it.
-:param sql: A SELECT on table t (in an Excel file, on the sheet names given by the card), column names in double quotes, for example SELECT "Cliente", sum("Importo") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10; dates: "Scadenza" < oggi() - INTERVAL 90 DAY
+:param sql: A SELECT on table t (in an Excel file, on the sheet names given by the card), column names in double quotes, for example SELECT "Customer", sum("Amount") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10; dates: "Due date" < today() - INTERVAL 90 DAY
 :param file: Optional: the file's name, if more tables are attached
 :param limit: Optional: how many rows to show, at most 200
 """,

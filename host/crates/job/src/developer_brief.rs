@@ -882,7 +882,9 @@ pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
             lines.push(format!("{}. {}", i + 1, pyv::fstr(item)));
         }
         let total = pyv::len(requirements)? as i128;
-        if total > limit {
+        if total - limit == 1 {
+            lines.push(earendel_i18n::tr("… e un altro requisito.").to_string());
+        } else if total > limit {
             lines.push(earendel_i18n::trf!("… e altri {} requisiti.", total - limit));
         }
     }
@@ -1319,6 +1321,9 @@ mod tests {
             "acceptance": [], "open_questions": []}))
         .unwrap();
         assert!(understood(&without, 10).unwrap().contains("1. R"));
+        for (en, expected) in [(false, "… e un altro requisito."), (true, "… and one more requirement.")] {
+            assert!(earendel_i18n::in_language(en, || understood(&without, 0).unwrap()).contains(expected));
+        }
     }
 
     #[test]

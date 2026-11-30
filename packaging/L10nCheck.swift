@@ -46,6 +46,24 @@ enum L10nCheck {
             expect(help.panel.title == "Aiuto di Earendel", "help title")
         }
 
+        if let dir = ProcessInfo.processInfo.environment["EARENDEL_L10N_DIR"],
+           let entries = NSDictionary(contentsOfFile: dir + "/Localizable.strings") as? [String: String] {
+            for (key, translation) in entries {
+                let parts = key.components(separatedBy: " #")
+                let literals = parts[0].components(separatedBy: "%@")
+                var builder = LocalText.Interpolation(literalCapacity: key.count, interpolationCount: literals.count - 1)
+                for (i, literal) in literals.enumerated() {
+                    if i > 0 { builder.appendInterpolation("test-\(i)") }
+                    builder.appendLiteral(literal.replacingOccurrences(of: "%%", with: "%"))
+                }
+                let text = LocalText(stringInterpolation: builder)
+                let actual = parts.count == 2 ? L(text, context: parts[1]) : L(text)
+                expect(actual == (english ? L10n.fill(translation, text.values) : text.italian), key)
+            }
+        } else {
+            expect(false, "could not read the English resource")
+        }
+
         // The key: interpolations become %@, a literal % becomes %%.
         let text: LocalText = "Elimina «\(name)» al \(count) %"
         expect(text.key == "Elimina «%@» al %@ %%" && text.italian == "Elimina «Blender» al 3 %" && text.values == ["Blender", "3"], "key: \(text.key)")
