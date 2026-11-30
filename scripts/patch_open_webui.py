@@ -22,6 +22,13 @@ PROJECT_REPLY_PATCH = (
 )
 PATCHES = [
     PROJECT_REPLY_PATCH,
+    # The host has saved the title before notifying the page. Open WebUI consumes a string
+    # for chat:title, but its HTTP event endpoint previously required an object for all events.
+    (CHATS, 'class EventForm(BaseModel):\n    type: str\n    data: dict\n',
+     'from typing import Literal\n\n\nclass TitleEventForm(BaseModel):\n'
+     "    type: Literal['chat:title']\n    data: str\n\n\n"
+     'class EventForm(BaseModel):\n    type: str\n    data: dict\n'),
+    (CHATS, '    form_data: EventForm,\n', '    form_data: EventForm | TitleEventForm,\n'),
     (MIDDLEWARE,
      "                            if not title:\n"
      "                                title = messages[0].get('content', user_message)\n",

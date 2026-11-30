@@ -107,6 +107,30 @@ class OpenWebUIPatch(unittest.TestCase):
         new = next(n for _, o, n in pw.PATCHES if o == old)
         return new
 
+    def test_title_event_accepts_the_saved_string_and_keeps_other_events_structured(self):
+        # Run the route's patched annotations without requiring the bundled Pydantic.
+        from typing import get_args, get_origin, Literal
+        source = 'class EventForm(BaseModel):\n    type: str\n    data: dict\n'
+        signature = '    form_data: EventForm,\n'
+        for file, old, new in pw.PATCHES:
+            if file == pw.CHATS:
+                source = source.replace(old, new)
+                signature = signature.replace(old, new)
+        scope = {'BaseModel': object}
+        exec(source, scope)
+        models = eval(signature.strip().removeprefix('form_data: ').rstrip(','), scope)
+        def accepts(kind, data):
+            for model in get_args(models) or (models,):
+                fields = model.__annotations__
+                if get_origin(fields['type']) is Literal and kind not in get_args(fields['type']):
+                    continue
+                if isinstance(data, fields['data']):
+                    return True
+            return False
+        self.assertTrue(accepts('chat:title', 'Monthly budget'))
+        self.assertTrue(accepts('status', {'done': True}))
+        self.assertFalse(accepts('status', 'Monthly budget'))
+
     def test_the_memory_review_without_a_model_raised_and_no_longer_does(self):
         old = next(o for _, o, _ in pw.PATCHES if 'review_memory_after_turn' in o)
         rest = ("                metadata=metadata,\n                form_data=form_data,\n"
