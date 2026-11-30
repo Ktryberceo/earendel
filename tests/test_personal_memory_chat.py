@@ -60,6 +60,23 @@ class MemoryInTheChat(unittest.TestCase):
             self.assertTrue(prompt.startswith('What the person asked to remember'), prompt)
             self.assertTrue(prompt.endswith('\n- lavoro con Rust e Swift'), prompt)
 
+    def test_a_profile_saved_before_the_placeholder_rule_gets_the_current_heading(self):
+        # Acceptance 2026-11-30 (case 2): an invoice whose request named nobody carried the person's name in
+        # «From». The host writes the heading only when the profile is saved, so a file saved earlier still
+        # has the old one: the chat reads it with the host's current heading, in either language.
+        source = (ROOT / 'host/crates/host/src/personal_memory.rs').read_text()
+        head = lambda name: json.loads(re.search(rf'pub const {name}: &str = ("(?:[^"\\]|\\.)*");', source).group(1))
+        old_it = ('Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Serve a risponderle: non scrivere '
+                  'il suo nome né questi dati in titoli, testi, file o firme, se la richiesta non lo chiede:')
+        old_en = ('What the person asked to remember about themselves (Memory, written by them). It is for answering them: '
+                  'do not write their name or these details in titles, texts, files or signatures, unless the request asks for it:')
+        self.file.write_text(json.dumps({'prompt': old_it + '\n- mi chiamo Ada', 'prompt_en': old_en + '\n- my name is Ada'}))
+        self.assertEqual(budget.person_line(USER, 'qwen3.5:9b'), head('CHAT_HEAD') + '\n- mi chiamo Ada')
+        with mock.patch.dict(os.environ, {'EARENDEL_LANGUAGE': 'en'}):
+            self.assertEqual(budget.person_line(USER, 'qwen3.5:9b'), head('CHAT_HEAD_EN') + '\n- my name is Ada')
+            self.file.write_text(json.dumps({'prompt': old_it + '\n- mi chiamo Ada'}))
+            self.assertEqual(budget.person_line(USER, 'qwen3.5:9b'), head('CHAT_HEAD_EN') + '\n- mi chiamo Ada')
+
     def test_it_is_added_once_across_the_calls_of_a_turn(self):
         self.file.write_text(json.dumps({'prompt': PROFILE}))
         body = self.body()
