@@ -225,7 +225,7 @@ pub fn no_level(reason: &str) -> String {
     )
 }
 
-/// The largest external model server in the process table, for startup's low-memory message.
+/// Name a competing model server when it is the largest external resident process.
 pub fn competing_model_memory() -> Option<(&'static str, u64)> {
     let own = std::fs::read_to_string(earendel_address::support_dir().join("engine/llama-server.pid")).ok();
     let group = own.as_deref().and_then(|s| s.lines().next()?.parse().ok());
@@ -233,7 +233,7 @@ pub fn competing_model_memory() -> Option<(&'static str, u64)> {
     model_memory_holder(&String::from_utf8_lossy(&out.stdout), group)
 }
 
-/// A competing inference process using at least one GB of resident memory. ps reports KiB.
+/// Ignore small processes and the engine’s own group; ps reports resident memory in KiB.
 fn model_memory_holder(rows: &str, own_router_group: Option<u32>) -> Option<(&'static str, u64)> {
     rows.lines().filter_map(|line| {
         let (group, rest) = line.trim().split_once(char::is_whitespace)?;
@@ -243,16 +243,18 @@ fn model_memory_holder(rows: &str, own_router_group: Option<u32>) -> Option<(&'s
         if Some(group) == own_router_group || rss < 1_000_000 { return None; }
         let path = std::path::Path::new(command.trim());
         let name = if path.components().any(|p| p.as_os_str() == "LM Studio.app") {
-            "LM Studio"
+            Some("LM Studio")
         } else {
-            match path.file_name()?.to_str()? {
-                "llama-server" => "llama-server",
-                "ollama" => "Ollama",
-                _ => return None,
+            match path.file_name().and_then(|name| name.to_str()) {
+                Some("llama-server") => Some("llama-server"),
+                Some("ollama") => Some("Ollama"),
+                _ => None,
             }
         };
-        Some((name, rss))
-    }).max_by_key(|(_, rss)| *rss).map(|(name, rss)| (name, (rss * 1024 + 500_000_000) / 1_000_000_000))
+        Some((rss, name))
+    }).max_by_key(|(rss, _)| *rss).and_then(|(rss, name)| {
+        name.map(|name| (name, (rss * 1024 + 500_000_000) / 1_000_000_000))
+    })
 }
 
 /// `report(phase, message, detail, percent)` as the window reads it: one `EARENDEL_MODEL` line.

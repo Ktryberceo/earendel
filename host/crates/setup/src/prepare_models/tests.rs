@@ -1181,6 +1181,8 @@ fn identifies_the_foreign_model_server_with_the_most_resident_memory() {
     assert_eq!(model_memory_holder(rows, Some(20)), Some(("LM Studio", 38)));
     assert_eq!(model_memory_holder("23 17000000 /opt/bin/llama-server", None), Some(("llama-server", 17)));
     assert_eq!(model_memory_holder("23 1234 /opt/bin/llama-server", None), None);
+    assert_eq!(model_memory_holder("23 2000000 /opt/bin/llama-server\n25 40000000 /Applications/Other.app/Contents/MacOS/Other", None), None,
+               "a smaller server should not be blamed when another application holds most memory");
 }
 
 #[test]
