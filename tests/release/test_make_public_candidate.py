@@ -28,6 +28,7 @@ class PublicCandidateTest(unittest.TestCase):
         shutil.copy2(SCRIPTS / 'make-public-candidate.sh', self.policy.parent)
         self.config = json.loads((self.policy / 'policy.json').read_text())
         self.config['emails'] = ['public@example.invalid']
+        self.config['sealed'] = ['hidden-fixture/']  # the fixture's private path is a sealed one
         (self.policy / 'policy.json').write_text(json.dumps(self.config))
         (self.policy / 'gitleaks-allowlist.tsv').write_text('')
         self.private_path = 'hidden-fixture'
@@ -84,6 +85,17 @@ class PublicCandidateTest(unittest.TestCase):
         (self.repo / 'copy').write_text('discarded branch blob')
         self.commit('copy')
         self.run_candidate('removed blob')
+
+    def test_a_bulk_removed_folder_may_hold_a_copy_of_a_public_file(self):
+        # Old output folders are removed by path; a byte-identical copy of an ordinary source file
+        # there does not make that source file private.
+        (self.root / 'paths').write_text(self.private_path + '/\nleftovers/\n')
+        (self.repo / 'leftovers').mkdir()
+        (self.repo / 'leftovers' / 'copy').write_text('public text')
+        self.commit('leftovers')
+        self.run_candidate()
+        self.assertEqual(self.git('show', 'HEAD:ordinary', cwd=self.out), b'public text')
+        self.assertNotIn(b'leftovers', self.git('ls-tree', '-r', '--name-only', 'HEAD', cwd=self.out))
 
     def test_unmapped_address(self):
         self.git('config', 'user.email', 'another@example.invalid')
