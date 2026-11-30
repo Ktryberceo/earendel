@@ -67,7 +67,6 @@ fn shell(temp: &Path, script: &str) -> Spec {
         log: temp.join("chat.log"),
         pid_file: temp.join("chat.pid"),
         port,
-        marker: format!("marker-{}", temp.display()),
         backoff: Duration::from_millis(10),
         max_backoff: Duration::from_millis(40),
         healthy_after: Duration::from_secs(60),
@@ -280,17 +279,21 @@ fn stopping_ends_the_chat_and_its_children_and_no_restart_follows() {
 #[test]
 fn a_leftover_named_in_the_pid_file_is_stopped_first_and_nothing_else() {
     let temp = Temp::new();
-    let spec = shell(&temp.0, "sleep 300");
-    // A leftover whose command line carries the marker, in its own group like a real child.
-    let mut leftover = Command::new("/bin/sh");
-    leftover.args(["-c", "sleep 300; : ", &spec.marker]);
+    let mut spec = shell(&temp.0, "sleep 300; :");
+    spec.args.push(temp.0.join("serve.py").into());
+    let mut leftover = Command::new(&spec.program);
+    leftover.args(&spec.args);
     std::os::unix::process::CommandExt::process_group(&mut leftover, 0);
     let mut leftover = leftover.spawn().unwrap();
     let leftover_pid = leftover.id();
     // Reaped at once, as launchd reaps a real leftover (an unreaped zombie would look alive).
     let (ended, done) = std::sync::mpsc::channel();
     std::thread::spawn(move || ended.send(leftover.wait().unwrap()).unwrap());
-    let mut stranger = Command::new("/bin/sleep").arg("301").spawn().unwrap();
+    // Even the same interpreter with the same launcher appearing in a different argument is foreign.
+    let mut foreign = Command::new(&spec.program);
+    foreign.args(["-c", "sleep 301; :"]).arg(temp.0.join("serve.py"));
+    std::os::unix::process::CommandExt::process_group(&mut foreign, 0);
+    let mut stranger = foreign.spawn().unwrap();
     std::fs::write(&spec.pid_file, format!("{leftover_pid}\n")).unwrap();
     let supervisor = Supervisor::start(spec.clone());
     assert!(supervisor.wait_starts(1, Duration::from_secs(20)));
@@ -303,8 +306,34 @@ fn a_leftover_named_in_the_pid_file_is_stopped_first_and_nothing_else() {
     assert!(second.wait_starts(1, Duration::from_secs(20)), "{}", std::fs::read_to_string(&log).unwrap_or_default());
     assert!(second.stop(Duration::from_secs(5)));
     assert!(stranger.try_wait().unwrap().is_none(), "an unrelated process was stopped");
-    let _ = stranger.kill();
+    kill_group(stranger.id() as i32, libc::SIGTERM);
     let _ = stranger.wait();
+}
+
+#[test]
+fn an_orphan_still_listening_without_a_pidfile_is_replaced_even_if_it_ignores_term() {
+    let temp = Temp::new();
+    let mut spec = shell(&temp.0, "");
+    spec.program = "/usr/bin/python3".into();
+    let script = temp.0.join("serve.py");
+    std::fs::write(&script, "import os, signal, socket, sys, time\nif os.getenv('STALE'): signal.signal(signal.SIGTERM, signal.SIG_IGN)\ns = socket.socket()\ns.bind(('127.0.0.1', int(sys.argv[1])))\ns.listen()\ntime.sleep(75)\n").unwrap();
+    spec.args = vec![script.into(), spec.port.to_string().into()];
+    spec.port_wait = Duration::from_millis(50);
+    let mut cmd = Command::new(&spec.program);
+    cmd.args(&spec.args).env("STALE", "1");
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd.spawn().unwrap();
+    let start = Instant::now();
+    while !port_in_use(spec.port) && start.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ready = port_in_use(spec.port);
+    let supervisor = Supervisor::start(spec);
+    let replaced = ready && supervisor.wait_starts(1, Duration::from_secs(40));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(supervisor.stop(Duration::from_secs(5)));
+    assert!(replaced, "the orphan was still on the chat port");
 }
 
 #[test]
@@ -617,8 +646,24 @@ fn the_refusal_names_the_port_and_the_program() {
     let text = refusal(47322, &Owner::Other { pid: 4242, name: "com.docker.backend".into() }).unwrap();
     assert!(text.contains("47322") && text.contains("com.docker.backend") && text.contains("4242"), "{text}");
     assert!(text.contains("earendel-open-webui"), "{text}");
+    for english in [true, false] {
+        let unseen = earendel_i18n::in_language(english, || refusal(47322, &Owner::Other { pid: 0, name: "unknown".into() })).unwrap();
+        assert!(unseen.contains("sudo lsof -nP -iTCP:47322 -sTCP:LISTEN") && !unseen.contains("pid 0"), "{unseen}");
+    }
     assert_eq!(refusal(47322, &Owner::Ours), None);
     assert_eq!(refusal(47322, &Owner::Nobody), None);
+}
+
+#[test]
+fn a_non_docker_listener_gets_its_own_recovery_instruction_in_both_languages() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let holder = owner(port, None);
+    for (english, action) in [(true, "Quit"), (false, "Chiudi")] {
+        let message = earendel_i18n::in_language(english, || refusal(port, &holder)).unwrap();
+        assert!(message.contains(action) && message.contains(&port.to_string()) &&
+                message.contains(&std::process::id().to_string()) && !message.contains("Docker"), "{message}");
+    }
 }
 
 /// The old Docker container (restart: unless-stopped on 127.0.0.1:47322) can hold the chat port:

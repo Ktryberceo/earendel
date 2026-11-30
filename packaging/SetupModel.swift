@@ -314,8 +314,10 @@ private func setupLine(_ line: String) -> String? {
 /// The lines with values, as prepare-models and the engine write them (`%@` is a value).
 private let setupPatterns: [(String, ([String]) -> String)] = [
     // mac-setup.sh ensure_task_loop: Earendel's own port (47321) held by another program; port, program, pid, how to try again.
-    ("La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
-     { L("La porta \($0[0]), che serve a Earendel, è usata da un altro processo: \($0[1]) (pid \($0[2])). Chiudi quel programma e \($0[3]).") }),
+    ("Nel Terminale esegui «sudo lsof -nP -iTCP:%@ -sTCP:LISTEN» per identificare il programma che occupa la porta, poi chiudilo e riapri Earendel.",  // i18n: keep, matched, not shown
+     { L("Nel Terminale esegui «sudo lsof -nP -iTCP:\($0[0]) -sTCP:LISTEN» per identificare il programma che occupa la porta, poi chiudilo e riapri Earendel.") }),
+    ("Per liberare la porta %@ di Earendel, chiudi %@ (pid %@) e %@.",  // i18n: keep, matched, not shown
+     { L("Per liberare la porta \($0[0]) di Earendel, chiudi \($0[1]) (pid \($0[2])) e \($0[3]).") }),
     // mac-setup.sh: lines that end with how to try again (`again`: press Retry in the window, start Earendel again from a terminal).
     ("Qualcosa è andato storto: %@, riprende da dove era arrivato.", { L("Qualcosa è andato storto: \($0[0]), riprende da dove era arrivato.") }),  // i18n: keep, matched, not shown
     ("Ollama non risponde. Aprilo dalle app e %@.", { L("Ollama non risponde. Aprilo dalle app e \($0[0]).") }),  // i18n: keep, matched, not shown
@@ -371,6 +373,10 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     ("Carico il livello più grande che entra adesso nella memoria libera…", { _ in L("Carico il livello più grande che entra adesso nella memoria libera…") }),  // i18n: keep, matched, not shown
     ("%@ non entra adesso nella memoria libera del Mac: rispondo con %@, il livello più grande che entra. %@ prende il suo posto da solo appena c'è spazio.",  // i18n: keep, matched, not shown
      { L("\($0[0]) non entra adesso nella memoria libera del Mac: rispondo con \($0[1]), il livello più grande che entra. \($0[2]) prende il suo posto da solo appena c'è spazio.") }),
+    ("%@ usa %@ GB di memoria: chiudi %@ per fare spazio ad Arc.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) usa \($0[1]) GB di memoria: chiudi \($0[2]) per fare spazio ad Arc.") }),
+    ("%@ usa %@ GB di memoria: chiudi %@ e premi Riprova.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) usa \($0[1]) GB di memoria: chiudi \($0[2]) e premi Riprova.") }),
     ("Nessun livello di Arc entra adesso nella memoria libera del Mac: %@. Chiudi le app che usano più memoria e premi Riprova.",  // i18n: keep, matched, not shown
      { L("Nessun livello di Arc entra adesso nella memoria libera del Mac: \($0[0]). Chiudi le app che usano più memoria e premi Riprova.") }),
     ("%@ non entra nella memoria di questo Mac e non lo scarico: rispondo con %@.",  // i18n: keep, matched, not shown
