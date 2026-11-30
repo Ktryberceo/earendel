@@ -5656,6 +5656,36 @@ fn finish_without_source_says_what_to_do_and_is_bounded() {
     assert!(job.history().iter().any(|r| r["phase"] == "source" && r["reason"] == "source_creation_required"));
 }
 
+/// A media request's opening says the host checks the file at finish: a finish with no picture,
+/// sound or video made (the script never ran, or wrote nothing) is refused once with what to do, and
+/// a finish once the file is there goes on to the checks. Other requests are not asked for one.
+#[test]
+fn a_media_request_finishes_only_once_its_file_exists() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!("Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let (refused, _) = block(job.finish(&h, &s("Done: chart.jpg."), 1)).unwrap();
+    let refused = refused.expect("refused without the file");
+    assert_eq!(refused["reason"], json!("media_file_required"), "{refused}");
+    assert!(py::str_of(&refused["detail"]).contains("run_command"), "{refused}");
+    ws.files.lock().unwrap().insert("chart.jpg".into(), "\u{ff}JPEG".into());
+    let (after, _) = block(job.finish(&h, &s("Done: chart.jpg."), 2)).unwrap();
+    assert!(after.as_ref().is_none_or(|r| r["reason"] != json!("media_file_required")), "{after:?}");
+
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let (other, _) = block(job.finish(&h, &s("Done."), 1)).unwrap();
+    assert!(other.as_ref().is_none_or(|r| r["reason"] != json!("media_file_required")), "{other:?}");
+}
+
 /// collaudo-f72833bb e5: 39 identical `update_plan` calls answered `repeated_call`, which reads as an
 /// error to fix by calling again. An unchanged plan is answered as unchanged, with the next step to do.
 #[test]
@@ -7273,7 +7303,11 @@ fn what_the_model_reads(level: &str) -> (String, String, Value, Vec<(String, Str
 }
 
 fn what_the_model_reads_for(level: &str, runtime: &str, request: &str) -> (String, String, Value, Vec<(String, String)>) {
-    let dir = std::env::temp_dir().join(format!("earendel-reads-{level}-{}", std::process::id()));
+    // One folder per call: two tests reading the same level at once removed each other's manifest
+    // (the strict pin then lacked its <packages> line, now and then).
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("earendel-reads-{level}-{}-{call}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let manifest = dir.join("manifest.json");
     std::fs::write(&manifest, json!({"npm": [{"name": "express", "version": "5.3.0", "ok": true}, {"name": "jest", "version": "30.5.2", "ok": true}]}).to_string()).unwrap();

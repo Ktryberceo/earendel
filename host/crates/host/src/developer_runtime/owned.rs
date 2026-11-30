@@ -680,8 +680,8 @@ impl<'e> Rt<'e> {
             let since = std::time::SystemTime::now() - std::time::Duration::from_secs_f64((monotonic() - started).max(0.0));
             (made, facts) = self.hand_over_media(lp, turn, std::path::Path::new(&self.str(&root)?), since)?;
         }
-        if !made.is_empty() {
-            text = format!("{}\n\n{}", trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", facts.join(", ")), text);
+        if let Some(notice) = super::media_notice(&facts, &request) {
+            text = format!("{notice}\n\n{text}");
         }
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {

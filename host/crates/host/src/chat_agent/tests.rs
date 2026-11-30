@@ -1203,3 +1203,18 @@ fn a_request_to_make_a_media_file_is_the_project_job_by_rule() {
         assert!(!di::asks_for_media_file(text), "{text}");
     }
 }
+
+/// A picture the job made is attached to the answer as `{"type": "image", …}` (live test 2026-11-30,
+/// item 8 «redo», so the chat draws it): that is not an image the person attached, and a change asked
+/// next in that chat («make it a line chart») is still the project job by rule, not the classifier's.
+#[test]
+fn a_picture_arc_made_is_not_an_image_the_person_attached() {
+    let made = json!([{"role": "user", "content": "Make a JPEG chart of these numbers: Jan 12, Feb 18."},
+                      {"role": "assistant", "content": "Done.", "files": [
+                          {"type": "image", "id": "f1", "name": "chart.jpg", "content_type": "image/jpeg", "url": "/api/v1/files/f1/content"},
+                          {"type": "file", "id": "f1", "name": "chart.jpg"}]}]);
+    let body = json!({"messages": [{"role": "user", "content": "Make it a line chart instead."}]});
+    assert!(!carries_images(&body, Some(&made)));
+    let attached = json!([{"role": "user", "content": "What does this sign say?", "files": [{"type": "image", "url": "data:image/png;base64,AAAA"}]}]);
+    assert!(carries_images(&body, Some(&attached)));
+}

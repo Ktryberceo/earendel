@@ -2017,6 +2017,9 @@ fn carries(body: &Value, history: Option<&Value>, any_file: bool) -> bool {
             _ => false,
         };
         let files = match get(m, "files") {
+            // A picture Arc made rides on its answer as an image entry (developer_runtime
+            // `media_entries`): not an image the person attached.
+            Value::Array(_) if !any_file && get(m, "role") == &json!("assistant") => false,
             Value::Array(items) if !any_file => items.iter().any(|f| get(f, "type") == &json!("image")),
             other => truthy(other),
         };

@@ -224,3 +224,15 @@ fn a_produced_file_is_described_by_its_bytes() {
     assert_eq!(media_fact("clip.mp4", "video/mp4", b"\0\0\0\x18ftypisom"), "clip.mp4 (MP4, 12 B)");
     assert_eq!(media_fact("chart.jpg", "image/jpeg", b"<html>not a picture</html>"), format!("chart.jpg ({}, 26 B)", trf!("i suoi byte non sono un {}", "JPEG")));
 }
+
+/// The delivery's line about the produced files: their facts when there are some; for a request that
+/// asked for a picture, sound or video and got none, that it was not made (never silence and a ZIP).
+#[test]
+fn the_delivery_says_which_files_were_made_or_that_none_was() {
+    let facts = vec!["chart.jpg (JPEG, 1200 × 750, 36.6 KB)".to_string()];
+    assert_eq!(media_notice(&facts, "Make a JPEG chart of these numbers: Jan 12."),
+               Some(trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", "chart.jpg (JPEG, 1200 × 750, 36.6 KB)")));
+    assert_eq!(media_notice(&[], "Make a JPEG chart of these numbers: Jan 12."),
+               Some(tr("Nessuna immagine, suono o video è stato creato nella cartella del progetto.").to_string()));
+    assert_eq!(media_notice(&[], "Write a Python script that renames photos by date."), None);
+}

@@ -1220,6 +1220,16 @@ pub fn media_fact(name: &str, kind: &str, data: &[u8]) -> String {
     }
 }
 
+/// The delivery's line about the produced files ([`media_fact`] each), or, when the request asked for a
+/// picture, a sound or a video and none was made, that none was.
+pub fn media_notice(facts: &[String], request: &str) -> Option<String> {
+    if !facts.is_empty() {
+        return Some(trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", facts.join(", ")));
+    }
+    earendel_core::developer_intent::asks_for_media_file(request)
+        .then(|| tr("Nessuna immagine, suono o video è stato creato nella cartella del progetto.").to_string())
+}
+
 /// The answer's `files`: the produced files first, then the ZIP of the sources (none on a run-only answer).
 pub fn message_files(made: &[Value], archive: &Value, run_only: bool) -> Value {
     let mut files = made.to_vec();

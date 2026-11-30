@@ -90,6 +90,7 @@ pub static EN: &[(&str, &str)] = &[
     ("File creati: {}. Usa Scarica per salvarli sul Mac.",
      "Files created: {}. Use Download to save them on the Mac."),
     ("i suoi byte non sono un {}", "its bytes are not a {}"),
+    ("Nessuna immagine, suono o video è stato creato nella cartella del progetto.", "No picture, sound or video was made in the project folder."),
     (" Non ha creato file.", " It created no files."),
     ("Il comando è riuscito e non ha stampato nulla.", "The command succeeded and printed nothing."),
     ("Comando: installo {} per i comandi di questa chat.", "Command: installing {} for this chat's commands."),

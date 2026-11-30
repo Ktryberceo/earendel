@@ -299,6 +299,11 @@ const VISION_INSTEAD: &str = "No vision model can look at images in this job: do
 /// answered `repeated_call`).
 pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_shown_run", "background_running", "edit_required", "run_only"];
 
+/// The extensions of a picture, video or sound a media request's job makes (the host hands the same
+/// kinds to the chat: developer_runtime `media_type`).
+pub const MEDIA_EXTENSIONS: [&str; 20] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "mp4", "m4v", "mov", "webm",
+    "wav", "mp3", "ogg", "flac", "m4a", "aiff", "aif"];
+
 /// The opening's line for a request to make a picture, a chart, a GIF, a sound or a video (live test
 /// 2026-11-30, item 8): the file is what the person wants; the delivery hands it to the chat.
 pub const MEDIA_NOTE: &str = "<deliverable>The person wants the file itself (a picture, a chart, a GIF, a sound or a video). Write one short script that writes that file in the project folder, run it once, and call finish naming the file. No tests, command-line options, extra copies or image viewing unless the request asks for them: at finish the host checks the file exists, has the right type and is not empty, and gives it to the person in the chat.</deliverable>";
@@ -4999,6 +5004,27 @@ impl Job {
                 ("reason", s("source_creation_required")),
                 ("detail", s(&format!("No project file has any content yet, so there is nothing to deliver. Write the program's files with write_file first, then call finish. After {} such finish calls the job ends without a delivery.", SOURCE_REFUSALS))),
             ])), None));
+        }
+        // A picture, a sound or a video is the delivery (live test 2026-11-30, item 8 «redo»): finish
+        // asks that one was made, new or changed during the job and not empty; once, with what to do.
+        let request = py::str_of(&self.contract_get("request"));
+        if earendel_core::developer_intent::asks_for_media_file(&request) {
+            let rows = h.workspace.list_files()?;
+            let before = self.st().tl.start_hashes.clone();
+            let made = py::list(&rows).iter().any(|row| {
+                let path = py::str_of(get(row, "path"));
+                let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+                MEDIA_EXTENSIONS.contains(&ext.as_str())
+                    && get(row, "bytes").as_f64().unwrap_or(0.0) > 0.0
+                    && before.get(&path) != Some(&py::str_of(get(row, "sha256")))
+            });
+            if !made && self.rework_allowed(turn, "media_file", "", true) {
+                return Ok((Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("reason", s("media_file_required")),
+                    ("detail", s("No picture, sound or video was made in the project folder during this job, and that file is what the person asked for. Run the script with run_command so it writes the file, then call finish naming it.")),
+                ])), None));
+            }
         }
         self.tl(|t| {
             t.finish_attempts += 1;
