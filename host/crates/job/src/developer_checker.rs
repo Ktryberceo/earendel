@@ -328,6 +328,17 @@ pub fn readable_excerpt(excerpt: &str) -> String {
     lines.join("\n")
 }
 
+/// The note a job leaves when some of its commands ran in the Mac's open terminal (the default level):
+/// about how the job ran, so the answer keeps it in its details, not with the result.
+pub const OPEN_TERMINAL_NOTE: &str =
+    "parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto";
+
+/// [`facts_lines`] of the runs that did not succeed: what the person must know before using the result.
+pub fn failed_lines(facts: &[Value]) -> Vec<String> {
+    let failed: Vec<Value> = facts.iter().filter(|f| get(f, "by").as_str() != Some("engine") && !py::truthy(get(f, "ok"))).cloned().collect();
+    facts_lines(&failed)
+}
+
 /// One line per fact: what ran, its exit code (or yes/no), and the output excerpt when it failed or the
 /// model ran it.
 pub fn facts_lines(facts: &[Value]) -> Vec<String> {

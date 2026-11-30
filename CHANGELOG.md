@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A finished job's answer is its result (2026-11-30)
+- Founder: «a me interessa sempre il risultato in chat». A job's answer is now the thing made (a
+  picture shown, a sound or video with its player, a document or the project's one file as its chip,
+  the ZIP only for a project of several files), one or two sentences (what it is and, for a program,
+  the one command), the facts to know before using it (a run that failed, a picture unchanged since the
+  last delivery, a target no code can guarantee), then one closed line «What Arc did · N steps · time».
+- Inside the line: how to run it from the project folder (the `cd`), Arc's own account, what ran and
+  what came out, the model, the helpers, the project's ZIP as a link, the plan, each reasoning and each
+  step with its command and output, the diffs and «Review or undo». Nothing of it is a tool-call or
+  reasoning block any more, so Open WebUI draws no «Explored» lines in the conversation.
+- In the app the line opens the job in the right-hand panel's activity (the same link as before); the
+  panel reads the steps with their lines. Without the panel the line opens in place, closed by default.
+- A document the request names («an SRT subtitle file») is handed over as a file; it was only in the ZIP.
+- The open-terminal note («some commands ran in the Mac's open terminal») is in the details, not with
+  the result.
+
 ### The terminal is the Mac's own; installing a package is `npm install` (2026-11-30)
 - Founder decision: no sandbox by default anywhere. The open level is the default for the app, the
   bench runner and every job test that names no level (the sandbox crate's own tests and the chat's

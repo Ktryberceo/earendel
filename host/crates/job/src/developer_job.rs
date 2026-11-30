@@ -1220,7 +1220,7 @@ impl Job {
             // At the open level a check runs without the sandbox, as the open commands do: the
             // delivery says so (audit 2026-11-29).
             if get(&result, "backend").as_str() == Some("open") {
-                self.delivery_note(earendel_i18n::tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+                self.delivery_note(earendel_i18n::tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
             }
             return Ok(with_limit_had(result, &timeout));
         }

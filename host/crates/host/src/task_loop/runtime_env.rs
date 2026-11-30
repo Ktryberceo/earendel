@@ -920,6 +920,7 @@ fn live_view_extra(view: &LiveView, method: &str, args: &[Value]) -> Option<Valu
         "blocks" => Some(json!(view.blocks())),
         "answer_blocks" => Some(json!(view.answer_blocks())),
         "answer_card" => Some(json!(view.answer_card())),
+        "job_line" => Some(json!(view.job_line())),
         _ => None,
     }
 }

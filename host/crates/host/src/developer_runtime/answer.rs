@@ -1,0 +1,245 @@
+//! A finished job's answer in the chat (founder, 2026-11-30: «a me interessa sempre il risultato in
+//! chat … quello che ha fatto dovrebbe essere dentro una sessione per cui l'utente se vuole la apre»):
+//!
+//! 1. the result: the files themselves are the message's `files` (a picture shown, a sound or video with
+//!    its player, any other file as a chip), and one or two sentences say what was made and, for a program
+//!    the person runs, the one command;
+//! 2. the facts to know before using it, as a short list, only when there are some;
+//! 3. one closed line, «What Arc did · N steps · time», holding everything else: the reasoning and each
+//!    step, what ran and what came out, how to run it from the project folder, Arc's own account, the
+//!    project's sources.
+//!
+//! The line is a plain `<details>` (Open WebUI draws it closed); the page links it to the right-hand
+//! panel's activity (loader.js). Open WebUI 0.11.4 ends a `<details>` at the first `</details>` inside
+//! it, so nothing inside is another `<details>`: the steps are written as text ([`super::live`]).
+
+use super::*;
+use crate::language::pick;
+
+/// The facts a delivery records that are about how the job ran, not about the result: said in the
+/// details. The open terminal is the default level, so its note came with every job (founder,
+/// 2026-11-30: the QR code's answer listed it under «Worth a look»).
+pub fn about_the_run(note: &str) -> bool {
+    note == tr(earendel_job::developer_checker::OPEN_TERMINAL_NOTE)
+}
+
+/// What a finished job's answer is made of, before it is written ([`compose`]).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Parts {
+    pub result: Vec<String>,
+    pub facts: Vec<String>,
+    pub details: Vec<String>,
+}
+
+/// What the host knows of a delivered project when it writes the answer.
+pub struct Delivered<'a> {
+    /// The first sentence ([`delivery_headline`]): «Done.», or why the job stopped.
+    pub headline: String,
+    /// What was made and how to use it ([`delivery_parts`] or [`checked_file_directions`]).
+    pub what: String,
+    pub how: Vec<String>,
+    /// The files handed to the chat as files of their own ([`media_fact`] each).
+    pub made: Vec<String>,
+    /// Whether those files are what the request asked for (a picture, a sound, a data file, a named
+    /// document): then they are the result, and the program that wrote them is in the details.
+    pub file_asked: bool,
+    pub request: &'a str,
+    pub summary: &'a Value,
+    pub acceptance: &'a Value,
+    /// The host's other lines: facts to know (a migration, a target no code can guarantee) and details
+    /// (the helpers that worked, the model that stood in, where the project ran).
+    pub more_facts: Vec<String>,
+    pub more_details: Vec<String>,
+    /// The ZIP of the sources when it is not one of the message's files: a link in the details.
+    pub sources: Option<&'a Value>,
+}
+
+/// A JSON list's items, or none.
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// One text without a leading or trailing blank, or nothing.
+fn kept(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// The answer's parts from what the host knows: nothing is lost, only placed.
+pub fn parts(d: &Delivered<'_>) -> Parts {
+    let mut out = Parts::default();
+    let made = (!d.made.is_empty()).then(|| trf!("Ho creato {}.", d.made.join(", ")));
+    match (&made, d.file_asked) {
+        (Some(made), true) => {
+            out.result.push(format!("{} {made}", d.headline));
+            // The program that wrote the file, and how to run it again, are part of how it was made.
+            out.details.extend(kept(&d.what));
+        }
+        _ => {
+            out.result.push(kept(&format!("{} {}", d.headline, d.what)).unwrap_or_default());
+            out.result.extend(made);
+        }
+    }
+    out.details.extend(d.how.iter().filter_map(|h| kept(h)));
+    if d.made.is_empty() {
+        out.facts.extend(media_notice(&[], d.request));
+    }
+    let facts_state = d.acceptance["state"] == "facts";
+    if facts_state {
+        let facts = list(&d.acceptance["facts"]);
+        let lines = earendel_job::developer_checker::facts_lines(facts);
+        if lines.is_empty() {
+            out.facts.push(tr("Durante il lavoro non è stato eseguito nessun comando, test o prova della pagina.").to_string());
+        }
+        out.facts.extend(earendel_job::developer_checker::failed_lines(facts).into_iter().map(|l| l.trim_start_matches("- ").to_string()));
+        for note in list(&d.acceptance["notes"]).iter().map(py::str_of) {
+            if about_the_run(&note) {
+                out.details.push(note);
+            } else {
+                out.facts.push(note);
+            }
+        }
+    }
+    out.facts.extend(d.more_facts.iter().filter_map(|f| kept(f)));
+    out.details.extend(kept(&with_summary_checked("", d.summary, d.acceptance)));
+    if facts_state {
+        let facts = list(&d.acceptance["facts"]);
+        let lines = earendel_job::developer_checker::facts_lines(facts);
+        if !lines.is_empty() {
+            out.details.push(trf!("Cosa è stato eseguito e cosa è uscito:\n\n{}", lines.join("\n")));
+        }
+        out.details.extend(earendel_job::developer_checker::reasoning_line(facts));
+    }
+    out.details.extend(d.more_details.iter().filter_map(|x| kept(x)));
+    if let Some(card) = d.sources {
+        let name = py::str_of(&card["name"]).replace(['[', ']'], "");
+        let id = py::str_of(&card["id"]);
+        out.details.push(trf!("Sorgenti del progetto: [{}]({})", name, format!("/api/v1/files/{id}/content?attachment=true")));
+    }
+    out
+}
+
+/// The closed line's title: what Arc did, how many steps and how long they took.
+pub fn job_line(steps: usize, seconds: Option<f64>) -> String {
+    let mut line = pick("Cosa ha fatto Arc", "What Arc did").to_string();
+    if steps > 0 {
+        let noun = if steps == 1 { pick("passo", "step") } else { pick("passi", "steps") };
+        line.push_str(&format!(" \u{b7} {steps} {noun}"));
+    }
+    if let Some(seconds) = seconds.filter(|s| *s >= 0.0) {
+        let whole = seconds.round() as i64;
+        line.push_str(&if whole < 60 { format!(" \u{b7} {whole} s") } else { format!(" \u{b7} {} min {} s", whole / 60, whole % 60) });
+    }
+    line
+}
+
+/// Text that cannot open or close a `<details>` in Open WebUI's Markdown (a command's output, a diff).
+fn inert(text: &str) -> String {
+    text.replace("<details", "\u{2039}details").replace("</details", "\u{2039}/details")
+}
+
+/// The answer as the chat stores it: the result, the facts as a list, then the closed line with the rest.
+pub fn compose(result: &[String], facts: &[String], title: &str, details: &[String]) -> String {
+    let mut out: Vec<String> = result.iter().filter_map(|r| kept(r)).collect();
+    let facts: Vec<String> = facts.iter().filter_map(|f| kept(f)).map(|f| format!("- {}", f.replace('\n', " "))).collect();
+    if !facts.is_empty() {
+        out.push(facts.join("\n"));
+    }
+    let inside: Vec<String> = details.iter().filter_map(|d| kept(d)).map(|d| inert(&d)).collect();
+    if !inside.is_empty() {
+        let title = title.replace(['<', '>'], "");
+        out.push(format!("<details>\n<summary>{title}</summary>\n\n{}\n</details>", inside.join("\n\n")));
+    }
+    out.join("\n\n")
+}
+
+/// The whole answer: the result, the facts, then the closed line holding what the host says first (how to
+/// run it, Arc's account, what ran, the sources), the job's story (`blocks`: plan, reasoning, steps) and
+/// the card of the files it changed.
+pub fn message(result: &[String], facts: &[String], details: &[String], title: &str, blocks: &str, card: &str) -> String {
+    let mut inside = details.to_vec();
+    inside.push(blocks.to_string());
+    inside.push(card.to_string());
+    compose(result, facts, title, &inside)
+}
+
+/// The kinds of text document a request can name, and their content type.
+const DOCUMENTS: [(&str, &str); 20] = [
+    ("srt", "text/plain"), ("vtt", "text/vtt"), ("sql", "text/plain"), ("csv", "text/csv"), ("tsv", "text/tab-separated-values"),
+    ("json", "application/json"), ("txt", "text/plain"), ("md", "text/markdown"), ("markdown", "text/markdown"), ("yaml", "text/plain"),
+    ("yml", "text/plain"), ("xml", "application/xml"), ("ics", "text/calendar"), ("vcf", "text/vcard"), ("toml", "text/plain"),
+    ("ini", "text/plain"), ("gpx", "application/gpx+xml"), ("kml", "application/vnd.google-earth.kml+xml"), ("geojson", "application/geo+json"),
+    ("pdf", "application/pdf"),
+];
+
+/// The document kinds a request asks to be made («Write an SRT subtitle file…», «a CSV of…»): a make verb
+/// and the kind's name, and nothing that makes it a program, a page or an app that only reads one
+/// (live 2026-11-30: the SRT a job wrote reached the chat only inside the ZIP).
+pub fn asked_documents(request: &str) -> Vec<&'static str> {
+    use earendel_core::developer_intent as di;
+    let intent = di::normalize_developer_intent(&json!(request));
+    if intent.trim_end().ends_with('?') {
+        return Vec::new();
+    }
+    let make = pycompat::pyre!(concat!(
+        r"\b(?:make|create|generate|write|produce|export|give\s+me|i\s+(?:want|need)|",
+        r"fammi|fai|crea|creami|genera|generami|scrivi|scrivimi|prepara|preparami|produci|esporta|voglio|vorrei)\b"), pycompat::re::I);
+    let program = pycompat::pyre!(concat!(
+        r"\b(?:script|programm\w*|program|tool|strumento|app|apps|applicazion\w*|page|pagina|web|website|sito|server|api|",
+        r"converter|convertitore|parser|cli|reads?|legge|leggere)\b"), pycompat::re::I);
+    if !make.is_search(&intent) || program.is_search(&intent) {
+        return Vec::new();
+    }
+    DOCUMENTS.iter().map(|(ext, _)| *ext).filter(|ext| pycompat::pyre!(r"[A-Za-z0-9]+", pycompat::re::I).finditer(&intent).iter().any(|w| w.as_str().eq_ignore_ascii_case(ext))).collect()
+}
+
+/// Whether the files a job handed over are what the request asked for: a picture, a sound, a video, a
+/// data file or a named document. Then they are the result and the program that wrote them is a detail.
+pub fn file_asked(request: &str) -> bool {
+    earendel_core::developer_intent::asks_for_program_made_file(request) || !asked_documents(request).is_empty()
+}
+
+/// The delivered files (project paths) of a kind the request asks to be made ([`asked_documents`]).
+pub fn named_documents(files: &Value, request: &str) -> Vec<String> {
+    let kinds = asked_documents(request);
+    if kinds.is_empty() {
+        return Vec::new();
+    }
+    list(files)
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|p| !p.starts_with("build/") && !p.split('/').any(|part| part.starts_with('.')))
+        .filter(|p| p.rsplit_once('.').is_some_and(|(_, ext)| kinds.iter().any(|k| k.eq_ignore_ascii_case(ext))))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The project's one source file, when it has only one (a script, a page): handed over as itself, the ZIP
+/// in the details. None for a project of several files, which stays one ZIP.
+pub fn single_source(files: &Value) -> Option<String> {
+    let sources: Vec<&str> = list(files)
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|p| !p.starts_with("build/") && !p.split('/').any(|part| part.starts_with('.')))
+        .collect();
+    match sources.as_slice() {
+        [one] => Some(one.to_string()),
+        _ => None,
+    }
+}
+
+/// A document's content type by its name; plain text for any other.
+pub fn document_type(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html",
+        "svg" => "image/svg+xml",
+        _ => DOCUMENTS.iter().find(|(e, _)| *e == ext).map_or("text/plain", |(_, t)| t),
+    }
+}
+
+/// A handed-over document's facts: its name, its kind and its size.
+pub fn document_fact(name: &str, data: &[u8]) -> String {
+    let kind = name.rsplit_once('.').map(|(_, e)| e.to_ascii_uppercase()).unwrap_or_else(|| pick("file", "file").to_string());
+    format!("{name} ({kind}, {})", size_text(data.len()))
+}

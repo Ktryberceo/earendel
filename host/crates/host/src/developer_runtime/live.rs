@@ -286,6 +286,43 @@ fn thought_block(reasoning: &str, open: bool, seconds: i64) -> String {
     }
 }
 
+/// A finished turn's reasoning as text for the answer's details: its time, then the reasoning quoted.
+fn thought_text(reasoning: &str, seconds: i64) -> String {
+    let reasoning = readable_reasoning(reasoning);
+    if reasoning.is_empty() {
+        return String::new();
+    }
+    let safe = reasoning.replace('<', "\u{2039}").replace('>', "\u{203a}");
+    let quoted: Vec<String> = jp::splitlines(&safe).into_iter().map(|line| if text::strip(line).is_empty() { ">".to_string() } else { format!("> {line}") }).collect();
+    format!("*{} \u{b7} {} s*\n\n{}", pick("Ragionamento", "Reasoning"), seconds.max(1), quoted.join("\n"))
+}
+
+/// One step as text for the answer's details: its line, then what ran and its output in a code block.
+fn step_text(row: &Value) -> String {
+    let name = plain(&py::str_of(row.get("name").unwrap_or(&Value::Null)));
+    let command = row.get("arguments").and_then(|a| a.get("command")).and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty());
+    let output = match row.get("output") {
+        Some(Value::String(o)) => o.trim_end().to_string(),
+        Some(v) if py::truthy(v) => pycompat::json::dumps_utf8(v),
+        _ => String::new(),
+    };
+    let body = match (command, output.is_empty()) {
+        (Some(c), true) => format!("$ {c}"),
+        (Some(c), false) => format!("$ {c}\n{output}"),
+        (None, false) => output,
+        (None, true) => return name,
+    };
+    let body = text::head(&body, STEP_DIFF_CHARS).to_string();
+    let mut longest = 0;
+    let mut run = 0;
+    for c in body.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{name}\n\n{fence}\n{body}\n{fence}")
+}
+
 impl LiveState {
     pub fn new() -> LiveState {
         LiveState {
@@ -577,16 +614,61 @@ impl LiveState {
 
     /// `note(name, text)`: a folded row at the top of the steps (the brief, once the work is done).
     pub fn note(&mut self, name: &Value, text: &Value) {
-        self.rows.insert(0, json!({"name": name, "output": text}));
+        self.rows.insert(0, json!({"name": name, "output": text, "note": true}));
         // Every later position moves by the row put first.
         self.thoughts.iter_mut().for_each(|t| t.at += 1);
         self.turn_row += 1;
     }
 
-    /// `answer_blocks()`: what the final answer keeps above its text, the last reasoning and the
-    /// steps, folded.
+    /// `answer_blocks()`: the job's whole story for the final answer's details («What Arc did»): the
+    /// plan, the summary, each turn's reasoning and the steps it led to, in the order they happened.
+    /// Plain Markdown, never a `<details>` (the details are one already, and Open WebUI 0.11.4 ends a
+    /// block at the first inner close), so Open WebUI draws no «Explored» line in the conversation
+    /// (founder, 2026-11-30).
     pub fn answer_blocks(&self) -> String {
-        [self.plan_block(true), self.summary_line(true), self.stream(true)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+        // The plan as its checklist: the details are one closed block already.
+        let plan = self.plan_block(false);
+        let mut parts = vec![plan, self.summary_line(true)];
+        let marks: Vec<(usize, &Thought)> = self.thoughts.iter().filter(|t| t.at >= self.dropped).map(|t| (t.at, t)).collect();
+        let mut marks = marks.into_iter().peekable();
+        if self.dropped > 0 {
+            parts.push(format!("*{} {}*", self.dropped, pick("passaggi precedenti", "earlier steps")));
+        }
+        let current = (!readable_reasoning(&self.reasoning).is_empty()).then(|| {
+            let seconds = (self.thought_until.unwrap_or_else(monotonic) - self.turn_started) as i64;
+            (self.turn_row.max(self.dropped), thought_text(&self.reasoning, seconds))
+        });
+        for (i, row) in self.rows.iter().enumerate() {
+            let at = self.dropped + i;
+            while marks.peek().is_some_and(|(m, _)| *m <= at) {
+                let (_, t) = marks.next().unwrap();
+                parts.push(thought_text(&t.text, t.seconds));
+            }
+            if let Some((m, text)) = &current {
+                if *m == at {
+                    parts.push(text.clone());
+                }
+            }
+            parts.push(step_text(row));
+        }
+        parts.extend(marks.map(|(_, t)| thought_text(&t.text, t.seconds)));
+        if let Some((m, text)) = current {
+            if m >= self.dropped + self.rows.len() {
+                parts.push(text);
+            }
+        }
+        parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// The final answer's closed line: what Arc did, how many steps (the brief's note is not one) and
+    /// how long they took.
+    pub fn job_line(&self) -> String {
+        let steps = self.dropped + self.rows.iter().filter(|r| r.get("note") != Some(&json!(true))).count();
+        let seconds = match (self.first_started, self.last_ended) {
+            (Some(a), Some(b)) => Some(b - a),
+            _ => None,
+        };
+        super::answer::job_line(steps, seconds)
     }
 
     /// `render()` with the turn's current live line.
@@ -729,6 +811,11 @@ impl LiveView {
     /// `answer_card()`.
     pub fn answer_card(&self) -> String {
         self.st().answer_card()
+    }
+
+    /// `job_line()`.
+    pub fn job_line(&self) -> String {
+        self.st().job_line()
     }
 
     /// `note(name, text)`.

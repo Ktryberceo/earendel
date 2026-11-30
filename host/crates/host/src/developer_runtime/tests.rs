@@ -487,9 +487,10 @@ fn a_long_reasoning_keeps_its_beginning_live_and_in_the_final_answer() {
     let text = state.render("").unwrap();
     assert!(text.contains("INIZIO del ragionamento.") && text.contains("FINE.") && text.contains("done=\"false\""));
     state.take(&json!("step"), &json!("✓ scrive main.rs")).unwrap();
+    // In the final answer's closed line the reasoning and the steps are text (founder, 2026-11-30).
     let answer = state.answer_blocks();
-    assert!(answer.starts_with("<details type=\"reasoning\" done=\"true\""));
-    assert!(answer.find("INIZIO").unwrap() < answer.find("type=\"tool_calls\"").unwrap());
+    assert!(answer.starts_with("*Ragionamento · ") && !answer.contains("<details"), "{answer}");
+    assert!(answer.find("INIZIO").unwrap() < answer.find("scrive main.rs").unwrap());
     state.take(&json!("turn"), &json!("2")).unwrap();
     state.take(&json!("thinking"), &json!(format!("{}ULTIMO", "x".repeat(13000)))).unwrap();
     // The earlier turn's reasoning stays, folded, before the step it led to (one stream).
@@ -526,12 +527,23 @@ fn the_live_view_is_one_stream_in_the_order_things_happened() {
     let unique: std::collections::BTreeSet<&&str> = ids.iter().collect();
     assert_eq!(unique.len(), ids.len(), "each step keeps its own id: {ids:?}");
     let answer = state.answer_blocks();
-    let at = order(&answer, &marks);
+    // In the answer's details a step is Markdown text, its `_` escaped.
+    let at = order(&answer, &marks.map(|m| if m == "cargo_test" { "cargo\\_test" } else { m }));
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{answer}");
     assert!(!answer.contains("done=\"false\""));
 }
 
 const DIR: &str = r"~/Library/Application\ Support/Earendel/Projects/acct/bpm";
+
+/// A delivery's sentence after its headline, then its details ([`super::delivery_parts`]), as one text
+/// for the assertions on what they say (founder, 2026-11-30: the answer shows the first, the closed line
+/// «What Arc did» the others).
+fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop: Option<&str>, example: &Value, dir: Option<&str>, acceptance: &Value) -> R<String> {
+    let (what, how) = super::delivery_parts(contract, desktop, example, dir)?;
+    let mut parts = vec![format!("{} {what}", super::delivery_headline(verification, concerns, acceptance)?)];
+    parts.extend(how);
+    Ok(parts.join("\n\n"))
+}
 
 /// "Progetto verificato" needs the independent checker's passing verdict (docs/acceptance-checks.md).
 fn passed() -> Value {
@@ -560,32 +572,33 @@ fn a_published_page_points_to_the_actual_browser_file() {
 #[test]
 fn test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted() {
     let cli = json!({"runtime": "rust", "needs_launch": false});
-    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();
-    assert_eq!(text, format!("Fatto. È un programma da riga di comando in Rust. Per usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica."));
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"}), Some(DIR), &Value::Null).unwrap();
+    let text = delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();
+    // The answer says the one command; the `cd` into the project folder and the run are details.
+    assert_eq!(text, format!("Fatto. È un programma da riga di comando in Rust. Per usarlo: `./build/app 120` nella cartella del progetto.\n\nPer usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`."));
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"}), Some(DIR), &Value::Null).unwrap();
     assert!(text.contains("È un programma da riga di comando in Python.") && text.contains(&format!("```\ncd {DIR}\npython3 main.py a'b\n```")) && text.contains("ha stampato `ok 'x'`."));
-    assert!(super::delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap().contains("È un servizio in Node."));
+    assert!(delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap().contains("È un servizio in Node."));
 }
 
 #[test]
 fn test_no_output_is_claimed_when_no_run_was_recorded() {
     let cli = json!({"runtime": "rust", "needs_launch": false});
-    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap();
-    assert!(text.ends_with(&format!("```\ncd {DIR}\n./build/app\n```\n\nSe vuoi una copia, usa Scarica.")) && !text.contains("ha stampato"));
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 a.py", "output": ""}), Some(DIR), &Value::Null).unwrap();
+    let text = delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap();
+    assert!(text.ends_with(&format!("```\ncd {DIR}\n./build/app\n```")) && !text.contains("ha stampato"), "{text}");
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 a.py", "output": ""}), Some(DIR), &Value::Null).unwrap();
     // rc1 row 36: without a recorded run the brief's command is shown, not `cd` alone.
     assert!(!text.contains("ha stampato") && text.contains(&format!("```\ncd {DIR}\npython3 main.py\n```")), "{text}");
-    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, None, &Value::Null).unwrap();
+    let text = delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, None, &Value::Null).unwrap();
     assert!(text.ends_with("Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
 }
 
 #[test]
 fn test_a_window_app_says_where_it_is() {
     let window = json!({"runtime": "rust", "needs_launch": true});
-    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, Some("orto"), &json!({"command": "build/app", "output": "x"}), Some(DIR), &passed()).unwrap();
+    let text = delivery_text(&window, &json!("build e test superati"), &Value::Null, Some("orto"), &json!({"command": "build/app", "output": "x"}), Some(DIR), &passed()).unwrap();
     assert_eq!(text, "Fatto. È un’app con finestra in Rust. L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.");
-    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap();
-    assert!(text.contains("Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania") && text.contains(&format!("```\nopen {DIR}/build\n```")) && text.ends_with("Se vuoi una copia, usa Scarica."));
+    let text = delivery_text(&window, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap();
+    assert!(text.contains("Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania") && text.ends_with(&format!("```\nopen {DIR}/build\n```")), "{text}");
     for word in ["review statica", "accettazione", "Ecco cosa preparo", "ha stampato"] {
         assert!(!text.contains(word));
     }
@@ -593,7 +606,7 @@ fn test_a_window_app_says_where_it_is() {
 
 #[test]
 fn test_real_reservations_stay_in_plain_words() {
-    let text = super::delivery_text(&json!({"runtime": "rust", "needs_launch": false}), &json!("build e test superati"),
+    let text = delivery_text(&json!({"runtime": "rust", "needs_launch": false}), &json!("build e test superati"),
         &json!("Not delivered. Verified problems: 0 BPM prints inf."), None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();
     assert!(text.starts_with("Fatto. Rileggendo il codice ho notato: 0 BPM prints inf.") && text.contains("./build/app 120"), "{text}");
 }
@@ -610,8 +623,9 @@ fn test_the_brief_becomes_a_folded_step_above_the_others() {
     state.take(&json!("step"), &json!("✓ scrive main.rs · 3 s")).unwrap();
     state.note(&json!("Cosa avevo previsto"), &json!("Ecco cosa preparo: un contatore BPM."));
     let blocks = state.answer_blocks();
-    assert!(blocks.find("name=\"Cosa avevo previsto\"").unwrap() < blocks.find("scrive main.rs").unwrap());
-    assert!(blocks.contains("result=\"&quot;Ecco cosa preparo: un contatore BPM.&quot;\""));
+    assert!(blocks.find("Cosa avevo previsto").unwrap() < blocks.find("scrive main.rs").unwrap());
+    assert!(blocks.contains("Cosa avevo previsto\n\n```\nEcco cosa preparo: un contatore BPM.\n```"), "{blocks}");
+    assert!(state.job_line().starts_with("Cosa ha fatto Arc · 1 passo"), "the brief is not a step: {}", state.job_line());
 }
 
 #[test]
@@ -730,13 +744,13 @@ fn a_web_page_is_delivered_as_a_web_page_not_a_terminal_program() {
     std::fs::write(dir.join("index.html"), "<!doctype html><title>pong</title>").unwrap();
     std::fs::write(dir.join("server.py"), "print('serve')\n").unwrap();
     let shown = dir.to_string_lossy().to_string();
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None,
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None,
         &json!({"command": "python3 server.py", "output": "serving"}), Some(&shown), &Value::Null).unwrap();
     assert!(text.starts_with("Fatto. È una pagina web: si apre da sola nel browser accanto alla chat"), "{text}");
     assert!(!text.contains("Terminale") && !text.contains("cd ") && !text.contains("riga di comando"), "{text}");
-    assert!(text.ends_with("Se vuoi una copia, usa Scarica."), "{text}");
+    assert!(!text.contains("Scarica"), "the copy is the chip or the details' link: {text}");
     crate::language::FORCED.with(|f| f.set(Some(true)));
-    let english = super::delivery_text(&json!({"runtime": "node", "role": "frontend"}), &json!("x"), &Value::Null, None, &Value::Null, None, &Value::Null).unwrap();
+    let english = delivery_text(&json!({"runtime": "node", "role": "frontend"}), &json!("x"), &Value::Null, None, &Value::Null, None, &Value::Null).unwrap();
     crate::language::FORCED.with(|f| f.set(None));
     assert!(english.contains("It is a web page: it opens by itself in the browser beside the chat"), "{english}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -778,7 +792,7 @@ fn the_delivery_says_what_arc_changed() {
 #[test]
 fn a_delivery_nobody_saw_run_says_so_and_claims_nothing() {
     let missing = json!({"state": "reserved", "reason": "missing_command", "detail": "manca main.py; nel progetto ci sono: fiscal_code_validator.py, temp_converter.py"});
-    let head = super::delivery_text(&json!({"runtime": "python", "needs_launch": false}), &json!("controlli sui sorgenti e test superati"),
+    let head = delivery_text(&json!({"runtime": "python", "needs_launch": false}), &json!("controlli sui sorgenti e test superati"),
         &Value::Null, None, &Value::Null, Some(DIR), &missing).unwrap();
     assert!(head.starts_with("Fatto. È un programma") && !head.contains("verificat") && !head.contains("riserve"), "{head}");
     let summary = json!("Creati tre strumenti con i loro test. Il validatore è verificato con le tabelle ufficiali. Tutti i 31 test passano.");
@@ -844,8 +858,8 @@ fn the_plan_heads_the_live_message_and_only_a_newer_revision_replaces_it() {
     assert!(!text.contains("vecchio passo") && state.plan_revision == 2);
     state.take(&json!("plan"), &plan(3, "esegui sul file")).unwrap();
     let answer = state.answer_blocks();
-    assert!(answer.starts_with("<details>\n<summary>Piano · 1 di 3 fatti</summary>\n\n- ✓ leggi i dati\n- ▸ esegui sul file"), "{answer}");
-    assert!(answer.find("</details>").unwrap() < answer.find("type=\"tool_calls\"").unwrap());
+    assert!(answer.starts_with("**Piano · 1 di 3 fatti**\n\n- ✓ leggi i dati\n- ▸ esegui sul file"), "{answer}");
+    assert!(answer.find("esegui sul file").unwrap() < answer.find("scrive main.rs").unwrap() && !answer.contains("<details"));
 }
 
 /// Point 2: a change's diff joins its own row, by call id, even after later rows.
@@ -1321,14 +1335,14 @@ fn test_the_shown_command_uses_the_project_venv_and_node_modules() {
         let out = std::process::Command::new("/bin/sh").args(["-c", &block]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", "/nonexistent-home").output().unwrap();
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
     };
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py", "output": "42"}), Some(&project), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py", "output": "42"}), Some(&project), &Value::Null).unwrap();
     assert!(text.contains("build/venv/bin/python3 main.py") && text.contains("build/venv"), "{text}");
     assert_eq!(run_block(&text).trim(), "42", "{text}");
     // Live test 2026-11-29 (J4): the line of what the run printed named `python3 main.py`, the command that
     // fails outside the project's environment; it names the one that runs.
     assert!(text.contains("`build/venv/bin/python3 main.py`") && !text.contains("`python3 main.py`"), "{text}");
     if std::path::Path::new("/opt/homebrew/bin/node").exists() {
-        let text = super::delivery_text(&json!({"runtime": "node"}), &json!("x"), &Value::Null, None, &json!({"command": "node main.js", "output": "7"}), Some(&project), &Value::Null).unwrap();
+        let text = delivery_text(&json!({"runtime": "node"}), &json!("x"), &Value::Null, None, &json!({"command": "node main.js", "output": "7"}), Some(&project), &Value::Null).unwrap();
         assert!(text.contains("NODE_PATH=build/node_modules"), "{text}");
         let block = text.split("```\n").nth(1).unwrap().split("\n```").next().unwrap().replace("NODE_PATH=build/node_modules node", "NODE_PATH=build/node_modules /opt/homebrew/bin/node");
         let out = std::process::Command::new("/bin/sh").args(["-c", &block]).env_clear().env("PATH", "/usr/bin:/bin").output().unwrap();
@@ -1343,7 +1357,7 @@ fn test_the_shown_command_uses_the_project_venv_and_node_modules() {
     // Without a venv the command is the recorded one.
     let bare = std::env::temp_dir().join(format!("earendel-consegna-bare-{}", std::process::id()));
     std::fs::create_dir_all(&bare).unwrap();
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py", "output": "1"}), Some(&bare.to_string_lossy()), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py", "output": "1"}), Some(&bare.to_string_lossy()), &Value::Null).unwrap();
     assert!(text.contains("\npython3 main.py\n") && !text.contains("build/venv"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&bare);
@@ -1358,11 +1372,11 @@ fn the_default_command_is_shown_only_when_its_file_is_there() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("analyzer.py"), "print(1)\n").unwrap();
     let shown = dir.to_string_lossy().to_string();
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
     assert!(!text.contains("main.py"), "{text}");
     assert!(text.contains(&format!("cd {shown}")), "{text}");
     std::fs::write(dir.join("main.py"), "print(1)\n").unwrap();
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
     assert!(text.contains("python3 main.py"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1395,7 +1409,7 @@ fn a_chained_run_of_the_project_is_shown_as_the_person_types_it_and_says_where_t
     assert_eq!(example["command"], "mkdir -p build/run && cd build/run && python3 ../../data_generator.py && python3 ../../analyzer.py");
     assert_eq!(example["folder"], "build/run");
     let shown = dir.to_string_lossy().to_string();
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
     assert!(text.contains("mkdir -p build/run && cd build/run && ../../build/venv/bin/python3 ../../data_generator.py && ../../build/venv/bin/python3 ../../analyzer.py"), "{text}");
     assert!(text.contains("build/run") && text.contains("ha stampato `a,1`"), "{text}");
     assert!(text.contains("Il comando lavora nella cartella build/run del progetto"), "{text}");
@@ -1406,7 +1420,7 @@ fn a_chained_run_of_the_project_is_shown_as_the_person_types_it_and_says_where_t
     assert!(dir.join("build/run/totals.csv").is_file());
     // The English app says the same.
     let english = earendel_i18n::FORCED.with(|f| f.replace(Some(true)));
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
     earendel_i18n::FORCED.with(|f| f.set(english));
     assert!(text.contains("The command works in the project's build/run folder"), "{text}");
     // A chain that names a script the project no longer has, or runs something else, is not shown.
@@ -1519,18 +1533,18 @@ fn the_files_a_run_left_under_build_are_named_after_the_command() {
     }
     let shown = dir.to_string_lossy().to_string();
     let example = json!({"command": "python3 main.py", "output": "ok"});
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
     assert!(text.contains("build/run/chart.png, build/run/totals.csv"), "{text}");
     let listed = text.lines().find(|l| l.starts_with("I file in build/:")).expect("the line");
     assert_eq!(listed, "I file in build/: build/run/chart.png, build/run/totals.csv.", "{text}");
     let english = earendel_i18n::FORCED.with(|f| f.replace(Some(true)));
-    let text_en = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    let text_en = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
     earendel_i18n::FORCED.with(|f| f.set(english));
     assert!(text_en.contains("The files under build/:") && text_en.contains("build/run/totals.csv"), "{text_en}");
     for i in 0..10 {
         std::fs::write(dir.join(format!("build/run/out{i}.txt")), "x").unwrap();
     }
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
     assert!(text.contains("e altri 4"), "eight named, the rest counted: {text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1700,7 +1714,7 @@ fn the_command_shown_is_a_real_run_with_its_arguments_never_a_help() {
     assert_eq!(example["command"], "mkdir -p build/t && cd build/t && python3 ../../gen.py && python3 ../../main.py runs.csv");
     assert_eq!(example["output"], "");
     let shown = dir.to_string_lossy().to_string();
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
     assert!(text.contains("python3 ../../main.py runs.csv\n```") && !text.contains("ha stampato"), "{text}");
     // The model's comments around a chain are not part of it.
     let rows = vec![command("# try it on the sample\nmkdir -p build/t && cd build/t && python3 ../../main.py runs.csv  # the real run", "km 105")];

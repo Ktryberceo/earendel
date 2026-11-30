@@ -4271,7 +4271,7 @@ impl Job {
         };
         // A background command runs at the workspace's level («Chiedi» keeps it protected: it is not asked).
         if h.workspace.terminal() == "open" {
-            self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+            self.delivery_note(tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
         }
         let ports = handle.ports();
         let id = self.tl(|t| {
@@ -4513,7 +4513,7 @@ impl Job {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         if h.workspace.terminal() == "open" {
-            self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+            self.delivery_note(tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
         }
         let ports = if h.workspace.terminal() == "open" { Vec::new() } else { handle.ports() };
         let id = self.tl(|t| {
@@ -4640,7 +4640,7 @@ impl Job {
             }
         };
         if opened && get(&result, "backend").as_str() == Some("open") {
-            self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+            self.delivery_note(tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
         }
         let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
         let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };

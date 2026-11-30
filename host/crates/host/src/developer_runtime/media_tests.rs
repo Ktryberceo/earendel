@@ -200,10 +200,12 @@ fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_arch
     assert_eq!(facts, vec!["chart.jpg (JPEG, 10 B)", "tone.wav (WAV, 9 B)"], "each file named once in «Files created», with what its bytes are");
 
     let archive = json!({"type": "file", "id": "z1", "name": "progetto.zip", "size": 3, "content_type": "application/zip"});
-    let files = message_files(&made, &archive, false);
+    let files = message_files(&made, &[], &archive, false);
+    // Founder, 2026-11-30: the files made are the result; the ZIP is linked in the answer's details.
     assert_eq!(files.as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(),
-               vec!["chart.jpg", "chart.jpg", "tone.wav", "progetto.zip"], "the produced files first, the ZIP after");
-    assert_eq!(message_files(&made, &archive, true).as_array().unwrap().len(), 3, "a run-only answer carries no archive");
+               vec!["chart.jpg", "chart.jpg", "tone.wav"], "the produced files, no ZIP beside them");
+    assert_eq!(message_files(&made, &[], &archive, true).as_array().unwrap().len(), 3, "a run-only answer carries no archive");
+    assert_eq!(message_files(&[], &[], &archive, false), json!([archive]), "a project with no file made is its ZIP");
     let _ = std::fs::remove_dir_all(&root);
 }
 
