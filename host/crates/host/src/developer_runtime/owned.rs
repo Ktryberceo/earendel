@@ -631,9 +631,8 @@ impl<'e> Rt<'e> {
         // removed afterwards (collaudo-unica 2026-11-25, sample.txt).
         let root = project_dir.as_deref().filter(|d| !d.is_empty()).map(|d| super::local_dir(d, &std::env::var("HOME").unwrap_or_default()));
         let still_there = |path: &str| root.as_ref().is_none_or(|r| r.join(path).exists());
-        let example = earendel_job::developer_tools::example_from_where(&Value::Array(rows.clone()), &still_there)
-            .or_else(|| super::chained_example(&rows, &still_there))
-            .unwrap_or(Value::Null);
+        let cargo_run = super::cargo_run(&rows);
+        let example = super::delivery_example(&rows, &still_there);
         let acceptance = self.get(&result_ref, "acceptance")?;
         let files = self.get(&result_ref, "delivered_files")?;
         // The job's own mode when it says it: a run-only contract on an empty project made files.
@@ -696,7 +695,7 @@ impl<'e> Rt<'e> {
             let headline = super::delivery_headline(&s(verification), &concerns, &acceptance)?;
             let (what, how) = match super::checked_file_directions(&rows, &files, project_dir.is_some()) {
                 Some(directions) => (directions, Vec::new()),
-                None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref())?,
+                None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref(), cargo_run)?,
             };
             // A page job's answer opens its page again in the side panel's Browser tab.
             let open = super::answer::page_link(&self.get(turn, "developer_receipt")?, &rows, &files, file_asked);
