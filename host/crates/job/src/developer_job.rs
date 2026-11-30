@@ -306,10 +306,16 @@ impl Job {
     }
 
     /// Open the deferred journal on `ws`, once (`journal::begin`).
+    /// `job_start` names the chat the job runs for, so the app's side panel lists a chat's own jobs
+    /// (founder, 2026-11-30: Background activity is the open chat's).
     pub fn open_journal(&self, ws: &dyn crate::jobs_host::Workspace) {
-        let Some(fields) = self.st().journal_fields.take() else { return };
+        let Some(mut fields) = self.st().journal_fields.take() else { return };
         if self.st().journal.is_some() {
             return;
+        }
+        let chat = self.st().tl.chat_id.clone();
+        if let (false, Some(map)) = (chat.is_empty(), fields.as_object_mut()) {
+            map.entry("chat_id").or_insert(Value::String(chat));
         }
         if let Some(journal) = crate::journal::begin(ws, fields) {
             self.attach_journal(journal);
