@@ -37,6 +37,7 @@ class El {
   hasAttribute(k) { return k in this.attrs; }
   appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
   prepend(c) { c.parentElement = this; this.children.unshift(c); }
+  before(c) { if (c.parentElement) c.remove(); const l = this.parentElement.children; l.splice(l.indexOf(this), 0, c); c.parentElement = this.parentElement; }
   remove() { const l = this.parentElement.children; l.splice(l.indexOf(this), 1); this.parentElement = null; }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join(''); }
   set textContent(v) { this.text = v; this.children = []; }
@@ -131,4 +132,38 @@ test('an answer with activity keeps its history link, which the window receives'
   const link = chat.querySelector('.earendel-history-link');
   assert.ok(link, 'the activity link is drawn');
   assert.equal(link.target, '_blank', 'Open WebUI\'s router leaves a link with a target to the browser');
+});
+
+// Founder, 2026-11-30 («a me interessa sempre il risultato in chat … dentro una sessione per cui l'utente se
+// vuole la apre»): a finished job's answer is its result, then the host's one closed block «What Arc did ·
+// …» (developer_runtime/answer.rs), a plain <details> Open WebUI draws as a Collapsible. The conversation
+// shows the result and one line in the block's place; the line opens the job in the right-hand panel,
+// which reads the hidden block (details()).
+for (const title of ['What Arc did · 12 steps · 4 min 9 s', 'Cosa ha fatto Arc · 12 passi · 4 min 9 s']) {
+  test(`the job's closed block becomes one line under the result (${title.split(' ')[0]})`, () => {
+    const result = textEl('p', 'Done. I made example-org-qr.png (PNG, 396 × 396, 679 B).', {dir: 'auto'});
+    const facts = textEl('ul', 'example-org-qr.png is unchanged since the last delivery');
+    const holder = new El('div', {}, [textEl('button', title, {'aria-expanded': 'false'})]);
+    const {root, chat} = answerWith([result, facts, holder]);
+    run(root, null);
+    assert.equal(holder.classList.contains('earendel-activity-block'), true, 'the block is activity: hidden in the chat, read by the panel');
+    assert.equal(result.classList.contains('earendel-activity-block') || facts.classList.contains('earendel-activity-block'), false, 'the result and its facts stay');
+    const link = chat.querySelector('.earendel-history-link');
+    assert.ok(link, 'one line opens the job');
+    assert.equal(link.textContent, title);
+    assert.equal(link.nextElementSibling, holder, 'the line sits where the block is, under the result');
+    assert.match(link.href, /^\/earendel\/open-agents\?chat=chat-1&message=message-m1$/);
+    assert.equal(link.target, '_blank');
+    run(root, null);
+    assert.equal(chat.querySelectorAll('.earendel-history-link').length, 1, 'a second pass draws no second line');
+    assert.equal(link.nextElementSibling, holder);
+  });
+}
+
+test('a plain details block that is not the job line is left alone', () => {
+  const holder = new El('div', {}, [textEl('button', 'Command run', {'aria-expanded': 'false'})]);
+  const {root, chat} = answerWith([textEl('p', 'Hello.'), holder]);
+  run(root, null);
+  assert.equal(holder.classList.contains('earendel-activity-block'), false);
+  assert.equal(chat.querySelector('.earendel-history-link'), null);
 });

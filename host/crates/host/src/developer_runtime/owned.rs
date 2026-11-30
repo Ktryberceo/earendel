@@ -638,26 +638,7 @@ impl<'e> Rt<'e> {
         let files = self.get(&result_ref, "delivered_files")?;
         // The job's own mode when it says it: a run-only contract on an empty project made files.
         let run_only = py::dget(&contract, "run_only")? == json!(true) && self.dict_get_default(&result_ref, "run_only", json!(true))? != json!(false);
-        let mut text = if run_only {
-            super::run_only_text(&acceptance, &self.get(&result_ref, "finish_summary")?)
-        } else {
-            let text = if let Some(directions) = super::checked_file_directions(&rows, &files, project_dir.is_some()) {
-                let headline = super::delivery_headline(&s(verification), &concerns, &acceptance)?;
-                format!("{headline} {directions}")
-            } else {
-                self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?
-            };
-            super::with_summary_checked(&text, &self.get(&result_ref, "finish_summary")?, &acceptance)
-        };
-        if !run_only && acceptance["state"] == "facts" {
-            text = super::with_target_notes(&text, &[earendel_job::developer_checker::facts_text(&acceptance)]);
-        }
         let request = py::str_of(&py::dget(&contract, "request")?);
-        text = super::with_helpers(&text, &request, &rows);
-        text.push_str(&self.migration_notice(turn)?);
-        text.push_str(&self.stand_in_line(turn, body)?);
-        // Whether the project left the Mac for a cloud model, or stayed and why (cloud_projects.rs).
-        text.push_str(&py::str_of(&self.get(turn, "developer_cloud_note")?));
         let brief = self.attr_or_none(&job, "brief")?;
         let live = self.get(turn, "developer_live")?;
         if py::truthy(&brief) && !live.is_null() {
@@ -666,28 +647,80 @@ impl<'e> Rt<'e> {
             let understood = earendel_job::developer_brief::understood(&brief, 10).map_err(brief_error)?;
             self.sync(&live, Some("note"), vec![s(tr(BRIEF_STEP)), s(&understood)])?;
         }
-        if py::truthy(&brief) {
-            // A target no code can guarantee is said again with the result (live test 2026-10-30).
-            text = super::with_target_notes(&text, &earendel_job::developer_brief::target_notes(&brief));
-        }
-        // The pictures, videos and sounds the job's run made go to the chat as files of their own,
-        // before the archive (live test 2026-11-30, item 8 follow-up: only the ZIP was handed over).
+        // The pictures, videos and sounds the job's run made, and a document of the kind the request
+        // names, go to the chat as files of their own (live test 2026-11-30, item 8 follow-up: only the
+        // ZIP was handed over); a project of one source file hands over that file.
         let mut made: Vec<Value> = Vec::new();
         let mut facts: Vec<String> = Vec::new();
+        let mut single: Vec<Value> = Vec::new();
         let root = self.attr_or_none(workspace, "root")?;
         if py::truthy(&root) {
+            let root = std::path::PathBuf::from(self.str(&root)?);
             let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
             let since = std::time::SystemTime::now() - std::time::Duration::from_secs_f64((monotonic() - started).max(0.0));
-            (made, facts) = self.hand_over_media(lp, turn, std::path::Path::new(&self.str(&root)?), since, &request)?;
+            (made, facts) = self.hand_over_media(lp, turn, &root, since, &request)?;
+            if !run_only {
+                let (documents, described) = self.hand_over_named(lp, turn, &root, &super::answer::named_documents(&files, &request))?;
+                made.extend(documents);
+                facts.extend(described);
+            }
+            if made.is_empty() && !run_only {
+                if let Some(path) = super::answer::single_source(&files) {
+                    single = self.hand_over_named(lp, turn, &root, &[path])?.0;
+                }
+            }
         }
-        if let Some(notice) = super::media_notice(&facts, &request) {
-            text = format!("{notice}\n\n{text}");
+        let mut more_facts = vec![self.migration_notice(turn)?];
+        if py::truthy(&brief) && !run_only {
+            // A target no code can guarantee is said again with the result (live test 2026-10-30).
+            more_facts.extend(earendel_job::developer_brief::target_notes(&brief));
         }
+        let more_details = vec![
+            super::with_helpers("", &request, &rows),
+            self.stand_in_line(turn, body)?,
+            // Whether the project left the Mac for a cloud model, or stayed and why (cloud_projects.rs).
+            py::str_of(&self.get(turn, "developer_cloud_note")?),
+        ];
+        let summary = self.get(&result_ref, "finish_summary")?;
+        let file_asked = !made.is_empty() && super::answer::file_asked(&request);
+        let parts = if run_only {
+            // A run-only answer is Arc's own: the host's headline and the answer, as they were.
+            let mut result = vec![super::run_only_text(&acceptance, &summary)];
+            result.extend((!facts.is_empty()).then(|| trf!("Ho creato {}.", facts.join(", "))));
+            let mut more_facts = more_facts;
+            if facts.is_empty() {
+                more_facts.extend(super::media_notice(&[], &request));
+            }
+            super::answer::Parts { result, facts: more_facts, details: more_details }
+        } else {
+            let headline = super::delivery_headline(&s(verification), &concerns, &acceptance)?;
+            let (what, how) = match super::checked_file_directions(&rows, &files, project_dir.is_some()) {
+                Some(directions) => (directions, Vec::new()),
+                None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref())?,
+            };
+            // The ZIP leaves the chips only when a file asked for, or the project's one file, stands for it.
+            let chips = (!made.is_empty() && file_asked) || !single.is_empty();
+            super::answer::parts(&super::answer::Delivered {
+                headline,
+                what,
+                how,
+                file_asked,
+                made: facts.clone(),
+                request: &request,
+                summary: &summary,
+                acceptance: &acceptance,
+                more_facts,
+                more_details,
+                sources: chips.then_some(&card),
+            })
+        };
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {
-            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?,
+                            s(&self.with_details(turn, &parts.result, &parts.facts, &parts.details)?)];
             // A run-only answer carries no archive in the chat; the receipt keeps it (replays, Artefatti).
-            let files = super::message_files(&made, &card, run_only);
+            // The files made are the result; the ZIP is a chip only when nothing else is (a project).
+            let files = super::message_files(&made, file_asked, &single, &card, run_only);
             self.declare(lp, args, vec![("files", files), ("guard", turn.clone()), ("file_event", json!(true))])
         })?;
         self.cancelled_check(turn)?;

@@ -24,6 +24,7 @@
 //!   expired scope surfaces as [`RtErr::Expired`] until its own scope turns it into TimeoutError,
 //!   so an inner `except TimeoutError` never catches an outer deadline, as in Python.
 
+pub mod answer;
 pub mod jobs;
 pub mod learn;
 pub mod live;
@@ -38,6 +39,8 @@ pub const STOP_FACTS_S: f64 = 30.0;
 mod tests;
 #[cfg(test)]
 mod media_tests;
+#[cfg(test)]
+mod answer_tests;
 
 pub use jobs::JobChoice;
 
@@ -862,7 +865,7 @@ pub fn with_target_notes(text: &str, notes: &[String]) -> String {
 }
 
 /// Directions for the artifact checked at finish and included in the published archive.
-fn checked_file_directions(rows: &[Value], files: &Value, project_folder: bool) -> Option<String> {
+pub fn checked_file_directions(rows: &[Value], files: &Value, project_folder: bool) -> Option<String> {
     // Only the mandatory finish check chooses the deliverable. An actor may also inspect
     // an HTML file in a CLI project, and imported projects finish with their own recipe.
     let check = rows.iter().rev().find(|row| row["phase"] == "check" && row["origin"] == "finish")?;
@@ -883,11 +886,7 @@ fn checked_file_directions(rows: &[Value], files: &Value, project_folder: bool) 
         ("check_static_file", "json" | "txt" | "md" | "markdown") => trf!("Apri il file {} con un editor di testo.", name),
         _ => return None,
     };
-    Some(if project_folder {
-        format!("{open}{}", tr("\n\nSe vuoi una copia, usa Scarica."))
-    } else {
-        trf!("Usa Scarica ed estrai il progetto. {}", open)
-    })
+    Some(if project_folder { open } else { trf!("Usa Scarica ed estrai il progetto. {}", open) })
 }
 
 /// How the brief tells the person to run each runtime's program (`brief_environment_*.txt`).
@@ -1223,11 +1222,7 @@ pub fn media_fact(name: &str, kind: &str, data: &[u8]) -> String {
             _ => None,
         }
     };
-    let size = match data.len() {
-        n if n < 1024 => format!("{n} B"),
-        n if n < 1024 * 1024 => format!("{:.1} KB", n as f64 / 1024.0),
-        n => format!("{:.1} MB", n as f64 / (1024.0 * 1024.0)),
-    };
+    let size = size_text(data.len());
     let what = if matches { label.to_string() } else { trf!("i suoi byte non sono un {}", label) };
     match pixels {
         Some((w, h)) => format!("{name} ({what}, {w} × {h}, {size})"),
@@ -1255,13 +1250,33 @@ pub fn hands_over(kind: &str, request: &str) -> bool {
     ["image/", "audio/", "video/"].iter().any(|p| kind.starts_with(p)) || earendel_core::developer_intent::asks_for_data_file(request)
 }
 
-/// The answer's `files`: the produced files first, then the ZIP of the sources (none on a run-only answer).
-pub fn message_files(made: &[Value], archive: &Value, run_only: bool) -> Value {
-    let mut files = made.to_vec();
-    if !run_only {
-        files.push(archive.clone());
-    }
+/// The answer's `files`: the files made when there are some (a picture, a sound, a document asked for),
+/// else the project's one source file, else the ZIP of the sources (a project of several files); none on a
+/// run-only answer that made nothing. The ZIP beside a file made is not one of them: the answer's
+/// details link it (founder, 2026-11-30).
+pub fn message_files(made: &[Value], file_asked: bool, single: &[Value], archive: &Value, run_only: bool) -> Value {
+    let files = if !made.is_empty() && (file_asked || run_only) {
+        made.to_vec()
+    } else if !made.is_empty() {
+        // A project that also made a picture (a chart, an icon): the picture and the project.
+        made.iter().cloned().chain(std::iter::once(archive.clone())).collect()
+    } else if !single.is_empty() {
+        single.to_vec()
+    } else if !run_only {
+        vec![archive.clone()]
+    } else {
+        Vec::new()
+    };
     Value::Array(files)
+}
+
+/// A file's size as the answer writes it.
+pub fn size_text(bytes: usize) -> String {
+    match bytes {
+        n if n < 1024 => format!("{n} B"),
+        n if n < 1024 * 1024 => format!("{:.1} KB", n as f64 / 1024.0),
+        n => format!("{:.1} MB", n as f64 / (1024.0 * 1024.0)),
+    }
 }
 
 /// The folder a [`shell_path`] names (`~` expanded, backslash escapes removed).
@@ -1327,13 +1342,14 @@ pub fn person_command(command: &str, root: &std::path::Path) -> (String, Vec<&'s
     (words.join(" "), notes)
 }
 
-/// `delivery_text(contract, verification, concerns, desktop_name, example, project_dir, acceptance)`: a delivery
-/// written for a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it
-/// where it already is, in Earendel's project folder: the Terminal command, with the output of a run
-/// the job really made, never an invented one; the download is only a copy. No remark that does not
-/// apply to this kind of project, no internal terms, never "created" for a project that was only
-/// checked.
-pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, acceptance: &Value) -> R<String> {
+/// `delivery_parts(contract, desktop_name, example, project_dir)`: what a delivered project is, in a
+/// sentence for the person (S4, 2026-10-28), and how to use it where it already is, in Earendel's project
+/// folder: the Terminal command, with the output of a run the job really made, never an invented one.
+/// The first part goes in the answer, after the headline: what it is and, for a program the person runs,
+/// the one command; the second goes in the answer's details («What Arc did»), the `cd` into the project
+/// folder included (founder, 2026-11-30: «a me interessa sempre il risultato in chat»). No remark that
+/// does not apply to this kind of project, no internal terms.
+pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<(String, Vec<String>)> {
     let runtime = py::dget(contract, "runtime")?;
     let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
     // A web page at the project's top (prova guidata 2026-11-27, «pong»: an index.html and a
@@ -1344,10 +1360,7 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         entries.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.to_ascii_lowercase().ends_with(".html")) && e.path().is_file())
     });
     if !window && (has_page || py::dget(contract, "role")?.as_str() == Some("frontend")) {
-        return Ok(trf!(
-            "{} È una pagina web: si apre da sola nel browser accanto alla chat; il globo in alto la riapre, e la trovi anche in Artifacts.\n\nSe vuoi una copia, usa Scarica.",
-            delivery_headline(verification, concerns, acceptance)?
-        ));
+        return Ok((tr("È una pagina web: si apre da sola nel browser accanto alla chat; il globo in alto la riapre, e la trovi anche in Artifacts.").to_string(), Vec::new()));
     }
     let kind = if window {
         tr("un’app con finestra")
@@ -1365,7 +1378,7 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         Some("shell") => Some("shell"),
         _ => None,
     };
-    let mut text = trf!("{} È {}", delivery_headline(verification, concerns, acceptance)?, kind);
+    let mut text = trf!("È {}", kind);
     text.push_str(&match language {
         Some(language) => format!(" in {language}."),
         None => ".".into(),
@@ -1373,18 +1386,20 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
     let project_dir = project_dir.filter(|d| !d.is_empty());
     if window {
         if let Some(name) = desktop_name.filter(|n| !n.is_empty()) {
-            return Ok(trf!("{} L’app è sulla Scrivania: {}. Aprila con doppio clic; i sorgenti sono anche in Scarica.", text, name));
+            return Ok((trf!("{} L’app è sulla Scrivania: {}. Aprila con doppio clic; i sorgenti sono anche in Scarica.", text, name), Vec::new()));
         }
         if let Some(dir) = project_dir {
-            return Ok(trf!(
-                "{} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: è nella cartella build del progetto, che apri dal Terminale con:\n\n```\nopen {}/build\n```\n\nSe vuoi una copia, usa Scarica.",
-                text,
-                dir
+            return Ok((
+                trf!("{} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: è nella cartella build del progetto.", text),
+                vec![trf!("Per aprirla dal Terminale:\n\n```\nopen {}/build\n```", dir)],
             ));
         }
-        return Ok(trf!(
-            "{} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic.",
-            text
+        return Ok((
+            trf!(
+                "{} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic.",
+                text
+            ),
+            Vec::new(),
         ));
     }
     let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
@@ -1412,18 +1427,25 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         }
     }
     let Some(dir) = project_dir else {
-        return Ok(trf!("{} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.", text));
+        return Ok((trf!("{} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.", text), Vec::new()));
     };
     let (shown, notes) = match &command {
         Some(c) => person_command(c, &local_dir(dir, &std::env::var("HOME").unwrap_or_default())),
         None => (String::new(), Vec::new()),
     };
+    // The answer says the one command; the details say where to type it (the `cd` into Application
+    // Support is never the headline: founder, 2026-11-30).
+    if command.is_some() {
+        let ticks = "`".repeat(1 + shown.split(|c| c != '`').map(str::len).max().unwrap_or(0));
+        text.push(' ');
+        text.push_str(&trf!("Per usarlo: {} nella cartella del progetto.", format!("{ticks}{shown}{ticks}")));
+    }
+    let mut how = Vec::new();
     let mut lines = vec![format!("cd {dir}")];
     lines.extend(command.as_ref().map(|_| shown.clone()));
-    text.push_str(&trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
+    how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")).trim_start().to_string());
     if let Some(folder) = folder {
-        text.push_str("\n\n");
-        text.push_str(&trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
+        how.push(trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
     }
     let outputs = build_outputs(&local_dir(dir, &std::env::var("HOME").unwrap_or_default()));
     if !outputs.is_empty() {
@@ -1431,19 +1453,15 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         if outputs.len() > 8 {
             names.push(trf!("e altri {}", outputs.len() - 8));
         }
-        text.push_str("\n\n");
-        text.push_str(&trf!("I file in build/: {}.", names.join(", ")));
+        how.push(trf!("I file in build/: {}.", names.join(", ")));
     }
-    for note in notes {
-        text.push_str("\n\n");
-        text.push_str(note);
-    }
+    how.extend(notes.into_iter().map(str::to_string));
     // The command as the person runs it (live test 2026-11-29, J4: «`python3 main.py` printed …» beside
     // `build/venv/bin/python3 main.py`; outside the job's environment the first finds no numpy).
     if let (Some(_), Some(output)) = (command, output) {
-        text.push_str(&trf!("\n\nDurante le prove `{}` ha stampato `{}`.", shown, output));
+        how.push(trf!("\n\nDurante le prove `{}` ha stampato `{}`.", shown, output).trim_start().to_string());
     }
-    Ok(trf!("{}\n\nSe vuoi una copia, usa Scarica.", text))
+    Ok((text, how))
 }
 
 /// A run-only job's answer in the chat: the host's headline and Arc's report, no archive and no
@@ -2118,6 +2136,26 @@ impl<'e> Rt<'e> {
         Ok((made, facts))
     }
 
+    /// The project files at `paths` (relative to `root`), each stored in the chat and read back: their
+    /// cards for the answer's `files` and their facts ([`answer::document_fact`]). A file missing, too
+    /// large or whose upload fails is left out.
+    pub fn hand_over_named(&self, lp: &Value, turn: &Value, root: &std::path::Path, paths: &[String]) -> R<(Vec<Value>, Vec<String>)> {
+        let mut made = Vec::new();
+        let mut facts = Vec::new();
+        for relative in paths {
+            let path = root.join(relative);
+            let small = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= MEDIA_BYTES);
+            let Some(data) = small.then(|| std::fs::read(&path).ok()).flatten() else { continue };
+            let name = relative.rsplit('/').next().unwrap_or(relative).to_string();
+            let remaining = self.publication_remaining(turn)?;
+            if let Ok(card) = self.with_timeout(remaining, || self.upload_bytes(lp, turn, &name, answer::document_type(&name), &data)) {
+                made.extend(media_entries(&card));
+                facts.push(answer::document_fact(&name, &data));
+            }
+        }
+        Ok((made, facts))
+    }
+
     /// One file stored in the chat, read back and compared: its card (`{"type": "file", …}`).
     pub fn upload_bytes(&self, lp: &Value, turn: &Value, name: &str, content_type: &str, data: &[u8]) -> R<Value> {
         let boundary = format!("earendel-{}", uuid4_hex());
@@ -2172,19 +2210,13 @@ impl<'e> Rt<'e> {
         Ok(Some(shell_path(&self.str(&root)?, &std::env::var("HOME").unwrap_or_default())))
     }
 
-    /// `delivery_text(...)` on the turn's contract (a live dict or its JSON).
-    pub fn delivery_text(&self, contract: &Value, verification: &str, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, acceptance: &Value) -> R<String> {
-        if let Some(f) = self.global("delivery_text") {
-            let name = desktop_name.map(s).unwrap_or(Value::Null);
-            let dir = project_dir.map(s).unwrap_or(Value::Null);
-            let v = self.call_global(&f, vec![contract.clone(), s(verification), concerns.clone(), name, example.clone(), dir, acceptance.clone()], Map::new(), Mode::Sync)?;
-            return self.str(&v);
-        }
+    /// [`delivery_parts`] on the turn's contract (a live dict or its JSON).
+    pub fn delivery_parts(&self, contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<(String, Vec<String>)> {
         let mut plain = Map::new();
         for key in ["runtime", "needs_launch", "role"] {
             plain.insert(key.into(), self.get(contract, key)?);
         }
-        delivery_text(&Value::Object(plain), &s(verification), concerns, desktop_name, example, project_dir, acceptance)
+        delivery_parts(&Value::Object(plain), desktop_name, example, project_dir)
     }
 
     /// `live_line(turn, now)`: the turn's status line (`reasoning.status_line`), in the answer itself:
@@ -2219,17 +2251,30 @@ impl<'e> Rt<'e> {
         Ok(crate::task_loop::handle::status_line(&live))
     }
 
-    /// `with_steps(turn, text)`: the final answer keeps the job's plan and steps, folded, above the
-    /// text, and the card of the files it changed under it.
+    /// `with_steps(turn, text)`: a job's answer whose text is all result (a question it asked, why it
+    /// stopped): [`Rt::with_details`] with no facts and no details of its own.
     pub fn with_steps(&self, turn: &Value, text: &str) -> R<String> {
         if let Some(f) = self.global("with_steps") {
             let v = self.call_global(&f, vec![turn.clone(), s(text)], Map::new(), Mode::Sync)?;
             return self.str(&v);
         }
+        self.with_details(turn, &[text.to_string()], &[], &[])
+    }
+
+    /// A finished job's answer ([`answer::compose`]): the result, the facts to know, then one closed line
+    /// «What Arc did · N steps · time» holding the host's `details`, the job's story (plan, reasoning,
+    /// steps) and the card of the files it changed.
+    pub fn with_details(&self, turn: &Value, result: &[String], facts: &[String], details: &[String]) -> R<String> {
         let live = self.get(turn, "developer_live")?;
         let part = |method: &str| -> R<String> { if live.is_null() { Ok(String::new()) } else { self.str(&self.sync(&live, Some(method), vec![])?) } };
-        let (blocks, card) = (part("answer_blocks")?, part("answer_card")?);
-        Ok([blocks, text.to_string(), card].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n"))
+        let (blocks, diffs, undo) = (part("answer_blocks")?, part("files_block")?, part("undo_card")?);
+        let title = if live.is_null() { answer::job_line(0, None) } else { part("job_line")? };
+        // «Review or undo» stays in sight for a change to a project that was there before: in the app the
+        // closed line's contents are only read by the panel, where a link is text (founder, 2026-11-30).
+        let contract = self.get(turn, "developer_contract")?;
+        let change = py::is_dict(&contract) && py::dget(&contract, "continues")? == json!(true);
+        let (diffs, undo) = if change { (diffs, undo) } else { ([diffs, undo].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n"), String::new()) };
+        Ok(answer::message(result, facts, details, &title, &blocks, &diffs, &undo))
     }
 
     /// `terminal_message(loop, turn, text)`. Cleanup/error reporting needs a short independent

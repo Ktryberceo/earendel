@@ -2707,7 +2707,7 @@
       if (!holder || holder.id || !message || button.closest(".earendel-diff, [id^='earendel']")) continue;
       var title = words(button).replace(/\s+/g, " ").trim();
       var thought = REASONING.test(title);
-      holder.classList.toggle("earendel-activity-block", /^(?:(?:Plan|Piano) · \d+|Command run$|Command failed,|Comando eseguito$|Comando non riuscito,)/.test(title));
+      holder.classList.toggle("earendel-activity-block", /^(?:(?:Plan|Piano) · \d+|Command run$|Command failed,|Comando eseguito$|Comando non riuscito,|(?:What Arc did|Cosa ha fatto Arc)(?: · |$))/.test(title));
       holder.classList.toggle("earendel-reasoning", thought);
       // One count for both kinds, so a block keeps its key whatever its header says.
       counts[message.id] = (counts[message.id] || 0) + 1;
@@ -2939,6 +2939,21 @@
       }
     });
   }
+  // A finished job's answer ends with the host's one closed line, a plain <details> whose summary is
+  // «What Arc did · N steps · time» (developer_runtime/answer.rs): everything the job did is inside it,
+  // the result above it (founder, 2026-11-30). Open WebUI draws it as a Collapsible, a button with
+  // aria-expanded and no aria-label straight inside its holder.
+  var JOB = /^(?:What Arc did|Cosa ha fatto Arc)(?: · |$)/;
+  function jobBlock(message) {
+    var buttons = message.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) {
+      var button = buttons[i];
+      if (button.hasAttribute("aria-label") || !button.hasAttribute("aria-expanded")) continue;
+      var title = String(button.textContent || "").replace(/\s+/g, " ").trim();
+      if (JOB.test(title)) return {holder: button.parentElement, title: title};
+    }
+    return null;
+  }
   function scan(root, chat) {
     if (!root.querySelectorAll) return;
     var rendered = root.querySelectorAll("[id^='message-']");
@@ -2981,6 +2996,8 @@
         }
       });
       liveStatus(answer, chat);
+      var job = jobBlock(message);
+      if (job && job.holder) job.holder.classList.add("earendel-activity-block");
       var activity = message.querySelectorAll("[id$='-tc'], .earendel-activity-block, .earendel-diff");
       var link = message.querySelector(".earendel-history-link");
       if (!activity.length) { if (link) link.remove(); return; }
@@ -2996,16 +3013,36 @@
         link.className = "earendel-history-link earendel-job-line";
         answer.prepend(link);
       }
+      // The line takes the place of the host's closed block, under the result; the block stays in the
+      // page, hidden, for the panel to read (details()).
+      if (job && job.holder && link.nextElementSibling !== job.holder) job.holder.before(link);
       var path = "/earendel/open-agents?chat=" + encodeURIComponent(chat) + "&message=" + encodeURIComponent(message.id);
       if (link.getAttribute("href") !== path) link.href = path;
       if (link.target !== "_blank") { link.target = "_blank"; link.rel = "noopener"; }
-      var summary = tally ? tally.textContent.trim() : t("Attività in background");
+      var summary = job ? job.title : tally ? tally.textContent.trim() : t("Attività in background");
       if (link.textContent !== summary) link.textContent = summary;
       link.title = t("Attività in background");
       // The live stack already links the current answer.
       var hidden = !!live && rendered[rendered.length - 1] === message;
       if (link.hidden !== hidden) link.hidden = hidden;
     });
+  }
+
+  // A block's words with its lines: a paragraph, a list item, a code block or a heading on lines of its
+  // own (the panel shows them as text; textContent ran a job's steps together into one line).
+  function textOf(node) {
+    if (!node.childNodes) return String(node.textContent || "").trim();
+    var out = "";
+    (function walk(n) {
+      if (n.nodeType === 3) { out += n.nodeValue; return; }
+      if (n.nodeType !== 1 || /^(svg|style|script)$/i.test(n.tagName || "")) return;
+      if (/^br$/i.test(n.tagName)) { out += "\n"; return; }
+      var block = /^(p|div|li|pre|h[1-6]|blockquote|ul|ol|table|tr|button|summary)$/i.test(n.tagName || "");
+      if (block) out += "\n";
+      for (var i = 0; i < n.childNodes.length; i++) walk(n.childNodes[i]);
+      if (block) out += "\n";
+    })(node);
+    return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   // Return the selected answer's own activity, even for chats written by older releases without
@@ -3015,12 +3052,14 @@
     var message = messageID && document.getElementById(messageID);
     if (message && message.closest("#messages-container")) {
       var nodes = Array.from(message.querySelectorAll("[id$='-tc'], .earendel-activity-block, .earendel-diff"));
+      // A diff inside the job's closed block is read with the block, once.
+      nodes = nodes.filter(function (node) { return !nodes.some(function (other) { return other !== node && other.contains(node); }); });
       nodes.forEach(function (node) {
         var heading = node.querySelector(":scope > [role=button], :scope > button[aria-expanded]");
         if (heading && heading.getAttribute("aria-expanded") !== "true" && !node.querySelector(".rounded-2xl.space-y-2")) heading.click();
       });
       await new Promise(function (resolve) { setTimeout(resolve, 0); });
-      return nodes.map(function (node) { return node.dataset.source || node.textContent.trim(); }).filter(Boolean).join("\n\n");
+      return nodes.map(function (node) { return (node.dataset && node.dataset.source) || textOf(node); }).filter(Boolean).join("\n\n");
     }
     var active = window.__earendelActiveStack;
     if (!active || active.chat !== chat) return "";
