@@ -656,16 +656,81 @@ fn persons_shell(script: &str) -> String {
 /// terminal does. `node`, `python3`, `cargo` and the rest resolve exactly as in the person's own shell
 /// (their PATH from ~/.zprofile and ~/.zshrc: Homebrew, rustup, nvm/asdf), not the host's copies or a
 /// venv the host made; their home, the network, and the project folder as the working directory.
+///
+/// Proved on a home this test makes, never on this Mac's own shell set-up (check.sh runs with an
+/// isolated HOME whose ~/.cargo is a link, and the open PATH keeps ~/.cargo/bin and Homebrew as usual
+/// folders after the person's: equality over the real tools depended on this Mac's ~/.zprofile).
+/// The person's environment is asked once per process, so each home runs in its own copy of this
+/// test binary: one home whose ~/.zprofile and ~/.zshrc each put a folder of fake tools first, and
+/// one with no startup files, where the system's tools are found.
 #[test]
 fn the_open_terminal_finds_tools_as_the_persons_shell_does() {
+    const CASE: &str = "EARENDEL_TEST_PERSON_HOME_CASE";
+    const NAME: &str = "the_open_terminal_finds_tools_as_the_persons_shell_does";
+    if let Ok(case) = std::env::var(CASE) {
+        return open_terminal_in_this_home(&case);
+    }
+    for case in ["startup-files", "bare"] {
+        let home = Temp(std::env::temp_dir().join(format!("earendel-person-home-{}-{case}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&home.0);
+        std::fs::create_dir_all(&home.0).unwrap();
+        let home_dir = home.0.canonicalize().unwrap();
+        if case == "startup-files" {
+            // A login shell reads ~/.zprofile, an interactive one ~/.zshrc: one fake folder each.
+            for (folder, file, tools) in [("profile-bin", ".zprofile", &["node", "npm", "brew", "earendel-profile-tool"][..]),
+                                          ("rc-bin", ".zshrc", &["cargo", "rustc", "earendel-rc-tool"][..])] {
+                let dir = home_dir.join(folder);
+                std::fs::create_dir_all(&dir).unwrap();
+                for tool in tools {
+                    let path = dir.join(tool);
+                    std::fs::write(&path, "#!/bin/sh\necho fake\n").unwrap();
+                    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+                }
+                std::fs::write(home_dir.join(file), format!("export PATH=\"$HOME/{folder}:$PATH\"\n")).unwrap();
+            }
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--test-threads=1", "--nocapture"])
+            .env("HOME", &home_dir)
+            .env(CASE, case)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("1 passed"), "home with {case}:\n{text}");
+    }
+}
+
+/// The open terminal, in the home `HOME` names (made by the test above for `case`).
+fn open_terminal_in_this_home(case: &str) {
+    let home = std::env::var("HOME").unwrap();
     let (_temp, top, mut workspace) = project(Terminal::Open);
-    let names = "command -v node python3 cargo rustc npm pip3 git clang brew 2>/dev/null; true";
+    let names = "command -v node python3 cargo rustc npm pip3 git clang brew ls earendel-profile-tool earendel-rc-tool 2>/dev/null; true";
     let expected = persons_shell(names);
     // A command that names Python first: the host makes no venv of its own at this level.
     let report = sh(&mut workspace, &format!("python3 -c 'print(1)' >/dev/null 2>&1; {names}"));
     assert!(report.ok, "{report:?}");
     let found = report.stdout.lines().filter(|l| l.starts_with('/')).collect::<Vec<_>>().join("\n");
-    assert_eq!(found, expected, "the open terminal finds what the person's shell finds");
+    let found_lines: Vec<&str> = found.lines().collect();
+    if case == "startup-files" {
+        // Every tool the fake folders hold is found there, as the person's shell finds it: the open
+        // level read both startup files, and their folders come before the Mac's own.
+        assert_eq!(found, expected, "the open terminal finds what the person's shell finds");
+        for (folder, tool) in [("profile-bin", "node"), ("profile-bin", "npm"), ("profile-bin", "brew"), ("profile-bin", "earendel-profile-tool"),
+                               ("rc-bin", "cargo"), ("rc-bin", "rustc"), ("rc-bin", "earendel-rc-tool")] {
+            let path = format!("{home}/{folder}/{tool}");
+            assert!(found_lines.contains(&path.as_str()), "{path} not found: {found}");
+        }
+    } else {
+        // No startup file: no fake tool, and the system's own tools, as the person's shell finds them.
+        assert!(!found.contains("earendel-"), "{found}");
+        assert!(found_lines.contains(&"/bin/ls"), "{found}");
+        let system = |text: &str| text.lines().filter(|l| l.starts_with("/usr/bin/") || l.starts_with("/bin/")).map(str::to_owned).collect::<Vec<_>>();
+        let system_found = system(&found);
+        for line in system(&expected) {
+            assert!(system_found.contains(&line), "{line} not found by the open terminal: {found}");
+        }
+    }
     assert!(!top.join("project/build/venv").exists(), "no venv of the host's Python in front of the person's python3");
     // The PATH is the person's own, in its order (the downloaded Node or Rust of Earendel, when there,
     // only after it), and the working directory is the project folder.
@@ -678,6 +743,9 @@ fn the_open_terminal_finds_tools_as_the_persons_shell_does() {
         if !persons.iter().any(|d| d == dir) {
             persons.push(dir.to_owned());
         }
+    }
+    if case == "startup-files" {
+        assert_eq!(persons[..2], [format!("{home}/rc-bin"), format!("{home}/profile-bin")], "{persons:?}");
     }
     let open: Vec<&str> = lines[0].split(':').collect();
     assert_eq!(open[..persons.len()], persons.iter().map(String::as_str).collect::<Vec<_>>()[..], "{}", lines[0]);
