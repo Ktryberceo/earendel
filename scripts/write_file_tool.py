@@ -1080,46 +1080,181 @@ def assemble(objects: dict[int, bytes]) -> bytes:
     return b"".join(chunks)
 
 
-DOCX_SIZE = {'h1': 40, 'h2': 32, 'h3': 26}
+DOCX_NS = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+           'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+DOCX_HEADING = {1: 32, 2: 26, 3: 23, 4: 22, 5: 22, 6: 22}
+DOCX_STYLES = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    f'<w:styles {DOCX_NS}>'
+    '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>'
+    '<w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-GB"/></w:rPr></w:rPrDefault>'
+    '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/>'
+    '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/></w:rPr></w:style>'
+    + ''.join(
+        f'<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/>'
+        '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>'
+        f'<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="{280 if level == 1 else 200}" w:after="80"/>'
+        f'<w:outlineLvl w:val="{level - 1}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:style>'
+        for level, size in DOCX_HEADING.items())
+    + '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/>'
+    '<w:uiPriority w:val="34"/><w:qFormat/><w:pPr><w:spacing w:after="40"/><w:ind w:left="720"/><w:contextualSpacing/></w:pPr></w:style>'
+    '<w:style w:type="paragraph" w:customStyle="1" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/>'
+    '<w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+    '<w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/><w:sz w:val="19"/></w:rPr></w:style>'
+    '<w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/><w:basedOn w:val="Normal"/>'
+    '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="16"/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/>'
+    '<w:u w:val="single"/></w:rPr></w:style>'
+    '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/>'
+    '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>'
+    '<w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
+    '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/>'
+    '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:tblPr><w:tblBorders>'
+    + ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="808080"/>' for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))
+    + '</w:tblBorders><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
+    '</w:styles>')
+# A list's two levels: its own shape, then the shape of its first nested item (a bullet under a numbered
+# step stays a bullet).
+DOCX_LEVEL = {('bullet', 0): ('bullet', '\u2022'), ('bullet', 1): ('bullet', '\u2013'),
+              ('decimal', 0): ('decimal', '%1.'), ('decimal', 1): ('decimal', '%2.')}
+
+
+def docx_runs(runs: list, rels: list, base_bold=False) -> str:
+    """Word runs for Markdown runs: bold, italic, code in Courier New, links as real hyperlinks."""
+    out = []
+    for text, bold, italic, code, link in runs:
+        props = ''.join(('<w:b/>' if bold and not base_bold else '', '<w:i/>' if italic else '',
+                         '<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>' if code else '',
+                         '<w:rStyle w:val="Hyperlink"/>' if link else ''))
+        if link:
+            props = '<w:rStyle w:val="Hyperlink"/>' + props.replace('<w:rStyle w:val="Hyperlink"/>', '')
+        run = f'<w:r>{"<w:rPr>" + props + "</w:rPr>" if props else ""}<w:t xml:space="preserve">{xml_escape(text)}</w:t></w:r>'
+        if link:
+            rels.append(link)
+            run = f'<w:hyperlink r:id="rIdLink{len(rels)}" w:history="1">{run}</w:hyperlink>'
+        out.append(run)
+    return ''.join(out)
 
 
 def docx_bytes(text: str) -> bytes:
-    """Word paragraphs from the content: headings bold and larger, bullets, table rows tab-separated,
-    a --- line a page break."""
-    paragraphs = []
-    for kind, value in md_blocks(text) or [('text', '')]:
+    """A Word document from the Markdown: headings in Word's Heading styles, bold, italic and code runs,
+    links, bullet and numbered lists as Word lists (one level nested), tables as Word tables (bold
+    repeated header row, numbers right-aligned), code blocks, rules, page numbers in the footer; a ---
+    line is a page break."""
+    body, rels, lists, current = [], [], [], None
+    for block in md_document(text) or [('lines', [[]])]:
+        kind = block[0]
+        if kind != 'item':
+            current = None
         if kind == 'break':
-            paragraphs.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
-            continue
-        value = '\t'.join(value) if kind == 'row' else value
-        style = f'<w:rPr><w:b/><w:sz w:val="{DOCX_SIZE[kind]}"/></w:rPr>' if kind in DOCX_SIZE else ''
-        paragraphs.append(
-            f"<w:p><w:r>{style}<w:t xml:space=\"preserve\">{xml_escape(value)}</w:t></w:r></w:p>"
-        )
+            body.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+        elif kind == 'heading':
+            level = min(block[1], 6)
+            body.append(f'<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>{docx_runs(block[2], rels, base_bold=True)}</w:p>')
+        elif kind == 'lines':
+            lines = [docx_runs(runs, rels) for runs in block[1]]
+            body.append(f'<w:p>{"<w:r><w:br/></w:r>".join(lines)}</w:p>')
+        elif kind == 'item':
+            _, level, label, runs = block
+            shape = 'decimal' if label else 'bullet'
+            if level == 0 and (current is None or current[0] != shape):
+                start = int(re.match(r'\d+', label).group()) if label else 1
+                lists.append([shape, start, None])
+                current = (shape, len(lists))
+            elif current is None:
+                lists.append([shape, 1, None])
+                current = (shape, len(lists))
+            if level == 1 and lists[current[1] - 1][2] is None:
+                lists[current[1] - 1][2] = shape
+            body.append(f'<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="{level}"/>'
+                        f'<w:numId w:val="{current[1]}"/></w:numPr></w:pPr>{docx_runs(runs, rels)}</w:p>')
+        elif kind == 'code':
+            lines = [f'<w:t xml:space="preserve">{xml_escape(line)}</w:t>' for line in block[1].split('\n')]
+            body.append(f'<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr><w:r>{"<w:br/>".join(lines)}</w:r></w:p>')
+            body.append('<w:p/>')
+        elif kind == 'rule':
+            body.append('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="A0A0A0"/></w:pBdr></w:pPr></w:p>')
+        elif kind == 'table':
+            rows, aligns = block[1], column_aligns(block[1], block[2])
+            count = len(aligns)
+            grid = ''.join('<w:gridCol/>' for _ in range(count))
+            # Borders on the table itself too: macOS Quick Look ignores a table style's borders.
+            borders = ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="808080"/>'
+                              for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))
+            out = [f'<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>{borders}</w:tblBorders>'
+                   f'<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>'
+                   f'</w:tblPr><w:tblGrid>{grid}</w:tblGrid>']
+            for number, row in enumerate(rows):
+                header = number == 0
+                cells = []
+                for column in range(count):
+                    runs = md_runs(row[column]) if column < len(row) else []
+                    if header:
+                        runs = [(t, True, i, c, l) for t, _b, i, c, l in runs]
+                    align = {'R': 'right', 'C': 'center'}.get(aligns[column], 'left')
+                    shade = '<w:shd w:val="clear" w:color="auto" w:fill="ECECEC"/>' if header else ''
+                    cells.append(f'<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/>{shade}</w:tcPr><w:p><w:pPr><w:jc w:val="{align}"/></w:pPr>'
+                                 f'{docx_runs(runs, rels)}</w:p></w:tc>')
+                props = '<w:trPr><w:tblHeader/></w:trPr>' if header else ''
+                out.append(f'<w:tr>{props}{"".join(cells)}</w:tr>')
+            out.append('</w:tbl>')
+            body.append(''.join(out))
+            body.append('<w:p/>')
+    footer_field = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+                    '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    footer = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr {DOCX_NS}>'
+              f'<w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>{footer_field}</w:p></w:ftr>')
     document = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f"<w:body>{''.join(paragraphs)}"
-        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>'
-        "</w:body></w:document>"
-    )
+        f'<w:document {DOCX_NS}><w:body>{"".join(body)}'
+        '<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="11906" w:h="16838"/>'
+        '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/>'
+        '</w:sectPr></w:body></w:document>')
+    abstract, nums = [], []
+    for number, (shape, start, nested) in enumerate(lists, start=1):
+        levels = []
+        for level, kind in enumerate((shape, nested or shape)):
+            fmt, sign = DOCX_LEVEL[(kind, level)]
+            first = start if level == 0 else 1
+            levels.append(f'<w:lvl w:ilvl="{level}"><w:start w:val="{first}"/><w:numFmt w:val="{fmt}"/>'
+                          f'<w:lvlText w:val="{xml_escape(sign)}"/><w:lvlJc w:val="left"/>'
+                          f'<w:pPr><w:ind w:left="{720 + 360 * level}" w:hanging="360"/></w:pPr></w:lvl>')
+        abstract.append(f'<w:abstractNum w:abstractNumId="{number}"><w:multiLevelType w:val="hybridMultilevel"/>{"".join(levels)}</w:abstractNum>')
+        nums.append(f'<w:num w:numId="{number}"><w:abstractNumId w:val="{number}"/></w:num>')
+    numbering = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering {DOCX_NS}>'
+                 f'{"".join(abstract)}{"".join(nums)}</w:numbering>')
+    links = ''.join(f'<Relationship Id="rIdLink{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+                    f'Target="{xml_escape(url, {chr(34): "&quot;"})}" TargetMode="External"/>' for i, url in enumerate(rels, start=1))
+    document_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '<Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'
+        '<Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
+        f'{links}</Relationships>')
     content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
 </Types>"""
-    rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    rels_root = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>"""
-    return zip_bytes(
-        {
-            "[Content_Types].xml": content_types,
-            "_rels/.rels": rels,
-            "word/document.xml": document,
-        }
-    )
+    return zip_bytes({
+        "[Content_Types].xml": content_types,
+        "_rels/.rels": rels_root,
+        "word/document.xml": document,
+        "word/_rels/document.xml.rels": document_rels,
+        "word/styles.xml": DOCX_STYLES,
+        "word/numbering.xml": numbering,
+        "word/footer1.xml": footer,
+    })
 
 
 # Excel (live 2026-11-30, item 4: every cell was text, the totals typed values, the sheet «Foglio» in an

@@ -87,7 +87,9 @@ class FormatTests(unittest.TestCase):
         _name, payload = writer.prepare('earendel.docx', DECK)
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             document = archive.read('word/document.xml').decode()
-        self.assertIn('Progetti veri — scrive', document)
+        # A bold run ends where «**Progetti veri**» ends: the paragraph's text is read across its runs.
+        paragraphs = [''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p)) for p in re.findall(r'<w:p[ >].*?</w:p>', document)]
+        self.assertTrue(any('Progetti veri — scrive' in p for p in paragraphs), paragraphs)
         self.assertIn('<w:b/>', document)
         self.assertNotIn('**', document)
         self.assertNotIn('## ', document)
@@ -336,6 +338,57 @@ class XlsxTests(unittest.TestCase):
         self.assertEqual(second['E2'].value, '00123')
         values = openpyxl.load_workbook(io.BytesIO(writer.prepare('budget.xlsx', BUDGET)[1]), data_only=True)
         self.assertEqual(values.worksheets[0]['E4'].value, 6170.5, 'a cached value for viewers that do not compute')
+
+
+class DocxTests(unittest.TestCase):
+    """Word gets what the PDF gets (live 2026-11-30, item 3: one style, a bold title, nothing else)."""
+
+    def parts(self):
+        with zipfile.ZipFile(io.BytesIO(writer.prepare('invoice.docx', INVOICE)[1])) as archive:
+            return {name: archive.read(name).decode() for name in archive.namelist()}
+
+    def test_the_xml_has_heading_styles_lists_a_table_and_a_page_break(self):
+        parts = self.parts()
+        document = parts['word/document.xml']
+        self.assertIn('<w:pStyle w:val="Heading1"/>', document)
+        self.assertIn('w:styleId="Heading1"', parts['word/styles.xml'])
+        self.assertIn('<w:numPr>', document)
+        self.assertIn('<w:abstractNum ', parts['word/numbering.xml'])
+        self.assertEqual(document.count('<w:tbl>'), 1)
+        self.assertIn('<w:br w:type="page"/>', document)
+        self.assertIn('<w:hyperlink r:id=', document)
+        self.assertIn('https://example.com/terms', parts['word/_rels/document.xml.rels'])
+
+    @unittest.skipUnless(importlib.util.find_spec('docx'), "the bundle's python-docx")
+    def test_python_docx_reads_styles_runs_lists_and_the_table(self):
+        import docx
+        document = docx.Document(io.BytesIO(writer.prepare('invoice.docx', INVOICE)[1]))
+        styles = {p.text: p.style.name for p in document.paragraphs if p.text}
+        self.assertEqual(styles['Invoice'], 'Heading 1')
+        self.assertEqual(styles['Second page'], 'Heading 1')
+        runs = {r.text: r for p in document.paragraphs for r in p.runs}
+        self.assertTrue(runs['Total due: EUR 524.60'].bold)
+        self.assertFalse(runs['Subtotal: EUR 430.00'].bold)
+        lines = next(p for p in document.paragraphs if p.text.startswith('Subtotal'))
+        self.assertEqual(lines.text.split('\n'), ['Subtotal: EUR 430.00', 'VAT (22%): EUR 94.60', 'Total due: EUR 524.60'],
+                         'the lines the model wrote stay lines')
+        thanks = next(p for p in document.paragraphs if p.text.startswith('Thank you'))
+        self.assertTrue(thanks.runs[0].italic)
+        items = [p for p in document.paragraphs if p.text in ('First step', 'Second step', 'a nested point', 'a bullet')]
+        self.assertEqual(len(items), 4)
+        self.assertTrue(all(p._p.pPr.numPr is not None for p in items), 'real Word lists')
+        self.assertEqual(items[2]._p.pPr.numPr.ilvl.val, 1, 'the nested point is one level in')
+        numbering = document.part.numbering_part.element.xml
+        self.assertRegex(numbering, r'w:ilvl="1">\s*<w:start w:val="1"/>\s*<w:numFmt w:val="bullet"/>',
+                         'a bullet under a numbered step stays a bullet')
+        self.assertIn('<w:tblBorders>', document.tables[0]._tbl.tblPr.xml)
+        table = document.tables[0]
+        self.assertEqual(len(table.rows), 3)
+        self.assertEqual([c.text for c in table.rows[0].cells], ['Description', 'Hours', 'Rate (EUR/h)', 'Amount (EUR)'])
+        self.assertTrue(all(r.bold for c in table.rows[0].cells for p in c.paragraphs for r in p.runs))
+        self.assertEqual(table.rows[1].cells[3].paragraphs[0].alignment, 2, 'numbers right-aligned')
+        code = next(p for p in document.paragraphs if 'let total' in p.text)
+        self.assertEqual((code.style.name, code.style.font.name), ('Code', 'Courier New'))
 
 
 class ResultTests(unittest.IsolatedAsyncioTestCase):
