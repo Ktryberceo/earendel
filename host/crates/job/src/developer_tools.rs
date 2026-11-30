@@ -168,7 +168,7 @@ pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no 
 /// The open terminal (founder decisions 2026-11-29 and 2026-11-30: the job's terminal is the Mac's
 /// own, and installing a package is what a developer types): what its job reads in place of the
 /// whole terminal passage of [`TOOL_INSTRUCTION`] ([`TERMINAL_PASSAGE`]).
-pub const TERMINAL_OPEN: &str = "- Paths are relative to the project folder. run_command is the Mac's own terminal, the person's: their shell, PATH, programs and network, in the project folder. Install what the project needs with the ordinary commands (npm install NAME; pip install NAME in a venv you make, python3 -m venv .venv; cargo add NAME) and run its own tests (npm test, pytest or python3 -m unittest, cargo test); run_check runs them the same way. What a command changes outside the project folder the person cannot undo from the app.\n";
+pub const TERMINAL_OPEN: &str = "- Paths are relative to the project folder. run_command is the Mac's own terminal, the person's: their shell, PATH, programs and network, in the project folder. Install what the project needs with the ordinary commands (npm install NAME; pip install NAME in a venv you make, python3 -m venv .venv; cargo add NAME) and run its own tests (npm test, pytest or python3 -m unittest, cargo test); run_check runs them the same way. What a command changes outside the project folder the person cannot undo from the app. Try a program that acts on the person's own folders or files on a small sample folder you make inside the project, never on the real ones, and say in finish what you ran and what you did not.\n";
 /// The passage of [`TOOL_INSTRUCTION`] about the fenced terminal: its wall, its one Python and where
 /// its libraries come from. Only the fenced levels read it.
 pub const TERMINAL_PASSAGE: &str = "- Paths are relative to the project workspace. run_check builds and tests the project.\n  run_command is a normal terminal in the project folder: a POSIX shell (pipes, redirects,\n  globs) with the Mac's usual programs (python3, pip, pytest, node, npm, npx, cargo, git, the\n  Unix tools) and your built program. Commands may create and change files anywhere in the project.\n  Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).\n  python3, pip and pytest are one Python, the project's own (build/venv).\n  Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).\n  Programs and tests may call the installed programs as child processes.\n";
@@ -1409,6 +1409,17 @@ mod environment_gap_tests {
         assert!(open.contains("python3 -m venv .venv") && !open.contains("one Python, the project's own"), "{open}");
         assert!(open.contains("the Mac's own terminal, the person's") && !open.contains("The person opened this terminal"), "{open}");
         assert_eq!(instruction_for(TOOL_INSTRUCTION, "protected"), TOOL_INSTRUCTION, "protected unchanged");
+    }
+
+    /// Live 2026-11-30: a job asked for a script that backs up a folder of the person's into a zip
+    /// tried it on their real 40 GB folder, was stopped after 10 minutes, left a 14 GB file behind and
+    /// said nothing partial was left. The open terminal reaches the person's folders: a program that
+    /// acts on them is tried on a sample made in the project, and the delivery says what ran.
+    #[test]
+    fn the_open_terminal_tries_programs_on_a_sample_not_the_persons_folders() {
+        let open = instruction_for(TOOL_INSTRUCTION, "open");
+        assert!(open.contains("small sample folder you make inside the project, never on the real ones"), "{open}");
+        assert!(open.contains("say in finish what you ran and what you did not"), "{open}");
     }
 
     #[test]
