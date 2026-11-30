@@ -55,6 +55,21 @@ class LeftOutAndRestore(unittest.TestCase):
         make = re.search(r'@objc func makeBackup\(.*?\n    \}\n', swift, re.S).group(0)
         self.assertIn('backupLeftOut()', make.split('ask.runModal()')[0])
 
+    def test_old_archives_are_selectable_and_explain_recovery_in_both_languages(self):
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        dialog = re.search(r'@objc func restoreBackup\(.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('"gpg"', dialog.split('panel.runModal()')[0])
+        before_confirmation = dialog.split('let ask = NSAlert()')[0]
+        self.assertIn('hasSuffix(".tar.gpg")', before_confirmation)
+        self.assertIn('legacy.informativeText = legacyBackupRecovery()', before_confirmation)
+        strings = (ROOT / 'packaging/en.lproj/Localizable.strings').read_text()
+        italian, english = re.search(r'^"([^"\n]*restore\.sh --yes[^"\n]*)" = "([^"\n]+)";', strings, re.M).groups()
+        for instruction in [italian, english]:
+            for detail in ['0.3.0', 'Docker', 'GnuPG', 'backup.key', 'restore.sh --yes', '0.3.1']:
+                self.assertIn(detail, instruction)
+        self.assertIn(italian, (ROOT / 'host/crates/setup/src/native_backup.rs').read_text())
+        self.assertIn(italian, (ROOT / 'packaging/SetupModel.swift').read_text())
+
     def test_the_result_says_how_many_files_were_not_copied(self):
         swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
         make = re.search(r'@objc func makeBackup\(.*?\n    \}\n', swift, re.S).group(0)

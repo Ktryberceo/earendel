@@ -692,6 +692,16 @@ fn restore_with(
     rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<Restored, RestoreError> {
     let failed = RestoreError::Failed;
+    // GnuPG's symmetric AES256 packet in the 0.3.0 backup (also after the file is renamed).
+    // Check before taking the lock or asking for a native key on a new Mac.
+    let mut packet = [0u8; 5];
+    let mut file = std::fs::File::open(archive).map_err(|e| failed(io_err(archive, e)))?;
+    if file.read_exact(&mut packet).is_ok() && matches!(packet, [0x8c | 0xc3, 13, 4, 9, 3]) {
+        return Err(failed(earendel_i18n::pick(
+            "Su un Mac di recupero con Docker, GnuPG ed Earendel 0.3.0 avviato, apri in Terminale ~/Library/Application Support/Earendel, metti lì il backup.key originale e un file VERSION contenente 0.3.0, esegui ./scripts/restore.sh --yes con il percorso completo della copia e apri Earendel 0.3.1 con Docker attivo per importare le chat.",
+            "On a recovery Mac running Docker, GnuPG and Earendel 0.3.0, open ~/Library/Application Support/Earendel in Terminal, put the original backup.key and a VERSION file containing 0.3.0 there, run ./scripts/restore.sh --yes with the full archive path, then open Earendel 0.3.1 with Docker running to import the chats.",
+        ).into()));
+    }
     let _lock = Lock::take(support).map_err(failed)?;
     let own = support.join("backup.key");
     let ikm = match key_file {
