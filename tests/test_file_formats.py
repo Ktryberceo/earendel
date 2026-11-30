@@ -440,6 +440,25 @@ class PdfOutlineAndTableTests(unittest.TestCase):
         self.assertGreater(float(wide.pages[0].mediabox.width), float(wide.pages[0].mediabox.height))
         self.assertEqual(len(wide.pages), 1)
 
+    def test_a_short_note_after_a_page_filling_table_stays_on_its_page(self):
+        # Live 2026-11-30 (00f62257, 5b): the model's own December calendar, a --- line, then two notes: the
+        # notes went alone to a second page, so a printable one-month calendar was two sheets.
+        live = ('# December 2026\n\n**Tuesday – 31 December 2026**\n\n| Mon | Tue | Wed | Thu | Fri | Sat | Sun |\n'
+                '|-----|-----|-----|-----|-----|-----|-----|\n|     | 1   | 2   | 3   | 4   | 5   | 6   |\n'
+                '| 7   | 8   | 9   | 10  | 11  | 12  | 13  |\n| 14  | 15  | 16  | 17  | 18  | 19  | 20  |\n'
+                '| 21  | 22  | 23  | 24  | 25  | 26  | 27  |\n| 28  | 29  | 30  | 31  |     |     |     |\n\n---\n\n'
+                "Notes:\n\n- 25 December – Christmas\n- 31 December – New Year's Eve\n")
+        reader = self.read(live, 'December-2026-calendar.pdf')
+        self.assertEqual(len(reader.pages), 1)
+        text = reader.pages[0].extract_text()
+        self.assertIn("New Year's Eve", text)
+        page = reader.pages[0]
+        spots = {}
+        page.extract_text(visitor_text=lambda t, cm, tm, f, s: t.strip() and spots.setdefault(t.strip(), tm[5] + cm[5]))
+        self.assertGreater(spots['Mon'] - spots['28'], 0.45 * float(page.mediabox.height), 'the rows still fill the page')
+        # A --- line elsewhere still starts a new page.
+        self.assertEqual(len(self.read('# One\n\nText.\n\n---\n\n# Two\n\nText.\n').pages), 2)
+
 
 # Live 2026-11-30 (item 4): every cell an inline string, typed totals, the sheet named «Foglio» in English.
 BUDGET = """# Monthly Budget — Illustrative 2026 (replace values with actual figures)

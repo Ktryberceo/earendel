@@ -943,6 +943,9 @@ def pdf_bytes(text: str) -> bytes:
     prose = (sum(len(plain(runs)) for b in blocks if b[0] == 'lines' for runs in b[1])
              + sum(len(plain(b[3])) for b in blocks if b[0] == 'item') + sum(len(b[1]) for b in blocks if b[0] == 'code'))
     main_table = tables[0] if len(tables) == 1 and len(blocks[tables[0]][1]) >= 5 and prose <= 600 else None
+    # A --- line right after that table, before the little text that follows it (a calendar's notes), stays on
+    # the page the table leaves room for (live 2026-11-30, 5b: the notes alone on a second sheet).
+    kept_break = main_table + 1 if main_table is not None and main_table + 1 < len(blocks) and blocks[main_table + 1][0] == 'break' else None
     orientation = 'P'
     if main_table is not None:
         rows = blocks[main_table][1]
@@ -998,7 +1001,7 @@ def pdf_bytes(text: str) -> bytes:
             skip_items = True
             continue
         if kind == 'break':
-            if pdf.get_y() > pdf.t_margin + 0.5:
+            if pdf.get_y() > pdf.t_margin + 0.5 and index != kept_break:
                 pdf.add_page()
         elif kind == 'heading':
             size = PDF_HEADING.get(block[1], 12)
@@ -1056,7 +1059,9 @@ def pdf_bytes(text: str) -> bytes:
                 elif sum(natural) < width:
                     sizes = [size * width / sum(natural) for size in natural]
                 after = 0.0
-                for later in blocks[index + 1:]:
+                for number, later in enumerate(blocks[index + 1:], index + 1):
+                    if later[0] == 'break' and number != kept_break:
+                        break
                     if later[0] == 'lines':
                         after += sum(5.6 * (1 + len(plain(runs)) // 95) for runs in later[1]) + 2.2
                     elif later[0] == 'item':
