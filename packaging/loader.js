@@ -1910,6 +1910,16 @@
     return node;
   }
 
+  // A link the window answers (EarendelWindow: /earendel/open-agents, only on a link activation).
+  // Open WebUI's SvelteKit router takes every same-site link with no target (client.js: it calls
+  // preventDefault and routes it itself; with no route it falls back to location.href, which the
+  // window sees as `.other`): the job line opened nothing (live 2026-11-30, de314b63). A target other
+  // than _self is left to the browser, as Open WebUI's own Markdown links are (target="_blank").
+  function leaveToWindow(link) {
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+
   var WORDS = { ok: t("verificato"), failed: t("non verificato"), pending: t("da verificare"), none: "" };
 
   function build(id, data) {
@@ -1929,6 +1939,7 @@
       if (seconds > 0) parts.push(seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " min");
       var link = element("a", "earendel-job-line", parts.join(" · "));
       link.href = "/earendel/open-agents?chat=" + encodeURIComponent(id);
+      leaveToWindow(link);
       root.appendChild(link);
       return root;
     }
@@ -1993,6 +2004,7 @@
     // stack stays one line.
     var agents = element("a", "agents", t("Agenti"));
     agents.href = "/earendel/open-agents";
+    leaveToWindow(agents);
     agents.title = t("Arc e i suoi aiuti, con Ferma per ognuno");
     now.appendChild(agents);
     root.appendChild(now);
@@ -2955,6 +2967,7 @@
       }
       var path = "/earendel/open-agents?chat=" + encodeURIComponent(chat) + "&message=" + encodeURIComponent(message.id);
       if (link.getAttribute("href") !== path) link.href = path;
+      if (link.target !== "_blank") { link.target = "_blank"; link.rel = "noopener"; }
       var summary = tally ? tally.textContent.trim() : t("Attività in background");
       if (link.textContent !== summary) link.textContent = summary;
       link.title = t("Attività in background");
