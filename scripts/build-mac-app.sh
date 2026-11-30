@@ -224,6 +224,8 @@ required=(
   licenses/quick-xml-MIT.txt
   licenses/flate2-MIT.txt
   licenses/sentencepiece-Apache-2.0.txt
+  licenses/fpdf2-LGPL-3.0.txt
+  licenses/fonttools-MIT.txt
   bench_shingles.json
   developer-support/earendel_macos.rs
   developer-support/screen_pattern.swift
