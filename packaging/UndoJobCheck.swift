@@ -150,6 +150,61 @@ enum UndoJobCheck {
         expect(red && green, "diff lines coloured")
         let view = undoDetailsView(review)
         expect(view.frame.width >= 520 && view.frame.height >= 200, "\(view.frame)")
+        changes(review)
         print("PASS")
     }
+
+    /// The side panel's Changes (founder, 2026-11-30): before the last job → now; one row per file
+    /// with its icon, name, dimmer folder, +N −M and «open»; a click opens its diff in place with
+    /// numbers and green and red bands, several at once; «Comprimi tutto»; the search narrows.
+    static func changes(_ review: UndoReview) {
+        let lines = diffLines("--- a/x\n+++ b/x\n@@ -3,3 +3,3 @@\n uno\n-due\n+DUE\n tre\n\\ No newline at end of file\n@@ bad @@\n+z\n")
+        expect(lines.map(\.kind) == [.hunk, .context, .removed, .added, .context, .hunk, .added], "kinds: \(lines.map(\.kind))")
+        expect(lines[1].old == 3 && lines[1].new == 3 && lines[2].old == 4 && lines[2].new == nil && lines[3].new == 4 && lines[4].old == 5 && lines[4].new == 5,
+               "numbers: \(lines)")
+        expect(lines[6].old == nil && lines[6].new == nil && lines[3].text == "DUE", "an unreadable hunk header numbers nothing, no crash")
+        let deep = UndoReview(["project_id": "p", "job_id": "j", "request": "Fai il gioco", "files": [
+            ["path": "src/gioco/main.py", "op": "modified", "plus": 4, "minus": 2, "diff": "--- a/m\n+++ b/m\n@@ -1 +1 @@\n-a\n+b\n"],
+            ["path": "logo.png", "op": "added", "plus": 0, "minus": 0, "diff": ""],
+            ["path": "vecchio.py", "op": "deleted", "plus": NSNull(), "minus": NSNull(), "diff": NSNull()],
+        ]], projectID: "p")!
+        let view = ChangesPanelView(frame: NSRect(x: 0, y: 0, width: 360, height: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        view.show(deep)
+        view.layoutSubtreeIfNeeded()
+        expect(view.compared.stringValue == "Prima dell’ultimo lavoro di Arc → ora" && view.request.stringValue == "«Fai il gioco»", "what is compared")
+        expect(view.rows.map(\.name.stringValue) == ["main.py", "logo.png", "vecchio.py"] && view.rows[0].folder.stringValue == "src/gioco"
+               && view.rows[1].folder.isHidden, "name and folder: \(view.rows.map(\.folder.stringValue))")
+        expect(view.rows[0].counts.stringValue == "+4 −2" && view.rows[1].counts.stringValue.isEmpty && view.rows[2].counts.stringValue.isEmpty,
+               "counts only where there are lines: \(view.rows.map(\.counts.stringValue))")
+        expect(view.totals == (4, 2), "the menu's total")
+        expect(!view.rows[0].open.isHidden && view.rows[2].open.isHidden, "a deleted file has nothing to open")
+        var opened: [String] = []
+        view.onOpen = { opened.append($0) }
+        view.rows[0].open.performClick(nil)
+        expect(opened == ["src/gioco/main.py"], "open goes to Files")
+        // Click a row: its diff opens in place; another, both open; collapse all closes them.
+        _ = view.rows[0].accessibilityPerformPress()
+        expect(view.expanded == ["src/gioco/main.py"] && view.rows[0].expanded, "first open")
+        let bands = view.subviews.flatMap(allViews).compactMap { $0 as? DiffLineView }
+        expect(bands.map(\.line.kind) == [.hunk, .removed, .added], "the diff lines: \(bands.map(\.line.kind))")
+        for band in bands { band.updateLayer() }
+        expect(bands[1...].allSatisfy { abs(($0.layer?.backgroundColor?.alpha ?? 0) - 0.16) < 0.01 }, "a band behind each changed line")
+        _ = view.rows[1].accessibilityPerformPress()
+        expect(view.expanded.count == 2 && view.collapse.isEnabled, "several at once")
+        view.show(deep)
+        expect(view.expanded.count == 2, "kept when the review is read again")
+        view.collapseAll(nil)
+        expect(view.expanded.isEmpty && !view.collapse.isEnabled && view.rows.allSatisfy { !$0.expanded }, "collapse all")
+        view.search.stringValue = "GIOCO"
+        view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        expect(view.rows.map(\.path) == ["src/gioco/main.py"], "search narrows by path, any case")
+        view.search.stringValue = ""
+        view.showMessage("Nessun progetto")
+        expect(view.rows.isEmpty && !view.message.isHidden && view.totals == (0, 0), "a message in place of the list")
+        withExtendedLifetime(window) {}
+    }
+
+    static func allViews(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(allViews) }
 }
