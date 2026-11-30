@@ -1,4 +1,5 @@
 """The release inventory covers actual package versions and loadable files."""
+import gzip
 import importlib.util
 import re
 import struct
@@ -24,6 +25,11 @@ class BundledLicenceTests(unittest.TestCase):
             errors = licences.missing_entries(resources, {}, set())
             self.assertIn("wheel extra 1", errors)
             self.assertIn("file extra", errors)
+
+    def test_removed_wheel_is_reported_even_if_its_notice_still_exists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(licences.missing_entries(Path(folder), {("wheel", "old", "1")}, set()),
+                             ["unshipped wheel old 1"])
 
     def test_unknown_data_only_component_and_framework_are_reported(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -99,6 +105,28 @@ class BundledLicenceTests(unittest.TestCase):
             self.assertTrue(licences.missing_packaged_notices(resources, release))
             target.write_bytes(b"terms")
             self.assertEqual(licences.missing_packaged_notices(resources, release), [])
+
+    def test_packaged_wheel_directories_match_the_catalog(self):
+        with gzip.open(licences.RELEASE / "bundle-paths.txt.gz", "rt") as paths:
+            shipped = {match.groups() for path in paths
+                       if (match := re.search(r"/([^/]+)-([^/-]+)\.dist-info/METADATA$", path.rstrip()))}
+        components = licences.read_table(licences.RELEASE / "components.tsv")
+        def normalize(name):
+            return re.sub(r"[-_.]+", "-", name.lower())
+
+        self.assertEqual({(normalize(name), version) for name, version in shipped},
+                         {(normalize(row["component"]), row["version"]) for row in components
+                          if row["kind"] == "wheel"})
+
+    def test_every_payload_distribution_has_a_notice_entry(self):
+        catalog = licences.read_table(licences.RELEASE / "components.tsv")
+        owners = {" ".join((row["kind"], row["component"], row["version"])) for row in catalog
+                  if row["notices"]}
+        owners.add("Earendel repository / build-mac-app.sh")
+        for table in ("files.tsv", "macho.tsv"):
+            for row in licences.read_table(licences.RELEASE / table):
+                for owner in row["distribution"].split(" | "):
+                    self.assertIn(owner, owners, row["path"])
 
     def test_checked_in_notices_resolve(self):
         self.assertEqual(licences.check_notice_archive(ROOT / "docs/third-party/release"), [])
