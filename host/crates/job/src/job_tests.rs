@@ -7210,3 +7210,109 @@ fn output_that_is_not_utf8_is_read_to_its_end() {
     assert!(ended && read.ends_with("DONE marker\n"), "the end is reached: {}", &read[read.len().saturating_sub(200)..]);
     assert_eq!(read, String::from_utf8_lossy(&raw), "every byte was read once");
 }
+
+// -- The open terminal is the Mac's own (founder decision 2026-11-30) ---------------------------
+
+/// Everything a job is told and offered at `level`, for the board-games request with a mirror that
+/// holds express and jest: the system text, the first user message, the offered tool table, and each
+/// guide the opening lists, as read_skill serves it.
+fn what_the_model_reads(level: &str) -> (String, String, Value, Vec<(String, String)>) {
+    let dir = std::env::temp_dir().join(format!("earendel-reads-{level}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("manifest.json");
+    std::fs::write(&manifest, json!({"npm": [{"name": "express", "version": "5.3.0", "ok": true}, {"name": "jest", "version": "30.5.2", "ok": true}]}).to_string()).unwrap();
+    let ws = MemWs::with(&[]);
+    *ws.level.lock().unwrap() = level.to_string();
+    *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true, "python3": true, "cargo": true, "ffmpeg": false},
+        "versions": {"node": "v26.13.1", "npm": "11.20.0", "python3": "Python 3.12.12", "cargo": "cargo 1.95.0"},
+        "mirror_manifest": manifest.to_string_lossy()}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut board_games = contract("node");
+    board_games["request"] = s(BOARD_GAMES_REQUEST);
+    let job = tool_job(board_games);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let opening = job.opening(&h).unwrap();
+    let system = opening[0]["content"].as_str().unwrap().to_string();
+    let user = opening[1]["content"].as_str().unwrap().to_string();
+    let tools = crate::tool_loop::offered_tools(&job, &h);
+    let listed: Vec<String> = user
+        .split("<skills>\n").nth(1).map(|rest| rest.split("\n</skills>").next().unwrap_or("").lines().filter_map(|l| l.strip_prefix("- ")?.split(':').next().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let guides = listed.into_iter().map(|name| {
+        let read = guarded(&job, &h, "read_skill", json!({"name": name}), 1);
+        (name, read["content"].as_str().unwrap_or("").to_string())
+    }).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    (system, user, tools, guides)
+}
+
+/// Rule 3 of the 2026-11-30 change: the fenced levels keep what they were told. Pinned byte for byte
+/// on 2026-11-30, before the open level was cleaned (EARENDEL_PIN_WRITE=1 writes the pins again).
+#[test]
+fn the_fenced_levels_read_what_they_read_before() {
+    let pins = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fixtures/fenced");
+    let write = std::env::var_os("EARENDEL_PIN_WRITE").is_some();
+    std::fs::create_dir_all(&pins).unwrap();
+    for level in ["protected", "ask", "strict"] {
+        let (system, user, tools, guides) = what_the_model_reads(level);
+        let mut texts = vec![
+            ("system".to_string(), system),
+            ("system-web".to_string(), crate::developer_tools::instruction_with(crate::developer_tools::TOOL_INSTRUCTION, level, true)),
+            ("user".to_string(), user),
+            ("tools".to_string(), serde_json::to_string_pretty(&tools).unwrap()),
+        ];
+        texts.extend(guides.into_iter().map(|(name, body)| (format!("guide-{name}"), body)));
+        for (what, text) in texts {
+            let pin = pins.join(format!("{level}-{what}.txt"));
+            if write {
+                std::fs::write(&pin, &text).unwrap();
+            }
+            let pinned = std::fs::read_to_string(&pin).unwrap_or_else(|_| panic!("no pin {}", pin.display()));
+            assert!(pinned == text, "{level} {what} changed:\n{text}");
+        }
+    }
+}
+
+/// What only the fence has (founder, 2026-11-30): the local package copy, install_package, the
+/// host-made venv, leased ports, `--prefix build`, restricted paths, «offline», the proxy.
+pub(crate) const FENCE_TERMS: &[&str] = &[
+    "offline", "mirror", "install_package", "build/venv", "build/node_modules", "--prefix build", "EARENDEL_OFFLINE_PACKAGES",
+    "EARENDEL_TEST_PORTS", "leased", "proxy", "sandbox", "read-only for commands", "outside the project it reaches only", "is closed",
+    "offline-packages", "sandbox-rules",
+];
+
+/// The founder's question of 2026-11-30: at the open level, why is installing a package more than
+/// `npm install express`? The open level's opening, tool table and guides mention nothing of the
+/// fence, name the ordinary commands, and are shorter than they were (system 7,440 bytes and user
+/// 3,849 bytes on 2026-11-30, before this change).
+#[test]
+fn the_open_terminal_is_told_only_the_ordinary_commands() {
+    let (system, user, tools, guides) = what_the_model_reads("open");
+    let table = serde_json::to_string(&tools).unwrap();
+    let mut texts = vec![("system", system.clone()), ("user", user.clone()), ("tools", table.clone())];
+    texts.extend(guides.iter().map(|(name, body)| (name.as_str(), body.clone())));
+    for (what, text) in &texts {
+        for term in FENCE_TERMS {
+            assert!(!text.contains(term), "the open level's {what} mentions «{term}»:\n{text}");
+        }
+    }
+    assert!(!py::list(&tools).iter().any(|t| t["function"]["name"] == "install_package"), "install_package is not offered");
+    for command in ["npm install", "npm test", "pip install", "cargo add", "cargo test"] {
+        assert!(system.contains(command), "the opening names `{command}`: {system}");
+    }
+    assert!(user.contains("node v26.13.1") && user.contains("npm 11.20.0"), "the tools with their versions: {user}");
+    assert!(system.len() < 7440 && user.len() < 3849, "shorter than before: system {} user {}", system.len(), user.len());
+}
+
+/// The default level is the open one (founder decision 2026-11-30: the terminal is the Mac's own;
+/// a fenced level is an option the person turns on in Settings), and so is a test workspace that
+/// names no level.
+#[test]
+fn the_default_terminal_is_the_open_one() {
+    assert_eq!(earendel_sandbox::terminal::DEFAULT_LEVEL, "open");
+    assert_eq!(earendel_sandbox::terminal::Terminal::of_setting(""), earendel_sandbox::terminal::Terminal::Open);
+    assert_eq!(MemWs::with(&[]).terminal(), "open");
+    assert_eq!(crate::job_runner::bench_level(None), "open");
+}

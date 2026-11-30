@@ -1313,6 +1313,12 @@ fn transcript(job: &Job) -> Option<Value> {
 }
 
 /// `run_job` without the evidence writes (the wrapper writes transcript and payload).
+/// The bench's terminal level: EARENDEL_TERMINAL when it names one, else protected so a measurement
+/// does not depend on what this Mac's own shell has installed.
+pub fn bench_level(named: Option<&str>) -> String {
+    named.unwrap_or("protected").to_string()
+}
+
 pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     let Some(mut contract) = contract_for(&spec.task, &spec.request) else {
         return Outcome::Harness("request_not_selected: developer_request() returned no contract".into());
@@ -1335,10 +1341,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         },
         None => None,
     };
-    // The bench's level unless EARENDEL_TERMINAL names another: protected, so a measurement does not
-    // depend on what this Mac's own shell has installed (the app's default is open since 2026-11-29,
-    // earendel_sandbox::terminal::DEFAULT_LEVEL).
-    let level = std::env::var("EARENDEL_TERMINAL").unwrap_or_else(|_| "protected".to_string());
+    let level = bench_level(std::env::var("EARENDEL_TERMINAL").ok().as_deref());
     let opened = RustWs::open_at(&spec.project, &config, spec.migrate.as_deref(), cancel_event.clone(), &level);
     if let Some(log) = &trace {
         Traced::note(log, "__init__", s(&spec.project.to_string_lossy()), &opened.as_ref().map(|_| Value::Null).map_err(Clone::clone));

@@ -955,7 +955,7 @@ impl ActorGenerator<'_> {
 
 /// The tools the actor is offered on a turn that may call tools: the table for the job's terminal,
 /// then what this job and this host add (delegate, the web, check_web, connectors, ask_person).
-fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
+pub(crate) fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
     let attrs = job.a();
     let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
     if !attrs.vision {

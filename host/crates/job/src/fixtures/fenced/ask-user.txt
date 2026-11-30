@@ -1,0 +1,37 @@
+<request>
+Set up a small Node service with Express where friends can lend each other board games: add a game, lend it to someone, give it back, and list who has what. Write jest tests that call the real routes.
+</request>
+
+<runtime>node</runtime>
+<role>development</role>
+
+<commands>installed: node v26.13.1, python3 Python 3.12.12, cargo cargo 1.95.0, npm 11.20.0; not installed: ffmpeg</commands>
+
+<packages>The offline mirror's full list is $EARENDEL_OFFLINE_PACKAGES/manifest.json (key "npm": entries with name and version). It holds what the request names: express 5.3.0, jest 30.5.2. install_package (name, ecosystem) installs one of them.</packages>
+
+<skills>
+- clustering: Grouping records by similarity from scratch (k-means): scaling features, several restarts, choosing the number of groups, describing each group in plain words.
+- debugging: How to fix a failing build, test or run: first error first, smallest reproduction, stop after two failed attempts, list causes, change one thing.
+- learn-from-data: A program that learns: fit parameters on training data, measure error on unseen data, beat a naive baseline.
+- ml-from-scratch: Small neural network from scratch in plain Python or Rust: seeded init, activations and derivatives, MSE vs cross-entropy, gradient check, learning rate, train/test split, held-out accuracy.
+- node-http-server: Node HTTP JSON server with node:http only: safe body reading with a size limit, status codes, JSON errors, atomic file persistence, PORT from env, node:test tests that start the real server on the run's leased ports.
+- offline-packages: Libraries available offline in a job: Rust crates, Python wheels and npm packages from a local mirror, with the exact lines and commands that work without internet.
+- python-cli: Python command-line script, standard library first: argparse, csv with the right delimiter, Decimal money, decimal commas, glob, strptime, unittest that imports the script.
+- real-input: Read files people actually have: optional header, loose column names, delimiter, decimal commas, blank lines, clear errors.
+- rust-cli: Rust command-line program in one main.rs with the standard library: arguments, file or stdin, exit codes, sorted counts, number formatting.
+- rust-tests: Rust unit tests in main.rs under #[cfg(test)]: pure functions, in-memory input, files only under build/, never process::exit.
+- sandbox-rules: What the job's terminal allows: a normal shell in the project folder (python3, pip, pytest, node, npm, npx, cargo, git, the Unix tools; writes anywhere in the project), closed outside it (no network except the loopback ports in EARENDEL_TEST_PORTS and, where the instructions say so, the official package registries; nothing outside the project, no /tmp); libraries from the registries or the offline mirror; what each run_check profile runs; how to test a server.
+- verify-like-the-user: Before finish: run the program as the user would on every example in the request, with real input files, compare output exactly, then try empty, malformed and large input.
+</skills>
+
+<files>
+[]
+</files>
+
+<mandatory_checks>node_check main.js, node_test (default)</mandatory_checks>
+
+<check_commands>node_test runs jest (or vitest) from the project root when it is installed in node_modules/ or build/node_modules/ and the tests use it (any *.test.js or *.spec.js, tests/), else `node --test` on every *.test.js, *.test.cjs, *.test.mjs; it passes when at least 1 test ran and none failed.</check_commands>
+
+<language>The person writes in English. Everything the program shows them (labels, messages, errors, usage text, window titles) is in English, unless the request fixes an exact output text. Your finish summary is in English too.</language>
+
+Start now: inspect what you need, implement the request with tests, run the checks, and call finish when it is complete.
