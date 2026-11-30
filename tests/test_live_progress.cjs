@@ -35,6 +35,8 @@ class El {
     children.forEach((c) => this.appendChild(c));
   }
   classes() { return String(this.attrs.class || '').split(/\s+/).filter(Boolean); }
+  get nodeType() { return 1; }
+  get childNodes() { return (this.text ? [{nodeType: 3, nodeValue: this.text}] : []).concat(this.children); }
   get id() { return this.attrs.id || ''; }
   set id(v) { this.attrs.id = v; }
   get className() { return this.attrs.class || ''; }
@@ -97,7 +99,11 @@ function collapsible(title, content, {running = false} = {}) {
   button.onclick = () => {
     const open = button.getAttribute('aria-expanded') !== 'true';
     button.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) { body = new El('div', {}, [textEl('blockquote', content())]); holder.appendChild(body); } else if (body) { body.remove(); body = null; }
+    if (open) {
+      const paragraphs = String(content()).split(/\n\n/).map((part) => textEl('p', part, {dir: 'auto'}));
+      body = new El('div', {}, [new El('blockquote', {}, paragraphs)]);
+      holder.appendChild(body);
+    } else if (body) { body.remove(); body = null; }
   };
   holder.appendChild(button);
   return {holder, button};
@@ -113,7 +119,8 @@ function world(language) {
   const message = new El('div', {id: 'message-m1'}, [new El('div', {}, [chat])]);
   const root = new El('div', {id: 'messages-container'}, [message]);
   const english = language === 'en';
-  const EN = {'Sto pensando…': 'Thinking…', 'Attività in background': 'Background activity', 'Ragionamento': 'Reasoning'};
+  // The app's own English table (Resources/en.lproj/Loader.strings), as it passes it to the page.
+  const EN = JSON.parse(require('node:child_process').execFileSync('plutil', ['-convert', 'json', '-o', '-', 'packaging/en.lproj/Loader.strings']).toString());
   const window = {__earendelText: (text, values) => String(english && EN[text] ? EN[text] : text).replace(/\{\{(\w+)\}\}/g, (m, k) => (values && k in values ? String(values[k]) : m))};
   let answer = null;
   const timers = [];
@@ -142,9 +149,11 @@ function world(language) {
 
 for (const [language, words] of [
   ['en', {thinking: 'Thinking…', reading: 'Reading the request…', writing: 'Writing main.py…', running: 'Thinking', done: 'Thought for 12 seconds',
-          first: 'I need a parser for the arguments.', second: 'Then main.py prints the totals.', steps: 'Ran 3 commands', job: 'What Arc did · 4 steps · 1 min 20 s'}],
+          first: 'I need a parser for the arguments.', second: 'Then main.py prints the totals.', steps: 'Ran 3 commands', job: 'What Arc did · 4 steps · 1 min 20 s',
+          plan: 'Plan · 0 of 2 done', tools: '2 steps'}],
   ['it', {thinking: 'Sto pensando…', reading: 'Leggo la richiesta…', writing: 'Scrivo main.py…', running: 'Sto pensando', done: 'Pensiero per 12 secondi',
-          first: 'Mi serve un parser per gli argomenti.', second: 'Poi main.py stampa i totali.', steps: 'Ha eseguito 3 comandi', job: 'Cosa ha fatto Arc · 4 passi · 1 min 20 s'}],
+          first: 'Mi serve un parser per gli argomenti.', second: 'Poi main.py stampa i totali.', steps: 'Ha eseguito 3 comandi', job: 'Cosa ha fatto Arc · 4 passi · 1 min 20 s',
+          plan: 'Piano · 0 di 2 fatti', tools: '2 passi'}],
 ]) {
   test(`${language}: a running job's message is alive from the first seconds, and only the delivery stays`, async () => {
     const w = world(language);
@@ -152,7 +161,7 @@ for (const [language, words] of [
     await w.poll({active: true, plan: [], elapsed_ms: 3000});
     w.scan();
     assert.equal(w.lineText(), `${words.thinking} · 3 s`, 'never empty: thinking, with the clock');
-    assert.equal(w.live().getAttribute('href'), '/earendel/open-agents?chat=chat-1&message=message-m1', 'one click opens the activity');
+    assert.equal(w.live().getAttribute('href'), '/earendel/open-agents?chat=chat-1', 'one click opens the chat\'s activity');
     assert.equal(w.content.nextElementSibling, w.live(), 'under what the answer shows so far');
     assert.equal(w.stackText(), w.lineText(), 'the line above the composer says the same');
     // The clock ticks every second between polls, on the turn's own start.
@@ -164,6 +173,12 @@ for (const [language, words] of [
     w.scan();
     assert.equal(w.lineText(), `${words.reading} · 1 min 16 s`);
     assert.equal(w.stackText(), w.lineText());
+
+    // The plan's checklist stays in sight while Arc works (live.rs plan_block: bold title, then the list).
+    const plan = w.content.appendChild(new El('p', {dir: 'auto'}, [textEl('strong', words.plan)]));
+    const checklist = w.content.appendChild(new El('ul', {}, [textEl('li', '▸ main.py'), textEl('li', '○ tests')]));
+    w.scan();
+    assert.ok(!plan.classList.contains('earendel-activity-block') && !checklist.classList.contains('earendel-activity-block'), 'the task list is shown');
 
     // The model's reasoning streams in: one closed line whose header is the latest thought.
     let reasoning = words.first;
@@ -180,6 +195,14 @@ for (const [language, words] of [
     thought.button.onclick(); thought.button.onclick();  // Open WebUI draws the block again with more text
     w.scan();
     assert.equal(head.children[0].textContent, words.second, 'the header follows the latest thought');
+    reasoning = `${words.first}\n\n${'parse the arguments and then '.repeat(6)}write the totals`;
+    thought.button.onclick(); thought.button.onclick();
+    w.scan();
+    assert.ok(head.children[0].textContent.startsWith('…') && head.children[0].textContent.endsWith('write the totals'), 'a long thought shows its newest words');
+    assert.ok(head.children[0].textContent.length <= 97);
+    reasoning = `${words.first}\n\n${words.second}`;
+    thought.button.onclick(); thought.button.onclick();
+    w.scan();
     head.click();
     assert.ok(thought.holder.classList.contains('earendel-reasoning-open'), 'a click shows the reasoning');
     head.click();
@@ -220,9 +243,20 @@ for (const [language, words] of [
     w.scan();
     assert.equal(w.lineText(), `${words.thinking} · 1 s`);
     assert.equal(w.message.querySelector('.earendel-thought').children[0].textContent, words.first);
-    // The answer's text arrives; the stack stays fresh only while polls answer.
+    // Two tool calls of the chat (Open WebUI's blocks, out of the conversation): one closed line counts them.
+    w.content.appendChild(new El('div', {id: 'm1-0-tc'}, [new El('div', {role: 'button'})]));
+    w.content.appendChild(new El('div', {id: 'm1-1-tc'}, [new El('div', {role: 'button'})]));
+    w.scan();
+    const steps = w.chat.querySelector('.earendel-history-link');
+    assert.ok(steps && !steps.hidden, 'a steps line while the answer runs');
+    assert.equal(steps.textContent, words.tools);
+    assert.equal(steps.nextElementSibling, w.live(), 'right above the live line');
+    // The answer's text arrives; one missed poll keeps the line, a stack silent for longer does not.
     w.content.appendChild(textEl('p', 'The answer, as it arrives.'));
-    w.tick(4000);
+    w.tick(4500);
+    w.scan();
+    assert.ok(w.live(), 'one slow poll never blanks the line');
+    w.tick(2500);
     w.scan();
     assert.equal(w.live(), null, 'a stack not heard from for seconds never leaves the line under a finished answer');
   });

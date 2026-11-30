@@ -35,9 +35,9 @@ func panelBackground(_ background: [AgentRowModel], trees: [AgentTree], jobIDs: 
     }
 }
 
-/// What a running job does now and for how long, as the host says it on the job's row (its status
-/// line: «Project: generating the changes · step 1 of 80 · Time elapsed 0:23 …»); the journal has
-/// nothing between the request and the first tool call. Nil when the job is not running.
+/// What a running job does now, as the host says it on the job's row in plain words («Thinking…»,
+/// «Running npm test…»; the card shows the time); the journal has nothing between the request and the
+/// first tool call. Nil when the job is not running.
 func runningNow(_ job: TerminalJob, trees: [AgentTree]) -> String? {
     guard let row = trees.first(where: { $0.job.id == job.jobID })?.job,
           row.status == "working" || row.status == "queued", !row.lastStep.isEmpty else { return nil }
