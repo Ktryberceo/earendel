@@ -1086,6 +1086,14 @@ pub fn media_type(name: &str) -> Option<&'static str> {
         "flac" => "audio/flac",
         "m4a" => "audio/mp4",
         "aiff" | "aif" => "audio/aiff",
+        // A database, an archive or a binary data file a job made (live test 2026-11-30, item 19).
+        "db" | "sqlite" | "sqlite3" => "application/vnd.sqlite3",
+        "zip" => "application/zip",
+        "tar" => "application/x-tar",
+        "gz" | "tgz" => "application/gzip",
+        "7z" => "application/x-7z-compressed",
+        "parquet" => "application/vnd.apache.parquet",
+        "npy" | "bin" => "application/octet-stream",
         _ => return None,
     })
 }
@@ -1158,7 +1166,9 @@ pub fn media_fact(name: &str, kind: &str, data: &[u8]) -> String {
         "image/jpeg" => "JPEG", "image/png" => "PNG", "image/gif" => "GIF", "image/webp" => "WebP", "image/svg+xml" => "SVG",
         "image/bmp" => "BMP", "image/tiff" => "TIFF", "video/mp4" => "MP4", "video/quicktime" => "MOV", "video/webm" => "WebM",
         "audio/wav" => "WAV", "audio/mpeg" => "MP3", "audio/ogg" => "Ogg", "audio/flac" => "FLAC", "audio/mp4" => "M4A",
-        "audio/aiff" => "AIFF", other => other,
+        "audio/aiff" => "AIFF", "application/vnd.sqlite3" => "SQLite", "application/zip" => "ZIP", "application/x-tar" => "tar",
+        "application/gzip" => "gzip", "application/x-7z-compressed" => "7z", "application/vnd.apache.parquet" => "Parquet",
+        "application/octet-stream" => "binary", other => other,
     };
     let matches = match kind {
         "image/jpeg" => data.starts_with(&[0xff, 0xd8, 0xff]),
@@ -1175,6 +1185,12 @@ pub fn media_fact(name: &str, kind: &str, data: &[u8]) -> String {
         "audio/ogg" => data.starts_with(b"OggS"),
         "audio/flac" => data.starts_with(b"fLaC"),
         "audio/aiff" => data.starts_with(b"FORM"),
+        "application/vnd.sqlite3" => data.starts_with(b"SQLite format 3\0"),
+        "application/zip" => data.starts_with(b"PK\x03\x04") || data.starts_with(b"PK\x05\x06"),
+        "application/x-tar" => at(257..262) == b"ustar",
+        "application/gzip" => data.starts_with(&[0x1f, 0x8b]),
+        "application/x-7z-compressed" => data.starts_with(b"7z\xbc\xaf\x27\x1c"),
+        "application/vnd.apache.parquet" => data.starts_with(b"PAR1"),
         _ => true,
     };
     let be16 = |i: usize| at(i..i + 2).try_into().map(u16::from_be_bytes).ok().map(u32::from);
@@ -1218,13 +1234,16 @@ pub fn media_fact(name: &str, kind: &str, data: &[u8]) -> String {
 }
 
 /// The delivery's line about the produced files ([`media_fact`] each), or, when the request asked for a
-/// picture, a sound or a video and none was made, that none was.
+/// picture, a sound or a video, a database, an archive or a binary file and none was made, that none was.
 pub fn media_notice(facts: &[String], request: &str) -> Option<String> {
     if !facts.is_empty() {
         return Some(trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", facts.join(", ")));
     }
-    earendel_core::developer_intent::asks_for_media_file(request)
-        .then(|| tr("Nessuna immagine, suono o video è stato creato nella cartella del progetto.").to_string())
+    use earendel_core::developer_intent as di;
+    if di::asks_for_media_file(request) {
+        return Some(tr("Nessuna immagine, suono o video è stato creato nella cartella del progetto.").to_string());
+    }
+    di::asks_for_data_file(request).then(|| tr("Nessun file del tipo chiesto è stato creato nella cartella del progetto.").to_string())
 }
 
 /// The answer's `files`: the produced files first, then the ZIP of the sources (none on a run-only answer).

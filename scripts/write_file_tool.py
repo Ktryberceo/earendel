@@ -209,7 +209,13 @@ NO_ENGINE = ("Il motore delle tabelle di Earendel non risponde ora. Non dare cif
 UNPREPARED = "Non riesco a preparare la tabella: {}. Dillo alla persona con queste parole e non dare cifre."
 NOT_SAVED = "Non ho creato il file: il salvataggio nella chat non è riuscito."
 UNAVAILABLE_FORMAT = ('Non ho creato il file: il formato {} non si può creare qui. Posso crearlo in PDF, Word (.docx), '
-                      'Excel (.xlsx), CSV, Markdown (.md) o testo (.txt).')
+                      'Excel (.xlsx), EPUB, CSV, Markdown (.md) o testo (.txt).')
+# Live test 2026-11-30, item 17: Markdown was saved as `the-lantern.epub`, which no reader opens. A binary
+# format this tool has no writer for is never text under its name.
+BINARY_FORMAT = ('Non ho creato il file: {} è un formato binario che questo strumento non sa scrivere. Un file così si fa '
+                 'con un piccolo programma che Earendel scrive ed esegue: basta chiederlo così '
+                 '(per esempio «crea un file {}»). Qui posso farlo in PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), '
+                 'EPUB, CSV, Markdown (.md) o testo, compreso il codice sorgente.')
 NO_PPTX = ('Non ho creato il file: PowerPoint (.pptx) non è disponibile qui. Posso fare la presentazione in PDF '
            '(una pagina per diapositiva, separate da una riga ---) o in Word (.docx).')
 PDF_UNREADABLE = 'Non ho creato il file: il PDF prodotto non si riapre con il suo testo.'
@@ -236,7 +242,11 @@ ENGLISH = {
     "Non ho creato il file: manca l'utente della chat.": "I did not create the file: the chat's user is missing.",
     NOT_SAVED: 'I did not create the file: saving in the chat failed.',
     UNAVAILABLE_FORMAT: 'I did not create the file: the {} format cannot be made here. I can make it as PDF, Word (.docx), '
-                        'Excel (.xlsx), CSV, Markdown (.md) or text (.txt).',
+                        'Excel (.xlsx), EPUB, CSV, Markdown (.md) or text (.txt).',
+    BINARY_FORMAT: 'I did not create the file: {} is a binary format this tool cannot write. Such a file is made by a short '
+                   'program that Earendel writes and runs: just ask for it that way (for '
+                   'example «make a {} file»). Here I can make it as PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), '
+                   'EPUB, CSV, Markdown (.md) or text, source code included.',
     NO_PPTX: 'I did not create the file: PowerPoint (.pptx) is not available here. I can make the presentation as PDF '
              '(one page per slide, separated by a --- line) or as Word (.docx).',
     PDF_UNREADABLE: 'I did not create the file: the PDF produced does not open again with its text.',
@@ -248,6 +258,10 @@ ENGLISH = {
     'Non ho creato niente: serve un nome di file, per esempio nota.txt.': 'I created nothing: a file name is needed, for example note.txt.',
     'Non ho creato niente: il testo è troppo lungo.': 'I created nothing: the text is too long.',
 }
+
+
+class FormatRefused(ValueError):
+    """A format this tool does not write: the answer the person reads, whatever the model says next."""
 
 
 def say(text):
@@ -420,6 +434,11 @@ class Tools:
                 name, payload = skill['name'], render_prototype(content, skill)
             else:
                 name, payload = prepare(path, content)
+        except FormatRefused as error:
+            # Final: no retry makes this format. The host shows this message as the answer (live test
+            # 2026-11-30, item 17: the refusal was replaced by a generic «could not create»).
+            return json.dumps({'ok': False, 'operation': 'write_file', 'refused': 'format', 'message': str(error)},
+                              ensure_ascii=False)
         except ValueError as error:
             return denied('invalid_design') if guarded and skill['skill_id'] == FRONTEND_ID else str(error)
         user_id = field(__user__, "id")
@@ -621,6 +640,16 @@ async def store(name: str, payload: bytes, user) -> str:
 
 # Formats with no writer here: a plain answer, never text saved under a binary name.
 NOT_MADE_HERE = ('.doc', '.xls', '.ppt', '.key', '.pages', '.numbers', '.odt', '.ods', '.odp')
+# Binary formats with no writer here: pictures, sound, video, archives, databases, ebooks other than EPUB,
+# fonts, compiled and data files. Every other name is text and is written as given (.tex, .sql, .svg…).
+BINARY_SUFFIXES = frozenset((
+    '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.ico', '.psd', '.ai', '.sketch',
+    '.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aiff', '.aif', '.mid', '.midi',
+    '.mp4', '.m4v', '.mov', '.webm', '.avi', '.mkv',
+    '.zip', '.tar', '.gz', '.tgz', '.bz2', '.xz', '.7z', '.rar', '.dmg', '.iso', '.pkg',
+    '.sqlite', '.sqlite3', '.db', '.mdb', '.accdb', '.parquet', '.feather', '.npy', '.npz', '.pkl', '.pickle', '.h5', '.hdf5',
+    '.mobi', '.azw', '.azw3', '.ttf', '.otf', '.woff', '.woff2',
+    '.bin', '.exe', '.dll', '.so', '.dylib', '.o', '.a', '.class', '.jar', '.pyc', '.wasm', '.app'))
 
 
 def render(suffix: str, content: str) -> bytes:
@@ -636,8 +665,12 @@ def render(suffix: str, content: str) -> bytes:
         out = io.StringIO()
         csv.writer(out, lineterminator="\n").writerows(md_rows(content))
         return out.getvalue().encode("utf-8")
+    if suffix == ".epub":
+        return epub_bytes(content)
     if suffix in NOT_MADE_HERE:
-        raise ValueError(say(UNAVAILABLE_FORMAT).format(suffix))
+        raise FormatRefused(say(UNAVAILABLE_FORMAT).format(suffix))
+    if suffix in BINARY_SUFFIXES:
+        raise FormatRefused(say(BINARY_FORMAT).format(suffix, suffix))
     return content.encode("utf-8")
 
 
@@ -1704,7 +1737,7 @@ def pptx_bytes(text: str) -> bytes:
     try:
         from pptx import Presentation
     except ImportError:
-        raise ValueError(say(NO_PPTX))
+        raise FormatRefused(say(NO_PPTX))
     slides, current = [], None
     for kind, value in md_blocks(text):
         if kind == 'break':
@@ -1729,6 +1762,94 @@ def pptx_bytes(text: str) -> bytes:
             (frame.paragraphs[0] if index == 0 else frame.add_paragraph()).text = line
     buffer = io.BytesIO()
     deck.save(buffer)
+    return buffer.getvalue()
+
+
+def epub_inline(runs: list) -> str:
+    """Runs as XHTML: bold, italic, code and links kept, the text escaped."""
+    out = []
+    for text, bold, italic, code, link in runs:
+        piece = xml_escape(text)
+        if code:
+            piece = f'<code>{piece}</code>'
+        if italic:
+            piece = f'<em>{piece}</em>'
+        if bold:
+            piece = f'<strong>{piece}</strong>'
+        if link:
+            piece = f'<a href="{xml_escape(link, {chr(34): "&quot;"})}">{piece}</a>'
+        out.append(piece)
+    return ''.join(out)
+
+
+def epub_page(title: str, body: str, lang: str) -> str:
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n'
+            f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{lang}" lang="{lang}">'
+            f'<head><meta charset="utf-8"/><title>{xml_escape(title)}</title></head><body>\n{body}\n</body></html>\n')
+
+
+def epub_bytes(text: str) -> bytes:
+    """An EPUB 3 book from the model's Markdown (live test 2026-11-30, item 17): the first # heading is the
+    title, each ## heading (each # heading when there are no ##) starts a chapter, the text before the first
+    chapter is the opening page. A zip with `mimetype` first and stored, META-INF/container.xml, the package
+    (OPF) listing every chapter in reading order, a nav document and one XHTML file per chapter."""
+    blocks = md_document(text)
+    headings = [b for b in blocks if b[0] == 'heading']
+    split = 2 if any(b[1] == 2 for b in headings) else 1
+    title = next((plain(b[2]) for b in headings if b[1] == 1), '') or next((plain(b[2]) for b in headings), '') or 'Book'
+    lang = 'en' if earendel_english() else 'it'
+    chapters, current = [], None
+    for block in blocks:
+        if block[0] == 'heading' and block[1] == split:
+            current = [plain(block[2]), []]
+            chapters.append(current)
+        if block[0] == 'heading' and block[1] == 1 and split == 2 and plain(block[2]) == title:
+            continue
+        if current is None:
+            current = ['', []]
+            chapters.append(current)
+        kind = block[0]
+        if kind == 'heading':
+            level = min(block[1], 6)
+            current[1].append(f'<h{level}>{epub_inline(block[2])}</h{level}>')
+        elif kind == 'lines':
+            current[1].append('<p>' + '<br/>'.join(epub_inline(runs) for runs in block[1]) + '</p>')
+        elif kind == 'item':
+            label = f'{xml_escape(block[2])} ' if block[2] else '\u2022 '
+            current[1].append(f'<p class="item">{label}{epub_inline(block[3])}</p>')
+        elif kind == 'table':
+            rows = ''.join('<tr>' + ''.join(f'<td>{epub_inline(md_runs(cell))}</td>' for cell in row) + '</tr>' for row in block[1])
+            current[1].append(f'<table>{rows}</table>')
+        elif kind == 'code':
+            current[1].append(f'<pre><code>{xml_escape(block[1])}</code></pre>')
+        elif kind in ('rule', 'break'):
+            current[1].append('<hr/>')
+    chapters = [c for c in chapters if c[0] or c[1]] or [[title, ['<p></p>']]]
+    identifier = 'urn:uuid:' + str(uuid.uuid5(uuid.NAMESPACE_URL, 'earendel-epub:' + hashlib.sha256(text.encode('utf-8')).hexdigest()))
+    files = [(f'chapter-{n}.xhtml', name or title) for n, (name, _body) in enumerate(chapters, start=1)]
+    manifest = ''.join(f'<item id="c{n}" href="{href}" media-type="application/xhtml+xml"/>'
+                       for n, (href, _name) in enumerate(files, start=1))
+    spine = ''.join(f'<itemref idref="c{n}"/>' for n in range(1, len(files) + 1))
+    opf = ('<?xml version="1.0" encoding="utf-8"?>\n'
+           '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">'
+           '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+           f'<dc:identifier id="book-id">{identifier}</dc:identifier><dc:title>{xml_escape(title)}</dc:title>'
+           f'<dc:language>{lang}</dc:language><meta property="dcterms:modified">2000-01-01T00:00:00Z</meta></metadata>'
+           f'<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>{manifest}</manifest>'
+           f'<spine>{spine}</spine></package>\n')
+    links = ''.join(f'<li><a href="{href}">{xml_escape(name)}</a></li>' for href, name in files)
+    nav = epub_page(title, f'<nav epub:type="toc" id="toc"><h1>{xml_escape(title)}</h1><ol>{links}</ol></nav>', lang)
+    container = ('<?xml version="1.0" encoding="utf-8"?>\n'
+                 '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+                 '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>\n')
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as archive:
+        archive.writestr(zipfile.ZipInfo('mimetype', (2000, 1, 1, 0, 0, 0)), b'application/epub+zip', compress_type=zipfile.ZIP_STORED)
+        parts = {'META-INF/container.xml': container, 'OEBPS/content.opf': opf, 'OEBPS/nav.xhtml': nav}
+        for (href, name), (_name, body) in zip(files, chapters):
+            parts[f'OEBPS/{href}'] = epub_page(name, '\n'.join(body), lang)
+        for name, body in parts.items():
+            archive.writestr(zipfile.ZipInfo(name, (2000, 1, 1, 0, 0, 0)), body.encode('utf-8'), compress_type=zipfile.ZIP_DEFLATED)
     return buffer.getvalue()
 
 

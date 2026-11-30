@@ -552,11 +552,12 @@ pub async fn file_proof(host: &Host, message: &Value, contract: &Value, headers:
                 return Ok(Err("skill_mismatch"));
             }
         }
-        let suffix = contract.get("suffix").ok_or_else(|| Fail::new("KeyError", "'suffix'"))?;
-        let suffix = view::py_str(suffix);
-        if !pycompat::text::lower(&name).ends_with(&suffix) {
-            return Ok(Err("wrong_suffix"));
-        }
+        // The suffix is the one of the name the tool wrote, not the contract's guess from the wording
+        // (live test 2026-11-30, defect 12: «a LaTeX file» and «an SQL file» got `.txt`, so the written
+        // `.tex` and `.sql` were refused as `wrong_suffix` and the chat said no file was made).
+        contract.get("suffix").ok_or_else(|| Fail::new("KeyError", "'suffix'"))?;
+        let lowered = pycompat::text::lower(&name);
+        let suffix = lowered.rfind('.').map(|at| lowered[at..].to_string()).unwrap_or_default();
         let file_id = web::quote(&view::py_str(get(&card, "id")));
         let ex = host.exchange("GET", &format!("/api/v1/files/{file_id}"), headers, None, CHAT_TIMEOUT).await?;
         if ex.status != 200 {
@@ -778,6 +779,13 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
                     }
                 }
                 let has_receipts = !fc::receipts(&message).is_empty();
+                // A format the tool does not write is said as the answer, with what it can make.
+                if let Some(refusal) = (!skill && !has_receipts).then(|| fc::format_refusal(&message)).flatten() {
+                    let decided = json!({"outcome": "fallita", "text": refusal, "accept": false, "wait": false, "replaced": true});
+                    apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                    line(step);
+                    return Ok(());
+                }
                 if has_receipts || step >= 2 || (skill && tool_result) {
                     if skill {
                         if let Some(trace) = turn.trace() {

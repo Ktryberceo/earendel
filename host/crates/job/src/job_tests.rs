@@ -7559,3 +7559,26 @@ fn a_write_under_build_is_explained_before_and_after_at_the_open_level() {
     let detail = py::str_of(&build["detail"]);
     assert!(detail.contains("tests/data/") && detail.contains("run_command") && !detail.contains(".env"), "{detail}");
 }
+
+/// Live test 2026-11-30, item 19: a database, an archive or a binary file asked for is the delivery as a
+/// picture is: the opening says so and asks the answer to keep what else the request asks (how to open
+/// it), and finish waits for the file (a .db made during the job counts).
+#[test]
+fn a_database_request_is_told_the_file_is_the_delivery_and_finishes_once_it_exists() {
+    let asked = "Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.";
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", asked);
+    assert!(user.contains(crate::tool_loop::MEDIA_NOTE) && crate::tool_loop::MEDIA_NOTE.contains("how to open"), "{user}");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!(asked);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let (refused, _) = block(job.finish(&h, &s("Done: library.db."), 1)).unwrap();
+    assert_eq!(refused.expect("refused without the file")["reason"], json!("media_file_required"));
+    ws.files.lock().unwrap().insert("library.db".into(), "SQLite format 3\u{0}".into());
+    let (after, _) = block(job.finish(&h, &s("Done: library.db."), 2)).unwrap();
+    assert!(after.as_ref().is_none_or(|r| r["reason"] != json!("media_file_required")), "{after:?}");
+}

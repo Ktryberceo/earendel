@@ -809,3 +809,18 @@ fn at_the_open_level_a_missing_module_is_installed_with_plain_pip() {
 
 /// Words of the fenced machinery that the open level's install never runs.
 pub(super) const FENCE_WORDS: [&str; 5] = ["install_package", "offline", "mirror", "PIP_NO_INDEX", "PIP_FIND_LINKS"];
+
+/// Live test 2026-11-30, item 19 (defect 17): the whole answer was «The command succeeded and printed
+/// nothing.». A command that printed nothing and made no file is said in a sentence that names it; a
+/// request that asked for a file is told none was made.
+#[test]
+fn a_silent_command_says_what_it_did_and_that_no_file_was_made() {
+    let reply = describe("python3 -c \"import sqlite3\"", &json!({"ok": true, "exit_code": 0, "stdout": ""}), &[], 0.6).unwrap();
+    let (answer, _) = reply.split_once("<details>").expect(&reply);
+    assert!(!reply.contains("non ha stampato nulla"), "{reply}");
+    assert!(answer.contains("`python3 -c \"import sqlite3\"`") && answer.contains("senza creare file"), "{answer}");
+    assert!(asks_for_media("Create a SQLite database of a small library: books, members, loans, and tell me how to open it."));
+    assert!(asks_for_media("Fammi un archivio zip con tre file di testo"));
+    assert!(!asks_for_media("Quanto fa 3 per 7?"));
+    assert!(!asks_for_media("Quanti libri ci sono in questo database SQLite?"));
+}

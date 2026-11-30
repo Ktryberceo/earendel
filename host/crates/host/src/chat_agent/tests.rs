@@ -1218,3 +1218,49 @@ fn a_picture_arc_made_is_not_an_image_the_person_attached() {
     let attached = json!([{"role": "user", "content": "What does this sign say?", "files": [{"type": "image", "url": "data:image/png;base64,AAAA"}]}]);
     assert!(carries_images(&body, Some(&attached)));
 }
+
+/// Live test 2026-11-30, item 17: «Make an EPUB…» waited on the classifier; the file tool now writes a real
+/// EPUB, so the request is the file path by rule, with its format.
+#[test]
+fn an_epub_asked_for_is_the_file_path_with_its_format() {
+    assert_eq!(asks_for_a_document("Make an EPUB of a three-chapter short story about a lighthouse."), Some("epub"));
+    assert_eq!(asks_for_a_document("Crea un ebook in formato EPUB con tre capitoli"), Some("epub"));
+    assert_eq!(asks_for_a_document("What is an EPUB file?"), None);
+}
+
+/// Live test 2026-11-30, item 19 (defect 17): «Create a SQLite database of a small library…» went to a
+/// one-off command that printed nothing and made no file. A file only a program can produce (a database,
+/// an archive, a binary data file) is the script job by rule, in English and Italian; a document with a
+/// writer stays the file path, and a question or an SQL text file stays where it was.
+#[test]
+fn a_file_only_a_program_makes_is_the_project_job_by_rule() {
+    let route_of = |text: &str| {
+        let mut routes = Routes::new();
+        let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+        let mut never = |_: Value, _: bool| -> Result<Value, AgentError> { Ok(json!({"route": "command", "command": "true"})) };
+        let mut idle = Script::new(vec![]);
+        route_request(&mut body, false, None, Some(&mut never), &mut routes, None, &mut idle).unwrap().unwrap()
+    };
+    for text in [
+        "Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.",
+        "Make a .db file with a table of my plants",
+        "Make a zip archive with three text files of haiku",
+        "Create a tar.gz of a folder with a README and a LICENSE",
+        "Generate a binary file of 1024 random bytes",
+        "Crea un database SQLite di una piccola biblioteca con libri, soci e prestiti",
+        "Fammi un archivio zip con tre file di testo",
+    ] {
+        let route = route_of(text);
+        assert_eq!((route["route"].clone(), route["source"].clone(), route["rescued"].clone()),
+                   (json!("develop"), json!("rule"), json!("media_file")), "{text}: {route}");
+    }
+    for text in [
+        "Write an SQL file that creates those same tables and inserts the sample rows.",
+        "How do I open a SQLite database?",
+        "Make a PDF invoice for 3 hours of consulting",
+        "Make an EPUB of a three-chapter short story about a lighthouse.",
+        "Build a web app with a SQLite database for my recipes",
+    ] {
+        assert!(!di::asks_for_program_made_file(text), "{text}");
+    }
+}

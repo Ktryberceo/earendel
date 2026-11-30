@@ -579,6 +579,35 @@ pub fn asks_for_media_file(request: &str) -> bool {
     make.is_search(&intent) && (format.is_search(&intent) || noun.is_search(&intent)) && !interface.is_search(&intent)
 }
 
+/// A request to make a file only a program can produce: a database (SQLite), an archive (zip, tar), a
+/// binary data file (live test 2026-11-30, item 19: «Create a SQLite database of a small library…» went to a
+/// one-off command that printed nothing and made no file). Not a question, an app or a page that keeps its
+/// data in one (that is a project), nor an SQL text file (the file tool writes that).
+pub fn asks_for_data_file(request: &str) -> bool {
+    let intent = selection_str(request);
+    if intent.trim_end().ends_with('?') {
+        return false;
+    }
+    let make = pyre!(concat!(
+        r"\b(?:make|create|generate|build|produce|write|give\s+me|i\s+(?:want|need)|pack|package|",
+        r"fammi|fai|crea|creami|genera|generami|prepara|preparami|realizza|realizzami|produci|voglio|vorrei|impacchetta)\b"), I);
+    let made = pyre!(concat!(
+        r"(?:\.(?:db|sqlite3?|zip|tar|tgz|gz|7z|bin|npy|parquet)\b|",
+        r"\b(?:sqlite\d?(?:\s+(?:database|db|file))?|(?:database|db|banca\s+dati)\s+sqlite\d?|",
+        r"(?:zip|tar|tarball|gzip|7z)\s+(?:archive|file)s?|(?:archivio|archivi|file)\s+(?:zip|tar|gzip|7z|compress\w*)|",
+        r"archivio\s+(?:zip|tar)|tarball|tar\.gz|binary\s+(?:data\s+)?file|file\s+binari[oa]|",
+        r"(?:a|an|un|uno)\s+(?:zip|tar|db)\b))"), I);
+    let interface = pyre!(concat!(r"\b(?:interactive|interattiv\w*|html|web|page|pagina|app|apps|dashboard|sito|website|server|api|",
+                                  r"script|programm\w*|program|tool|strumento|backend)\b"), I);
+    make.is_search(&intent) && made.is_search(&intent) && !interface.is_search(&intent)
+}
+
+/// [`asks_for_media_file`] or [`asks_for_data_file`]: a file the person wants back that a short script
+/// writes and runs once; the project job by rule, and its file handed to the chat.
+pub fn asks_for_program_made_file(request: &str) -> bool {
+    asks_for_media_file(request) || asks_for_data_file(request)
+}
+
 /// A visual or interactive request that names no language, no technology and no native window.
 ///
 /// Coordinator, 2026-11-26 (founder rule of 2026-11-25, «the delivery is what the person can open at
@@ -587,7 +616,7 @@ pub fn asks_for_media_file(request: &str) -> bool {
 /// clicked, drawn, played or charted; a program, tool, script or converter that names none of that,
 /// and anything that works on files, folders, a terminal, a server or a library, keeps a script.
 fn visual_without_technology(request: &str, route: &Value) -> bool {
-    if asks_for_media_file(request) {
+    if asks_for_program_made_file(request) {
         return false;
     }
     let intent = selection_str(request);

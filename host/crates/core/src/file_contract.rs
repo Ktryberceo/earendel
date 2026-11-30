@@ -18,11 +18,11 @@ pub const SKILL_ID: &str = "document.text.export";
 pub const SKILL_VERSION: &str = "1.0.0";
 pub const SKILL_INPUT_ERROR: &str = "Per esportare il testo esatto, usa un solo blocco ```text con 1\u{2013}4096 byte UTF-8 e un nome come nota.txt (lettere, numeri, trattino o underscore).";
 pub const SKILL_UNAVAILABLE: &str = "Esportazione TXT esatta non disponibile: verifica accesso, modello locale e strumenti Earendel aggiornati.";
-pub const FILE_FAILURE: &str = "Non sono riuscito a creare un allegato verificato. Nessun file \u{e8} stato salvato sulla Scrivania.";
-pub const FILE_INSTRUCTION: &str = "Questa richiesta richiede un allegato reale. Chiama write_file adesso con il contenuto completo richiesto e un nome con estensione {suffix}. Usa il contesto della conversazione. Non sostituire lo strumento con istruzioni o dichiarazioni di successo. Il salvataggio sul Mac avviene solo quando la persona usa Scarica.";
+pub const FILE_FAILURE: &str = "Non ho creato il file: in questa chat non ne \u{e8} stato salvato nessuno.";
+pub const FILE_INSTRUCTION: &str = "Questa richiesta richiede un allegato reale. Chiama write_file adesso con il contenuto completo richiesto e un nome con estensione {suffix}, o quella del formato chiesto se \u{e8} un altro (per esempio .tex per LaTeX, .sql per SQL); per cambiare un file gi\u{e0} creato in questa chat usa il suo stesso nome. Usa il contesto della conversazione. Non sostituire lo strumento con istruzioni o dichiarazioni di successo. Il salvataggio sul Mac avviene solo quando la persona usa Scarica.";
 pub const SKILL_FILE_INSTRUCTION: &str = "Questa richiesta TXT usa il testo e il nome gi\u{e0} acquisiti e validati dal server. Chiama write_file senza argomenti adesso; non copiare n\u{e9} riscrivere il testo negli argomenti. Attendi il risultato dello strumento prima di dichiarare un allegato. Il salvataggio sul Mac avviene solo quando la persona usa Scarica.";
 /// [`FILE_INSTRUCTION`] and [`SKILL_FILE_INSTRUCTION`] in the English app (2026-11-29).
-pub const FILE_INSTRUCTION_EN: &str = "This request needs a real attachment. Call write_file now with the complete requested content and a name with the {suffix} extension. Use the conversation's context. Do not replace the tool with instructions or claims of success. Saving on the Mac happens only when the person uses Download.";
+pub const FILE_INSTRUCTION_EN: &str = "This request needs a real attachment. Call write_file now with the complete requested content and a name with the {suffix} extension, or the one of the format asked for if it is another (for example .tex for LaTeX, .sql for SQL); to change a file already made in this chat use its same name. Use the conversation's context. Do not replace the tool with instructions or claims of success. Saving on the Mac happens only when the person uses Download.";
 pub const SKILL_FILE_INSTRUCTION_EN: &str = "This TXT request uses the text and the name already acquired and validated by the server. Call write_file with no arguments now; do not copy or rewrite the text in the arguments. Wait for the tool's result before declaring an attachment. Saving on the Mac happens only when the person uses Download.";
 pub const LITERAL: &str = "(?:con questo testo esatto|contenente esattamente|with this exact text|containing exactly)";
 
@@ -44,7 +44,7 @@ fn literal_colon() -> &'static Re {
 }
 
 fn format_re() -> &'static Re {
-    pyre!(r"\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b", I)
+    pyre!(r"\b(pdf|csv|txt|md|json|html|docx|xlsx|pptx|epub|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b", I)
 }
 
 fn content_start() -> &'static Re {
@@ -286,6 +286,24 @@ fn output_value(value: &Value) -> Option<Value> {
     }
 }
 
+/// The answer of a write_file call that refused the file's format for good (`{"ok": false, "refused":
+/// "format", "message": …}`, scripts/write_file_tool.py): the person reads it as the answer, not a generic
+/// failure, and no retry is asked (live test 2026-11-30, item 17: «Make an EPUB…» ended «could not create a
+/// verified attachment» without saying what could be made).
+pub fn format_refusal(message: &Value) -> Option<String> {
+    list(get(message, "output")).iter().rev().find_map(|item| {
+        if !item.is_object() || get(item, "type").as_str() != Some("function_call_output") {
+            return None;
+        }
+        let value = output_value(get(item, "output"))?;
+        (get(&value, "ok") == &Value::Bool(false) && get(&value, "operation").as_str() == Some("write_file")
+            && get(&value, "refused").as_str() == Some("format"))
+            .then(|| get(&value, "message").as_str().map(str::to_string))
+            .flatten()
+            .filter(|m| !m.trim().is_empty())
+    })
+}
+
 /// Only fixed structured writer errors; never persist provider exception text.
 pub fn skill_tool_error(message: &Value) -> Option<String> {
     for item in list(get(message, "output")) {
@@ -341,9 +359,9 @@ pub const WEB_FILE_NOTE: &str = "La richiesta nomina una pagina, un sito o il we
 pub const WEB_FILE_NOTE_EN: &str = "The request names a page, a site or the web: read them first with fetch_url or search_web, then call write_file with the content.";
 
 /// Formats that look like a domain's ending in «nome.pdf»: a file name, not a site.
-const NOT_DOMAINS: [&str; 22] = [
+const NOT_DOMAINS: [&str; 23] = [
     "pdf", "csv", "txt", "md", "json", "html", "htm", "docx", "xlsx", "pptx", "doc", "xls", "py", "js", "ts", "css", "xml", "yaml",
-    "yml", "sh", "swift", "rs",
+    "yml", "sh", "swift", "rs", "epub",
 ];
 
 /// The request names a web page to read: a URL, a domain («earendel.io»), the web or a site. A file
@@ -549,6 +567,35 @@ mod tests {
         assert!(file_instruction(&json!({"suffix": ".md"})).unwrap().contains(".md"));
         assert!(file_instruction(&json!({})).is_err());
         assert_eq!(py_str(&json!([1, "a'b", {"k": null}])), "[1, \"a'b\", {'k': None}]");
+    }
+
+    /// Live test 2026-11-30, defect 12: the `.txt` a contract falls back to was told to the model as the
+    /// extension to use (an SQL file came back as `library_schema.sql.txt`), and a file not made was
+    /// announced as «not a verified attachment… not saved to the Desktop». The model is told to use the
+    /// format asked for; the failure says plainly that no file was made in the chat.
+    #[test]
+    fn the_file_turn_names_the_asked_format_and_no_verdict() {
+        let told = file_instruction(&json!({"operation": "write_file", "suffix": ".txt"})).unwrap();
+        assert!(told.contains("formato chiesto") && told.contains("stesso nome"), "{told}");
+        assert!(!FILE_FAILURE.contains("verificat") && !FILE_FAILURE.contains("Scrivania"), "{FILE_FAILURE}");
+        assert!(FILE_INSTRUCTION_EN.contains("format asked for"));
+    }
+
+    #[test]
+    fn an_epub_request_names_its_suffix() {
+        let r = Routes::new();
+        assert_eq!(requested_file(&user("Make an EPUB of a three-chapter short story about a lighthouse."), &r).unwrap()["suffix"], ".epub");
+    }
+
+    #[test]
+    fn a_refused_format_is_the_answer() {
+        let refused = json!({"output": [
+            {"type": "function_call", "name": "write_file", "call_id": "c1"},
+            {"type": "function_call_output", "call_id": "c1", "status": "completed",
+             "output": "{\"ok\": false, \"operation\": \"write_file\", \"refused\": \"format\", \"message\": \"I did not create the file: .sqlite…\"}"}]});
+        assert_eq!(format_refusal(&refused).as_deref(), Some("I did not create the file: .sqlite…"));
+        let other = json!({"output": [{"type": "function_call_output", "output": "I did not create the file: the complete content is missing."}]});
+        assert_eq!(format_refusal(&other), None);
     }
 
     #[test]

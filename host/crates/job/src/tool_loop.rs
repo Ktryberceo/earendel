@@ -300,14 +300,15 @@ const VISION_INSTEAD: &str = "No vision model can look at images in this job: do
 /// answered `repeated_call`).
 pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_shown_run", "background_running", "edit_required", "run_only"];
 
-/// The extensions of a picture, video or sound a media request's job makes (the host hands the same
-/// kinds to the chat: developer_runtime `media_type`).
-pub const MEDIA_EXTENSIONS: [&str; 20] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "mp4", "m4v", "mov", "webm",
-    "wav", "mp3", "ogg", "flac", "m4a", "aiff", "aif"];
+/// The extensions of a picture, video or sound, a database, an archive or a binary data file a media
+/// request's job makes (the host hands the same kinds to the chat: developer_runtime `media_type`).
+pub const MEDIA_EXTENSIONS: [&str; 31] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "mp4", "m4v", "mov", "webm",
+    "wav", "mp3", "ogg", "flac", "m4a", "aiff", "aif", "db", "sqlite", "sqlite3", "zip", "tar", "gz", "tgz", "7z", "parquet", "npy", "bin"];
 
 /// The opening's line for a request to make a picture, a chart, a GIF, a sound or a video (live test
-/// 2026-11-30, item 8): the file is what the person wants; the delivery hands it to the chat.
-pub const MEDIA_NOTE: &str = "<deliverable>The person wants the file itself (a picture, a chart, a GIF, a sound or a video). Write one short script that writes that file in the project folder, run it once, and call finish naming the file. No tests, command-line options, extra copies or image viewing unless the request asks for them: at finish the host checks the file exists, has the right type and is not empty, and gives it to the person in the chat.</deliverable>";
+/// 2026-11-30, item 8), a database, an archive or a binary file (item 19): the file is what the person
+/// wants; the delivery hands it to the chat, and the finish summary answers the rest of the request.
+pub const MEDIA_NOTE: &str = "<deliverable>The person wants the file itself (for example a picture, a chart, a GIF, a sound, a video, a database, an archive or a binary file). Write one short script that writes that file in the project folder, run it once, and call finish naming the file. No tests, command-line options, extra copies or image viewing unless the request asks for them: at finish the host checks the file exists, has the right type and is not empty, and gives it to the person in the chat. If the request also asks something about the file (for example how to open it), answer it in the finish summary.</deliverable>";
 
 /// The opening's line, at the open level, naming the one Python environment kept for the chat's media
 /// requests (live test 2026-11-30, item 8 «redo»: each chart made its own .venv and installed matplotlib
@@ -1876,7 +1877,7 @@ impl Job {
         if contract["static_format"] == "html" {
             parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
         }
-        if earendel_core::developer_intent::asks_for_media_file(&py::str_of(&request)) {
+        if earendel_core::developer_intent::asks_for_program_made_file(&py::str_of(&request)) {
             parts.push(MEDIA_NOTE.to_owned());
             if h.workspace.terminal() == "open" {
                 parts.push(media_env_note(&earendel_address::support_dir().join("media/python")));
@@ -5009,7 +5010,7 @@ impl Job {
         // A picture, a sound or a video is the delivery (live test 2026-11-30, item 8 «redo»): finish
         // asks that one was made, new or changed during the job and not empty; once, with what to do.
         let request = py::str_of(&self.contract_get("request"));
-        if earendel_core::developer_intent::asks_for_media_file(&request) {
+        if earendel_core::developer_intent::asks_for_program_made_file(&request) {
             let rows = h.workspace.list_files()?;
             let before = self.st().tl.start_hashes.clone();
             let made = py::list(&rows).iter().any(|row| {
@@ -5023,7 +5024,7 @@ impl Job {
                 return Ok((Some(dict(vec![
                     ("ok", json!(false)),
                     ("reason", s("media_file_required")),
-                    ("detail", s("No picture, sound or video was made in the project folder during this job, and that file is what the person asked for. Run the script with run_command so it writes the file, then call finish naming it.")),
+                    ("detail", s("The file the person asked for (a picture, a sound, a video, a database, an archive…) was not made in the project folder during this job. Run the script with run_command so it writes the file, then call finish naming it.")),
                 ])), None));
             }
         }
@@ -6169,7 +6170,7 @@ impl Job {
             let asked = request.as_str().unwrap_or_default();
             let single = self.single_html()
                 || earendel_core::developer_intent::single_source_request(asked)
-                || earendel_core::developer_intent::asks_for_media_file(asked);
+                || earendel_core::developer_intent::asks_for_program_made_file(asked);
             if !(single && self.empty_project(h)) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);

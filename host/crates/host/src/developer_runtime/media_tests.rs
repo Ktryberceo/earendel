@@ -236,3 +236,26 @@ fn the_delivery_says_which_files_were_made_or_that_none_was() {
                Some(tr("Nessuna immagine, suono o video è stato creato nella cartella del progetto.").to_string()));
     assert_eq!(media_notice(&[], "Write a Python script that renames photos by date."), None);
 }
+
+/// Live test 2026-11-30, item 19: a database, an archive or a binary file a job made is handed to the chat
+/// as a chip to download, with what its bytes are; asked for and not made, the delivery says so.
+#[test]
+fn a_database_or_archive_the_job_made_is_handed_over_as_a_chip() {
+    let root = std::env::temp_dir().join(format!("earendel-made-file-{}", uuid4_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let since = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    let mut sqlite = b"SQLite format 3\0".to_vec();
+    sqlite.extend_from_slice(&[0u8; 84]);
+    std::fs::write(root.join("library.db"), &sqlite).unwrap();
+    std::fs::write(root.join("haiku.zip"), b"PK\x03\x04rest").unwrap();
+    std::fs::write(root.join("main.py"), b"print(1)").unwrap();
+    let found: Vec<(String, &str)> = produced_media(&root, since).into_iter().map(|(r, _, k)| (r, k)).collect();
+    assert_eq!(found, vec![("haiku.zip".to_string(), "application/zip"), ("library.db".to_string(), "application/vnd.sqlite3")]);
+    let card = json!({"type": "file", "id": "f", "name": "library.db", "size": 100, "content_type": "application/vnd.sqlite3"});
+    assert_eq!(media_entries(&card), vec![card.clone()]);
+    assert_eq!(media_fact("library.db", "application/vnd.sqlite3", &sqlite), "library.db (SQLite, 100 B)");
+    assert!(media_fact("library.db", "application/vnd.sqlite3", b"CREATE TABLE").contains(&trf!("i suoi byte non sono un {}", "SQLite")));
+    let asked = "Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.";
+    assert_eq!(media_notice(&[], asked), Some(tr("Nessun file del tipo chiesto è stato creato nella cartella del progetto.").to_string()));
+    let _ = std::fs::remove_dir_all(&root);
+}

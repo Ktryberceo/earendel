@@ -1023,7 +1023,9 @@ fn test_a_file_not_proven_names_why() {
         let pdf = json!({"suffix": ".pdf"});
         let prose = json!({"content": "{\"bulloni\": 7}", "done": true});
         assert_eq!(file_proof(&host, &prose, &json!({"suffix": ".json"}), &auth).await.unwrap(), Err("no_receipt"));
-        assert_eq!(file_proof(&host, &message, &json!({"suffix": ".json"}), &auth).await.unwrap(), Err("wrong_suffix"));
+        // The name the tool wrote stands, whatever suffix the contract guessed (live test 2026-11-30,
+        // defect 12: this was `wrong_suffix` and the chat said the file was not created).
+        assert_eq!(file_proof(&host, &message, &json!({"suffix": ".json"}), &auth).await.unwrap(), Ok(vec![card.clone()]));
         assert_eq!(file_proof(&host, &message, &pdf, &auth).await.unwrap(), Ok(vec![card.clone()]));
         lock(&state).1 = b"not a PDF".to_vec();
         assert_eq!(file_proof(&host, &message, &pdf, &auth).await.unwrap(), Err("content_mismatch"));
@@ -1035,6 +1037,48 @@ fn test_a_file_not_proven_names_why() {
                      ("file_reason".to_string(), earendel_data::pyjson::Val::Str("no_receipt".into()))];
     let kept: Vec<String> = crate::runtime_diagnostics::clean(&event).into_iter().map(|(k, _)| k).collect();
     assert_eq!(kept, vec!["event", "file_reason"]);
+}
+
+/// Live test 2026-11-30, defect 12 (items 13, 16, 20): «Write a LaTeX file…» and «Write an SQL file…» got
+/// the contract suffix `.txt` (no format word the keyword rule knows), the tool wrote
+/// `quadratic-formula-handout.tex` and `library.sql`, and the host refused them as `wrong_suffix`: the chat
+/// said «I could not create a verified attachment» under a file that existed and was right. A file the
+/// tool wrote with the name the model gave it is the delivery; a name ending `.pdf` must still be a PDF.
+#[test]
+fn a_file_the_tool_wrote_is_proven_under_the_name_it_was_given() {
+    let made = |name: &str, payload: &[u8], content_type: &str| {
+        let card = json!({"type": "file", "id": "file-1", "name": name, "size": payload.len(), "content_type": content_type});
+        let receipt = json!({"ok": true, "operation": "write_file", "file": card, "sha256": pycompat::text::sha256_hex(payload)});
+        let message = json!({"content": "", "done": true, "files": [card], "output": [
+            {"type": "function_call", "name": "write_file", "call_id": "call", "status": "completed"},
+            {"type": "function_call_output", "call_id": "call", "status": "completed",
+             "output": [{"type": "input_text", "text": String::from_utf8(super::view::dumps(&receipt)).unwrap()}]}]});
+        (message, card)
+    };
+    let cases = [
+        ("quadratic-formula-handout.tex", b"\\documentclass{article}\n".to_vec(), "application/x-tex"),
+        ("library.sql", b"CREATE TABLE books (id INTEGER);\n".to_vec(), "application/sql"),
+        ("bean-and-bloom.pptx", b"PK\x03\x04slides".to_vec(), "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+        ("invoice.pdf", b"plain text, not a PDF".to_vec(), "application/pdf"),
+    ];
+    for (name, payload, content_type) in cases {
+        let (message, card) = made(name, &payload, content_type);
+        let meta = card.clone();
+        let bytes = payload.clone();
+        let (host, _calls, _dir) = fixture(move |c| {
+            if c.path.ends_with("/content") {
+                return ok(200, &bytes);
+            }
+            ok(200, &super::view::dumps(&json!({"filename": meta["name"], "meta": meta})))
+        });
+        let auth = headers(&[("authorization", "Bearer fixture")]);
+        let proof = run(&host, async { file_proof(&host, &message, &json!({"operation": "write_file", "suffix": ".txt"}), &auth).await.unwrap() });
+        if name.ends_with(".pdf") {
+            assert_eq!(proof, Err("not_a_pdf"), "{name}");
+        } else {
+            assert_eq!(proof, Ok(vec![card]), "{name}");
+        }
+    }
 }
 
 #[test]

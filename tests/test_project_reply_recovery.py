@@ -36,6 +36,42 @@ class ProjectReplyRecoveryTests(unittest.TestCase):
                 saved['history']['messages']['u'].update(fields)
                 self.assertIsNone(repaired_chat(saved, 'a', self.form))
 
+    def lost_pair(self):
+        """Live test 2026-11-30, item 8 redo (defect 13): the chat had an earlier answer `p`; the person's
+        follow-up `u` and the job's reply `a` were saved by the job's admission and then lost from the
+        chat's JSON (only the normalized rows kept them), so the cursor was back on `p`."""
+        earlier = {'id': 'p', 'role': 'assistant', 'content': 'chart.jpg', 'parentId': 'q', 'childrenIds': []}
+        first = {'id': 'q', 'role': 'user', 'content': 'Make a chart', 'parentId': None, 'childrenIds': ['p']}
+        saved = {'title': 'Chart', 'history': {'currentId': 'p', 'messages': {'q': first, 'p': earlier}}}
+        form = {**self.form, 'user_parent_id': 'p'}
+        row = {'id': 'u', 'role': 'user', 'content': 'prova', 'parentId': 'p', 'timestamp': 1796007109}
+        return saved, form, row
+
+    def test_a_follow_up_lost_from_the_chat_comes_back_with_its_reply(self):
+        saved, form, row = self.lost_pair()
+        updated = repaired_chat(saved, 'a', form, row)
+        messages = updated['history']['messages']
+        self.assertEqual(updated['history']['currentId'], 'a')
+        self.assertEqual(messages['u']['content'], 'prova')
+        self.assertEqual((messages['u']['parentId'], messages['u']['childrenIds'], messages['u']['role']), ('p', ['a'], 'user'))
+        self.assertEqual(messages['p']['childrenIds'], ['u'])
+        self.assertEqual(messages['a'], form['reply'])
+        self.assertEqual(saved['history']['messages']['p']['childrenIds'], [])
+
+    def test_a_lost_follow_up_is_restored_only_from_its_own_record(self):
+        saved, form, row = self.lost_pair()
+        self.assertIsNone(repaired_chat(saved, 'a', form))
+        for fields in [{'content': 'changed'}, {'parentId': 'other'}, {'role': 'assistant'}, {'id': 'wrong'}]:
+            with self.subTest(fields=fields):
+                self.assertIsNone(repaired_chat(saved, 'a', form, {**row, **fields}))
+        # Another branch went on from the earlier answer meanwhile: nothing is written over it.
+        branched = copy.deepcopy(saved)
+        branched['history']['messages']['p']['childrenIds'] = ['other']
+        self.assertIsNone(repaired_chat(branched, 'a', form, row))
+        moved = copy.deepcopy(saved)
+        moved['history']['currentId'] = 'q'
+        self.assertIsNone(repaired_chat(moved, 'a', form, row))
+
     def test_existing_reply_and_changed_cursor_prevent_recovery(self):
         saved = copy.deepcopy(self.saved)
         saved['history']['currentId'] = 'another-branch'
