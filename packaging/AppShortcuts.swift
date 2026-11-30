@@ -55,6 +55,12 @@ enum AppShortcuts {
         AppShortcut("toggleRightColumn", L("Mostra o nascondi il pannello"), L("Vista"), kVK_ANSI_B, [.command, .option]),
         // ⌃⌘T beside ⌃⌘S: a letter, pressed on every layout. ⌃` (final26) needs ⌥ on Italian - Pro (final27c).
         AppShortcut("toggleTerminal", L("Mostra o nascondi il terminale"), L("Vista"), kVK_ANSI_T, [.command, .control]),
+        // The side panel's sections, in its «+» menu's order (ChatSidePanel.defaultKey).
+        AppShortcut("panelChanges", L("Pannello: Modifiche"), L("Vista"), kVK_ANSI_1, [.command, .option]),
+        AppShortcut("panelBrowser", L("Pannello: Browser"), L("Vista"), kVK_ANSI_2, [.command, .option]),
+        AppShortcut("panelFiles", L("Pannello: File"), L("Vista"), kVK_ANSI_3, [.command, .option]),
+        AppShortcut("panelTerminal", L("Pannello: Terminale"), L("Vista"), kVK_ANSI_4, [.command, .option]),
+        AppShortcut("panelActivity", L("Pannello: Attività in background"), L("Vista"), kVK_ANSI_5, [.command, .option]),
         // Aspetto's interface scale; ⌘+ stays beside the chosen key for Ingrandisci.
         AppShortcut("zoomIn", L("Ingrandisci"), L("Vista"), kVK_ANSI_Equal),
         AppShortcut("zoomOut", L("Rimpicciolisci"), L("Vista"), kVK_ANSI_Minus),

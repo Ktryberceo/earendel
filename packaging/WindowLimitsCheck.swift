@@ -31,12 +31,12 @@ enum WindowLimitsCheck {
     static func main() {
         _ = NSApplication.shared
         let panels = ChatPanelHost()
-        let menu = panels.menu(running: 3) { _ in }
-        expect(menu.items.count == 5 && menu.items.last?.title.contains("3") == true, "five panels with the running count")
+        let menu = ChatPanelHost.menu(counts: ChatPanelCounts(running: 3), open: []) { _ in }
+        expect(menu.items.filter { !$0.isSeparatorItem }.count == 5 && menu.items.last?.title.contains("3") == true, "five sections with the running count")
         let first = NSView(), second = NSView()
         panels.place(first)
         panels.place(second)
-        expect(first.superview == nil && second.superview === panels, "one panel at a time")
+        expect(first.superview == nil && panels.placed === second, "one section at a time")
         let suite = "earendel-window-limits-\(getpid())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -138,7 +138,9 @@ enum WindowLimitsCheck {
         expect(layout.deck.isHidden && layout.deck.frame.height == 0 && abs(chat.convert(chat.bounds, to: nil).minY - 24) < 0.5, "closed: the chat reaches the status bar: \(chat.convert(chat.bounds, to: nil)) deck \(layout.deck.frame) root \(root.frame)")
         panel.moveTerminals(toBottom: false, deck: layout.deck)
         root.layoutSubtreeIfNeeded()
-        expect(panel.terminals.superview === panel.split && panel.split.arrangedSubviews.count == 2, "back under the files")
+        // Out of the bottom section the terminals go to the side panel's Terminal tab (the window
+        // places them); never back under the files, which now hold the tree and the preview.
+        expect(panel.terminals.superview == nil && !panel.terminalsBelow && panel.split.arrangedSubviews.count == 2, "out of the bottom section")
         // The three layouts (LayoutPresets.swift): Sviluppo turns the bottom terminal on, the others off.
         let presets = UserDefaults(suiteName: "earendel-presets-\(getpid())")!
         defer { presets.removePersistentDomain(forName: "earendel-presets-\(getpid())") }

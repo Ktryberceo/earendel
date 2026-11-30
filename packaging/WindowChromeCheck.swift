@@ -164,6 +164,7 @@ enum WindowChromeCheck {
         chrome(workWindow, root, "work, simple view")
         expect(!trafficLights(workWindow).contains { $0.intersects(inWindow(chat)) }, "work: the chat page is clear of the traffic lights")
         tabsAndEdges(layout, root: root, chat: chat, sidebar: sidebar, right: right, window: workWindow, defaults: defaults)
+        sidePanelTabs()
         // The chat's project in the status bar, and from it Annulla questo lavoro (final22: never shown).
         status.update(status: ["line": "Arc pronto · Light", "tone": "ready"], mode: .simple, chat: "c1", project: "progetto-orto")
         root.layoutSubtreeIfNeeded()
@@ -229,20 +230,54 @@ extension WindowChromeCheck {
         let first = inWindow(tabs.tabViews[0]), panelToggle = inWindow(layout.panelToggle)
         expect(first.minX >= inWindow(chat).minX && inWindow(tabs).maxX <= inWindow(chat).maxX && inWindow(tabs).maxX <= panelToggle.minX,
                "the tabs stay over the chat, left of the panel toggle: \(inWindow(tabs)) chat \(inWindow(chat)) toggle \(panelToggle)")
-        expect(panelToggle.maxX <= root.bounds.maxX && layout.panelToggle.toolTip == "Pannelli", "the panel toggle: \(layout.panelToggle.toolTip ?? "")")
-        expect(abs(panelToggle.maxX - (root.bounds.maxX - 8)) <= 1 && abs(panelToggle.width - 28) <= 1,
-               "the panel menu is at the right end of the title bar")
-        expect(layout.panelToggle.image != nil && layout.panelToggle.shown && layout.panelToggle.contentTintColor == EarendelPalette.accent,
-               "the menu reflects the open panel")
-        let center = root.convert(NSPoint(x: panelToggle.midX, y: panelToggle.midY), from: nil)
-        expect(root.hitTest(center) === layout.panelToggle, "the title bar delivers clicks to the panel menu")
-        var opened = false
-        let counter = ActionCounter { opened = true }
-        layout.panelToggle.target = counter
-        layout.panelToggle.action = #selector(ActionCounter.fire(_:))
-        layout.panelToggle.performClick(nil)
-        withExtendedLifetime(counter) {}
-        expect(opened, "the plus sends the menu action")
+        expect(panelToggle.maxX <= root.bounds.maxX && layout.panelToggle.toolTip == "Nascondi il pannello laterale (⌥⌘B)", "the panel toggle: \(layout.panelToggle.toolTip ?? "")")
+        // The three toggles at the bar's right end (removed by c685963c, back 2026-11-30): sessions,
+        // bottom section, side panel, right to left the panel at 8 pt from the edge, 28 pt wide, 4 pt apart.
+        let trio = [layout.sessionsToggle, layout.bottomToggle, layout.panelToggle]
+        let frames = trio.map(inWindow)
+        let near = { (a: CGFloat, b: CGFloat) in abs(a - b) <= 1 }
+        expect(frames.allSatisfy { near($0.width, 28) && $0.size == frames[2].size && $0.minY == frames[2].minY && $0.midY >= inWindow(chat).maxY && $0.midY <= root.bounds.maxY },
+               "the toggles sit in the bar, 28 pt wide: \(frames) chat \(inWindow(chat))")
+        expect(near(frames[2].maxX, root.bounds.maxX - 8) && near(frames[1].maxX, frames[2].minX - 4) && near(frames[0].maxX, frames[1].minX - 4),
+               "sessions, bottom, panel, 4 pt apart: \(frames)")
+        expect(inWindow(tabs).maxX <= frames[0].minX, "the tabs end before the toggles: \(inWindow(tabs)) \(frames[0])")
+        expect(trio.allSatisfy { $0.image != nil } && Set(trio.map { PanelToggleButton.symbol($0.kind) }).count == 3, "three distinct symbols")
+        for (button, frame) in zip(trio, frames) {
+            expect(root.hitTest(root.convert(NSPoint(x: frame.midX, y: frame.midY), from: nil)) === button, "a click reaches \(button.kind), not the drag strip")
+        }
+        expect(layout.sessionsToggle.shown && layout.sessionsToggle.toolTip == "Nascondi barra laterale (⌃⌘S)"
+               && !layout.bottomToggle.shown && layout.bottomToggle.toolTip == "Mostra il pannello in basso (⌃⌘T)"
+               && layout.panelToggle.shown && layout.panelToggle.contentTintColor == EarendelPalette.accent,
+               "the state they show: \(trio.map { ($0.shown, $0.toolTip ?? "") })")
+        layout.showTerminal(true)
+        layout.showSidebar(false, sidebar, animated: false)
+        expect(layout.bottomToggle.shown && layout.bottomToggle.toolTip == "Nascondi il pannello in basso (⌃⌘T)"
+               && !layout.sessionsToggle.shown && layout.sessionsToggle.toolTip == "Mostra barra laterale (⌃⌘S)"
+               && layout.sessionsToggle.contentTintColor == SidebarPalette.quiet, "on and off follow the layout")
+        layout.showTerminal(false)
+        layout.showSidebar(true, sidebar, animated: false)
+        root.layoutSubtreeIfNeeded()
+        var pressed: [String] = []
+        for button in trio {
+            let counter = ActionCounter { pressed.append("\(button.kind)") }
+            button.target = counter
+            button.action = #selector(ActionCounter.fire(_:))
+            button.performClick(nil)
+            withExtendedLifetime(counter) {}
+            button.target = nil
+            button.action = nil
+        }
+        expect(pressed == ["sessions", "bottom", "panel"], "each button sends its action: \(pressed)")
+        // The panel's expand button: the panel takes the width beside the sessions, the chat and its
+        // tabs step aside; again, and everything is back.
+        let narrowPanel = inWindow(right).width
+        layout.panelExpanded = true
+        root.layoutSubtreeIfNeeded()
+        expect(near(inWindow(right).minX, inWindow(sidebar).maxX) && chat.isHidden && tabs.isHidden,
+               "expanded: the panel beside the sessions \(inWindow(right)) sidebar \(inWindow(sidebar))")
+        layout.panelExpanded = false
+        root.layoutSubtreeIfNeeded()
+        expect(near(inWindow(right).width, narrowPanel) && !chat.isHidden && !tabs.isHidden, "back: \(inWindow(right).width) vs \(narrowPanel)")
         var selected: Int?, closed: Int?, added = 0
         tabs.onSelect = { selected = $0 }
         tabs.onClose = { closed = $0 }
@@ -272,7 +307,7 @@ extension WindowChromeCheck {
         let points: [(String, NSPoint)] = [
             ("a tab's close button", closeButton.convert(NSPoint(x: closeButton.bounds.midX, y: closeButton.bounds.midY), to: nil)),
             ("+", inWindow(tabs.newTab).center), ("a tab", middle), ("the empty strip", empty),
-            ("the panel menu", panelToggle.center),
+            ("a toggle", frames[0].center),
         ]
         for (name, point) in points {
             for view in [root.hitTest(root.convert(point, from: nil)), tabs, drag(root)].compactMap({ $0 }) {
@@ -339,7 +374,7 @@ extension WindowChromeCheck {
         layout.refit()
         layout.showPanel(false)
         root.layoutSubtreeIfNeeded()
-        expect(right.isHidden && inWindow(chat).maxX == root.bounds.maxX && layout.panelEdge.isHidden && layout.panelToggle.toolTip == "Pannelli",
+        expect(right.isHidden && inWindow(chat).maxX == root.bounds.maxX && layout.panelEdge.isHidden && layout.panelToggle.toolTip == "Mostra il pannello laterale (⌥⌘B)",
                "closed panel: the chat runs to the edge")
         saved.sidebar = 260
         layout.refit()
@@ -389,4 +424,86 @@ final class ActionCounter: NSObject {
     let body: () -> Void
     init(_ body: @escaping () -> Void) { self.body = body }
     @objc func fire(_ sender: Any?) { body() }
+}
+
+extension WindowChromeCheck {
+    /// The side panel (founder, 2026-11-30): one panel, each open section a tab with its icon, «+»
+    /// lists every section with its keys and live counts, the tabs are remembered, the last one closed
+    /// closes nothing by itself (the window decides), a malformed saved value is a safe default.
+    static func sidePanelTabs() {
+        let host = ChatPanelHost(frame: NSRect(x: 0, y: 0, width: 360, height: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        WindowChrome.apply(window)
+        window.contentView = host
+        var tabs = ChatPanelTabs()
+        tabs.show(.changes)
+        tabs.show(.files)
+        tabs.show(.activity)
+        tabs.show(.files)
+        expect(tabs.open == [.changes, .files, .activity] && tabs.selected == .files, "tabs open side by side, a second open shows the same tab: \(tabs)")
+        host.show(tabs)
+        host.layoutSubtreeIfNeeded()
+        let views = host.strip.tabViews
+        expect(views.map(\.title.stringValue) == ["Modifiche", "File", "Attività in background"] && views[1].active && !views[0].active,
+               "one tab per open section, the shown one active: \(views.map(\.title.stringValue))")
+        expect(views.allSatisfy { $0.markWidth == 14 }, "each tab has its icon")
+        var chosen: [ChatSidePanel] = [], closed: [ChatSidePanel] = []
+        var menuAsked = 0, hidden = 0, expanded = 0
+        host.onSelect = { chosen.append($0) }
+        host.onClose = { closed.append($0) }
+        host.onMenu = { _ in menuAsked += 1 }
+        host.onHide = { hidden += 1 }
+        host.onExpand = { expanded += 1 }
+        views[2].onSelect?()
+        views[0].onClose?()
+        host.strip.newTab.performClick(nil)
+        host.hide.performClick(nil)
+        host.expand.performClick(nil)
+        expect(chosen == [.activity] && closed == [.changes] && menuAsked == 1 && hidden == 1 && expanded == 1,
+               "a tab, its ×, «+», hide and expand reach the window: \(chosen) \(closed) \(menuAsked) \(hidden) \(expanded)")
+        expect(host.clear.isHidden && host.hide.toolTip == "Nascondi il pannello laterale" && host.expand.toolTip == "Allarga il pannello", "clear only where it applies")
+        host.clearable = true
+        host.expanded = true
+        expect(!host.clear.isHidden && host.expand.toolTip == "Riduci il pannello", "clear on, expand says it shrinks back")
+        // Placing a section replaces the one before; the same view twice stays.
+        let a = NSView(), b = NSView()
+        host.place(a); host.place(b); host.place(b)
+        expect(host.content.subviews == [b] && host.placed === b && a.superview == nil, "one section shown at a time")
+        // The «+» menu: every section, a divider before the background activity, keys ⌥⌘1…5, counts.
+        var picked: ChatSidePanel?
+        let menu = ChatPanelHost.menu(counts: ChatPanelCounts(added: 12, removed: 3, running: 2), open: [.files]) { picked = $0 }
+        let items = menu.items.filter { !$0.isSeparatorItem }
+        expect(items.map { $0.identifier?.rawValue ?? "" } == ["panelChanges", "panelBrowser", "panelFiles", "panelTerminal", "panelActivity"]
+               && items.map(\.title).map { $0.components(separatedBy: "   ")[0] } == ["Modifiche", "Browser", "File", "Terminale", "Attività in background"]
+               && menu.items[4].isSeparatorItem, "the sections in order, a divider before the activity: \(menu.items.map(\.title))")
+        expect(items.map(\.keyEquivalent) == ["1", "2", "3", "4", "5"] && items.allSatisfy { $0.keyEquivalentModifierMask == [.command, .option] && $0.image != nil },
+               "keys and icons: \(items.map(\.keyEquivalent))")
+        expect(items[0].attributedTitle?.string == "Modifiche   +12 −3" && items[4].attributedTitle?.string == "Attività in background   2 in corso",
+               "live counts: \(items.map { $0.attributedTitle?.string ?? "" })")
+        expect(items[2].state == .on && items[0].state == .off, "the open section is checked")
+        let quiet = ChatPanelHost.menu(counts: ChatPanelCounts(), open: []) { _ in }
+        expect(quiet.items[0].attributedTitle?.string == "Modifiche" && quiet.items[5].attributedTitle?.string == "Attività in background", "no counts when zero")
+        _ = (items[3] as? FilterMenuItem).map { menu.performActionForItem(at: menu.index(of: $0)) }
+        expect(picked == .terminal, "a row opens its section")
+        // Closing: the right neighbour shows, then the left, then none.
+        var closing = ChatPanelTabs(open: [.changes, .files, .activity], selected: .files)
+        closing.close(.files)
+        expect(closing.selected == .activity, "the right neighbour")
+        closing.close(.activity)
+        expect(closing.selected == .changes, "then the left")
+        closing.close(.changes)
+        expect(closing.open.isEmpty && closing.selected == nil, "none left")
+        // Remembered across launches; a malformed or unknown saved value is a safe default.
+        let defaults = UserDefaults(suiteName: "earendel-panel-tabs-\(getpid())")!
+        defer { defaults.removePersistentDomain(forName: "earendel-panel-tabs-\(getpid())") }
+        tabs.save(defaults)
+        expect(ChatPanelTabs(defaults) == tabs, "read back as saved")
+        defaults.set(["files", "nonsense", "files", "terminal"], forKey: ChatPanelTabs.openKey)
+        defaults.set("gone", forKey: ChatPanelTabs.selectedKey)
+        let odd = ChatPanelTabs(defaults)
+        expect(odd.open == [.files, .terminal] && odd.selected == .files, "unknown left out, duplicates once: \(odd)")
+        defaults.set(42, forKey: ChatPanelTabs.openKey)
+        expect(ChatPanelTabs(defaults).open.isEmpty, "a malformed value: no tabs, no crash")
+        withExtendedLifetime(window) {}
+    }
 }
