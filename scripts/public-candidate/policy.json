@@ -1,0 +1,12 @@
+{
+  "refs": [
+    "refs/heads/main",
+    "refs/heads/ai/snellimento-chat",
+    "refs/heads/claude/refactor-tappa-0-fece5d",
+    "refs/tags/v0.1.0",
+    "refs/tags/v0.1.1",
+    "refs/tags/v0.1.2",
+    "refs/tags/v0.1.3"
+  ],
+  "emails": ["giuseppe@formray.io"]
+}
