@@ -2516,7 +2516,7 @@ impl<'e> Rt<'e> {
     /// chat and read back: the entries for the answer's `files` ([`media_entries`]). A file whose upload
     /// fails is left out; the others and the archive still go.
     /// Also the facts of each file handed over ([`media_fact`]), for «Files created».
-    /// A database, an archive or a binary file goes only when the `request` asked for one ([`hands_over`]).
+    /// Each goes only when the `request` asked for a file of its kind ([`hands_over`]).
     pub fn hand_over_media(&self, lp: &Value, turn: &Value, root: &std::path::Path, since: std::time::SystemTime, request: &str) -> R<(Vec<Value>, Vec<String>)> {
         let mut made = Vec::new();
         let mut facts = Vec::new();
