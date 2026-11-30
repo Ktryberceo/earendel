@@ -60,7 +60,10 @@ class El {
   matches(sel) { return sel.split(',').some((one) => matchOne(this, one.trim())); }
   closest(sel) { for (let n = this; n; n = n.parentElement) if (n.matches(sel)) return n; return null; }
   querySelectorAll(sel) { const out = []; const walk = (n) => n.children.forEach((c) => { if (c.matches(sel)) out.push(c); walk(c); }); walk(this); return out; }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelector(sel) {
+    if (sel.startsWith(':scope > ')) return this.children.find((c) => c.matches(sel.replace(/:scope > /g, ''))) || null;
+    return this.querySelectorAll(sel)[0] || null;
+  }
 }
 // A compound selector: tag, #id, .class, [attr], [attr^='v'], [attr$='v'], [attr=v], :only-child, :not(…).
 function simple(el, sel) {
@@ -127,7 +130,7 @@ function world(language) {
   const document = {
     readyState: 'loading', documentElement: html, head: new El('head'),
     createElement: (t) => new El(t), createElementNS: (_n, t) => new El(t), addEventListener() {},
-    getElementById: (id) => (id === 'message-input-container' ? composer : id === 'messages-container' ? root
+    getElementById: (id) => (id === 'message-input-container' ? composer : id === 'messages-container' ? root : id === message.id ? message
       : id === 'earendel-stack' ? composerParent.children.find((c) => c.id === 'earendel-stack') || null : null),
   };
   const Clock = class extends Date {};
@@ -211,12 +214,20 @@ for (const [language, words] of [
     // A step done: the host's closed grey line stays in the conversation, as written.
     const steps = collapsible(words.steps, () => '$ pytest');
     w.content.appendChild(steps.holder);
+    const note = language === 'en' ? 'I found the parser. I will add the tests.' : 'Ho trovato il parser. Aggiungo i test.';
+    const paragraph = w.content.appendChild(textEl('p', note, {dir: 'auto'}));
+    const nextSteps = collapsible(words.steps, () => '$ npm test');
+    w.content.appendChild(nextSteps.holder);
     // Done thinking: the header says how long.
     thought.button.children[0].text = words.done;
     thought.button.children[0].attrs.class = '';
     await w.poll({active: true, step: words.writing, plan: [], elapsed_ms: 80000});
     w.scan();
     assert.equal(head.children[0].textContent, words.done);
+    assert.equal(steps.holder.nextElementSibling, paragraph);
+    assert.equal(paragraph.nextElementSibling, nextSteps.holder);
+    assert.equal(paragraph.textContent, note);
+    assert.ok(!paragraph.hidden && !paragraph.classList.contains('earendel-activity-block'));
     assert.ok(!steps.holder.classList.contains('earendel-activity-block') && steps.button.getAttribute('aria-expanded') === 'false', 'a closed grey line in sight');
     assert.equal(w.lineText(), `${words.writing} · 1 min 20 s`);
     assert.equal(w.message.querySelectorAll('.earendel-live-line').length, 1, 'one live line, however often the page is scanned');
@@ -224,9 +235,13 @@ for (const [language, words] of [
     // The delivery replaces the live view (developer_runtime/answer.rs): result first, then the closed line.
     w.content.children.slice().forEach((c) => c.remove());
     w.content.appendChild(textEl('p', 'main.py adds the numbers in a CSV.'));
-    w.content.appendChild(collapsible(words.job, () => '').holder);
+    const record = collapsible(words.job, () => note);
+    w.content.appendChild(record.holder);
     w.scan();
     assert.equal(w.live(), null, 'the live line goes with the delivery');
+    assert.ok(!w.content.textContent.includes(note), 'only the delivery is visible');
+    const details = await w.window.__earendelPanelTranscript.details(w.message.id, 'chat-1');
+    assert.ok(details.includes(note), 'the native activity panel reads the note from the job record');
     assert.equal(w.message.querySelector('.earendel-thought'), null, 'nothing of the live part is left');
     await w.poll({active: false});
     w.scan();

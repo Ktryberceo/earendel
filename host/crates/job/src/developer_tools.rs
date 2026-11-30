@@ -307,6 +307,9 @@ pub fn open_tools() -> &'static Value {
                     "description": "Optional: how the person uses it beyond the command that starts it: a service's routes (METHOD /path), a library's import and one call (at most 300 characters)."});
             }
             for tool in list.iter_mut() {
+                if tool["function"]["name"] == "update_plan" {
+                    tool["function"]["parameters"]["properties"]["note"] = json!({"type": "string", "description": "Optional short progress note for the person."});
+                }
                 if tool["function"]["name"] == "run_command" {
                     let properties = &mut tool["function"]["parameters"]["properties"];
                     properties["command"]["description"] = json!("Command line, e.g. cargo run -- --count 3 or python3 main.py data.csv | head.");
@@ -486,7 +489,7 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 20] = [
     ("install_package", &["name"], &["ecosystem"]),
     ("observe_app", &[], &["seconds", "keys", "screen", "screen_after"]),
     ("check_web", &[], &["steps", "path"]),
-    ("update_plan", &["steps"], &[]),
+    ("update_plan", &["steps"], &["note"]),
     ("read_skill", &["name"], &[]),
     ("finish", &["summary"], &["memory", "not_run", "how_to_use"]),
     ("delegate", crate::developer_subagent::ARGUMENTS.0, crate::developer_subagent::ARGUMENTS.1),

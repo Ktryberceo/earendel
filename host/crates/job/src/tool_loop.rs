@@ -2252,7 +2252,7 @@ impl Job {
         if name == "update_plan" {
             if let Some(steps) = arguments["steps"].as_str() {
                 let parsed = pyobj::loads(&s(steps), &pyobj::Loads::default()).map_err(|_| JobError::value("invalid_arguments"))?;
-                arguments = dict(vec![("steps", parsed)]);
+                arguments["steps"] = parsed;
             }
         }
         // A build part's files (a list) and check (an object) are structured (developer_builder.rs).
@@ -2568,6 +2568,14 @@ impl Job {
         if let Some(sink) = h.live_sink {
             let _ = sink.call_sync(vec![s(kind), s(t)], Map::new());
         }
+    }
+
+    fn assistant_note(&self, h: &Host<'_>, turn: i64, note: &Value) {
+        let Some(body) = note.as_str().filter(|s| !s.trim().is_empty()) else { return };
+        if let Some(journal) = self.journal() {
+            journal.assistant_note(turn, body);
+        }
+        self.live(h, "assistant_note", body);
     }
 
     /// Every check run so far (run_check, the finish's own) passed at its latest run for its profile
@@ -3346,6 +3354,7 @@ impl Job {
                     t.plan_revision
                 });
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("plan")), ("plan", plan.clone())]));
+                self.assistant_note(h, turn, get(arguments, "note"));
                 if let Some(sink) = h.live_sink {
                     let _ = sink.call_sync(vec![s("plan"), json!({"revision": revision, "steps": plan})], Map::new());
                 }
@@ -6771,6 +6780,7 @@ impl Job {
             }
             no_tool_streak = 0;
             self.tl(|t| t.last_prose = None);
+            self.assistant_note(h, turn, get(&reply, "content"));
             let assistant = dict(vec![("role", s("assistant")), ("content", s(&content)), ("tool_calls", Value::Array(calls.clone()))]);
             // Ollama's Qwen renderers read earlier reasoning only from this field: without it the
             // model sees itself acting without thinking (Qwen3.8 preserves thinking by default).
