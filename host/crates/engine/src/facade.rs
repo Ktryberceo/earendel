@@ -3355,19 +3355,23 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         Ok(s) => s,
         Err(e) => return done(&format!("llama-server: {e}")),
     };
-    let watch = sent.socket().ok().map(|socket| http::Watch::start(peer.clone(), socket, None));
+    let watch = sent.socket().ok().map(|socket| http::Watch::start(peer.clone(), socket, Some(silence(inner, id))));
     if let Ok(socket) = sent.socket() {
         inner.warming.attach(ticket, socket);
     }
+    let stalled = || watch.as_ref().is_some_and(|w| w.ended() == http::Ended::TimeLimit);
+    let failure = || Response::error(504, tr(STALL_TEXT).trim_start().trim_matches('_'));
     let mut up = match sent.response() {
         Ok(u) if u.status == 200 => u,
         Ok(u) => return done(&format!("llama-server answered {}", u.status)),
+        Err(_) if stalled() => return failure(),
         Err(e) => return done(&format!("llama-server: {e}")),
     };
     let mut usage = slots::Usage::default();
     // A read that ends with no [DONE] and no finish_reason (the model's server went away) is not a
     // slot read to the end: it is not saved as one.
     let mut complete = false;
+    let mut processed = None;
     loop {
         match up.line() {
             Ok(Some(line)) => {
@@ -3378,14 +3382,24 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 complete |= v["choices"][0]["finish_reason"].is_string();
-                match crate::prewarm::progress_of(&v) {
-                    Some(p) => inner.reading.set(id, p, true),
-                    None => usage = usage.merge(slots::Usage::of(&v)),
+                if let Some(p) = crate::prewarm::progress_of(&v) {
+                    if processed.is_none_or(|last| p.processed > last) {
+                        if let Some(w) = &watch {
+                            w.touch();
+                        }
+                        processed = Some(p.processed);
+                    }
+                    inner.reading.set(id, p, true);
+                } else {
+                    usage = usage.merge(slots::Usage::of(&v));
                 }
             }
             Ok(None) => break,
             Err(_) => break,
         }
+    }
+    if stalled() {
+        return failure();
     }
     drop(watch);
     if inner.warming.cancelled(ticket) || usage.prompt <= 0 || !complete {
