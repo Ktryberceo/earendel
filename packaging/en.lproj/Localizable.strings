@@ -2169,3 +2169,6 @@
 "Usa la versione sul disco" = "Use the Version on Disk";
 "Questo file ha fini riga miste: è aperto in sola lettura per non cambiarle." = "This file mixes line endings: it is open read-only so they stay as they are.";
 "Fini riga miste: sola lettura" = "Mixed line endings: read-only";
+
+"Salva ferma prima Arc in questo progetto. Se il lavoro non si ferma, il file resta aperto." = "Save first stops Arc in this project. If the work does not stop, the file stays open.";
+"Salvataggio sospeso. Controlla che Arc abbia finito e riprova." = "Saving paused. Check that Arc has finished and try again.";

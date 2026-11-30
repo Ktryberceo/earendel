@@ -287,7 +287,7 @@ enum ProjectPanelCheck {
         var readOnly = false
         var wrap = false
         var saved = 0
-        func open(text: String, name: String, readOnly: Bool, wrap: Bool) { shown = text; opened.append(name); self.readOnly = readOnly; self.wrap = wrap }
+        func open(text: String, name: String, readOnly: Bool, wrap: Bool, dirty: Bool) { shown = text; opened.append(name); self.readOnly = readOnly; self.wrap = wrap }
         func replace(text: String) { shown = text; replaced.append(text) }
         /// True: the text is given later (`deliver`), as the real page answers.
         var deferred = false
@@ -345,10 +345,15 @@ enum ProjectPanelCheck {
         expect(!ProjectFileGuard.writable(project.appendingPathComponent("cartella-link/altro.txt"), project: project), "through a linked folder: refused")
         expect(!ProjectFileGuard.writable(project.appendingPathComponent("src"), project: project), "a folder: refused")
         expect(!ProjectFileGuard.writable(project.appendingPathComponent("src/nuovo.py"), project: project), "a file that is not there: refused")
+        expect(!ProjectFileGuard.writable(project.appendingPathComponent("cartella-link/missing.txt"), project: project, allowMissing: true),
+               "a deleted leaf through a linked parent cannot be recreated")
+        let dangling = project.appendingPathComponent("dangling")
+        try! manager.createSymbolicLink(at: dangling, withDestinationURL: outside.appendingPathComponent("missing.txt"))
+        expect(!ProjectFileGuard.writable(dangling, project: project, allowMissing: true), "a dangling link cannot be recreated")
         // The page's messages: their shape is checked, a malformed one is dropped.
-        expect(EditorMessage(["type": "save", "text": "x"]) == .save("x") && EditorMessage(["type": "dirty", "dirty": true]) == .dirty(true)
+        expect(EditorMessage(["type": "save", "text": "x"]) == .save("x") && EditorMessage(["type": "edit", "text": "x"]) == .edit("x")
                && EditorMessage(["type": "ready"]) == .ready && EditorMessage(["type": "wrap", "wrap": false]) == .wrap(false), "well-formed messages")
-        for bad: Any in ["save", ["type": 3], ["type": "save"], ["type": "save", "text": 4], ["type": "dirty", "dirty": "yes"], ["type": "run", "code": "x"], NSNull()] {
+        for bad: Any in ["save", ["type": 3], ["type": "save"], ["type": "save", "text": 4], ["type": "edit", "text": false], ["type": "run", "code": "x"], NSNull()] {
             expect(EditorMessage(bad) == nil, "malformed message dropped: \(bad)")
         }
         // An edit, a save, the read-only rule while Arc works.
@@ -359,7 +364,7 @@ enum ProjectPanelCheck {
         guard case .text(let text, let ends) = EditorText.kind(of: inside) else { return expect(false, "app.py is text") }
         editor.open(inside, project: project, text: text, ends: ends)
         expect(page.shown == "print(1)\n" && ends == .crlf && !editor.dirty, "opened clean, LF shown")
-        editor.handle(.dirty(true))
+        editor.handle(.edit("draft"))
         expect(editor.dirty && dots == [true], "an edit: the dot")
         editor.arcWorking = true
         expect(page.readOnly, "Arc works: read-only")
@@ -389,7 +394,7 @@ enum ProjectPanelCheck {
         editor.askLeave = { _, may in asked += 1; cancellable.append(may); return .cancel }
         editor.confirmLeave { left += 1 }
         expect(asked == 0 && left == 1, "no edit: leaves without asking")
-        editor.handle(.dirty(true))
+        editor.handle(.edit("draft"))
         editor.confirmLeave { left += 1 }
         expect(asked == 1 && left == 1 && editor.dirty, "Cancel: stays, edit kept")
         editor.askLeave = { _, _ in asked += 1; return .discard }
@@ -398,15 +403,15 @@ enum ProjectPanelCheck {
         editor.confirmLeave { left += 1 }
         expect(asked == 2 && left == 2 && !editor.dirty && (try! Data(contentsOf: inside)) == Data("print(2)\r\n".utf8), "Don't Save: leaves, file untouched")
         expect(page.shown == "print(2)\n" && page.saved == savedBefore + 1, "Don't Save: the page shows the disk's text again, clean")
-        editor.handle(.dirty(true))
         page.shown = "print(3)\n"
+        editor.handle(.edit(page.shown))
         editor.askLeave = { _, _ in asked += 1; return .save }
         editor.confirmLeave { left += 1 }
         expect(asked == 3 && left == 3 && (try! Data(contentsOf: inside)) == Data("print(3)\r\n".utf8), "Save: written, then leaves")
         // Another chat while edited: Save or Don't Save only; the page answers later and the save
         // still lands in the file chosen, after the editor moved on.
-        editor.handle(.dirty(true))
         page.shown = "print(33)\n"
+        editor.handle(.edit(page.shown))
         page.deferred = true
         editor.askLeave = { _, may in cancellable.append(may); return .save }
         editor.confirmLeave(cancellable: false) { left += 1; editor.close() }
@@ -422,7 +427,7 @@ enum ProjectPanelCheck {
         expect(editor.checkDisk() == .unchanged, "nothing new: nothing done")
         var conflicts = 0
         editor.askConflict = { _ in conflicts += 1; return .keepMine }
-        editor.handle(.dirty(true))
+        editor.handle(.edit("draft"))
         try! Data("print(5)\r\n".utf8).write(to: inside)
         let replacedBefore = page.replaced.count
         expect(editor.checkDisk() == .kept && conflicts == 1 && editor.dirty && page.replaced.count == replacedBefore, "edited: asked, mine kept")
@@ -431,14 +436,14 @@ enum ProjectPanelCheck {
         try! Data("print(6)\r\n".utf8).write(to: inside)
         expect(editor.checkDisk() == .took && conflicts == 2 && !editor.dirty && page.replaced.last == "print(6)\n", "edited: the disk's version taken")
         // ⌘S after the file changed on disk (Arc finished between two refreshes): asked first.
-        editor.handle(.dirty(true))
+        editor.handle(.edit("draft"))
         Thread.sleep(forTimeInterval: 1.1)
         try! Data("print(7)\r\n".utf8).write(to: inside)
         editor.askConflict = { _ in conflicts += 1; return .takeDisk }
         editor.handle(.save("print(mine)\n"))
         expect(conflicts == 3 && (try! Data(contentsOf: inside)) == Data("print(7)\r\n".utf8) && page.shown == "print(7)\n" && !editor.dirty,
                "save over a newer file: asked, the disk's version taken, nothing overwritten")
-        editor.handle(.dirty(true))
+        editor.handle(.edit("draft"))
         Thread.sleep(forTimeInterval: 1.1)
         try! Data("print(8)\r\n".utf8).write(to: inside)
         editor.askConflict = { _ in conflicts += 1; return .keepMine }
@@ -448,6 +453,10 @@ enum ProjectPanelCheck {
         page.shown = ""
         expect(editor.reopen() && page.shown == "print(mine)\n" && !editor.dirty, "a reloaded page gets the file again")
         try! manager.removeItem(at: inside)
+        editor.handle(.edit("draft"))
+        expect(editor.checkDisk() == .kept && editor.save("recovered\n") && (try? Data(contentsOf: inside)) == Data("recovered\r\n".utf8),
+               "a deleted edited file is recreated with its line endings")
+        try? manager.removeItem(at: inside)
         expect(editor.checkDisk() == .gone && editor.file == nil, "the file is gone: the editor closes it")
     }
 
@@ -497,6 +506,38 @@ enum ProjectPanelCheck {
         let undone = js("return EarendelEditor.text()") as? String ?? ""
         expect(typed.contains("XYZ") && view.editor.dirty, "typing edits the file and sets the dot")
         expect(handled && !undone.contains("XYZ"), "Edit › Undo (⌘Z) undoes in the editor")
+        _ = js("EarendelEditor.focus(); document.execCommand('insertText', false, 'first'); document.execCommand('insertText', false, 'latest'); return 1")
+        let draft = js("return EarendelEditor.text()") as? String
+        view.webViewWebContentProcessDidTerminate(view.web!)
+        wait(15) { view.isReady && (js("return EarendelEditor.text()") as? String) == draft }
+        expect(draft?.contains("firstlatest") == true && (js("return EarendelEditor.text()") as? String) == draft
+               && view.editor.dirty && (js("return EarendelEditor.isDirty()") as? Bool) == true,
+               "reloading restores every unsaved edit and the unsaved mark")
+        guard let quit = view.editor.quitAlert(running: true) else { return expect(false, "a dirty editor asks before quitting") }
+        expect(quit.buttons.map(\.title) == [L("Salva"), L("Non salvare"), L("Annulla")]
+               && quit.messageText.contains(file.lastPathComponent) && quit.informativeText.contains(L("Arc sta ancora lavorando.")),
+               "one quit sheet covers the open edit and the running job")
+        func answer(_ response: NSApplication.ModalResponse) -> Bool {
+            var permitted = false
+            view.editor.answerQuit(response, stopWork: { _ in expect(false, "no Stop for this choice") }) { permitted = $0 }
+            return permitted
+        }
+        expect(!answer(.alertThirdButtonReturn) && view.editor.dirty, "Cancel keeps the edit")
+        expect(answer(.alertSecondButtonReturn) && (try? String(contentsOf: file)) == text, "Don't Save leaves the disk alone")
+        view.editor.arcWorking = true
+        let lockedSheet = view.editor.quitAlert(running: true)
+        expect(lockedSheet?.buttons.first?.isEnabled == true, "Save can stop the job before writing")
+        var allowed = false
+        var stopped: ((Bool) -> Void)?
+        view.editor.answerQuit(.alertFirstButtonReturn, stopWork: { stopped = $0 }) { allowed = $0 }
+        expect(stopped != nil && !allowed && view.editor.draft == draft && (try? String(contentsOf: file)) == text,
+               "Save waits for confirmation before writing")
+        stopped?(false)
+        expect(!allowed && view.editor.draft == draft && (try? String(contentsOf: file)) == text,
+               "an unconfirmed stop keeps the window and draft")
+        view.editor.answerQuit(.alertFirstButtonReturn, stopWork: { $0(true) }) { allowed = $0 }
+        expect(allowed && !view.editor.dirty && (try? String(contentsOf: file)) == draft,
+               "a confirmed stop saves the restored edit before quitting")
         view.editor.arcWorking = true
         wait(0.3) { false }
         expect(js("return document.querySelector('.cm-content').getAttribute('contenteditable')") as? String == "false"
@@ -564,7 +605,7 @@ enum ProjectPanelCheck {
         expect(!panel.editor.isHidden && panel.editor.editor.file?.lastPathComponent == "a.swift", "a Swift file in the editor")
         var dot: [Bool] = []
         panel.onUnsavedChange = { dot.append($0) }
-        panel.editor.editor.handle(.dirty(true))
+        panel.editor.editor.handle(.edit("draft"))
         expect(panel.unsaved && dot == [true], "edited: the panel knows, the window puts the dot on the tab")
         panel.editor.describe()
         expect(panel.editor.name.stringValue == "● a.swift" && panel.editor.saveButton.isEnabled, "the bar: dot and Save")

@@ -74,7 +74,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Relaunch.onMain { sender.reply(toApplicationShouldTerminate: true) }
             }.resume()
         }
-        if quitNeedsQuestion(runningTurns: chat.arcActivity.runningTurns, relaunching: Relaunch.underway) {
+        let running = quitNeedsQuestion(runningTurns: chat.arcActivity.runningTurns, relaunching: Relaunch.underway)
+        if !Relaunch.underway, let alert = chat.fileEditor.quitAlert(running: running) {
+            ConfirmAction.present(alert, on: chat.window) { response in
+                self.chat.fileEditor.answerQuit(response, stopWork: self.chat.stopEditorWork) { allowed in
+                    guard allowed else { sender.reply(toApplicationShouldTerminate: false); return }
+                    if running { self.chat.showStopping() }
+                    finishQuit()
+                }
+            }
+        } else if running {
             let alert = NSAlert()
             alert.messageText = L("Arc sta ancora lavorando.")
             alert.informativeText = L("Se esci da Earendel, il lavoro in corso si ferma.")
@@ -108,13 +117,22 @@ private func focusExistingCopy() -> Bool {
 /// «Riavvia ora» after a language change: a new copy through LaunchServices, then this one quits
 /// (Relaunch.swift says why a child process cannot do it).
 func relaunch() {
-    Relaunch.start(failed: { error in
-        NSLog("Earendel: relaunch refused: %@", error.localizedDescription)
-        let alert = NSAlert()
-        alert.messageText = L("Earendel non si è riaperto da solo.")
-        alert.informativeText = L("Esci da Earendel e riaprilo: la nuova lingua vale da lì.")
-        alert.runModal()
-    })
+    func start() {
+        Relaunch.start(failed: { error in
+            NSLog("Earendel: relaunch refused: %@", error.localizedDescription)
+            let alert = NSAlert()
+            alert.messageText = L("Earendel non si è riaperto da solo.")
+            alert.informativeText = L("Esci da Earendel e riaprilo: la nuova lingua vale da lì.")
+            alert.runModal()
+        })
+    }
+    if let chat = ChatWindow.current, let alert = chat.fileEditor.quitAlert(running: chat.arcActivity.runningTurns > 0) {
+        ConfirmAction.present(alert, on: chat.window) { response in
+            chat.fileEditor.answerQuit(response, stopWork: chat.stopEditorWork) { allowed in if allowed { start() } }
+        }
+    } else {
+        start()
+    }
 }
 
 private func installMenus() {
@@ -320,6 +338,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private let pages = WorkspacePages()
     /// The project panel: the session's files and the terminals (ProjectPanel.swift).
     private let rightColumn = ProjectPanelView(frame: .zero)
+    var fileEditor: FileEditor { rightColumn.editor.editor }
     private let panelHost = ChatPanelHost()
     /// The side panel's open sections and the shown one, remembered across launches.
     private var panelTabs = ChatPanelTabs(.standard)
@@ -592,9 +611,25 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     /// The red button while Arc works: closing this window quits Earendel, so the quit asks its
     /// question (applicationShouldTerminate) and the window stays when the person cancels.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard quitNeedsQuestion(runningTurns: arcActivity.runningTurns, relaunching: Relaunch.underway) else { return true }
+        guard fileEditor.dirty || quitNeedsQuestion(runningTurns: arcActivity.runningTurns, relaunching: Relaunch.underway) else { return true }
         NSApp.terminate(nil)
         return false
+    }
+
+    /// The chat's own Stop must succeed, and a fresh session list must confirm this project is idle.
+    func stopEditorWork(_ done: @escaping (Bool) -> Void) {
+        guard let chat = shownChat else { return done(false) }
+        runChatStop(in: webView, chat: chat) { code in
+            guard code == 200 else { return done(false) }
+            self.client.request("GET", "/earendel/sessions") { code, value in
+                guard code == 200, self.shownChat == chat, let rows = value?["sessions"] as? [[String: Any]],
+                      let row = rows.first(where: { $0["chat_id"] as? String == chat }),
+                      let project = row["project"] as? String, !project.isEmpty,
+                      let state = row["state"] as? String, ["idle", "done", "failed", "unread"].contains(state)
+                else { return done(false) }
+                done(!rows.contains { $0["project"] as? String == project && $0["state"] as? String == "working" })
+            }
+        }
     }
 
     /// «Fermo Arc…» over the window while the quit waits for the host to stop the work.

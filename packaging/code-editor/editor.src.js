@@ -5,7 +5,7 @@
 // Swift → page: EarendelEditor.open / replace / text / setReadOnly / setWrap / theme / markSaved /
 // find / gotoLine, called with callAsyncJavaScript arguments (never text pasted into a script).
 // Page → Swift: window.webkit.messageHandlers.earendelEditor.postMessage({type, ...}) with only
-// {type: "ready"}, {type: "dirty", dirty: Bool} and {type: "save", text: String}.
+// {type: "ready"}, {type: "edit", text: String, documentID: String} and {type: "save", text: String}.
 //
 // `tokens` and `languageOf` need no DOM, so tests/test_code_editor.cjs runs them in Node.
 
@@ -161,15 +161,10 @@ const wrapping = new Compartment();
 const phrases = new Compartment();
 let view = null;
 let dirty = false;
+let documentID = "";
 
 function post(message) {
   try { window.webkit.messageHandlers.earendelEditor.postMessage(message); } catch (e) { /* outside the app */ }
-}
-
-function setDirty(value) {
-  if (dirty === value) return;
-  dirty = value;
-  post({ type: 'dirty', dirty });
 }
 
 function baseExtensions() {
@@ -178,14 +173,17 @@ function baseExtensions() {
     indentOnInput(), bracketMatching(), rectangularSelection(), highlightActiveLine(), highlightSelectionMatches(),
     syntaxHighlighting(highlighter), indentUnit.of('    '),
     keymap.of([
-      { key: 'Mod-s', run: () => { post({ type: 'save', text: view.state.sliceDoc() }); return true; } },
+      { key: 'Mod-s', run: () => { post({ type: 'save', documentID, text: view.state.sliceDoc() }); return true; } },
       { key: 'Mod-l', run: openGotoLine },
       { key: 'Alt-z', run: () => { setWrap(!wrapped); post({ type: 'wrap', wrap: wrapped }); return true; } },
       ...searchKeymap, ...foldKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab,
     ]),
     language.of([]), readOnly.of([]), wrapping.of([]), phrases.of([]),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged && !update.transactions.some((tr) => tr.annotation(external))) setDirty(true);
+      if (update.docChanged && !update.transactions.some((tr) => tr.annotation(external))) {
+        dirty = true;
+        post({ type: 'edit', documentID, text: update.state.sliceDoc() });
+      }
     }),
   ];
 }
@@ -211,7 +209,8 @@ export function open(text, name, options = {}) {
   });
   locked = !!options.readOnly;
   wrapped = !!options.wrap;
-  dirty = false;
+  dirty = !!options.dirty;
+  documentID = options.documentID;
   view.scrollDOM.scrollTop = 0;
   return languageOf(name);
 }

@@ -112,10 +112,10 @@ enum EditorText {
 // MARK: - Where a save may write
 
 enum ProjectFileGuard {
-    /// True when `file` may be written: an existing regular file, not a link, inside `project`
+    /// True when `file` may be written: a regular file (or a missing leaf when recreating), inside `project`
     /// with no link on the way (the tree shows links as files and never follows them; a save does
     /// not either). Both sides are resolved with realpath, so /var and /private/var agree.
-    static func writable(_ file: URL, project: URL) -> Bool {
+    static func writable(_ file: URL, project: URL, allowMissing: Bool = false) -> Bool {
         guard let root = realPath(project) else { return false }
         let base = project.standardizedFileURL.path
         let path = file.standardizedFileURL.path
@@ -125,11 +125,12 @@ enum ProjectFileGuard {
         for part in path.dropFirst(base.count + 1).split(separator: "/") {
             walked += "/" + part
             var info = stat()
-            guard lstat(walked, &info) == 0 else { return false }
-            if (info.st_mode & S_IFMT) == S_IFLNK { return false }
+            if lstat(walked, &info) != 0 {
+                guard allowMissing, walked == path, errno == ENOENT else { return false }
+            } else if (info.st_mode & S_IFMT) != (walked == path ? S_IFREG : S_IFDIR) {
+                return false
+            }
         }
-        var info = stat()
-        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return false }
         guard let parent = realPath(file.deletingLastPathComponent()) else { return false }
         return parent == root || parent.hasPrefix(root + "/")
     }
@@ -146,7 +147,7 @@ enum ProjectFileGuard {
 /// What the editor page may say; anything else is dropped with one log line.
 enum EditorMessage: Equatable {
     case ready
-    case dirty(Bool)
+    case edit(String)
     case save(String)
     case wrap(Bool)
 
@@ -157,9 +158,9 @@ enum EditorMessage: Equatable {
         }
         switch type {
         case "ready": self = .ready
-        case "dirty":
-            guard let dirty = value["dirty"] as? Bool else { NSLog("Earendel: editor dirty message without a flag ignored"); return nil }
-            self = .dirty(dirty)
+        case "edit":
+            guard let text = value["text"] as? String else { return nil }
+            self = .edit(text)
         case "save":
             guard let text = value["text"] as? String else { NSLog("Earendel: editor save message without text ignored"); return nil }
             self = .save(text)
@@ -183,7 +184,7 @@ enum ConflictChoice: Equatable { case keepMine, takeDisk }
 /// The editor page as the rules see it (the WKWebView, or a fake in the checks). Calls reach the
 /// page in the order they are made.
 protocol EditorPage: AnyObject {
-    func open(text: String, name: String, readOnly: Bool, wrap: Bool)
+    func open(text: String, name: String, readOnly: Bool, wrap: Bool, dirty: Bool)
     func replace(text: String)
     func currentText(_ done: @escaping (String?) -> Void)
     func setReadOnly(_ value: Bool)
@@ -223,7 +224,10 @@ final class FileEditor {
     let page: EditorPage
     private(set) var file: URL?
     private(set) var project: URL?
-    private(set) var dirty = false { didSet { if dirty != oldValue { onDirtyChange?(dirty) } } }
+    private(set) var draft: String? {
+        didSet { if (oldValue == nil) != (draft == nil) { onDirtyChange?(dirty) } }
+    }
+    var dirty: Bool { draft != nil }
     private(set) var ends = LineEnds.lf
     private(set) var stamp: DiskStamp?
     /// The last refusal or failure of a save, for the bar's one line; nil when the last save worked.
@@ -251,13 +255,13 @@ final class FileEditor {
         self.project = project
         self.ends = ends
         stamp = DiskStamp(file)
-        dirty = false
+        draft = nil
         problem = nil
-        page.open(text: text, name: file.lastPathComponent, readOnly: locked, wrap: wrap)
+        page.open(text: text, name: file.lastPathComponent, readOnly: locked, wrap: wrap, dirty: false)
         onChange?()
     }
 
-    /// The open file again from disk (the page was reloaded, or an edit was dropped).
+    /// The open file again from disk after accepting the disk version.
     @discardableResult
     func reopen() -> Bool {
         guard let file, case .text(let text, let ends) = EditorText.kind(of: file) else { close(); return false }
@@ -265,11 +269,19 @@ final class FileEditor {
         return true
     }
 
+    func restorePage() {
+        if let file, let draft {
+            page.open(text: draft, name: file.lastPathComponent, readOnly: locked, wrap: wrap, dirty: true)
+        } else if file != nil {
+            reopen()
+        }
+    }
+
     /// The editor no longer shows a file (a folder, an image, nothing chosen).
     func close() {
         file = nil
         stamp = nil
-        dirty = false
+        draft = nil
         problem = nil
         onChange?()
     }
@@ -277,7 +289,7 @@ final class FileEditor {
     func handle(_ message: EditorMessage) {
         switch message {
         case .ready: break
-        case .dirty(let value): if file != nil { dirty = value }
+        case .edit(let text): if file != nil { draft = text }
         case .save(let text): _ = save(text)
         case .wrap(let value): wrap = value
         }
@@ -288,7 +300,7 @@ final class FileEditor {
         guard let target else { return L("Nessun file aperto.") }
         if arcWorking { return L("Arc sta lavorando a questo progetto: il file si può salvare quando ha finito.") }
         if target.ends == .mixed { return L("Questo file ha fini riga miste: è aperto in sola lettura per non cambiarle.") }
-        guard let project = target.project, ProjectFileGuard.writable(target.file, project: project) else {
+        guard let project = target.project, ProjectFileGuard.writable(target.file, project: project, allowMissing: dirty) else {
             return L("Questo file non si può salvare da qui: è fuori dal progetto o è un collegamento.")
         }
         return nil
@@ -308,7 +320,7 @@ final class FileEditor {
             return false
         }
         guard let target else { return false }
-        if current, DiskStamp(target.file) != stamp, askConflict(target.file.lastPathComponent) == .takeDisk {
+        if current, let disk = DiskStamp(target.file), disk != stamp, askConflict(target.file.lastPathComponent) == .takeDisk {
             reopen()
             return false
         }
@@ -324,20 +336,16 @@ final class FileEditor {
         guard target.file == file else { return true }
         stamp = DiskStamp(target.file)
         problem = nil
-        dirty = false
+        draft = nil
         page.markSaved()
         onChange?()
         return true
     }
 
-    /// Save as the bar's button or a prompt asks: the page's text, then the write.
+    /// A toolbar or prompt save uses the latest edit, even while the web process is restarting.
     func saveCurrent(_ done: @escaping (Bool) -> Void = { _ in }) {
-        let target = self.target
-        if let refusal = refusal(target) { problem = refusal; onChange?(); done(false); return }
-        page.currentText { [weak self] text in
-            guard let self, let text else { done(false); return }
-            done(self.save(text, to: target))
-        }
+        guard let draft else { done(false); return }
+        done(save(draft))
     }
 
     /// Before the open file leaves (another file, another chat, the Files tab closing): with no
@@ -354,12 +362,10 @@ final class FileEditor {
             proceed()
         case .save, .cancel:
             if !cancellable {
-                // The page's text is asked for before anything else reaches the page.
-                page.currentText { [weak self] text in
-                    guard let text else { NSLog("Earendel: edit of %@ lost: the page gave no text", target.file.path); return }
-                    if self?.save(text, to: target) != true { NSLog("Earendel: edit of %@ not saved on leaving", target.file.path) }
+                if let draft, !save(draft, to: target) {
+                    NSLog("Earendel: edit of %@ not saved on leaving", target.file.path)
                 }
-                dirty = false
+                draft = nil
                 proceed()
                 return
             }
@@ -369,7 +375,7 @@ final class FileEditor {
 
     /// Don't Save: the page shows the file as it is on disk again, clean.
     private func dropEdit() {
-        dirty = false
+        draft = nil
         if let file, case .text(let text, _) = EditorText.kind(of: file) {
             page.replace(text: text)
             stamp = DiskStamp(file)
@@ -388,7 +394,7 @@ final class FileEditor {
         let now = DiskStamp(file)
         guard now != stamp else { return .unchanged }
         guard now != nil, case .text(let text, let ends) = EditorText.kind(of: file) else {
-            // Gone or no longer text: an edit stays on screen (the person may copy it), else closed.
+            // Gone or no longer text: an edit stays on screen (the person may save it again if deleted), else closed.
             if dirty { stamp = now; return .kept }
             close()
             return .gone
@@ -401,11 +407,51 @@ final class FileEditor {
         }
         if ends != self.ends { self.ends = ends; page.setReadOnly(locked) }
         stamp = now
-        dirty = false
+        draft = nil
         page.replace(text: text)
         page.markSaved()
         onChange?()
         return edited ? .took : .reloaded
+    }
+}
+
+/// The quit sheet includes a running job in the same decision as the unsaved file.
+extension FileEditor {
+    func quitAlert(running: Bool) -> NSAlert? {
+        guard dirty, let file else { return nil }
+        let alert = NSAlert()
+        alert.messageText = L("Salvare le modifiche a «\(file.lastPathComponent)»?")
+        alert.informativeText = L("Se non salvi, le modifiche vanno perse.")
+        if running {
+            alert.informativeText += "\n\n" + L("Arc sta ancora lavorando.") + " " + L("Se esci da Earendel, il lavoro in corso si ferma.")
+        }
+        let save = alert.addButton(withTitle: L("Salva"))
+        if arcWorking {
+            alert.informativeText += "\n\n" + L("Salva ferma prima Arc in questo progetto. Se il lavoro non si ferma, il file resta aperto.")
+        } else if let reason = refusal() {
+            alert.informativeText += "\n\n" + reason
+            save.isEnabled = false
+        }
+        alert.addButton(withTitle: L("Non salvare"))
+        alert.addButton(withTitle: L("Annulla"))
+        return alert
+    }
+
+    func answerQuit(_ response: NSApplication.ModalResponse, stopWork: (@escaping (Bool) -> Void) -> Void,
+                    done: @escaping (Bool) -> Void) {
+        guard response == .alertFirstButtonReturn else { return done(response == .alertSecondButtonReturn) }
+        guard let draft else { return done(true) }
+        guard arcWorking else { return done(save(draft)) }
+        let chosenFile = file
+        stopWork { confirmed in
+            guard confirmed, self.file == chosenFile, self.draft == draft else {
+                self.problem = L("Salvataggio sospeso. Controlla che Arc abbia finito e riprova.")
+                self.onChange?()
+                return done(false)
+            }
+            self.arcWorking = false
+            done(self.save(draft))
+        }
     }
 }
 
@@ -420,6 +466,7 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
     let saveButton = NSButton()
     private(set) var web: WKWebView?
     private(set) lazy var editor = FileEditor(page: self)
+    private var documentID = UUID().uuidString
     private var ready = false
     /// The page said ready before: a later ready is a reloaded page, which gets the file again.
     private var readyBefore = false
@@ -489,12 +536,14 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         let file = editor.file?.lastPathComponent ?? ""
         name.stringValue = editor.dirty ? "● " + file : file
         name.toolTip = editor.dirty ? L("Modifiche non salvate") : editor.file?.path
-        if editor.arcWorking {
+        if let problem = editor.problem {
+            status.stringValue = problem
+        } else if editor.arcWorking {
             status.stringValue = L("Arc sta lavorando a questo progetto")
         } else if editor.file != nil && editor.ends == .mixed {
             status.stringValue = L("Fini riga miste: sola lettura")
         } else {
-            status.stringValue = editor.problem ?? ""
+            status.stringValue = ""
         }
         status.textColor = editor.problem != nil && !editor.arcWorking ? .systemRed : .secondaryLabelColor
         saveButton.isEnabled = editor.file != nil && editor.dirty && !editor.locked
@@ -507,18 +556,18 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
 
     func received(_ body: Any) {
         guard let message = EditorMessage(body) else { return }
+        switch message {
+        case .edit, .save:
+            guard (body as? [String: Any])?["documentID"] as? String == documentID else { return }
+        default: break
+        }
         if message == .ready {
             ready = true
             applyTheme()
             let queued = pending
             pending = []
             queued.forEach { $0() }
-            // A reloaded page is empty: the open file comes back from disk (an unsaved edit is lost
-            // with the page, logged), never a blank text a save could write.
-            if readyBefore, editor.file != nil {
-                if editor.dirty { NSLog("Earendel: the editor page reloaded; the unsaved edit is lost") }
-                editor.reopen()
-            }
+            if readyBefore { editor.restorePage() }
             readyBefore = true
         }
         editor.handle(message)
@@ -541,13 +590,14 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         if ready { call() } else { pending.append(call) }
     }
 
-    func open(text: String, name: String, readOnly: Bool, wrap: Bool) {
+    func open(text: String, name: String, readOnly: Bool, wrap: Bool, dirty: Bool) {
         // A newer file replaces a queued one.
         if !ready { pending.removeAll() }
-        run("EarendelEditor.open(text, name, {readOnly: readOnly, wrap: wrap, lang: lang})",
-            ["text": text, "name": name, "readOnly": readOnly, "wrap": wrap, "lang": L10n.language]) { [weak self] _, ok in
-            // A page that could not take the file holds nothing a save may write.
-            if !ok { self?.editor.close() }
+        documentID = UUID().uuidString
+        run("EarendelEditor.open(text, name, {readOnly, wrap, lang, dirty, documentID})",
+            ["text": text, "name": name, "readOnly": readOnly, "wrap": wrap, "lang": L10n.language, "dirty": dirty, "documentID": documentID]) { [weak self, documentID] _, ok in
+            guard !ok, let self, self.documentID == documentID, !self.editor.dirty else { return }
+            self.editor.close()
         }
     }
 
