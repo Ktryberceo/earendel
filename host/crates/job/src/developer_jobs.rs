@@ -1357,10 +1357,12 @@ pub fn guard_test_result(profile: &Value, result: &Value) -> Value {
     }
 }
 
+/// The bounded phase identifiers emitted by a project job.
+pub const JOB_PHASES: &[&str] = &["preparing", "brief", "checking_brief", "first_action", "generation", "check", "review", "export"];
+
 /// `clean_job_progress` (runtime_diagnostics): a separate bounded metadata schema, never model
 /// text, paths or identifiers.
 pub fn clean_job_progress(value: &Value) -> Value {
-    const PHASES: [&str; 5] = ["preparing", "generation", "check", "review", "export"];
     let counts: [(&str, i128); 8] = [
         // The tool loop allows 80 turns (MAX_TURNS); 12 hid "di 80" and the counter after round 12.
         ("round", 1000),
@@ -1374,7 +1376,7 @@ pub fn clean_job_progress(value: &Value) -> Value {
     ];
     let ages = ["phase_elapsed_ms", "last_event_age_ms", "last_fragment_age_ms"];
     let phase = get(value, "phase");
-    if !phase.as_str().is_some_and(|p| PHASES.contains(&p)) {
+    if !phase.as_str().is_some_and(|p| JOB_PHASES.contains(&p)) {
         return json!({});
     }
     let mut result = Map::new();

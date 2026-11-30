@@ -63,11 +63,19 @@ pub struct NativeChat<'h> {
     pub h: &'h Host<'h>,
     pub scope: Scope,
     pub python: Option<&'h dyn Callable>,
+    pub brief_job: Option<&'h crate::developer_job::Job>,
 }
 
 impl v2::Chat for NativeChat<'_> {
     fn chat<'a>(&'a self, model: &'a Value, messages: Value, tools: Value, call: ChatCall) -> Fut<'a, Generated> {
         Box::pin(async move {
+            if let Some(job) = self.brief_job {
+                let phase = if &call.format_schema == crate::developer_brief::check_schema() { "checking_brief" } else { "brief" };
+                job.progress_event(self.h, Some(phase), true, vec![]);
+                if phase == "checking_brief" {
+                    job.phase(self.h, earendel_i18n::tr("Progetto: confronto il piano con la richiesta.")).await.map_err(JobError::into_fail)?;
+                }
+            }
             let mut args = vec![model.clone(), messages.clone(), tools.clone()];
             let mut kwargs = Map::new();
             if call.timeout_keyword {
