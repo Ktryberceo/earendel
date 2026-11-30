@@ -751,6 +751,14 @@ enum ProjectPanelCheck {
         expect(chatActivity(background: both, trees: trees, jobs: [mine, finished, elsewhere], chat: "another", now: Date()).running.map(\.id) == ["j-other"],
                "switching chat switches the list")
         expect(chatActivity(background: both, trees: trees, jobs: [mine], chat: nil, now: Date()) == ChatActivity(), "no chat, nothing")
+        // Second 1 of a new chat's request (live 2026-11-30: «Running 0 · Open a chat…»): the host's row of
+        // the request being routed names no chat yet; with no chat open it is the work running.
+        let sent = AgentsState.parse(["active": true, "jobs": [], "chat": [["id": "chat:m-new", "status": "working", "chat_id": NSNull(), "role_text": "Arc",
+                                                                         "last_step": ["text": "Arc reads the request"], "elapsed_ms": 1000]]])!
+        expect(chatActivity(background: both + terminalBackground(sent), trees: trees, jobs: [mine], chat: nil, now: Date()).running.map(\.id) == ["chat:m-new"],
+               "a request just sent from a new chat is running at once")
+        expect(chatActivity(background: both + terminalBackground(sent), trees: trees, jobs: [mine], chat: open, now: Date()).running.map(\.id) == ["20261130T023920852Z-61e80b11"],
+               "an open chat shows only its own")
         let presenter = TerminalPresenter()
         let compact = presenter.view
         compact.compactInPanel()
