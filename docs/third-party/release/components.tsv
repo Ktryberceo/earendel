@@ -6,6 +6,8 @@ bundle-notice	encoding_rs-MIT.txt	alpha	as provided	Resources/licenses	3fa4ca83d
 bundle-notice	encoding_rs-WHATWG.txt	alpha	as provided	Resources/licenses	838118388fe5c2e7f1dbbaeed13e1c7f3ebf88be91319c7c1d77c18e987d1a50.txt	licenses/encoding_rs-WHATWG.txt
 bundle-notice	espeak-ng-GPL-3.0.txt	alpha	as provided	Resources/licenses	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt	licenses/espeak-ng-GPL-3.0.txt
 bundle-notice	flate2-MIT.txt	alpha	as provided	Resources/licenses	025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112.txt	licenses/flate2-MIT.txt
+bundle-notice	fonttools-MIT.txt	alpha	as provided	Resources/licenses	6787208f83f659ccbc2223b2fde952ffa6f7e8aca62f1a8a2bf5bc51bb1b2383.txt	licenses/fonttools-MIT.txt
+bundle-notice	fpdf2-LGPL-3.0.txt	alpha	as provided	Resources/licenses	f97bc4bb9b7ae8a653941073678b5c7775e8de44a01c3bcc21e7cdc148b90e61.txt	licenses/fpdf2-LGPL-3.0.txt
 bundle-notice	hermes-agent-MIT.txt	alpha	as provided	Resources/licenses	821556e6336796450ab852d375117b48a4887e71d255794fd6318d99982a5ab6.txt	licenses/hermes-agent-MIT.txt
 bundle-notice	kokoro-Apache-2.0.txt	alpha	as provided	Resources/licenses	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	licenses/kokoro-Apache-2.0.txt
 bundle-notice	llama.cpp-MIT.txt	alpha	as provided	Resources/licenses	94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d.txt	licenses/llama.cpp-MIT.txt
@@ -1301,6 +1303,8 @@ wheel	fastapi	0.136.3	MIT	https://pypi.org/project/fastapi/0.136.3/	4ec89ffc8148
 wheel	faster-whisper	1.2.1	MIT License	https://pypi.org/project/faster-whisper/1.2.1/	af6798135e729f8aa6c853936d037dfdea449734d26b8ea6a89805fca758c0d5.txt	open-webui/site-packages/faster_whisper-1.2.1.dist-info/LICENSE
 wheel	filelock	4.2.4	MIT	https://pypi.org/project/filelock/4.2.4/	608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48.txt	open-webui/site-packages/filelock-4.2.4.dist-info/licenses/LICENSE
 wheel	flatbuffers	25.12.19	Apache Software License	https://pypi.org/project/flatbuffers/25.12.19/	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	-
+wheel	fonttools	4.68.0	MIT	https://pypi.org/project/fonttools/4.68.0/	6787208f83f659ccbc2223b2fde952ffa6f7e8aca62f1a8a2bf5bc51bb1b2383.txt 94a83aaee0729a0f302d34acc4acecbd9d58366f262429075fe557e4a54b2e69.txt	open-webui/site-packages/fonttools-4.68.0.dist-info/licenses/LICENSE | open-webui/site-packages/fonttools-4.68.0.dist-info/licenses/LICENSE.external
+wheel	fpdf2	2.9.0	LGPL-3.0-only	https://pypi.org/project/fpdf2/2.9.0/	f97bc4bb9b7ae8a653941073678b5c7775e8de44a01c3bcc21e7cdc148b90e61.txt	open-webui/site-packages/fpdf2-2.9.0.dist-info/licenses/LICENSE
 wheel	frozenlist	1.8.0	Apache-2.0	https://pypi.org/project/frozenlist/1.8.0/	6fd5243e92dd7f98ec69c7ac377728e74905709ff527a5bf98d6d0263c04f5b6.txt	open-webui/site-packages/frozenlist-1.8.0.dist-info/licenses/LICENSE
 wheel	fsspec	2026.9.0	BSD-3-Clause	https://pypi.org/project/fsspec/2026.9.0/	2dc35496ce53a7307915c008a844aad53e772b49b34cdd00445067691407ec94.txt	open-webui/site-packages/fsspec-2026.9.0.dist-info/licenses/LICENSE
 wheel	ftfy	6.3.1	Apache-2.0	https://pypi.org/project/ftfy/6.3.1/	a0bfc5020bc2e1e820551a0625c70c95faa898c15e737100ff4880aa10197857.txt	open-webui/site-packages/ftfy-6.3.1.dist-info/licenses/LICENSE.txt
