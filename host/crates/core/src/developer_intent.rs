@@ -569,7 +569,7 @@ pub fn asks_for_media_file(request: &str) -> bool {
     let make = pyre!(concat!(
         r"\b(?:make|create|generate|draw|render|plot|produce|build|write|give\s+me|i\s+(?:want|need)|",
         r"fammi|fai|crea|creami|genera|generami|disegna|disegnami|prepara|preparami|realizza|realizzami|produci|voglio|vorrei)\b"), I);
-    let format = pyre!(r"\b(?:jpe?g|png|gif|webp|svg|bmp|tiff?|mp4|mov|webm|avi|mkv|wav|mp3|ogg|flac|m4a|aiff)\b", I);
+    let format = pyre!(r"\b(?:jpe?g|png|gif|webp|svg|bmp|tiff?|ico|mp4|mov|webm|avi|mkv|wav|mp3|ogg|flac|m4a|aiff)\b", I);
     let noun = pyre!(concat!(
         r"\b(?:image|images|immagin[ei]|picture|pictures|chart|charts|grafic[oi]|plot|istogramma|histogram|bar\s+chart|",
         r"video|videos|audio|clip|sound\s+file|file\s+audio|suono|jingle|ringtone|suoneria|",
@@ -578,11 +578,14 @@ pub fn asks_for_media_file(request: &str) -> bool {
                                   r"script|programm\w*|program|tool|strumento)\b"), I);
     // What is made: the words after the first make verb up to the first clause word. A picture, sound or
     // video kind named there is the file, whatever interface it is for (live test 2026-11-30, item 27:
-    // «Make a 512 by 512 app icon PNG…» became a page because of «app»); «an app that converts PNG…» is not.
+    // «Make a 512 by 512 app icon PNG…» became a page because of «app»); «an app that converts PNG…», «a PNG
+    // viewer app» (the interface after the kind is what is made) and «a PNG to JPEG converter» are not.
     let clause = pyre!(r"[.,;:!?]|\b(?:with|that|which|who|where|to|for|from|of|showing|using|in|on|con|che|per|di|da|dove|su)\b", I);
-    let named = make.search(&intent).is_some_and(|verb| {
+    let conversion = pyre!(r"\b(?:jpe?g|png|gif|webp|svg|bmp|tiff?|ico|mp4|mov|webm|avi|mkv|wav|mp3|ogg|flac|m4a|aiff)\s+(?:to|into)\s+\w", I);
+    let named = !conversion.is_search(&intent) && make.search(&intent).is_some_and(|verb| {
         let rest = &intent[verb.end()..];
-        format.is_search(clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]))
+        let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
+        format.search(head).is_some_and(|kind| !interface.is_search(&head[kind.end()..]))
     });
     named || (make.is_search(&intent) && (format.is_search(&intent) || noun.is_search(&intent)) && !interface.is_search(&intent))
 }
@@ -1342,14 +1345,17 @@ mod tests {
     #[test]
     fn a_picture_kind_named_in_what_is_made_is_that_file() {
         for text in ["Make a 512 by 512 app icon PNG with a gradient and the letter E.", "Make a PNG logo for my website",
-                     "Create a GIF of a loading spinner for my web app", "Fammi un'icona PNG per la mia app"] {
+                     "Create a GIF of a loading spinner for my web app", "Fammi un'icona PNG per la mia app",
+                     "Make a 32 by 32 ICO favicon for my web app"] {
             assert!(asks_for_media_file(text), "{text}");
             let c = routed(text, develop(Value::Null, false));
             assert_eq!((c["static_format"].clone(), c["runtime"].clone()), (Value::Null, json!("python")), "{text}: {c}");
         }
         for text in ["Make an app that converts PNG to JPEG", "Make a web page with a PNG chart of my sales",
                      "Write a script that resizes JPEG photos", "Make an interactive chart page for my sales",
-                     "Build an app to create PNG icons", "What is a PNG app icon?"] {
+                     "Build an app to create PNG icons", "What is a PNG app icon?", "Build a PNG viewer app",
+                     "Make an MP3 player app", "Write a JPEG resizer script", "Make a GIF maker web page",
+                     "Write a PNG to JPEG converter script"] {
             assert!(!asks_for_media_file(text), "{text}");
         }
     }

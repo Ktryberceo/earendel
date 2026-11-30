@@ -1077,6 +1077,7 @@ pub fn media_type(name: &str) -> Option<&'static str> {
         "svg" => "image/svg+xml",
         "bmp" => "image/bmp",
         "tif" | "tiff" => "image/tiff",
+        "ico" => "image/x-icon",
         "mp4" | "m4v" => "video/mp4",
         "mov" => "video/quicktime",
         "webm" => "video/webm",
@@ -1164,7 +1165,7 @@ pub fn media_fact(name: &str, kind: &str, data: &[u8]) -> String {
     let at = |range: std::ops::Range<usize>| data.get(range).unwrap_or_default();
     let label = match kind {
         "image/jpeg" => "JPEG", "image/png" => "PNG", "image/gif" => "GIF", "image/webp" => "WebP", "image/svg+xml" => "SVG",
-        "image/bmp" => "BMP", "image/tiff" => "TIFF", "video/mp4" => "MP4", "video/quicktime" => "MOV", "video/webm" => "WebM",
+        "image/bmp" => "BMP", "image/tiff" => "TIFF", "image/x-icon" => "ICO", "video/mp4" => "MP4", "video/quicktime" => "MOV", "video/webm" => "WebM",
         "audio/wav" => "WAV", "audio/mpeg" => "MP3", "audio/ogg" => "Ogg", "audio/flac" => "FLAC", "audio/mp4" => "M4A",
         "audio/aiff" => "AIFF", "application/vnd.sqlite3" => "SQLite", "application/zip" => "ZIP", "application/x-tar" => "tar",
         "application/gzip" => "gzip", "application/x-7z-compressed" => "7z", "application/vnd.apache.parquet" => "Parquet",
@@ -1178,6 +1179,7 @@ pub fn media_fact(name: &str, kind: &str, data: &[u8]) -> String {
         "image/svg+xml" => String::from_utf8_lossy(at(0..data.len().min(4096))).contains("<svg"),
         "image/bmp" => data.starts_with(b"BM"),
         "image/tiff" => data.starts_with(b"II*\0") || data.starts_with(b"MM\0*"),
+        "image/x-icon" => data.starts_with(&[0, 0, 1, 0]),
         "video/mp4" | "video/quicktime" | "audio/mp4" => at(4..8) == b"ftyp" || at(4..8) == b"moov" || at(4..8) == b"wide",
         "video/webm" => data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]),
         "audio/wav" => at(0..4) == b"RIFF" && (data.len() < 12 || at(8..12) == b"WAVE"),

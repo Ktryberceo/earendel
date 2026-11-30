@@ -302,7 +302,7 @@ pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_show
 
 /// The extensions of a picture, video or sound, a database, an archive or a binary data file a media
 /// request's job makes (the host hands the same kinds to the chat: developer_runtime `media_type`).
-pub const MEDIA_EXTENSIONS: [&str; 31] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "mp4", "m4v", "mov", "webm",
+pub const MEDIA_EXTENSIONS: [&str; 32] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "ico", "mp4", "m4v", "mov", "webm",
     "wav", "mp3", "ogg", "flac", "m4a", "aiff", "aif", "db", "sqlite", "sqlite3", "zip", "tar", "gz", "tgz", "7z", "parquet", "npy", "bin"];
 
 /// The opening's line for a request to make a picture, a chart, a GIF, a sound or a video (live test
@@ -5016,7 +5016,7 @@ impl Job {
             let rows = h.workspace.list_files()?;
             let before = self.st().tl.start_hashes.clone();
             // The kind asked for counts: a chart is not done by a .db, nor a database by a picture.
-            let (pictures, data) = MEDIA_EXTENSIONS.split_at(20);
+            let (pictures, data) = MEDIA_EXTENSIONS.split_at(21);
             let media = earendel_core::developer_intent::asks_for_media_file(&request);
             let wanted = |ext: &str| (media && pictures.contains(&ext)) || (earendel_core::developer_intent::asks_for_data_file(&request) && data.contains(&ext));
             let made = py::list(&rows).iter().any(|row| {
@@ -5835,7 +5835,7 @@ impl Job {
         Ok(json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state, "limit": limit}))
     }
 
-    /// The facts of [`Self::delivered_facts_before_notice`] with, for a change, each file of the kind asked
+    /// The delivery's facts (as computed at finish, or again when a file changed) with, for a change, each file of the kind asked
     /// for that is byte-identical to the one there when the job started (live test 2026-11-30, item 25).
     pub fn delivered_facts(&self, h: &Host<'_>) -> JR<Value> {
         let mut verdict = self.delivered_facts_before_notice(h)?;
@@ -5860,7 +5860,7 @@ impl Job {
         if !py::truthy(&self.contract_get("continues")) || !earendel_core::developer_intent::asks_for_program_made_file(&request) {
             return Ok(Vec::new());
         }
-        let (pictures, data) = MEDIA_EXTENSIONS.split_at(20);
+        let (pictures, data) = MEDIA_EXTENSIONS.split_at(21);
         let media = earendel_core::developer_intent::asks_for_media_file(&request);
         let wanted = |ext: &str| (media && pictures.contains(&ext)) || (earendel_core::developer_intent::asks_for_data_file(&request) && data.contains(&ext));
         let before = self.st().tl.start_hashes.clone();
