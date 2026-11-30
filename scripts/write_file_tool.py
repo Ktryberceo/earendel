@@ -385,11 +385,12 @@ class Tools:
         __metadata__=None,
         __event_emitter__=None,
         __messages__=None,
+        __files__=None,
     ) -> str:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
         :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py; per cambiare un file già creato in questa chat usa lo stesso nome: lo sostituisce
-        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx, pptx ed epub scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga *** per una linea, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. In epub ogni titolo ## è un capitolo. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
+        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx, pptx ed epub scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga *** per una linea, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per le note di una diapositiva aggiungi «Note:» dopo il testo. In epub ogni titolo ## è un capitolo. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         supplied = metadata.get('earendel_file_contract')
@@ -434,6 +435,9 @@ class Tools:
         try:
             if guarded and skill['skill_id'] == FRONTEND_ID:
                 name, payload = skill['name'], render_prototype(content, skill)
+            elif path.strip().lower().endswith(".pptx"):
+                picture = await presentation_picture(__files__, __user__, __messages__)
+                name, payload = prepare(path, content, picture=picture)
             else:
                 name, payload = prepare(path, content)
         except FormatRefused as error:
@@ -547,14 +551,14 @@ def field(value, key: str) -> str:
     return str(getattr(value, key, "") or "")
 
 
-def prepare(path: str, content: str) -> tuple[str, bytes]:
+def prepare(path: str, content: str, picture=None) -> tuple[str, bytes]:
     name = path.strip().replace("\\", "/").split("/")[-1].strip()
     if not name or name in (".", "..") or "\x00" in name or len(name) > 180:
         raise ValueError(say("Non ho creato niente: serve un nome di file, per esempio nota.txt."))
     if len(content) > MAX_CHARS:
         raise ValueError(say("Non ho creato niente: il testo è troppo lungo."))
     suffix = name[name.rfind(".") :].lower() if "." in name else ""
-    payload = render(suffix, content, name)
+    payload = render(suffix, content, name, picture)
     if not payload:
         payload = b"\n"
     if suffix == ".pdf" and not pdf_readable(payload, content):
@@ -654,15 +658,15 @@ BINARY_SUFFIXES = frozenset((
     '.bin', '.exe', '.dll', '.so', '.dylib', '.o', '.a', '.class', '.jar', '.pyc', '.wasm', '.app'))
 
 
-def render(suffix: str, content: str, name: str = "") -> bytes:
+def render(suffix: str, content: str, name: str = "", picture=None) -> bytes:
     if suffix == ".pdf":
         return pdf_bytes(content)
     if suffix == ".docx":
-        return docx_bytes(content)
+        return docx_bytes(content, os.path.splitext(name)[0])
     if suffix == ".xlsx":
         return xlsx_bytes(content, os.path.splitext(name)[0])
     if suffix == ".pptx":
-        return pptx_bytes(content)
+        return pptx_bytes(content, picture)
     if suffix == ".csv" and md_rows(content):
         out = io.StringIO()
         csv.writer(out, lineterminator="\n").writerows(md_rows(content))
@@ -1005,12 +1009,18 @@ def pdf_bytes(text: str) -> bytes:
                 pdf.add_page()
         elif kind == 'heading':
             size = PDF_HEADING.get(block[1], 12)
-            gap(size * 0.35)
+            pdf.set_font(body, 'B', size)
+            heading = clean(fpdf_markdown(block[2], base_bold=True))
+            height = pdf.multi_cell(0, size * 0.48, heading, markdown=True, align='L', dry_run=True, output='HEIGHT')
+            next_line = 5.6 if index + 1 < len(blocks) and blocks[index + 1][0] != 'break' else 0
+            if pdf.get_y() > pdf.t_margin + 0.5 and pdf.will_page_break(size * 0.5 + height + next_line):
+                pdf.add_page()
+            else:
+                gap(size * 0.35)
             level = min(block[1] - top, previous + 1)
             pdf.start_section(clean(plain(block[2]).strip()) or ' ', level)
             previous = level
-            pdf.set_font(body, 'B', size)
-            pdf.multi_cell(0, size * 0.48, clean(fpdf_markdown(block[2], base_bold=True)), markdown=True, align='L',
+            pdf.multi_cell(0, size * 0.48, heading, markdown=True, align='L',
                            new_x='LMARGIN', new_y='NEXT')
             pdf.ln(size * 0.15)
         elif kind == 'lines':
@@ -1299,15 +1309,14 @@ DOCX_LEVEL = {('bullet', 0): ('bullet', '\u2022'), ('bullet', 1): ('bullet', '\u
               ('decimal', 0): ('decimal', '%1.'), ('decimal', 1): ('decimal', '%2.')}
 
 
-def docx_runs(runs: list, rels: list, base_bold=False) -> str:
+def docx_runs(runs: list, rels: list, base_bold=False, title=False) -> str:
     """Word runs for Markdown runs: bold, italic, code in Courier New, links as real hyperlinks."""
     out = []
     for text, bold, italic, code, link in runs:
-        props = ''.join(('<w:b/>' if bold and not base_bold else '', '<w:i/>' if italic else '',
+        props = ''.join(('<w:rStyle w:val="Hyperlink"/>' if link else '',
                          '<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>' if code else '',
-                         '<w:rStyle w:val="Hyperlink"/>' if link else ''))
-        if link:
-            props = '<w:rStyle w:val="Hyperlink"/>' + props.replace('<w:rStyle w:val="Hyperlink"/>', '')
+                         '<w:b/>' if bold and not base_bold else '', '<w:i/>' if italic else '',
+                         '<w:sz w:val="46"/><w:szCs w:val="46"/>' if title else ''))
         run = f'<w:r>{"<w:rPr>" + props + "</w:rPr>" if props else ""}<w:t xml:space="preserve">{xml_escape(text)}</w:t></w:r>'
         if link:
             rels.append(link)
@@ -1316,13 +1325,16 @@ def docx_runs(runs: list, rels: list, base_bold=False) -> str:
     return ''.join(out)
 
 
-def docx_bytes(text: str) -> bytes:
+def docx_bytes(text: str, title: str = "") -> bytes:
     """A Word document from the Markdown: headings in Word's Heading styles, bold, italic and code runs,
     links, bullet and numbered lists as Word lists (one level nested), tables as Word tables (bold
     repeated header row, numbers right-aligned), code blocks, rules, page numbers in the footer; a ---
     line is a page break."""
     body, rels, lists, current = [], [], [], None
-    for block in md_document(text) or [('lines', [[]])]:
+    blocks = md_document(text)
+    if title and (not blocks or blocks[0][0] != 'heading'):
+        blocks.insert(0, ('heading', 1, [(title, False, False, False, None)]))
+    for block in blocks or [('lines', [[]])]:
         kind = block[0]
         if kind != 'item':
             current = None
@@ -1330,7 +1342,13 @@ def docx_bytes(text: str) -> bytes:
             body.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
         elif kind == 'heading':
             level = min(block[1], 6)
-            body.append(f'<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>{docx_runs(block[2], rels, base_bold=True)}</w:p>')
+            title_block = ''
+            if not body:
+                title = plain(block[2])
+                title_block = ('<w:pBdr><w:bottom w:val="single" w:sz="10" w:space="7" w:color="526B7A"/></w:pBdr>'
+                               '<w:spacing w:before="0" w:after="320"/>')
+            body.append(f'<w:p><w:pPr><w:pStyle w:val="Heading{level}"/>{title_block}</w:pPr>'
+                        f'{docx_runs(block[2], rels, base_bold=True, title=bool(title_block))}</w:p>')
         elif kind == 'lines':
             lines = [docx_runs(runs, rels) for runs in block[1]]
             body.append(f'<w:p>{"<w:r><w:br/></w:r>".join(lines)}</w:p>')
@@ -1357,11 +1375,16 @@ def docx_bytes(text: str) -> bytes:
         elif kind == 'table':
             rows, aligns = block[1], column_aligns(block[1], block[2])
             count = len(aligns)
-            grid = ''.join('<w:gridCol/>' for _ in range(count))
+            weights = [max(5, min(44, max((len(plain(md_runs(row[c]))) for row in rows if c < len(row)), default=0)))
+                       for c in range(count)]
+            total_weight = sum(weights)
+            widths = [int(9638 * weight / total_weight) for weight in weights]
+            widths[-1] += 9638 - sum(widths)
+            grid = ''.join(f'<w:gridCol w:w="{width}"/>' for width in widths)
             # Borders on the table itself too: macOS Quick Look ignores a table style's borders.
             borders = ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="808080"/>'
                               for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))
-            out = [f'<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>{borders}</w:tblBorders>'
+            out = [f'<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="9638" w:type="dxa"/><w:tblBorders>{borders}</w:tblBorders>'
                    f'<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>'
                    f'</w:tblPr><w:tblGrid>{grid}</w:tblGrid>']
             for number, row in enumerate(rows):
@@ -1372,8 +1395,8 @@ def docx_bytes(text: str) -> bytes:
                     if header:
                         runs = [(t, True, i, c, l) for t, _b, i, c, l in runs]
                     align = {'R': 'right', 'C': 'center'}.get(aligns[column], 'left')
-                    shade = '<w:shd w:val="clear" w:color="auto" w:fill="ECECEC"/>' if header else ''
-                    cells.append(f'<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/>{shade}</w:tcPr><w:p><w:pPr><w:jc w:val="{align}"/></w:pPr>'
+                    shade = '<w:shd w:val="clear" w:color="auto" w:fill="E0E9ED"/>' if header else ''
+                    cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths[column]}" w:type="dxa"/>{shade}</w:tcPr><w:p><w:pPr><w:jc w:val="{align}"/></w:pPr>'
                                  f'{docx_runs(runs, rels)}</w:p></w:tc>')
                 props = '<w:trPr><w:tblHeader/></w:trPr>' if header else ''
                 out.append(f'<w:tr>{props}{"".join(cells)}</w:tr>')
@@ -1416,6 +1439,7 @@ def docx_bytes(text: str) -> bytes:
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
@@ -1424,11 +1448,15 @@ def docx_bytes(text: str) -> bytes:
     rels_root = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+<Relationship Id="rIdCore" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
 </Relationships>"""
     return zip_bytes({
         "[Content_Types].xml": content_types,
         "_rels/.rels": rels_root,
         "word/document.xml": document,
+        "docProps/core.xml": ('<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+                              'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                              f'<dc:title>{xml_escape(title)}</dc:title><dc:creator/></cp:coreProperties>'),
         "word/_rels/document.xml.rels": document_rels,
         "word/styles.xml": DOCX_STYLES,
         "word/numbering.xml": numbering,
@@ -1722,14 +1750,14 @@ def xlsx_sheets(text: str) -> list:
 
 
 def xlsx_bytes(text: str, title: str = "") -> bytes:
-    styles = {(False, 0): 0}
+    styles = {(False, 0, 0): 0}
     custom = {}
 
-    def style(bold, shape):
+    def style(bold, shape, fill):
         number = XLSX_FORMATS.get(shape, 0) if shape in XLSX_FORMATS or shape is None else None
         if number is None:
             number = custom.setdefault(shape, 164 + len(custom))
-        return styles.setdefault((bold, number), len(styles))
+        return styles.setdefault((bold, number, fill), len(styles))
 
     taken, sheets = set(), []
     default = 'Sheet' if earendel_english() else 'Foglio'
@@ -1740,16 +1768,37 @@ def xlsx_bytes(text: str, title: str = "") -> bytes:
         label = next((s for s in (title, header) if re.search(r'[^\W\d_]{2}', s)), '')
         name = sheet_name(heading or label or f'{default}{index}', taken)
         sheet_rows, widths = [], {}
+        header_formats = {}
+        for c, cell in enumerate(grid[0]):
+            label = cell['text']
+            unit = re.search(r'€|\$|£|\b(?:EUR|USD|GBP|CHF)\b', label, re.I)
+            if unit:
+                header_formats[c] = f'#,##0.00 "{XLSX_CURRENCY[unit[0].lower()]}"'
+            elif '%' in label or re.search(r'\b(?:percent(?:age)?|percentuale)\b', label, re.I):
+                # Preserve the source numbers that formulas reference. Raw points (25, 1) and
+                # fractional rates (0.25, 0.01) each get a consistent display across the column.
+                points = any(row[c]['format'] in ('int', 'decimal2', 'thousands')
+                             and isinstance(row[c]['value'], (float, int)) and abs(row[c]['value']) > 1
+                             for row in grid[1:] if row[c]['formula'] is None)
+                header_formats[c] = '0.00"%"' if points else 'percent2'
+            elif re.fullmatch(r'date|data', label.strip(), re.I):
+                header_formats[c] = 'yyyy-mm-dd'
         for r, row in enumerate(grid):
+            row_label = row[0]['text'].strip(' :') if row else ''
+            total = TOTAL_WORDS.fullmatch(row_label) or row_label.casefold() in ('grand total', 'totale generale')
+            fill = 2 if r == 0 else 3 if total else 0
             cells = []
             for c, cell in enumerate(row):
                 ref = f'{column_name(c)}{r + 1}'
-                bold = cell['bold'] or r == 0
+                bold = cell['bold'] or bool(fill)
                 if not cell['text']:
-                    if bold and r == 0:
-                        cells.append(f'<c r="{ref}" s="{style(True, None)}"/>')
+                    if fill:
+                        cells.append(f'<c r="{ref}" s="{style(True, None, fill)}"/>')
                     continue
-                s = style(bold, cell['format'] if r else None)
+                shape = cell['format']
+                if r and c in header_formats and shape in (None, 'int', 'thousands', 'decimal2'):
+                    shape = header_formats[c]
+                s = style(bold, shape if r else None, fill)
                 shown = cell['text']
                 if cell['formula'] is not None:
                     value = '' if cell['value'] is None or isinstance(cell['value'], str) else f'<v>{format(cell["value"], ".15g")}</v>'
@@ -1758,11 +1807,11 @@ def xlsx_bytes(text: str, title: str = "") -> bytes:
                 elif cell['value'] is not None and r > 0:
                     cells.append(f'<c r="{ref}" s="{s}"><v>{format(cell["value"], ".15g")}</v></c>')
                 else:
-                    cells.append(f'<c r="{ref}" s="{s}" t="inlineStr"><is><t xml:space="preserve">{xml_escape(cell["text"])}</t></is></c>')
+                    cells.append(f'<c r="{ref}" s="{s}" t="inlineStr"><is><t>{xml_escape(cell["text"])}</t></is></c>')
                 widths[c] = max(widths.get(c, 0), len(shown) * (1.1 if bold else 1.0))
             sheet_rows.append(f'<row r="{r + 1}">{"".join(cells)}</row>')
         for offset, note in enumerate(notes, start=len(grid) + 2):
-            sheet_rows.append(f'<row r="{offset}"><c r="A{offset}" t="inlineStr"><is><t xml:space="preserve">'
+            sheet_rows.append(f'<row r="{offset}"><c r="A{offset}" t="inlineStr"><is><t>'
                               f'{xml_escape(note)}</t></is></c></row>')
         last_row = len(grid) + (len(notes) + 1 if notes else 0)
         cols = ''.join(f'<col min="{c + 1}" max="{c + 1}" width="{min(max(w + 2.5, 8), 60):.1f}" customWidth="1"/>'
@@ -1773,10 +1822,11 @@ def xlsx_bytes(text: str, title: str = "") -> bytes:
         sheets.append((name, (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
             f'<dimension ref="A1:{column_name(max(len(grid[0]), 1) - 1)}{max(last_row, 1)}"/>{frozen}'
             f'<sheetFormatPr defaultRowHeight="15"/>{"<cols>" + cols + "</cols>" if cols else ""}'
             f"<sheetData>{''.join(sheet_rows)}</sheetData>"
-            '</worksheet>')))
+            '<pageSetup fitToWidth="1" fitToHeight="0"/></worksheet>')))
     overrides = ''.join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
                         for i in range(1, len(sheets) + 1))
     content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1805,14 +1855,16 @@ def xlsx_bytes(text: str, title: str = "") -> bytes:
                      '</Relationships>')
     formats = ''.join(f'<numFmt numFmtId="{number}" formatCode="{xml_escape(code, {chr(34): "&quot;"})}"/>'
                       for code, number in custom.items())
-    xfs = ''.join(f'<xf numFmtId="{number}" fontId="{1 if bold else 0}" fillId="0" borderId="0" xfId="0"'
+    xfs = ''.join(f'<xf numFmtId="{number}" fontId="{1 if bold else 0}" fillId="{fill}" applyFill="{int(bool(fill))}" borderId="0" xfId="0"'
                   f'{" applyNumberFormat=" + chr(34) + "1" + chr(34) if number else ""}{" applyFont=" + chr(34) + "1" + chr(34) if bold else ""}/>'
-                  for (bold, number), _index in sorted(styles.items(), key=lambda item: item[1]))
+                  for (bold, number, fill), _index in sorted(styles.items(), key=lambda item: item[1]))
     stylesheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                   '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
                   f'{"<numFmts count=" + chr(34) + str(len(custom)) + chr(34) + ">" + formats + "</numFmts>" if custom else ""}'
                   '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
-                  '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+                  '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+                  '<fill><patternFill patternType="solid"><fgColor rgb="FFCDDFE7"/></patternFill></fill>'
+                  '<fill><patternFill patternType="solid"><fgColor rgb="FFE4ECEF"/></patternFill></fill></fills>'
                   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
                   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
                   f'<cellXfs count="{len(styles)}">{xfs}</cellXfs>'
@@ -1825,35 +1877,197 @@ def xlsx_bytes(text: str, title: str = "") -> bytes:
     return zip_bytes(parts)
 
 
-def pptx_bytes(text: str) -> bytes:
-    """A PowerPoint deck with the bundle's python-pptx: each # or ## heading, or a --- line, starts a
-    slide; the lines under it are its bullets. Without the library, a plain answer (NO_PPTX)."""
+async def presentation_picture(files, user, messages):
+    """Only use image bytes supplied by the person or resolved by the chat's file access check."""
+    import base64
+    from binascii import Error
+    latest = next((m for m in reversed(messages or []) if isinstance(m, dict) and m.get('role') == 'user'), {})
+    parts = latest.get('content')
+    for part in [*(parts if isinstance(parts, list) else []), *(files or [])]:
+        if not isinstance(part, dict) or part.get('type') not in ('image', 'image_url', 'input_image'):
+            continue
+        url = part.get('image_url') or part.get('url')
+        url = url.get('url') if isinstance(url, dict) else url
+        if isinstance(url, str) and re.match(r'^data:image/(?:png|jpeg|gif|webp);base64,', url, re.I):
+            try:
+                return io.BytesIO(base64.b64decode(url.split(',', 1)[1], validate=True))
+            except Error:
+                continue
+    if files and user:
+        accessible = ACCESSIBLE_FILES
+        if accessible is None:
+            from open_webui.tools.builtin import _get_accessible_chat_files as accessible
+        for item, stored in await accessible(chat_files(files), user):
+            name = item.get('name') or stored.filename or ''
+            if name.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.webp')):
+                path = stored_path(stored)
+                if path:
+                    return path
+    return None
+
+
+def slide_lines(text, font, width):
+    """Wrap using glyph advances, including a word wider than the placeholder."""
+    from bisect import bisect_right
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + 256)
+        if font.getlength(text[start:end]) > width:
+            count = bisect_right(range(1, end - start + 1), width,
+                                 key=lambda size: font.getlength(text[start:start + size]))
+            end = start + max(1, count)
+        if end < len(text) and not text[end].isspace():
+            space = text.rfind(' ', start, end)
+            if space > start:
+                end = space
+        yield text[start:end].rstrip()
+        start = end
+        while start < len(text) and text[start].isspace():
+            start += 1
+
+
+def pptx_bytes(text: str, picture=None) -> bytes:
+    """Editable widescreen slides. Measure text in points before allocating each placeholder."""
     try:
         from pptx import Presentation
     except ImportError:
         raise FormatRefused(say(NO_PPTX))
-    slides, current = [], None
+    from PIL import Image, ImageFont, UnidentifiedImageError
+    from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
+    from pptx.enum.dml import MSO_THEME_COLOR
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.oxml.xmlchemy import OxmlElement
+    from pptx.util import Inches, Pt
+    deck = Presentation()
+    deck.slide_width, deck.slide_height = Inches(40 / 3), Inches(7.5)
+    art = None
+    if picture is not None:
+        try:
+            with Image.open(picture) as source:
+                width, height = source.size
+                if source.format in ('JPEG', 'PNG', 'GIF'):
+                    source.verify()
+                    art = picture
+                else:
+                    art = io.BytesIO()
+                    source.convert('RGBA').save(art, 'PNG')
+        except (OSError, UnidentifiedImageError, Image.DecompressionBombError):
+            art = None
+
+    sections, current = [], None
+    in_notes = False
     for kind, value in md_blocks(text):
         if kind == 'break':
             current = None
+            in_notes = False
             continue
         if kind in ('h1', 'h2'):
-            current = [value, []]
-            slides.append(current)
+            current = [value, [], []]
+            sections.append(current)
+            in_notes = False
             continue
-        if kind == 'text' and not value:
+        if not value:
             continue
         if current is None:
-            current = ['', []]
-            slides.append(current)
-        current[1].append('   '.join(value) if kind == 'row' else value.removeprefix('\u2022 '))
-    deck = Presentation()
-    for title, lines in slides or [['', []]]:
-        slide = deck.slides.add_slide(deck.slide_layouts[1])
-        slide.shapes.title.text = title
-        frame = slide.placeholders[1].text_frame
-        for index, line in enumerate(lines):
-            (frame.paragraphs[0] if index == 0 else frame.add_paragraph()).text = line
+            current = ['', [], []]
+            sections.append(current)
+        line = '   '.join(value) if kind == 'row' else value.removeprefix('• ')
+        note = re.match(r'^(?:speaker notes?|notes?|note del relatore|note oratore)\s*:\s*(.*)$', line, re.I)
+        if note:
+            in_notes = True
+            line = note[1]
+        if in_notes:
+            current[2].append(line)
+        else:
+            current[1].append((line, kind == 'item'))
+
+    fonts = {}
+    def measured(text, size, width, bold=False):
+        key = size, bold
+        if key not in fonts:
+            try:
+                fonts[key] = ImageFont.truetype(os.path.join(FONT_DIR, PDF_FONTS['Body']['B' if bold else '']), size)
+            except OSError:
+                fonts[key] = ImageFont.load_default(size=size)
+        return list(slide_lines(text, fonts[key], width))
+
+    def place(shape, left, top, width, height):
+        shape.left, shape.top, shape.width, shape.height = map(Pt, (left, top, width, height))
+        frame = shape.text_frame
+        frame.word_wrap = False  # explicit, measured line breaks also survive a font substitution
+        frame.auto_size = MSO_AUTO_SIZE.NONE
+        frame.vertical_anchor = MSO_ANCHOR.TOP
+        frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = Pt(0)
+        return frame
+
+    def paragraph(p, lines, size, bullet=False, heading=False):
+        p.text = '\v'.join(lines)
+        p.font.name, p.font.size, p.font.bold = 'Arial', Pt(size), heading
+        p.font.color.theme_color = MSO_THEME_COLOR.TEXT_1
+        p.alignment = PP_ALIGN.LEFT
+        p.line_spacing, p.space_before, p.space_after = Pt(size + 7), Pt(0), Pt(9)
+        props = p._p.get_or_add_pPr()
+        marker = OxmlElement('a:buChar' if bullet else 'a:buNone')
+        if bullet:
+            props.set('marL', str(Pt(26)))
+            props.set('indent', str(-Pt(23)))
+            marker.set('char', '•')
+        props.insert_element_before(marker, 'a:tabLst', 'a:defRPr', 'a:extLst')
+
+    for index, (title, items, notes) in enumerate(sections or [['', [], []]]):
+        cover = index == 0
+        size = 40 if cover else 32
+        available = 555 if cover and art else 852
+        title_lines = measured(title, size, available, bold=True)
+        if len(title_lines) > 2:
+            size = 24
+            title_lines = measured(title, size, available, bold=True)
+        # An unusually long title continues verbatim across slides.
+        groups = [title_lines[k:k + 3] for k in range(0, len(title_lines), 3)] or [[]]
+        def page(title_group, is_cover):
+            slide = deck.slides.add_slide(deck.slide_layouts[0 if is_cover else 1])
+            with_art = is_cover and art is not None
+            top = 145 if is_cover else 46
+            if is_cover:
+                background = slide.background.fill
+                background.solid()
+                background.fore_color.theme_color = MSO_THEME_COLOR.BACKGROUND_2
+            rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Pt(52), Pt(top - 19),
+                                          Pt(92 if is_cover else 34), Pt(3))
+            rule.fill.solid()
+            rule.fill.fore_color.theme_color = MSO_THEME_COLOR.ACCENT_1
+            rule.line.fill.background()
+            text_width = 555 if with_art else 852
+            title_height = max(1, len(title_group)) * (size + 7) + 12
+            frame = place(slide.shapes.title, 52, top, text_width, title_height)
+            paragraph(frame.paragraphs[0], title_group, size, heading=True)
+            body_top = top + title_height + 20
+            body_height = 492 - body_top
+            body = place(slide.placeholders[1], 52, body_top, text_width, body_height)
+            if with_art:
+                scale = min(268 / width, 390 / height)
+                w, h = width * scale, height * scale
+                slide.shapes.add_picture(art, Pt(625 + (268 - w) / 2), Pt((540 - h) / 2), Pt(w), Pt(h))
+            return slide, body, text_width, body_height
+        for group_index, group in enumerate(groups):
+            slide, body, text_width, remaining = page(group, cover and group_index == 0)
+        if notes:
+            slide.notes_slide.notes_text_frame.text = '\n'.join(notes)
+        fresh = True
+        for line, bullet in items:
+            lines = measured(line, 22, text_width - (30 if bullet else 4))
+            while lines:
+                capacity = int((remaining - 9) // 29)
+                if capacity <= 0:
+                    slide, body, text_width, remaining = page(groups[-1], False)
+                    fresh = True
+                    continue
+                chunk, lines = lines[:capacity], lines[capacity:]
+                p = body.paragraphs[0] if fresh else body.add_paragraph()
+                paragraph(p, chunk, 22, bullet=bullet)
+                remaining -= len(chunk) * 29 + 9
+                fresh = False
+                bullet = False
     buffer = io.BytesIO()
     deck.save(buffer)
     return buffer.getvalue()
@@ -1983,7 +2197,7 @@ TOOL_DOCS_EN = {
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
 :param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py; to change a file already made in this chat use the same name: it replaces it
-:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx, pptx and epub write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a *** line for a rule, a --- line for a new page or slide): the tool makes the real file. In epub each ## heading is a chapter. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
+:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx, pptx and epub write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a *** line for a rule, a --- line for a new page or slide): the tool makes the real file. For speaker notes, add “Notes:” after the slide text. In epub each ## heading is a chapter. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
 """,
 }
 if earendel_english():
