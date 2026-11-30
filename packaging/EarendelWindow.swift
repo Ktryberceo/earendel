@@ -2738,7 +2738,8 @@ extension ChatWindow: NSMenuItemValidation {
     }
 
     /// At document start: Open WebUI follows the window's appearance, its sidebar stays closed
-    /// and hidden while the native one shows, and the page knows the view mode.
+    /// and hidden while the native one shows, its own Controls panel starts closed, and the page
+    /// knows the view mode.
     fileprivate func workspaceScript() -> WKUserScript {
         let native = sessionsShown
         let source = """
@@ -2746,6 +2747,10 @@ extension ChatWindow: NSMenuItemValidation {
           try {
             localStorage.setItem('theme', 'system');
             localStorage.setItem('earendel-view-mode', '\(prefs.mode.rawValue)');
+            // Open WebUI keeps its Controls panel (Valves, System Prompt, Advanced Params) open in every
+            // chat once `showControls` was stored true (+layout.svelte restores it at load); live on
+            // 197a969a–de314b63 it stayed open beside Earendel's own right-hand panel. Closed at each load.
+            localStorage.setItem('showControls', 'false');
             \(native ? "localStorage.setItem('sidebar', 'false');" : "")
           } catch (e) {}
           function enablePanels() { document.documentElement.setAttribute('data-earendel-panels', 'right'); }
