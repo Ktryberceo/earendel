@@ -35,9 +35,9 @@ func panelBackground(_ background: [AgentRowModel], trees: [AgentTree], jobIDs: 
     }
 }
 
-/// What a running job does now and for how long, as the host says it on the job's row (its status
-/// line: «Project: generating the changes · step 1 of 80 · Time elapsed 0:23 …»); the journal has
-/// nothing between the request and the first tool call. Nil when the job is not running.
+/// What a running job does now, as the host says it on the job's row in plain words («Thinking…»,
+/// «Running npm test…»; the card shows the time); the journal has nothing between the request and the
+/// first tool call. Nil when the job is not running.
 func runningNow(_ job: TerminalJob, trees: [AgentTree]) -> String? {
     guard let row = trees.first(where: { $0.job.id == job.jobID })?.job,
           row.status == "working" || row.status == "queued", !row.lastStep.isEmpty else { return nil }
@@ -73,6 +73,15 @@ func stepsSummary(_ steps: [ActivityStep], helpersRunning: Int) -> String {
     if running > 0 { parts.append(L("\(running) in corso")) }
     if failed > 0 { parts.append(failed == 1 ? L("1 non riuscito") : L("\(failed) non riusciti")) }
     return parts.joined(separator: ", ")
+}
+
+/// A running job's card under its title: its steps folded in one line once there is one, then what
+/// happens now in the host's plain words («Running npm test…»), «Thinking…» before it has said anything
+/// (founder, 2026-11-30: «0 steps» under a job whose model was thinking read as nothing happening).
+func runningLines(_ steps: [ActivityStep], helpersRunning: Int, now: String?) -> (steps: String?, now: String) {
+    let none = steps.isEmpty && helpersRunning == 0
+    let said = now?.trimmingCharacters(in: .whitespaces) ?? ""
+    return (none ? nil : stepsSummary(steps, helpersRunning: helpersRunning), said.isEmpty ? L("Sto pensando…") : said)
 }
 
 /// The chat the «■ Stop» on Arc's tab stops: the open chat when Arc works in it (a job or a chat
@@ -456,8 +465,9 @@ final class TerminalPageView: NSView {
         if let job {
             let steps = activitySteps(job, output: output)
             let key = "steps:" + row.id
-            views.append(disclosure(stepsSummary(steps, helpersRunning: helpers), key: key, size: 12))
-            if opened.contains(key) {
+            let lines = runningLines(steps, helpersRunning: helpers, now: runningNow(job, trees: trees))
+            if let folded = lines.steps { views.append(disclosure(folded, key: key, size: 12)) }
+            if lines.steps != nil && opened.contains(key) {
                 for step in steps { views += stepViews(step) }
                 for agent in tree?.agents ?? [] {
                     let line = AgentRowView(agent, child: true)
@@ -465,7 +475,7 @@ final class TerminalPageView: NSView {
                     views.append(line)
                 }
             }
-            if let now = runningNow(job, trees: trees) { views += stepViews(ActivityStep(text: now, ok: nil, command: nil)) }
+            views += stepViews(ActivityStep(text: lines.now, ok: nil, command: nil))
         } else if !row.lastStep.isEmpty {
             views.append(quiet(row.lastStep, size: 12))
         }

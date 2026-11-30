@@ -696,6 +696,11 @@ enum ProjectPanelCheck {
         expect(stepsSummary([ActivityStep(text: "a", ok: true, command: nil, times: 3), ActivityStep(text: "b", ok: false, command: nil)], helpersRunning: 2)
                == "4 passi, 2 in corso, 1 non riuscito", "the steps folded in one line")
         expect(stepsSummary([ActivityStep(text: "a", ok: true, command: nil)], helpersRunning: 0) == "1 passo", "zero parts left out")
+        // Founder, 2026-11-30: «0 steps» under a job whose model was thinking read as nothing happening.
+        let thinking = runningLines([], helpersRunning: 0, now: nil)
+        expect(thinking.steps == nil && thinking.now == "Sto pensando…", "before the first step the card says the model thinks: \(thinking)")
+        let working = runningLines([ActivityStep(text: "a", ok: true, command: nil)], helpersRunning: 0, now: "Eseguo npm test…")
+        expect(working.steps == "1 passo" && working.now == "Eseguo npm test…", "the steps, then what happens now in plain words: \(working)")
         compact.toggle("finished")
         expect(compact.opened.contains("finished") && texts(compact).contains(where: { $0.hasPrefix("Make a simple") }), "the finished line opens the jobs")
         compact.chatFilter = "another"

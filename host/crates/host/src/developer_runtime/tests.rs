@@ -455,7 +455,7 @@ fn the_engine_choice_builds_the_classes_python_builds() {
 }
 
 #[test]
-fn the_live_view_quotes_reasoning_and_lists_the_steps_as_tool_call_rows() {
+fn the_live_view_quotes_reasoning_and_folds_the_steps_into_grey_lines() {
     let mut state = live::LiveState::new();
     state.take(&json!("turn"), &json!("1")).unwrap();
     state.take(&json!("thinking"), &json!("Devo leggere la cartella <foto>.\n\nPoi rinomino.")).unwrap();
@@ -469,11 +469,13 @@ fn the_live_view_quotes_reasoning_and_lists_the_steps_as_tool_call_rows() {
     assert_eq!((state.rows.len(), state.dropped), (live::LIVE_ROWS, 2));
     let text = state.render("").unwrap();
     assert!(text.contains("done=\"true\" duration=\"1\""));
-    // Prova guidata 2026-11-28 (defect 12 c): a row without arguments or output opened on empty
-    // «Input» and «Output» boxes (Open WebUI shows each when its attribute is not empty: «{}», «""»).
-    assert!(text.contains("id=\"step-1\" name=\"2 passaggi precedenti\" arguments=\"\" result=\"\""));
-    assert!(text.ends_with(&format!("name=\"✓ passo {}\" arguments=\"\" result=\"\">\n<summary>Tool Executed</summary>\n</details>", live::LIVE_ROWS)));
-    assert!(!text.contains("passo 0\"") && !text.contains("*"));
+    // Founder, 2026-11-30: no tool card in the conversation; consecutive steps of one kind are one
+    // closed grey line that opens on each step's line as text, the dropped ones counted before it.
+    assert!(!text.contains("type=\"tool_calls\""), "{text}");
+    assert!(text.starts_with("*2 passaggi precedenti*\n\n"), "{text}");
+    assert!(text.contains("<details>\n<summary>60 passi</summary>\n\n✓ passo 1\n\n"), "{text}");
+    assert!(text.ends_with(&format!("✓ passo {}\n</details>", live::LIVE_ROWS)), "{text}");
+    assert!(!text.contains("passo 0\n"));
     let row = live::step_blocks(&[json!({"name": "✓ esegue: cargo test · 41 s", "arguments": {"command": "cargo test 'a&b'"}, "output": "ok <fine>"})], 0);
     assert_eq!(row, "<details type=\"tool_calls\" done=\"true\" id=\"step-1\" name=\"✓ esegue: cargo test · 41 s\" arguments=\"{&quot;command&quot;: &quot;cargo test &#39;a&amp;b&#39;&quot;}\" result=\"&quot;ok &lt;fine&gt;&quot;\">\n<summary>Tool Executed</summary>\n</details>");
     assert!(state.take(&json!("thinking"), &json!(3)).is_err_and(|e| e.is("TypeError")));
@@ -519,13 +521,14 @@ fn the_live_view_is_one_stream_in_the_order_things_happened() {
     let order = |text: &str, marks: &[&str]| marks.iter().map(|m| text.find(m).unwrap_or_else(|| panic!("{m} in {text}"))).collect::<Vec<_>>();
     let marks = ["Piano", "PRIMO", "cargo init", "SECONDO", "src/main.rs", "cargo_test", "TERZO"];
     let live = state.render("").unwrap();
-    let at = order(&live, &marks);
+    // A step is Markdown text in its grey line too, its `_` escaped.
+    let at = order(&live, &marks.map(|m| if m == "cargo_test" { "cargo\\_test" } else { m }));
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{live}");
     assert_eq!(live.matches("done=\"false\"").count(), 1, "only the turn in progress is open: {live}");
     assert_eq!(live.matches("type=\"reasoning\" done=\"true\"").count(), 2, "earlier turns are folded: {live}");
-    let ids: Vec<&str> = live.match_indices("id=\"step-").map(|(i, _)| &live[i..i + 12]).collect();
-    let unique: std::collections::BTreeSet<&&str> = ids.iter().collect();
-    assert_eq!(unique.len(), ids.len(), "each step keeps its own id: {ids:?}");
+    // One grey line per run of steps of one kind, in order, each saying what was done.
+    let lines: Vec<&str> = live.match_indices("<details>\n<summary>").map(|(i, _)| live[i + 19..].split("</summary>").next().unwrap()).collect();
+    assert_eq!(lines, ["Ha eseguito 1 comando", "Ha modificato 1 file", "Ha fatto 1 controllo"], "{live}");
     let answer = state.answer_blocks();
     // In the answer's details a step is Markdown text, its `_` escaped.
     let at = order(&answer, &marks.map(|m| if m == "cargo_test" { "cargo\\_test" } else { m }));
@@ -943,7 +946,8 @@ fn rows_carry_coherent_clocks_and_the_summary_counts_by_kind() {
     }
     assert!(state.dropped > 0 && state.summary_line(false).contains("esegue 2 comandi (1 fallito), fa 60 controlli"));
     let text = state.render("").unwrap();
-    assert!(text.find("fa 60 controlli").unwrap() < text.find("type=\"tool_calls\"").unwrap());
+    // The grey line says it; no tally line over the steps while Arc works.
+    assert!(text.contains("<summary>Ha fatto 60 controlli</summary>") && !text.contains("fa 60 controlli"), "{text}");
 }
 
 /// Point 2: the card under the answer counts the job's files and links to Rivedi o annulla.
@@ -977,7 +981,7 @@ fn every_changed_file_gets_a_diff_card_in_the_message() {
     assert_eq!(state.cards.len(), 2, "one card per file with a text diff: {:?}", state.cards);
     assert_eq!(state.files_block(), format!("```diff\n{}\n```\n\n```diff\n{}\n```", second.trim_end(), test.trim_end()), "the latest edit, in first-changed order");
     let live = state.render("Sto controllando").unwrap();
-    assert!(live.find("type=\"tool_calls\"").unwrap() < live.find("```diff").unwrap() && live.ends_with("*Sto controllando*"), "{live}");
+    assert!(live.find("<summary>Ha modificato main.py +2 −1</summary>").unwrap() < live.find("```diff").unwrap() && live.ends_with("*Sto controllando*"), "{live}");
     // The journal's whole diff replaces the edits'; the summary card stays under the cards.
     let whole = "--- a/main.py\n+++ b/main.py\n@@ -1 +1,2 @@\n-a\n+b\n+d\n";
     state.take(&json!("changes"), &json!({"job_id": "j", "files": [
@@ -2125,4 +2129,34 @@ fn open_level_leftovers_opens_the_bundle_the_job_actually_delivered() {
     let (what, how) = earendel_i18n::in_english(|| super::delivery_parts(&contract, None, &json!({"no_run":true}), Some(&dir)).unwrap());
     assert!(what.contains("window") && how.join("\n").contains("open build/Wall\\ Clock.app"), "{what}, {how:?}");
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Founder, 2026-11-30, the desktop coding assistant as the standard: while Arc works, its steps are
+/// quiet grey lines in order, consecutive steps of one kind folded into one («Read 2 files», «Created
+/// main.py +3 −0», «Ran 2 commands (1 failed)»), closed, opening on each step as text; in English and
+/// in Italian, as the request is.
+#[test]
+fn the_live_steps_are_grey_lines_grouped_by_kind_in_both_languages() {
+    let mut state = live::LiveState::new();
+    let call = |tool: &str, args: Value, ok: bool, id: &str| json!({"name": format!("✓ {tool}"), "arguments": args, "output": "", "tool": tool, "ok": ok, "seconds": 0.0, "call_id": id});
+    state.take(&json!("call"), &call("read_file", json!({"path": "a.py"}), true, "1")).unwrap();
+    state.take(&json!("call"), &call("read_file", json!({"path": "b.py"}), true, "2")).unwrap();
+    state.take(&json!("call"), &call("write_file", json!({"path": "main.py"}), true, "3")).unwrap();
+    state.take(&json!("diff"), &json!({"call_id": "3", "files": [{"path": "main.py", "op": "added", "plus": 3, "minus": 0, "diff": "--- /dev/null\n+++ b/main.py\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n"}]})).unwrap();
+    state.take(&json!("call"), &call("run_command", json!({"command": "python main.py"}), true, "4")).unwrap();
+    state.take(&json!("call"), &call("run_command", json!({"command": "pytest"}), false, "5")).unwrap();
+    state.take(&json!("call"), &call("ask_person", json!({"question": "Which folder?"}), true, "6")).unwrap();
+    state.take(&json!("call"), &call("read_file", json!({"path": "a.py"}), true, "7")).unwrap();
+    for (english, want) in [
+        (true, vec!["Read 2 files", "Created main.py +3 −0", "Ran 2 commands (1 failed)", "Asked you 1 question", "Read a.py"]),
+        (false, vec!["Ha letto 2 file", "Ha creato main.py +3 −0", "Ha eseguito 2 comandi (1 non riuscito)", "Ti ha fatto 1 domanda", "Ha letto a.py"]),
+    ] {
+        crate::language::FORCED.with(|f| f.set(Some(english)));
+        let live = state.render("").unwrap();
+        crate::language::FORCED.with(|f| f.set(None));
+        let lines: Vec<&str> = live.match_indices("<summary>").map(|(i, _)| live[i + 9..].split("</summary>").next().unwrap()).collect();
+        assert_eq!(lines, want, "{live}");
+        assert!(!live.contains("tool_calls") && !live.contains("<details open"), "closed, no tool card: {live}");
+        assert!(live.contains("$ pytest"), "a line opens on its command: {live}");
+    }
 }

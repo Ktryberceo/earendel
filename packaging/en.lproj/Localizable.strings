@@ -2124,6 +2124,7 @@
 "Mostra il pannello in basso" = "Show the bottom panel";
 "Sessioni, chat, pannello a destra e terminale in basso a tutta larghezza." = "Sessions, chat, the right panel and a full-width terminal at the bottom.";
 "1 passo" = "1 step";
+"Sto pensando…" = "Thinking…";
 "%@ passi" = "%@ steps";
 "1 non riuscito" = "1 failed";
 "%@ non riusciti" = "%@ failed";
