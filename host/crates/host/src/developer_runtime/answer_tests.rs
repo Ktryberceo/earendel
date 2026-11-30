@@ -596,3 +596,50 @@ fn a_service_the_job_started_is_said_as_one() {
         });
     }
 }
+
+/// Review of the three fixes above: a library whose details carry its setup still answers with its use
+/// line (made one safe line); a background run nothing reached is not a service; a service started some
+/// other way (`uvicorn main:app`) is one once reached; a backend shown as `npm start` never claims what
+/// another run printed.
+#[test]
+fn the_use_line_and_the_service_hold_in_the_harder_cases() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let root = std::env::temp_dir().join(format!("earendel-answer-hard-{}", uuid4_hex()));
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("durations.py"), "def parse(text):\n    return 0\n").unwrap();
+            std::fs::write(root.join("requirements.txt"), "pytest==8.3.3\n").unwrap();
+            let dir = root.to_str().unwrap();
+            let (what, how) = delivery_parts(&json!({"runtime": "python", "role": "development"}), None, &json!({"no_run": true}), Some(dir)).unwrap();
+            assert!(how.join("\n").contains("pip install -r requirements.txt"), "{how:?}");
+            let usage = trf!("Come si usa: {}", "from durations import parse\n```\nparse(\"1h\")\n```\n</details>");
+            let accepted = acceptance(vec![], vec![usage]);
+            let d = Delivered {
+                headline: delivery_headline(&json!("x"), &Value::Null, &accepted).unwrap(), what, how, made: vec![], file_asked: false,
+                request: "Write a small Python library that parses durations.", summary: &json!("Wrote durations.py."), acceptance: &accepted,
+                more_facts: vec![], more_details: vec![], sources: None,
+            };
+            let (text, head) = answer(&d, &story());
+            assert!(head.contains("from durations import parse") && head.contains("parse(\"1h\")"), "the use line is in the result: {text}");
+            let prefix = if english { "How to use it: " } else { "Come si usa: " };
+            assert!(head.lines().any(|l| l.starts_with(prefix) && l.contains("parse(\"1h\")") && !l.contains("</details")), "one line of its own: {head}");
+            shaped(&text, &head, if english { "What Arc did · 2 steps" } else { "Cosa ha fatto Arc · 2 passi" });
+            // A run the model put in the background that nothing reached is not a service.
+            std::fs::write(root.join("main.py"), "").unwrap();
+            let unreached = vec![json!({"phase": "background", "id": 1, "command": "python3 main.py big.csv"})];
+            assert_ne!(super::delivery_run(&unreached, &|p: &str| root.join(p).exists())["service"], json!(true));
+            // uvicorn, reached: the run as it was made.
+            let rows = vec![
+                json!({"phase": "background", "id": 1, "command": "uvicorn main:app --port 8000"}),
+                json!({"phase": "command", "command": "curl -s localhost:8000/items", "ok": true, "exit_code": 0, "backend": "open", "with_stdin": false, "stdout_head": "[]"}),
+            ];
+            let run = super::delivery_run(&rows, &|p: &str| root.join(p).exists());
+            assert_eq!((run["command"].as_str(), run["address"].as_str()), (Some("uvicorn main:app --port 8000"), Some("http://localhost:8000")), "{run}");
+            // A backend whose start script is shown: never «`npm start` printed» what `node seed.js` printed.
+            std::fs::write(root.join("package.json"), r#"{"scripts": {"start": "node main.js"}}"#).unwrap();
+            let (what, how) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &json!({"command": "node seed.js", "output": "Seeded 3 games"}), Some(dir)).unwrap();
+            assert!(what.contains("`npm start`") && !how.join("\n").contains("Seeded"), "{what} {how:?}");
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+}

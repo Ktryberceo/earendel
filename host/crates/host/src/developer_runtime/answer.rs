@@ -121,11 +121,13 @@ pub fn parts(d: &Delivered<'_>) -> Parts {
             out.facts.push(trf!("Comandi eseguiti da Arc non riusciti: {} su {} (sono in «Cosa ha fatto Arc»).", failed, ran));
         }
         // How to use it, as finish states it (a service's routes, a library's import and one call): the
-        // answer's use line when the host gave no command to type, else a detail after it.
-        let typed = d.how.iter().any(|h| h.contains("```"));
+        // answer's use line, one line of the model's text made inert, when the host's sentence gives no
+        // command (it quotes one in backticks), else a detail after it.
+        let typed = d.what.contains('`');
         for note in list(&d.acceptance["notes"]).iter().map(py::str_of) {
             if how_to_use(&note) && !typed {
-                out.result.push(note);
+                let line = pycompat::pyre!(r"`{3,}").sub("`", &pycompat::text::split_ws(&note).join(" "), 0);
+                out.result.push(inert(&line));
             } else if about_the_run(&note) || how_to_use(&note) {
                 out.details.push(note);
             } else {

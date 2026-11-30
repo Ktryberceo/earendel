@@ -1386,19 +1386,21 @@ pub fn service_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Valu
         if row.get("moved") == Some(&json!(true)) {
             continue;
         }
+        // One plain command (`node main.js`, `npm start`, `uvicorn main:app`); a script it names is still there.
         let words: Vec<&str> = line.split_whitespace().collect();
         let skip = words.iter().take_while(|w| pycompat::pyre!(r"^[A-Za-z_]\w*=").is_search(w)).count();
-        let npm = matches!(&words[skip..], ["npm", "start"] | ["npm", "run", _]);
-        if !npm && script_of(&words[skip..], &[], exists).is_none() {
+        let names_script = words.get(skip + 1).is_some_and(|w| pycompat::pyre!(r"\.(?:py|js|mjs|cjs|sh|bash|zsh)$").is_search(w));
+        if !and_parts(line).is_some_and(|p| p.len() == 1) || words.len() <= skip || (names_script && script_of(&words[skip..], &[], exists).is_none()) {
             continue;
         }
-        let reached = rows[at + 1..].iter().filter(|r| {
-            r["phase"] == "command" && r["ok"] == json!(true) && r["exit_code"] == json!(0) && r["backend"] == "open"
-                && r["stdout_head"].as_str().is_some_and(|o| !o.trim().is_empty())
-        }).find_map(|r| address.search(r["command"].as_str().unwrap_or("")).map(|m| format!("http://{}:{}", m.group(1).unwrap_or(""), m.group(2).unwrap_or(""))));
+        // Reached by a later clean run while it ran: then it is a service. The address is the person's
+        // only at the open level.
+        let Some((open, port)) = rows[at + 1..].iter().filter(|r| {
+            r["phase"] == "command" && r["ok"] == json!(true) && r["exit_code"] == json!(0) && r["stdout_head"].as_str().is_some_and(|o| !o.trim().is_empty())
+        }).find_map(|r| address.search(r["command"].as_str().unwrap_or("")).map(|m| (r["backend"] == "open", format!("http://{}:{}", m.group(1).unwrap_or(""), m.group(2).unwrap_or(""))))) else { continue };
         let mut found = json!({"command": words.join(" "), "chain": true, "service": true});
-        if let Some(address) = reached {
-            found["address"] = json!(address);
+        if open {
+            found["address"] = json!(port);
         }
         return Some(found);
     }
@@ -1647,6 +1649,10 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         let root = project_dir.map(|d| local_dir(d, &std::env::var("HOME").unwrap_or_default()));
         if let Some(start) = root.and_then(|r| package_script(&r, "start")) {
             if !service || command.as_deref() == Some(start.as_str()) {
+                // What another run printed is not what `npm start` prints.
+                if command.as_deref() != Some(start.as_str()) {
+                    output = None;
+                }
                 command = Some("npm start".to_string());
             }
         }
