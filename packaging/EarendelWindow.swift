@@ -2757,6 +2757,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
     let stopNotYet = L("Il lavoro di Arc non si è ancora fermato. Premi di nuovo il pulsante per fermarlo.")
     let stopFailedNote = L("Non sono riuscito a fermare il lavoro di Arc: \("{reason}") Premi di nuovo il pulsante per riprovare.")
     let stopUnconfirmed = L("il lavoro non ha confermato l’arresto.")
+    let statusUnanswered = L("Il servizio non risponde. Riprova tra qualche secondo.")
     let stopUnanswered = L("il servizio di Earendel non ha risposto.")
     let stopRefusedStatus = L("la chat ha rifiutato la richiesta (errore \("{status}")).")
     let source = """
@@ -2938,6 +2939,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             .then(v => {
               if (polling !== probe || openChat() !== id) return;
               misses = 0;
+              if (noteChat === id && note?.textContent === '\(jsString(statusUnanswered))') say('', null);
               const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
               chat = running ? id : null;
               if (stopping !== null && stopping !== id) stopping = null;
@@ -2954,6 +2956,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             .catch(() => {
               if (polling !== probe || openChat() !== id) return;
               misses += 1;
+              if (misses >= 3 && chat === id) say('\(jsString(statusUnanswered))', id, 'error');
               if (misses >= 3 || chat !== id) { chat = null; show(false); }
             }).finally(() => { if (polling === probe) polling = null; });
         };

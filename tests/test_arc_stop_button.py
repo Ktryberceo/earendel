@@ -191,6 +191,7 @@ const find = () => [...root.walk()].find(e => e.id === 'earendel-arc-stop');
         # Several in a row: the window no longer knows, and no Stop is offered for a job it cannot see.
         seen = self.run_stop_block('send', answers=('running', 'down', 'down', 'down'))
         self.assertEqual(seen['seen'], [True, True, True, False], seen)
+        self.assertEqual(seen['note'], 'statusUnanswered', seen)
         # The host says the job ended: gone at once.
         self.assertEqual(self.run_stop_block('send', answers=('running', 'idle'))['seen'], [True, False])
 
