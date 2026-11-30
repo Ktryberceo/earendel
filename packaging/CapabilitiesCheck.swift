@@ -45,9 +45,13 @@ enum CapabilitiesCheck {
       {"title": "Visione e media", "tools": [
         {"id": "dictation", "title": "Dettatura", "description": "Trascrive la voce in testo sul Mac, senza rete.", "where": "chat", "internet": false, "state": "unavailable", "reason": "riconoscimento vocale in verifica", "switch": false}]},
       {"title": "Memoria e skill", "tools": [
-        {"id": "skill_learning", "title": "Imparare dai lavori riusciti", "description": "Scrive una guida nuova solo da un lavoro che Earendel ha verificato.", "where": "projects", "internet": false, "state": "active", "reason": null, "switch": true}]},
+        {"id": "skill_learning", "title": "Imparare dai lavori riusciti", "description": "Dopo un lavoro che il tuo messaggio successivo non corregge, scrive la bozza di una guida per i lavori simili.", "where": "projects", "internet": false, "state": "active", "reason": null, "switch": true}]},
       {"title": "Agenti", "tools": []}
-    ], "models": [{"name": "qwen3-embedding:4b", "context": null}, {"name": "qwen3.5:9b", "context": 262144}]}
+    ], "models": [
+      {"name": "Gemma 4 E4B", "quant": "Q8_0", "slot": "light", "slot_text": "Arc Light", "context": 32768, "loaded": false},
+      {"name": "Inkling 2 Mini", "quant": "Q8_0", "slot": "heavy", "slot_text": "Arc Heavy", "context": 262144, "loaded": true},
+      {"name": "Qwen3-vl 8B", "quant": "", "slot": "vision", "slot_text": "visione", "context": 262144, "loaded": false},
+      {"name": "Qwen3-embedding 4B", "quant": "", "slot": "embedding", "slot_text": "embedding dei documenti", "context": null, "loaded": false}]}
     """
 
     static func main() {
@@ -55,9 +59,15 @@ enum CapabilitiesCheck {
         let arguments = CommandLine.arguments
         let sampleValue = try! JSONSerialization.jsonObject(with: Data(sample.utf8)) as! [String: Any]
         let capabilities = Capabilities(sampleValue)!
-        expect(capabilities.groups.count == 6 && capabilities.models?.count == 2, "payload parsed")
-        expect(Capabilities(["groups": [], "models": NSNull()])?.models == nil, "models unknown without Ollama")
-        expect(CapabilityModel(name: "m", context: 262144).contextText == "contesto 262.144 token", CapabilityModel(name: "m", context: 262144).contextText)
+        expect(capabilities.groups.count == 6 && capabilities.models?.count == 4, "payload parsed")
+        expect(Capabilities(["groups": [], "models": NSNull()])?.models == nil, "models unknown without the engine")
+        let heavy = capabilities.models![1]
+        expect(heavy.contextText == "contesto 262.144 token", heavy.contextText)
+        // Capacità, 2026-11-30: caller names (qwen3.6:35b-coding) as model names. The engine's name and
+        // quantisation, the slot, the window and «in memoria» for the one loaded.
+        expect(heavy.title == "Inkling 2 Mini · Q8_0" && capabilities.models![2].title == "Qwen3-vl 8B", heavy.title)
+        expect(heavy.facts == "Arc Heavy · contesto 262.144 token · in memoria", heavy.facts)
+        expect(capabilities.models![0].facts == "Arc Light · contesto 32.768 token", capabilities.models![0].facts)
 
         let page = CapabilitiesView()
         var flips: [(String, Bool)] = []
@@ -87,7 +97,9 @@ enum CapabilitiesCheck {
         expect(!texts.contains("AGENTI"), "an empty group draws no header")
         expect(texts.contains("Motivo: toolchain Go non installata") && texts.contains("Motivo: riconoscimento vocale in verifica"), "reasons shown")
         expect(texts.contains("Chat e progetti") && texts.contains("Serve internet") && texts.contains("Senza internet") && texts.contains("Progetti"), "chips: \(texts)")
-        expect(texts.contains("contesto 262.144 token") && texts.contains("contesto non applicabile"), "models with context")
+        expect(texts.contains("Inkling 2 Mini · Q8_0") && texts.contains("Arc Heavy · contesto 262.144 token · in memoria")
+               && texts.contains("embedding dei documenti · contesto non applicabile"), "models with slot, context and memory: \(texts)")
+        expect(!texts.contains { $0.contains("qwen3") }, "no caller name on the page")
         // Icons are decoration: the text beside them says it all. VoiceOver read the symbols'
         // names («sposta», «commento a sinistra», «Wi-Fi non attivo»; final27). The image view is
         // ignored but its cell is what VoiceOver reads, so ask for the unignored elements.
