@@ -454,7 +454,52 @@ impl Workspace {
     /// terminal, whose commands fetch from crates.io) the registries through the proxy while the Mac
     /// is online, so the checks at finish build what the terminal built; else the offline mirror.
     pub(crate) fn cargo_registries(&self, profile: &str) -> Option<u16> {
-        (matches!(profile, "cargo_build" | "cargo_test") && self.terminal.tolerant()).then(|| self.registries.resolve()).flatten()
+        let fenced = self.terminal.tolerant() && !self.open();
+        (matches!(profile, "cargo_build" | "cargo_test") && fenced).then(|| self.registries.resolve()).flatten()
+    }
+
+    /// The open level: the Mac's own terminal, whose checks run the project's own commands.
+    fn open(&self) -> bool {
+        self.terminal == crate::terminal::Terminal::Open
+    }
+
+    /// A check at the open level (founder decision 2026-11-30): the project's own command, as a
+    /// developer types it in the project folder: `cargo test` / `cargo build`, `npm test` when
+    /// package.json has a test script, pytest or unittest with the project's own venv. None for a
+    /// profile that runs as at every level.
+    fn open_commands(&self, profile: &str, path: &str) -> Result<Option<Vec<Vec<String>>>> {
+        match profile {
+            "cargo_build" | "cargo_test" => {
+                let cargo = self.tool_path("cargo").ok_or(WorkspaceError::CargoDisabledUntrustedBuildScripts)?;
+                let mut command = vec![cargo, if profile == "cargo_test" { "test" } else { "build" }.to_string(), "--quiet".into()];
+                if profile == "cargo_build" {
+                    command.push("--bins".into());
+                }
+                Ok(Some(vec![command]))
+            }
+            "node_test" if path.is_empty() => {
+                let script = self.root.read("package.json", false).ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    .and_then(|v| v.pointer("/scripts/test").and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_default();
+                // npm's own placeholder («Error: no test specified») is no test script.
+                if script.trim().is_empty() || script.contains("no test specified") {
+                    return Ok(None);
+                }
+                let npm = self.tool_path("node")
+                    .and_then(|node| Path::new(&node).parent().map(|dir| dir.join("npm")))
+                    .filter(|npm| npm.is_file())
+                    .map(|npm| npm.to_string_lossy().into_owned())
+                    .or_else(|| crate::workspace::which_in("npm", &crate::terminal::open_path()));
+                Ok(npm.map(|npm| vec![vec![npm, "test".into()]]))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The project's own venv at the open level, as a developer makes it: `.venv`, `venv` or `build/venv`.
+    fn open_venv_python(&self) -> Option<String> {
+        [".venv", "venv", "build/venv"].iter().map(|dir| format!("{}/{dir}/bin/python", self.root_text)).find(|python| Path::new(python).is_file())
     }
 
     /// [`Workspace::commands_for`] with the registry proxy's port for a cargo check (`None`: the
@@ -465,6 +510,11 @@ impl Workspace {
         path: &str,
         registries: Option<u16>,
     ) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
+        if self.open() {
+            if let Some(commands) = self.open_commands(profile, path)? {
+                return Ok((commands, vec![]));
+            }
+        }
         let build = self.path_of("build");
         let tool = |name: &str| self.tool_path(name);
         match profile {
@@ -587,7 +637,8 @@ if importlib.util.find_spec('pytest'): import pytest; sys.exit(int(pytest.main([
 suite=unittest.defaultTestLoader.discover(sys.argv[2]); \
 count=suite.countTestCases(); result=unittest.TextTestRunner(verbosity=2).run(suite); \
 sys.exit(0 if count and result.wasSuccessful() else 1)";
-                let python = crate::offline::venv_python(&self.root_text, &self.tools.python).unwrap_or_else(|| self.tools.python.clone());
+                let venv = if self.open() { self.open_venv_python() } else { crate::offline::venv_python(&self.root_text, &self.tools.python) };
+                let python = venv.unwrap_or_else(|| self.tools.python.clone());
                 Ok((
                     vec![vec![
                         python,
@@ -1033,7 +1084,8 @@ except (SyntaxError, ValueError) as e:
         }
         let before = self.source_hashes()?;
         let cargo = profile == "cargo_build" || profile == "cargo_test";
-        if cargo {
+        // The fenced levels build a checked copy; the open level builds the project as it is.
+        if cargo && !self.open() {
             self.stage_cargo_package()?;
         }
         let registries = self.cargo_registries(profile);
@@ -1211,7 +1263,7 @@ except (SyntaxError, ValueError) as e:
         let manifest = self.source_bytes("Cargo.toml").ok()?;
         let manifest = String::from_utf8_lossy(&manifest).into_owned();
         let name = cargo_names(&manifest).into_iter().last()?;
-        let relative = format!("build/{CARGO_TARGET}/debug/{name}");
+        let relative = if self.open() { format!("target/debug/{name}") } else { format!("build/{CARGO_TARGET}/debug/{name}") };
         self.root.path().join(&relative).is_file().then_some(relative)
     }
 
