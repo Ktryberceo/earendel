@@ -2143,3 +2143,25 @@
 "Pannello: Attività in background" = "Panel: Background activity";
 "Mostra il terminale" = "Show the terminal";
 "Nascondi il terminale" = "Hide the terminal";
+
+/* Files: the editor (CodeEditor.swift, ProjectPanel.swift) */
+"Nessun file aperto." = "No file is open.";
+"Arc sta lavorando a questo progetto: il file si può salvare quando ha finito." = "Arc is working on this project: the file can be saved when it has finished.";
+"Questo file non si può salvare da qui: è fuori dal progetto o è un collegamento." = "This file can’t be saved from here: it is outside the project or it is a link.";
+"Salvataggio non riuscito: %@" = "Couldn’t save: %@";
+"A capo automatico" = "Wrap lines";
+"A capo automatico (⌥Z)" = "Wrap lines (⌥Z)";
+"Salva il file (⌘S)" = "Save the file (⌘S)";
+"Editor del file" = "File editor";
+"Modifiche non salvate" = "Unsaved changes";
+"Arc sta lavorando a questo progetto" = "Arc is working on this project";
+"File binario: nessuna anteprima." = "Binary file: no preview.";
+"Il file è troppo grande per l’editor (oltre 10 MB)." = "The file is too large for the editor (over 10 MB).";
+"Anteprima non disponibile." = "Preview not available.";
+"Salvare le modifiche a «%@»?" = "Save the changes to “%@”?";
+"Se non salvi, le modifiche vanno perse." = "If you don’t save, your changes are lost.";
+"Non salvare" = "Don’t Save";
+"«%@» è cambiato sul disco mentre lo modificavi." = "“%@” changed on disk while you were editing it.";
+"Tieni le tue modifiche (un salvataggio sovrascrive la versione sul disco) o prendi la versione sul disco (le tue modifiche vanno perse)." = "Keep your changes (saving replaces the version on disk) or take the version on disk (your changes are lost).";
+"Tieni le mie modifiche" = "Keep My Changes";
+"Usa la versione sul disco" = "Use the Version on Disk";

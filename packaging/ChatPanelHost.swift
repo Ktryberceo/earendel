@@ -109,6 +109,8 @@ final class ChatPanelHost: NSView {
     /// Clear shows only where it applies (a shell in the Terminal tab).
     var clearable = false { didSet { clear.isHidden = !clearable } }
     var expanded = false { didSet { describeExpand() } }
+    /// Sections with unsaved edits (Files' editor): a dot after the tab's title.
+    var unsaved: Set<ChatSidePanel> = [] { didSet { if unsaved != oldValue { render() } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -188,7 +190,7 @@ final class ChatPanelHost: NSView {
     }
 
     private func render() {
-        let shown = tabs.open.map { SessionTabsBar.Tab(title: $0.title, state: "idle", symbol: $0.symbol) }
+        let shown = tabs.open.map { SessionTabsBar.Tab(title: $0.title + (unsaved.contains($0) ? " ●" : ""), state: "idle", symbol: $0.symbol) }
         strip.show(shown, active: tabs.selected.flatMap { tabs.open.firstIndex(of: $0) } ?? -1)
         for view in strip.tabViews {
             view.close.toolTip = L("Chiudi la sezione")

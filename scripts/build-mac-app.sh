@@ -147,6 +147,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/Avatars.swift \
   packaging/WorkspaceLocal.swift \
   packaging/ConnectorsPage.swift \
+  packaging/CodeEditor.swift \
   packaging/ChatPanelHost.swift \
   packaging/WorkspaceViews.swift \
   packaging/SettingsSections.swift \

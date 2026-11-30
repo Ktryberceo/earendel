@@ -4,6 +4,7 @@ drives the panel without the app: the terminal screen fed with escape sequences,
 pseudo-terminal in a temporary folder, the tree of a temporary project, the terminal tabs. The tabs,
 edges and filter menu are checked by WindowChromeCheck.swift, SidebarCheck.swift and
 WorkspaceCheck.swift; the wiring tests here read the sources. No app launch, no host, no model."""
+import os
 import re
 import shutil
 import subprocess
@@ -13,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
-NEW = ('TerminalScreen.swift', 'TerminalFont.swift', 'ShellTerminal.swift', 'ProjectPanel.swift')
+NEW = ('TerminalScreen.swift', 'TerminalFont.swift', 'ShellTerminal.swift', 'CodeEditor.swift', 'ProjectPanel.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
@@ -30,7 +31,8 @@ class ProjectPanel(unittest.TestCase):
                                     *sources, '-framework', 'Cocoa', '-framework', 'WebKit'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
-            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, cwd=directory)
+            env = dict(os.environ, EARENDEL_CODE_EDITOR_DIR=str(PACKAGING / 'code-editor'))
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=180, cwd=directory, env=env)
         self.assertEqual(ran.returncode, 0, ran.stderr[-4000:])
         self.assertEqual(ran.stdout.strip(), 'PASS')
 

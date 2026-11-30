@@ -28,7 +28,13 @@ enum ProjectPanelCheck {
         try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         shell(folder)
+        if let dir = ProcessInfo.processInfo.environment["EARENDEL_CODE_EDITOR_DIR"] {
+            CodeEditorView.resources = URL(fileURLWithPath: dir, isDirectory: true)
+        }
         tree(folder)
+        editorRules(folder)
+        editorPage(folder)
+        editorPanel(folder)
         dock(folder)
         limits()
         print("PASS")
@@ -219,7 +225,9 @@ enum ProjectPanelCheck {
         expect(panel.previewedURL == nil && !panel.previewEmpty.isHidden && panel.previewEmpty.stringValue == "I file aperti compaiono qui",
                "a folder: the quiet empty state")
         panel.outline.selectRowIndexes([2], byExtendingSelection: false)
-        expect(panel.previewedURL?.lastPathComponent == "main.py" && !panel.preview!.isHidden && panel.previewEmpty.isHidden, "a file: previewed at once")
+        expect(panel.previewedURL?.lastPathComponent == "main.py" && !panel.editor.isHidden && panel.preview!.isHidden && panel.previewEmpty.isHidden,
+               "a text file: in the editor at once")
+        expect(panel.editor.editor.file?.lastPathComponent == "main.py" && !panel.unsaved, "the editor holds it, clean")
         panel.filter.stringValue = "MAIN"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         expect(rows(panel.outline) == ["main.py", "test_main.py"] && (0..<2).map { panel.relativePath(panel.outline.item(atRow: $0) as! ProjectNode) } == ["src/main.py", "src/test_main.py"],
@@ -264,6 +272,231 @@ enum ProjectPanelCheck {
         expect(panel.terminals.folder == empty, "new shells start in the shown project")
         panel.show(folder: nil, name: nil)
         expect(rows(panel.outline).isEmpty && panel.terminals.folder == nil, "back to none")
+        withExtendedLifetime(window) {}
+    }
+
+    // MARK: Editor
+
+    /// The editor page as the rules see it, without WebKit.
+    final class FakePage: EditorPage {
+        var shown = ""
+        var opened: [String] = []
+        var replaced: [String] = []
+        var readOnly = false
+        var wrap = false
+        var saved = 0
+        func open(text: String, name: String, readOnly: Bool, wrap: Bool) { shown = text; opened.append(name); self.readOnly = readOnly; self.wrap = wrap }
+        func replace(text: String) { shown = text; replaced.append(text) }
+        func currentText(_ done: @escaping (String?) -> Void) { done(shown) }
+        func setReadOnly(_ value: Bool) { readOnly = value }
+        func setWrap(_ value: Bool) { wrap = value }
+        func markSaved() { saved += 1 }
+    }
+
+    static func editorRules(_ folder: URL) {
+        let manager = FileManager.default
+        // One palette for light and dark, AA (4.5:1) for every colour on every ground it is drawn on.
+        for (name, palette) in [("light", CodePalette.light), ("dark", CodePalette.dark)] {
+            for ground in CodePalette.grounds {
+                for colour in CodePalette.foregrounds {
+                    let ratio = CodePalette.contrast(palette[colour] ?? "", palette[ground] ?? "")
+                    expect(ratio >= 4.5, "\(name) \(colour) on \(ground): \(ratio)")
+                }
+            }
+            expect(Set(palette.values).count > 8, "\(name): more than one foreground colour")
+        }
+        expect(CodePalette.light["background"] != CodePalette.dark["background"], "light and dark differ")
+        // What a file is; bytes back exactly as they were.
+        for text in ["a\r\nb\r\n", "no newline at the end", "mixed\r\nends\n", "", "\u{FEFF}bom\n"] {
+            guard case .text(let shown, let crlf) = EditorText.decode(Data(text.utf8)) else { return expect(false, "text: \(text)") }
+            expect(!shown.contains("\r\n") || !crlf, "CR LF shown as LF")
+            expect(EditorText.encode(shown, crlf: crlf) == Data(text.utf8), "unchanged text saves the same bytes: \(text.debugDescription)")
+        }
+        expect(EditorText.decode(Data([0x61, 0, 0x62])) == .binary && EditorText.decode(Data([0xff, 0xfe, 0xfd])) == .binary, "NUL or not UTF-8: binary")
+        let kinds = folder.appendingPathComponent("kinds", isDirectory: true)
+        try! manager.createDirectory(at: kinds, withIntermediateDirectories: true)
+        try! Data([0x89, 0x50, 0x4e, 0x47]).write(to: kinds.appendingPathComponent("foto.png"))
+        try! Data("<svg/>".utf8).write(to: kinds.appendingPathComponent("disegno.svg"))
+        try! Data(repeating: 0x61, count: EditorText.limit + 1).write(to: kinds.appendingPathComponent("enorme.log"))
+        expect(EditorText.kind(of: kinds.appendingPathComponent("foto.png")) == .quickLook, "an image keeps Quick Look")
+        expect(EditorText.kind(of: kinds.appendingPathComponent("disegno.svg")) == .text("<svg/>", crlf: false), "an SVG is text, never rendered")
+        let started = Date()
+        expect(EditorText.kind(of: kinds.appendingPathComponent("enorme.log")) == .tooLarge && Date().timeIntervalSince(started) < 2, "a file over the limit is not opened")
+        // Where a save may write.
+        let project = folder.appendingPathComponent("salva", isDirectory: true)
+        let outside = folder.appendingPathComponent("fuori", isDirectory: true)
+        for path in [project.appendingPathComponent("src"), outside] { try! manager.createDirectory(at: path, withIntermediateDirectories: true) }
+        let inside = project.appendingPathComponent("src/app.py")
+        try! Data("print(1)\r\n".utf8).write(to: inside)
+        try! Data("segreto".utf8).write(to: outside.appendingPathComponent("altro.txt"))
+        try? manager.createSymbolicLink(at: project.appendingPathComponent("link.txt"), withDestinationURL: outside.appendingPathComponent("altro.txt"))
+        try? manager.createSymbolicLink(at: project.appendingPathComponent("cartella-link"), withDestinationURL: outside)
+        expect(ProjectFileGuard.writable(inside, project: project), "a file inside the project")
+        expect(!ProjectFileGuard.writable(outside.appendingPathComponent("altro.txt"), project: project), "outside: refused")
+        expect(!ProjectFileGuard.writable(project.appendingPathComponent("../fuori/altro.txt"), project: project), "«..» out of it: refused")
+        expect(!ProjectFileGuard.writable(project.appendingPathComponent("link.txt"), project: project), "a link: refused")
+        expect(!ProjectFileGuard.writable(project.appendingPathComponent("cartella-link/altro.txt"), project: project), "through a linked folder: refused")
+        expect(!ProjectFileGuard.writable(project.appendingPathComponent("src"), project: project), "a folder: refused")
+        expect(!ProjectFileGuard.writable(project.appendingPathComponent("src/nuovo.py"), project: project), "a file that is not there: refused")
+        // The page's messages: their shape is checked, a malformed one is dropped.
+        expect(EditorMessage(["type": "save", "text": "x"]) == .save("x") && EditorMessage(["type": "dirty", "dirty": true]) == .dirty(true)
+               && EditorMessage(["type": "ready"]) == .ready && EditorMessage(["type": "wrap", "wrap": false]) == .wrap(false), "well-formed messages")
+        for bad: Any in ["save", ["type": 3], ["type": "save"], ["type": "save", "text": 4], ["type": "dirty", "dirty": "yes"], ["type": "run", "code": "x"], NSNull()] {
+            expect(EditorMessage(bad) == nil, "malformed message dropped: \(bad)")
+        }
+        // An edit, a save, the read-only rule while Arc works.
+        let page = FakePage()
+        let editor = FileEditor(page: page)
+        var dots: [Bool] = []
+        editor.onDirtyChange = { dots.append($0) }
+        guard case .text(let text, let crlf) = EditorText.kind(of: inside) else { return expect(false, "app.py is text") }
+        editor.open(inside, project: project, text: text, crlf: crlf)
+        expect(page.shown == "print(1)\n" && crlf && !editor.dirty, "opened clean, LF shown")
+        editor.handle(.dirty(true))
+        expect(editor.dirty && dots == [true], "an edit: the dot")
+        editor.arcWorking = true
+        expect(page.readOnly, "Arc works: read-only")
+        expect(!editor.save("print(2)\n") && (try! String(contentsOf: inside, encoding: .utf8)) == "print(1)\r\n"
+               && editor.problem?.hasPrefix("Arc sta lavorando") == true && editor.dirty, "no save while Arc works, the edit kept")
+        editor.arcWorking = false
+        try! manager.setAttributes([.posixPermissions: 0o640], ofItemAtPath: inside.path)
+        expect(editor.save("print(2)\n") && (try! Data(contentsOf: inside)) == Data("print(2)\r\n".utf8) && !editor.dirty && page.saved == 1,
+               "saved: CR LF kept, clean")
+        expect((try! manager.attributesOfItem(atPath: inside.path))[.posixPermissions] as? Int == 0o640, "permissions kept")
+        let linked = FileEditor(page: FakePage())
+        linked.open(project.appendingPathComponent("link.txt"), project: project, text: "segreto", crlf: false)
+        expect(!linked.save("sovrascritto") && (try! String(contentsOf: outside.appendingPathComponent("altro.txt"), encoding: .utf8)) == "segreto",
+               "a link is never written through")
+        // Leaving an edited file: Cancel stays, Don't Save drops, Save writes; no edit, no question.
+        var asked = 0
+        var left = 0
+        editor.askLeave = { _ in asked += 1; return .cancel }
+        editor.confirmLeave { left += 1 }
+        expect(asked == 0 && left == 1, "no edit: leaves without asking")
+        editor.handle(.dirty(true))
+        editor.confirmLeave { left += 1 }
+        expect(asked == 1 && left == 1 && editor.dirty, "Cancel: stays, edit kept")
+        editor.askLeave = { _ in asked += 1; return .discard }
+        editor.confirmLeave { left += 1 }
+        expect(asked == 2 && left == 2 && !editor.dirty && (try! Data(contentsOf: inside)) == Data("print(2)\r\n".utf8), "Don't Save: leaves, file untouched")
+        editor.handle(.dirty(true))
+        page.shown = "print(3)\n"
+        editor.askLeave = { _ in asked += 1; return .save }
+        editor.confirmLeave { left += 1 }
+        expect(asked == 3 && left == 3 && (try! Data(contentsOf: inside)) == Data("print(3)\r\n".utf8), "Save: written, then leaves")
+        editor.handle(.dirty(true))
+        editor.askLeave = { _ in .cancel }
+        editor.confirmLeave(cancellable: false) { left += 1 }
+        expect(left == 4 && !editor.dirty, "a leave that cannot wait saves instead of cancelling")
+        // The file changes on disk: clean, the new text shows; edited, the person chooses.
+        Thread.sleep(forTimeInterval: 1.1)
+        try! Data("print(4)\r\n".utf8).write(to: inside)
+        expect(editor.checkDisk() == .reloaded && page.replaced.last == "print(4)\n" && !editor.dirty, "clean: the disk's text, kept in place")
+        expect(editor.checkDisk() == .unchanged, "nothing new: nothing done")
+        var conflicts = 0
+        editor.askConflict = { _ in conflicts += 1; return .keepMine }
+        editor.handle(.dirty(true))
+        try! Data("print(5)\r\n".utf8).write(to: inside)
+        let replacedBefore = page.replaced.count
+        expect(editor.checkDisk() == .kept && conflicts == 1 && editor.dirty && page.replaced.count == replacedBefore, "edited: asked, mine kept")
+        expect(editor.checkDisk() == .unchanged && conflicts == 1, "asked once for that version")
+        editor.askConflict = { _ in conflicts += 1; return .takeDisk }
+        try! Data("print(6)\r\n".utf8).write(to: inside)
+        expect(editor.checkDisk() == .took && conflicts == 2 && !editor.dirty && page.replaced.last == "print(6)\n", "edited: the disk's version taken")
+        try! manager.removeItem(at: inside)
+        expect(editor.checkDisk() == .gone && editor.file == nil, "the file is gone: the editor closes it")
+    }
+
+    /// The real page (code-editor.js in a WKWebView): line numbers for every line, colours on the
+    /// keyword, string and comment, the text back unchanged, read-only while Arc works.
+    static func editorPage(_ folder: URL) {
+        let view = CodeEditorView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        wait(20) { view.isReady }
+        expect(view.isReady, "the editor page loads from its folder and says ready")
+        let file = folder.appendingPathComponent("pagina.swift")
+        let text = "import Cocoa\n// a note\nlet greeting = \"hello\"\nfunc run() -> Int { 42 }\n"
+        try! Data(text.utf8).write(to: file)
+        view.editor.open(file, project: folder, text: text, crlf: false)
+        func js(_ script: String) -> Any? {
+            var result: Any?
+            var done = false
+            view.web!.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { value in
+                if case .success(let v) = value { result = v }
+                done = true
+            }
+            wait(10) { done }
+            return result
+        }
+        wait(5) { (js("return document.querySelectorAll('.cm-line').length") as? Int ?? 0) >= 5 }
+        let gutter = js("return Array.from(document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')).map(e => e.textContent).filter(t => /^\\d+$/.test(t))") as? [String] ?? []
+        expect(gutter.suffix(5) == ["1", "2", "3", "4", "5"], "the gutter numbers each line: \(gutter)")
+        let keyword = js("return Array.from(document.querySelectorAll('.tok-keyword')).map(e => e.textContent)") as? [String] ?? []
+        let strings = js("return Array.from(document.querySelectorAll('.tok-string')).map(e => e.textContent)") as? [String] ?? []
+        let comments = js("return Array.from(document.querySelectorAll('.tok-comment')).map(e => e.textContent)") as? [String] ?? []
+        expect(keyword.contains("let") && strings.contains("\"hello\"") && comments.contains("// a note"), "coloured: \(keyword) \(strings) \(comments)")
+        let colours = js("return [...new Set(['.tok-keyword', '.tok-string', '.tok-comment'].map(s => getComputedStyle(document.querySelector(s)).color))].length") as? Int ?? 0
+        expect(colours == 3, "three different colours: \(colours)")
+        var back: String?
+        view.currentText { back = $0 }
+        wait(5) { back != nil }
+        expect(back == text, "the text comes back as it went in (copy gives plain text)")
+        // ⌘Z reaches the page through the Edit menu's undo: as the app sends it.
+        window.makeFirstResponder(view.web)
+        _ = js("EarendelEditor.focus(); document.execCommand('insertText', false, 'XYZ'); return 1")
+        wait(0.3) { false }
+        let typed = js("return EarendelEditor.text()") as? String ?? ""
+        let handled = window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil) ?? false
+        wait(0.5) { false }
+        let undone = js("return EarendelEditor.text()") as? String ?? ""
+        expect(typed.contains("XYZ") && view.editor.dirty, "typing edits the file and sets the dot")
+        expect(handled && !undone.contains("XYZ"), "Edit › Undo (⌘Z) undoes in the editor")
+        view.editor.arcWorking = true
+        wait(0.3) { false }
+        expect(js("return document.querySelector('.cm-content').getAttribute('contenteditable')") as? String == "false"
+               || js("return document.querySelector('.cm-content').getAttribute('aria-readonly')") as? String == "true", "read-only while Arc works")
+        view.editor.arcWorking = false
+        withExtendedLifetime(window) {}
+    }
+
+    /// The panel with the editor: a binary file says so, an edited file asks before the tree moves on.
+    static func editorPanel(_ folder: URL) {
+        let project = folder.appendingPathComponent("pannello-editor", isDirectory: true)
+        try! FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try! Data("uno\n".utf8).write(to: project.appendingPathComponent("a.swift"))
+        try! Data("due\n".utf8).write(to: project.appendingPathComponent("b.txt"))
+        try! Data([0, 1, 2, 3]).write(to: project.appendingPathComponent("c.bin"))
+        let panel = ProjectPanelView(frame: .zero)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = panel
+        panel.show(folder: project, name: "pannello-editor")
+        panel.layoutSubtreeIfNeeded()
+        func row(_ name: String) -> Int { rows(panel.outline).firstIndex(of: name)! }
+        panel.outline.selectRowIndexes([row("c.bin")], byExtendingSelection: false)
+        expect(panel.editor.isHidden && !panel.previewEmpty.isHidden && panel.previewEmpty.stringValue == "File binario: nessuna anteprima.", "a binary file says so")
+        panel.outline.selectRowIndexes([row("a.swift")], byExtendingSelection: false)
+        expect(!panel.editor.isHidden && panel.editor.editor.file?.lastPathComponent == "a.swift", "a Swift file in the editor")
+        var dot: [Bool] = []
+        panel.onUnsavedChange = { dot.append($0) }
+        panel.editor.editor.handle(.dirty(true))
+        expect(panel.unsaved && dot == [true], "edited: the panel knows, the window puts the dot on the tab")
+        panel.editor.describe()
+        expect(panel.editor.name.stringValue == "● a.swift" && panel.editor.saveButton.isEnabled, "the bar: dot and Save")
+        var asked: [String] = []
+        panel.editor.editor.askLeave = { name in asked.append(name); return .cancel }
+        panel.outline.selectRowIndexes([row("b.txt")], byExtendingSelection: false)
+        expect(asked == ["a.swift"] && panel.outline.selectedURL?.lastPathComponent == "a.swift" && panel.previewedURL?.lastPathComponent == "a.swift",
+               "another file while edited: asked, Cancel stays on the edited file")
+        panel.editor.editor.askLeave = { name in asked.append(name); return .discard }
+        panel.outline.selectRowIndexes([row("b.txt")], byExtendingSelection: false)
+        expect(asked.count == 2 && panel.previewedURL?.lastPathComponent == "b.txt" && panel.outline.selectedURL?.lastPathComponent == "b.txt" && !panel.unsaved
+               && dot.last == false, "Don't Save: on to the chosen file, the dot gone")
+        panel.arcWorking = true
+        expect(panel.editor.status.stringValue == "Arc sta lavorando a questo progetto" && !panel.editor.saveButton.isEnabled, "Arc works: one line, no Save")
+        panel.arcWorking = false
+        expect(panel.editor.status.stringValue.isEmpty, "Arc done: the line goes")
         withExtendedLifetime(window) {}
     }
 
