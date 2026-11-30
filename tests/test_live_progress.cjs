@@ -127,9 +127,11 @@ function world(language) {
   const window = {__earendelText: (text, values) => String(english && EN[text] ? EN[text] : text).replace(/\{\{(\w+)\}\}/g, (m, k) => (values && k in values ? String(values[k]) : m))};
   let answer = null;
   const timers = [];
+  const listeners = {};
   const document = {
     readyState: 'loading', documentElement: html, head: new El('head'),
-    createElement: (t) => new El(t), createElementNS: (_n, t) => new El(t), addEventListener() {},
+    createElement: (t) => new El(t), createElementNS: (_n, t) => new El(t),
+    addEventListener(name, f) { (listeners[name] = listeners[name] || []).push(f); },
     getElementById: (id) => (id === 'message-input-container' ? composer : id === 'messages-container' ? root : id === message.id ? message
       : id === 'earendel-stack' ? composerParent.children.find((c) => c.id === 'earendel-stack') || null : null),
   };
@@ -147,7 +149,9 @@ function world(language) {
   const live = () => chat.querySelector('.earendel-live-line');
   const lineText = () => live() && live().children[1].textContent;
   const stackText = () => { const box = document.getElementById('earendel-stack'); return box ? box.textContent : null; };
-  return {window, root, message, chat, content, scan, poll, live, lineText, stackText, tick: (ms) => { now += ms; }};
+  // The person's click: the page's capture listeners see it before the header's own handler.
+  const personClick = (el) => { (listeners.click || []).forEach((f) => f({target: el})); el.click(); };
+  return {window, root, message, chat, content, scan, poll, live, lineText, stackText, personClick, tick: (ms) => { now += ms; }};
 }
 
 for (const [language, words] of [
@@ -247,6 +251,83 @@ for (const [language, words] of [
     w.scan();
     assert.equal(w.live(), null);
     assert.equal(w.stackText(), null);
+  });
+
+  test(`${language}: a step group starts closed and stays so, even in a slot Open WebUI reused from a thought`, async () => {
+    const w = world(language);
+    await w.poll({active: true, step: words.thinking, plan: [], elapsed_ms: 1000});
+    // Open WebUI keys a message's blocks by position: one Collapsible is a thought while the model thinks,
+    // then holds a step group when the live view is written again (live, A-en-dark-3-steps.png).
+    const block = collapsible(words.steps, () => '$ ls');
+    w.content.appendChild(block.holder);
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'false', 'a step group, closed');
+    block.button.children[0].text = `${words.running}...`;
+    block.button.children[0].attrs.class = 'shimmer';
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'true', 'a running thought is kept in the page');
+    block.button.children[0].text = words.steps;
+    block.button.children[0].attrs.class = '';
+    w.scan();
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'false', 'the step group is closed');
+    assert.equal(w.message.querySelector('.earendel-thought'), null, 'no line of the old thought is left above it');
+    // The person opens it: it stays open across passes; closes it: it stays closed.
+    w.personClick(block.button);
+    w.scan();
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'true', 'a group the person opened stays open');
+    w.personClick(block.button);
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'false');
+    // A group Open WebUI draws open by itself is closed again.
+    const other = collapsible(words.steps, () => '$ ls');
+    w.content.appendChild(other.holder);
+    other.button.click();
+    w.scan();
+    assert.equal(other.button.getAttribute('aria-expanded'), 'false', 'every group starts closed');
+  });
+
+  test(`${language}: a chat answer's tool calls drawn from structured output are steps too, closed`, async () => {
+    const w = world(language);
+    await w.poll({active: true, step: words.thinking, plan: [], elapsed_ms: 1000});
+    // Open WebUI 0.11.4 draws an answer with `output` items through StructuredOutputRenderer: a tool call
+    // is ToolCallDisplay with the id «…-tool-call», not «…-tc» (live 2026-11-30: the search JSON and the
+    // whole fetched page, 22,841 characters, stayed open above the answer).
+    const call = (id, open) => {
+      const head = new El('div', {role: 'button'});
+      const step = new El('div', {id}, [head]);
+      let box = open ? step.appendChild(new El('div', {class: 'border rounded-2xl my-1.5 p-2.5 space-y-2'}, [textEl('pre', '{"title": "Download Python"}')])) : null;
+      head.onclick = () => { if (box) { box.remove(); box = null; } else box = step.appendChild(new El('div', {class: 'border rounded-2xl my-1.5 p-2.5 space-y-2'})); };
+      return step;
+    };
+    const first = w.content.appendChild(call('chat-1-m1-fc_1-tool-call', true));
+    w.content.appendChild(call('chat-1-m1-fc_2-tool-call', false));
+    w.scan();
+    assert.equal(first.querySelector('.rounded-2xl'), null, 'no tool output is open by default');
+    const steps = w.chat.querySelector('.earendel-history-link');
+    assert.ok(steps && !steps.hidden, 'counted on the steps line');
+    assert.equal(steps.textContent, words.tools);
+  });
+
+  test(`${language}: the words the page writes follow the turn's language, not the app's`, async () => {
+    const w = world(language);
+    // The host names the turn's language (its request's) in the stack: the other one than the app's.
+    const english = language !== 'en';
+    await w.poll({active: true, step: english ? 'Thinking…' : 'Sto pensando…', plan: [], elapsed_ms: 1000, english});
+    const thought = collapsible(`${words.running}...`, () => '', {running: true});
+    w.content.appendChild(thought.holder);
+    w.scan();
+    const head = w.message.querySelector('.earendel-thought');
+    assert.equal(head.children[0].textContent, english ? 'Thinking…' : 'Sto pensando…');
+    thought.button.children[0].text = language === 'en' ? 'Thought for 12 seconds' : 'Pensiero per 12 secondi';
+    thought.button.children[0].attrs.class = '';
+    w.scan();
+    assert.equal(head.children[0].textContent, english ? 'Thought for 12 seconds' : 'Pensiero per 12 secondi');
+    w.content.appendChild(new El('div', {id: 'm1-0-tc'}, [new El('div', {role: 'button'})]));
+    w.content.appendChild(new El('div', {id: 'm1-1-tc'}, [new El('div', {role: 'button'})]));
+    w.scan();
+    assert.equal(w.chat.querySelector('.earendel-history-link').textContent, english ? '2 steps' : '2 passi');
   });
 
   test(`${language}: a long plain chat answer has the live line and its reasoning line too`, async () => {

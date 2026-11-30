@@ -521,8 +521,8 @@ fn the_live_view_is_one_stream_in_the_order_things_happened() {
     let order = |text: &str, marks: &[&str]| marks.iter().map(|m| text.find(m).unwrap_or_else(|| panic!("{m} in {text}"))).collect::<Vec<_>>();
     let marks = ["Piano", "PRIMO", "cargo init", "SECONDO", "src/main.rs", "cargo_test", "TERZO"];
     let live = state.render("").unwrap();
-    // A step is Markdown text in its grey line too, its `_` escaped.
-    let at = order(&live, &marks.map(|m| if m == "cargo_test" { "cargo\\_test" } else { m }));
+    // A step is Markdown text in its grey line too; a `_` inside a word stays as written (no emphasis).
+    let at = order(&live, &marks);
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{live}");
     assert_eq!(live.matches("done=\"false\"").count(), 1, "only the turn in progress is open: {live}");
     assert_eq!(live.matches("type=\"reasoning\" done=\"true\"").count(), 2, "earlier turns are folded: {live}");
@@ -530,8 +530,8 @@ fn the_live_view_is_one_stream_in_the_order_things_happened() {
     let lines: Vec<&str> = live.match_indices("<details>\n<summary>").map(|(i, _)| live[i + 19..].split("</summary>").next().unwrap()).collect();
     assert_eq!(lines, ["Ha eseguito 1 comando", "Ha modificato 1 file", "Ha fatto 1 controllo"], "{live}");
     let answer = state.answer_blocks();
-    // In the answer's details a step is Markdown text, its `_` escaped.
-    let at = order(&answer, &marks.map(|m| if m == "cargo_test" { "cargo\\_test" } else { m }));
+    // In the answer's details a step is Markdown text, a `_` inside a word as written.
+    let at = order(&answer, &marks);
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{answer}");
     assert!(!answer.contains("done=\"false\""));
 }
@@ -1742,6 +1742,15 @@ fn a_jobs_chat_has_a_title_and_the_page_hears_it() {
     assert_eq!(super::job_chat_title("Foto per data", long), "Foto per data", "a real title stays");
     let owned = include_str!("owned.rs");
     assert!(owned.contains("super::job_chat_title(") && owned.contains("\"chat:title\""), "admission sets it and sends the event");
+    // Live 2026-11-30 (dist-alpha-df00c486): a new chat's page learns its chat id only from the job's
+    // response (Chat.svelte: `chatId.set(res.chat_id)`), which follows admission; Open WebUI drops an
+    // event for another chat (`event.chat_id === $chatId`), so the header stayed «New Chat». The title is
+    // told again with a live post once the page has had time to take its chat.
+    assert!(owned.contains("self.set(turn, \"chat_title_pending\", json!(title))?;"), "admission keeps the title for later");
+    let runtime = include_str!("../developer_runtime.rs");
+    let post = &runtime[runtime.find("pub fn post_live").unwrap()..];
+    let post = &post[..post.find("\n    }\n").unwrap()];
+    assert!(post.contains("chat_title_pending") && post.contains("\"chat:title\"") && post.contains("TITLE_AGAIN_AFTER_S"), "{post}");
 }
 
 /// collaudo-finale g3 and i5, 2026-11-26: the delivery listed compiler objects among the files under
@@ -2219,8 +2228,8 @@ fn the_live_steps_are_grey_lines_grouped_by_kind_in_both_languages() {
     state.take(&json!("call"), &call("ask_person", json!({"question": "Which folder?"}), true, "6")).unwrap();
     state.take(&json!("call"), &call("read_file", json!({"path": "a.py"}), true, "7")).unwrap();
     for (english, want) in [
-        (true, vec!["Read 2 files", "Created main.py +3 −0", "Ran 2 commands (1 failed)", "Asked you 1 question", "Read a.py"]),
-        (false, vec!["Ha letto 2 file", "Ha creato main.py +3 −0", "Ha eseguito 2 comandi (1 non riuscito)", "Ti ha fatto 1 domanda", "Ha letto a.py"]),
+        (true, vec!["Read 2 files", "Created main.py +3 −0", "Ran 2 commands (1 failed)", "Asked you a question", "Read a.py"]),
+        (false, vec!["Ha letto 2 file", "Ha creato main.py +3 −0", "Ha eseguito 2 comandi (1 non riuscito)", "Ti ha fatto una domanda", "Ha letto a.py"]),
     ] {
         crate::language::FORCED.with(|f| f.set(Some(english)));
         let live = state.render("").unwrap();
@@ -2232,6 +2241,84 @@ fn the_live_steps_are_grey_lines_grouped_by_kind_in_both_languages() {
     }
 }
 
+/// Live 2026-11-30 (A-en-dark-3-steps.png): «1 step» said nothing. Every kind of step the job emits has
+/// its own grey line in both languages; «N steps» is left for a tool no kind knows.
+#[test]
+fn every_kind_of_step_has_a_plain_grey_line_in_both_languages() {
+    let mut state = live::LiveState::new();
+    let call = |tool: &str, args: Value, id: &str| json!({"name": format!("✓ {tool}"), "arguments": args, "output": "", "tool": tool, "ok": true, "seconds": 0.0, "call_id": id});
+    let mut thought = 0;
+    let mut step = |state: &mut live::LiveState, tool: &str, args: Value| {
+        thought += 1;
+        // A thought between two steps keeps each group on its own line.
+        state.take(&json!("turn"), &json!(thought.to_string())).unwrap();
+        state.take(&json!("thinking"), &json!("Next.")).unwrap();
+        state.take(&json!("call"), &call(tool, args, &thought.to_string())).unwrap();
+    };
+    step(&mut state, "read_skill", json!({"name": "python-cli"}));
+    step(&mut state, "update_plan", json!({"steps": []}));
+    step(&mut state, "ask_person", json!({"question": "Which folder?"}));
+    step(&mut state, "check_web", json!({}));
+    step(&mut state, "view_image", json!({"path": "shot.png"}));
+    step(&mut state, "install_package", json!({"name": "pytest"}));
+    step(&mut state, "finish", json!({}));
+    step(&mut state, "something_new", json!({}));
+    for (english, want) in [
+        (true, vec!["Read the guide python-cli", "Updated the plan", "Asked you a question", "Checked the page", "Looked at an image",
+                    "Asked for a package", "Delivered the work", "1 step"]),
+        (false, vec!["Ha letto la guida python-cli", "Ha aggiornato il piano", "Ti ha fatto una domanda", "Ha controllato la pagina",
+                     "Ha guardato un\u{2019}immagine", "Ha chiesto un pacchetto", "Ha consegnato il lavoro", "1 passo"]),
+    ] {
+        let live = earendel_i18n::in_language(english, || state.render("")).unwrap();
+        let lines: Vec<&str> = live.match_indices("<details>\n<summary>").map(|(i, _)| live[i + 19..].split("</summary>").next().unwrap()).collect();
+        assert_eq!(lines, want, "{live}");
+    }
+}
+
+/// Two groups of one kind next to each other are one line: a thought that shows nothing (only control
+/// markers) never splits «Ran 3 commands (1 failed)» in two.
+#[test]
+fn adjacent_groups_of_one_kind_are_one_line() {
+    let mut state = live::LiveState::new();
+    let call = |command: &str, ok: bool, id: &str| json!({"name": format!("✓ runs: {command}"), "arguments": {"command": command}, "output": "", "tool": "run_command", "ok": ok, "seconds": 0.0, "call_id": id});
+    state.take(&json!("turn"), &json!("1")).unwrap();
+    state.take(&json!("call"), &call("ls", true, "1")).unwrap();
+    state.take(&json!("call"), &call("pytest", false, "2")).unwrap();
+    state.take(&json!("turn"), &json!("2")).unwrap();
+    state.take(&json!("thinking"), &json!("<|channel>thought")).unwrap();
+    state.take(&json!("call"), &call("pytest -x", true, "3")).unwrap();
+    let live = earendel_i18n::in_language(true, || state.render("")).unwrap();
+    let lines: Vec<&str> = live.match_indices("<summary>").map(|(i, _)| live[i + 9..].split("</summary>").next().unwrap()).collect();
+    assert_eq!(lines, ["Ran 3 commands (1 failed)"], "{live}");
+}
+
+/// Live 2026-11-30: «reads leggi _dati.py» — a step row's `\_` is an escape token, and Open WebUI draws
+/// the text before it word by word with a space after each while the message streams. File names and
+/// commands are literal text: no backslash where Markdown would read nothing anyway.
+#[test]
+fn a_step_row_keeps_file_names_whole() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("call"), &json!({"name": "✓ reads leggi_dati.py · 0 s", "arguments": {"path": "leggi_dati.py"}, "output": "", "tool": "read_file", "ok": true, "seconds": 0.0, "call_id": "1"})).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ runs: echo #1 snake_case_name", "arguments": {"command": "echo #1"}, "output": "", "tool": "run_command", "ok": true, "seconds": 0.0, "call_id": "2"})).unwrap();
+    let live = earendel_i18n::in_language(true, || state.render("")).unwrap();
+    assert!(live.contains("\n\n✓ reads leggi_dati.py · 0 s\n"), "{live}");
+    assert!(live.contains("✓ runs: echo #1 snake_case_name"), "{live}");
+    assert_eq!(live::plain("_a_ *b* x_y"), "\\_a\\_ \\*b\\* x_y", "emphasis still escaped");
+}
+
+/// Live 2026-11-30 (A-it-light-3-steps.png): an Italian request's job showed «Ran 1 command» over «esegue:
+/// …». The live view is written by a task outside the job's language scope: it keeps the language it was
+/// made in (the request's, answer::in_request_language) for its grey lines.
+#[test]
+fn the_live_view_keeps_the_language_of_the_request() {
+    let mut state = earendel_i18n::in_language(false, live::LiveState::new);
+    state.take(&json!("call"), &json!({"name": "✓ esegue: ls · 0 s", "arguments": {"command": "ls"}, "output": "", "tool": "run_command", "ok": true, "seconds": 0.0, "call_id": "1"})).unwrap();
+    let live = earendel_i18n::in_language(true, || state.render("")).unwrap();
+    assert!(live.contains("<summary>Ha eseguito 1 comando</summary>"), "{live}");
+    let english = earendel_i18n::in_language(true, live::LiveState::new);
+    assert_eq!(english.english, Some(true));
+    assert_eq!(live::LiveState::new().english, crate::language::FORCED.with(|f| f.get()));
+}
 #[test]
 fn assistant_notes_split_step_groups_and_stay_in_the_delivery_record() {
     for (english, note) in [(true, "I found the parser."), (false, "Ho trovato il parser.")] {

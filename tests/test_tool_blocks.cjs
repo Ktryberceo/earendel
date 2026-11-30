@@ -27,6 +27,7 @@ function harness(level) {
       closest: (sel) => closest(g.head, (n) => matches(n, sel)),
       click() { fire(this); attrs['aria-expanded'] = attrs['aria-expanded'] === 'true' ? 'false' : 'true'; }};
     g.open = () => attrs['aria-expanded'] === 'true';
+    g.head.parentElement = g;
     g.querySelector = (sel) => (sel === 'button[aria-expanded]' ? g.head : null);
     return g;
   }
@@ -36,6 +37,8 @@ function harness(level) {
       querySelector: () => null, closest: (sel) => closest(s.head, (n) => matches(n, sel)),
       click() { fire(this); s.isOpen = !s.isOpen; }};
     s.children = [s.head];
+    s.head.parentElement = s;
+    s.parentElement = parent || null;
     s.getAttribute = (n) => (n in s.attrs ? s.attrs[n] : null);
     s.setAttribute = (n, v) => { s.attrs[n] = v; };
     s.querySelector = (sel) => (sel === '.rounded-2xl.space-y-2' && s.isOpen ? {firstElementChild: {}} : null);
@@ -43,12 +46,13 @@ function harness(level) {
     return s;
   }
   function matches(node, sel) {
-    if (sel === "[id$='-tc']") return node.kind === 'step';
+    if (sel === "[id$='-tc']" || sel === "[id$='-tc'], [id$='-tool-call']") return node.kind === 'step';
     if (sel === "[id$='-detail-group']") return node.kind === 'group';
     return false;
   }
   const state = {groups: [], steps: []};
-  const root = {querySelectorAll: (sel) => (sel === "[id$='-detail-group']" ? state.groups : sel === "[id$='-tc']" ? state.steps.filter((s) => !s.parent || s.parent.open()) : [])};
+  const visible = () => state.steps.filter((s) => !s.parent || s.parent.open());
+  const root = {querySelectorAll: (sel) => (sel === '[id]' ? state.groups.concat(visible()) : sel === "[id$='-tc'], [id$='-tool-call']" ? visible() : [])};
   const html = {'data-earendel-transcript-default': level};
   const styles = [];
   const document = {

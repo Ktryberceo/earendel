@@ -54,7 +54,9 @@ struct ChatActivity: Equatable {
 }
 
 func chatActivity(background: [AgentRowModel], trees: [AgentTree], jobs: [TerminalJob], chat: String?, now: Date) -> ChatActivity {
-    guard let chat else { return ChatActivity() }
+    // No chat open yet: a request just sent from a new chat, whose row names no chat until the host
+    // makes one (live 2026-11-30: «Running 0 · Open a chat…» at second 1).
+    guard let chat else { return ChatActivity(running: background.filter { terminalChatRow($0) && $0.chatID == nil }, finished: []) }
     let running = background.filter { row in
         row.chatID == chat && (terminalChatRow(row) || trees.contains { $0.job == row })
     }
@@ -378,7 +380,8 @@ final class TerminalPageView: NSView {
         heading.setAccessibilityRole(.staticText)
         add(heading)
         if chatFilter == nil {
-            add(quiet(L("Apri una chat: qui compaiono i suoi lavori.")))
+            if activity.running.isEmpty { add(quiet(L("Apri una chat: qui compaiono i suoi lavori."))) }
+            for row in activity.running { add(runningCard(row, jobs: state.jobs)) }
             return
         }
         if !state.agentsKnown {

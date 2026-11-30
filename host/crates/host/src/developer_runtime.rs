@@ -2457,7 +2457,22 @@ impl<'e> Rt<'e> {
         // Stop can flag this exact progress text as done before our closing notice arrives.
         self.set(turn, "developer_last_live_sha256", py::sha_text(content)?.into())?;
         let body = py::dumps(&json!({"type": "chat:completion", "data": {"content": content, "done": false}}), &Dumps::default())?;
-        self.exchange(lp, "POST", &route, &headers, Some(py::encode(&json!(body))?), Some(3.0)).map(|_| ())
+        self.exchange(lp, "POST", &route, &headers, Some(py::encode(&json!(body))?), Some(3.0))?;
+        // The chat's title, told again once the page has taken its chat id from the job's response
+        // (admission's own event reaches a new chat's page before it knows the chat).
+        const TITLE_AGAIN_AFTER_S: f64 = 2.0;
+        let pending = self.get(turn, "chat_title_pending")?;
+        if let Some(title) = pending.as_str().filter(|t| !t.is_empty()) {
+            let at = self.get(turn, "chat_title_at")?.as_f64().unwrap_or(0.0);
+            if monotonic() - at >= TITLE_AGAIN_AFTER_S {
+                let event = py::dumps(&json!({"type": "chat:title", "data": title}), &Dumps::default())?;
+                self.set(turn, "chat_title_pending", Value::Null)?;
+                if let Err(e) = self.exchange(lp, "POST", &route, &headers, Some(py::encode(&json!(event))?), Some(3.0)) {
+                    eprintln!("earendel: chat title event not sent: {e:?}");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// `event(loop, turn, text)`.
@@ -2618,7 +2633,7 @@ impl<'e> Rt<'e> {
             json!({})
         };
         let mut values = Map::new();
-        for key in ["started_at", "phase", "notice", "file_contract", "limit_s", "kind", "outcome", "route", "route_source"] {
+        for key in ["started_at", "phase", "notice", "file_contract", "limit_s", "kind", "outcome", "route", "route_source", "english"] {
             let value = self.get(turn, key)?;
             // progress_of reads only whether a file contract exists, never its content.
             values.insert(key.into(), if key == "file_contract" { json!(py::truthy(&value)) } else { value });

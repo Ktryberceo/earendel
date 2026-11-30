@@ -437,6 +437,8 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
         "detail": line,
         "checks": checks,
         "elapsed_ms": get(live, "elapsed_ms"),
+        // The turn's language (its request's), for the words the page writes itself.
+        "english": get(live, "english").as_bool().unwrap_or_else(crate::language::english),
     })
 }
 
@@ -597,6 +599,40 @@ fn chat_rows(host: &Host, auth: &Headers, now: f64, downloads: Option<&Value>) -
                 // Its Ferma sends the chat Stop (`POST /api/tasks/chat/{chat_id}/stop`), the only
                 // way a chat answer stops: no board, so `/earendel/agents/{id}/stop` cannot.
                 "stoppable": true,
+            })
+        })
+        .chain(route_rows(&host.routing_items(), &host.active_values().iter().map(|t| get(&lock(&t.data), "message_id").as_str().unwrap_or("").to_string()).collect::<Vec<_>>(),
+                          auth.get("authorization").filter(|v| truthy(v)), now))
+        .collect()
+}
+
+/// A request still being routed, before its turn exists, as a running row (live 2026-11-30: at second 1
+/// Background activity said «Running 0 · Open a chat…»): from the moment it is sent the person sees Arc
+/// at work. A new chat's request has no chat yet; its row names none.
+pub fn route_rows(routing: &[(super::state::RouteKey, Value)], active: &[String], caller: Option<&Value>, now: f64) -> Vec<Value> {
+    let Some(caller) = caller else { return Vec::new() };
+    routing
+        .iter()
+        .filter_map(|(key, v)| match key {
+            super::state::RouteKey::Message(id) if !active.contains(id) && !truthy(get(v, "settled")) && get(get(v, "auth"), "authorization") == caller => Some((id, v)),
+            _ => None,
+        })
+        .map(|(id, v)| {
+            let live = progress_of(v, now, None);
+            let chat = get(v, "chat_id").as_str().filter(|c| !c.is_empty());
+            json!({
+                "id": format!("chat:{id}"),
+                "chat_id": chat,
+                "role_text": "Arc",
+                "goal": pick("Legge la richiesta", "Reading the request"),
+                "model": "",
+                "model_text": "",
+                "status": "working",
+                "status_text": pick("Al lavoro", "Working"),
+                "elapsed_ms": get(&live, "elapsed_ms"),
+                "last_step": {"text": crate::task_loop::handle::now_text(&live)},
+                // Stop goes by chat: a request with none yet has nothing to stop by.
+                "stoppable": chat.is_some(),
             })
         })
         .collect()
@@ -1116,6 +1152,53 @@ mod tests {
                 assert!(!text.contains("Phase") && !text.contains("Fase") && !text.contains(" B") && !text.contains(':'), "{text}");
             }
         }
+    }
+
+    /// Live 2026-11-30 (A-it-light): an Italian request's job in the English app said «Thinking…» on the
+    /// live line, above the composer and on the Background activity card. What happens now follows the
+    /// request's language (the turn's `english`, set by run_owned), like the answer.
+    #[test]
+    fn what_happens_now_follows_the_request_language() {
+        use crate::task_loop::handle::now_text;
+        for (english, request, said) in [(true, false, "Sto pensando…"), (false, true, "Thinking…")] {
+            crate::language::FORCED.with(|f| f.set(Some(english)));
+            let progress = json!({"phase": "generation", "round": 1, "round_limit": 80});
+            let live = progress_of(&json!({"kind": "developer", "phase": "progetto", "route": "develop", "started_at": 1.0, "english": request}), 3.0, Some(progress));
+            let stack = stack_payload(None, &live);
+            let mut tree = json!({});
+            running_step(&mut tree, &live);
+            crate::language::FORCED.with(|f| f.set(None));
+            assert_eq!(now_text(&live), said);
+            assert_eq!(stack["step"], json!(said));
+            assert_eq!(stack["english"], json!(request), "the page reads the turn's language from the host");
+            assert_eq!(tree["last_step"]["text"], json!(said), "the Background activity card too");
+        }
+    }
+
+    /// Second 1 of a new chat's request: the routing entry is already a running row, with no chat yet.
+    #[test]
+    fn a_request_being_routed_is_already_a_running_row() {
+        use super::super::state::RouteKey;
+        let caller = json!("Bearer t");
+        let entry = |chat: Value, auth: &str| json!({"kind": "routing", "phase": "instradamento", "started_at": 10.0, "limit_s": 30, "chat_id": chat, "auth": {"authorization": auth}});
+        let routing = vec![
+            (RouteKey::Message("m-new".into()), entry(Value::Null, "Bearer t")),
+            (RouteKey::Message("m-old".into()), entry(json!("c1"), "Bearer t")),
+            (RouteKey::Message("m-other".into()), entry(json!("c2"), "Bearer other")),
+            (RouteKey::Object(3), entry(json!("c3"), "Bearer t")),
+        ];
+        crate::language::FORCED.with(|f| f.set(Some(true)));
+        let rows = route_rows(&routing, &["m-old".to_string()], Some(&caller), 11.0);
+        crate::language::FORCED.with(|f| f.set(None));
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["id"], json!("chat:m-new"));
+        assert_eq!(rows[0]["chat_id"], Value::Null);
+        assert_eq!(rows[0]["status"], json!("working"));
+        assert_eq!(rows[0]["elapsed_ms"], json!(1000));
+        assert!(!rows[0]["last_step"]["text"].as_str().unwrap().is_empty(), "{rows:?}");
+        assert_eq!(rows[0]["stoppable"], json!(false));
+        assert_eq!(rows[0]["goal"], json!("Reading the request"), "its card has a title");
+        assert!(route_rows(&routing, &[], None, 11.0).is_empty());
     }
 
     /// The job's own start phases (codex/job-start) are said as what they are, not as «Thinking…».

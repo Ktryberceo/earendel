@@ -34,6 +34,11 @@ pub fn how_to_use(note: &str) -> bool {
 /// `f` in the language of the person's request for this turn (the brief's `request_language`, which
 /// names it to the model too); a request that shows neither keeps the app's (live 2026-11-30: an Italian
 /// request was answered in English because only the app's language was read).
+pub fn request_english(request: &str) -> Option<bool> {
+    earendel_job::developer_brief::request_language(&json!(request)).map(|language| language != "Italian")
+}
+
+/// `f` in [`request_english`]'s language, else the app's.
 pub fn in_request_language<T>(request: &str, f: impl FnOnce() -> T) -> T {
     match earendel_job::developer_brief::request_language(&json!(request)) {
         Some("Italian") => earendel_i18n::in_language(false, f),

@@ -450,12 +450,32 @@ enum AppearanceCheck {
         let blocks = run(nativeMessage + ".querySelectorAll('.earendel-reasoning').length")
         expect((Int(blocks) ?? 0) > 0 && run(thoughts + ".length") == blocks, "one reasoning line per reasoning block: \(run(thoughts + ".length")) of \(blocks)")
         let done = "document.getElementById('thinkHead').parentElement.previousElementSibling"
-        expect(run(done + ".className + ' ' + " + done + ".getAttribute('aria-expanded') + ' ' + " + done + ".textContent") == "earendel-thought false Thought for 3 seconds\u{203a}",
-               "a finished thought is a closed line «Thought for 3 seconds»: \(run(done + ".textContent"))")
+        expect(run(done + ".classList.contains('earendel-thought') + ' ' + " + done + ".getAttribute('aria-expanded') + ' ' + " + done + ".textContent") == "true false Thought for 3 seconds\u{203a}",
+               "a finished thought is a closed line «Thought for 3 seconds»: \(run(done + ".className + ' ' + " + done + ".getAttribute('aria-expanded') + ' ' + " + done + ".textContent"))")
         expect(run(nativeMessage + ".querySelectorAll('.earendel-history-link').length") == "1", "one activity link per completed answer")
         expect(!shown("thinkHead") && !shown("groupHead") && !shown("j-0-0-tc") && !shown("thinkHeadBody") && shown("answer"), "native chat shows the answer and keeps the steps in the panel")
         _ = run(done + ".click(); 'ok'")
         expect(shown("thinkHeadBody") && !shown("j-0-0-tc"), "the thought's line opens that thought in place")
+        // Open WebUI's streaming caret (ResponseMessage.svelte: a pulsing <span> alone in a row of the
+        // content) stood on its own line above the live line (live 2026-11-30): hidden while that line shows.
+        _ = run("""
+        (function(){ var m = document.createElement('div'); m.id = 'caretFixture';  // not a message: the page's scan would take its live line away
+          m.innerHTML = '<div class="chat-assistant"><div id="response-content-container"><p id="caretText">Hi</p><div id="caretRow" class="text-[0.9375rem] leading-relaxed"><span class="inline-block w-[0.125rem] h-3.5 bg-gray-400 ml-0.5 animate-pulse align-text-bottom"></span></div></div><a id="caretLive" class="earendel-live-line"><span class="words">Thinking…</span></a></div>';
+          document.getElementById('messages-container').appendChild(m); return 'ok'; })()
+        """)
+        expect(!shown("caretRow") && shown("caretText") && shown("caretLive"), "no stray caret above the live line")
+        _ = run("document.getElementById('caretLive').remove(); 'ok'")
+        expect(shown("caretRow"), "Open WebUI's caret as it is when no live line shows")
+        // An opened grey step group (a plain Collapsible the host writes) shows its command and output as
+        // plain text: no code box toolbar (Collapse, Save, Copy), no line numbers, no frame.
+        _ = run("""
+        (function(){ var m = document.createElement('div'); m.id = 'message-m10';
+          m.innerHTML = '<div class="chat-assistant"><div class="w-full space-y-2"><button type="button" aria-expanded="true">Ran 1 command</button><div><p>✓ runs: ls · 0 s</p><div id="cbBox" class="relative flex flex-col rounded-2xl border border-gray-100/30 my-0.5 overflow-clip"><div id="cbBar" class="sticky top-0 left-0 right-0 py-1.5 px-3.5 flex"><button class="copy-code-button">Copy</button></div><div class="language- rounded-t-2xl -mt-8"><div class="pt-6.5 bg-white"></div><div class="cm-editor"><div id="cbGutter" class="cm-gutters">1</div><div id="cbCode" class="cm-content">$ ls</div></div></div></div></div></div></div>';
+          document.getElementById('messages-container').appendChild(m);
+          window.__earendelTranscript.apply('chat-one'); return 'ok'; })()
+        """)
+        expect(!shown("cbBar") && !shown("cbGutter") && shown("cbCode") && run("getComputedStyle(document.getElementById('cbBox')).borderTopWidth") == "0px",
+               "an opened step shows its command and output as plain text: bar \(shown("cbBar")) gutter \(shown("cbGutter")) border \(run("getComputedStyle(document.getElementById('cbBox')).borderTopWidth"))")
     }
 
     /// The page in Impostazioni: every indexed row is on it, the controls save and apply at once.

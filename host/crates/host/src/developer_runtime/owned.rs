@@ -215,6 +215,10 @@ impl<'e> Rt<'e> {
         // Every text of this job (its steps, its answer, a stop or a failure) in the request's language.
         let contract = self.get(turn, "developer_contract")?;
         let request = if py::is_dict(&contract) { py::str_of(&py::dget(&contract, "request")?) } else { String::new() };
+        // The live line, the line above the composer and the panel's card say it in that language too.
+        if let Some(english) = super::answer::request_english(&request) {
+            self.set(turn, "english", json!(english))?;
+        }
         let outcome = self.wait_in_line(lp, turn, &key)
             .and_then(|_| super::answer::in_request_language(&request, || self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell)));
         // The live view refreshes from the job's start; whatever ended the body, it stops before the
@@ -1376,6 +1380,10 @@ impl<'e> Rt<'e> {
         if let Err(e) = self.exchange(lp, "POST", &event_path, &json_headers, Some(title_event), Some(3.0)) {
             eprintln!("earendel: chat title event not sent: {e:?}");
         }
+        // A new chat's page takes its chat id only from the response that follows, and drops an event
+        // for another chat: post_live tells the title again once it has had time (live 2026-11-30).
+        self.set(turn, "chat_title_pending", json!(title))?;
+        self.set(turn, "chat_title_at", pycompat::json::float(monotonic()))?;
         self.set(turn, "chat_id", chat_id.clone())?;
         let binding = self.activity_identity(turn)?;
         self.set(turn, "developer_activity_binding", binding)?;
