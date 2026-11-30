@@ -176,7 +176,7 @@
     return link;
   }
 
-  function place(node, file) {
+  function place(node, file, latest) {
     // Equal names in different turns/branches are different artifacts. Bind
     // the control to the saved message, never to filename alone.
     var message = node.closest('[id^="message-"]');
@@ -192,16 +192,32 @@
     }
     var host = node.tagName === "BUTTON" && node.parentElement ? node.parentElement : node;
     var next = host.nextElementSibling;
-    if (next && next.classList.contains("earendel-scarica") && next.dataset.fileId === file.id) return;
-    host.insertAdjacentElement("afterend", scarica(file));
+    if (!(next && next.classList.contains("earendel-scarica") && next.dataset.fileId === file.id)) {
+      next = scarica(file);
+      host.insertAdjacentElement("afterend", next);
+    }
+    if (file.role === "assistant" && node.tagName === "BUTTON") {
+      var newer = latest.get(file.id);
+      if (!newer) latest.set(file.id, file.messageId);
+      // Edits reuse the same stored ID. Only show its last chip on the branch on screen.
+      if (newer && newer !== file.messageId) {
+        node.dataset.earendelRevised = "1";
+        node.style.display = next.style.display = "none";
+      } else if (node.dataset.earendelRevised) {
+        delete node.dataset.earendelRevised;
+        node.style.display = "";
+        next.style.display = "inline-flex";
+      }
+    }
   }
 
   function attach(files) {
     if (!files.length) return;
     var nodes = document.querySelectorAll("button, a[href='#']");
-    files.forEach(function (file) {
-      nodes.forEach(function (node) {
-        place(node, file);
+    var latest = new Map();
+    Array.from(nodes).reverse().forEach(function (node) {
+      files.forEach(function (file) {
+        place(node, file, latest);
       });
     });
   }

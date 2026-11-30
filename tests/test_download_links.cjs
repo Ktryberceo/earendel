@@ -9,7 +9,7 @@ function button(messageId) {
   const host = { nextElementSibling: null, inserted: [], insertAdjacentElement(_, link) {
     this.nextElementSibling = link; this.inserted.push(link);
   }};
-  const node={textContent:'nota.txt 38 B', tagName:'BUTTON', parentElement:host,dataset:{},
+  const node={style:{},textContent:'nota.txt 38 B', tagName:'BUTTON', parentElement:host,dataset:{},
     classList:{contains:()=>false}, closest:(selector)=>selector.startsWith('[id^=')?
       {id:'message-'+messageId}:selector==='button[data-earendel-preview-id]'&&node.dataset.earendelPreviewId?node:null};
   return node;
@@ -155,5 +155,19 @@ vm.runInNewContext(src, context);
   nodes[0].parentElement.inserted=[];
   clock=76000;timers[0]();await new Promise(setImmediate);await new Promise(setImmediate);
   assert.equal(nodes[0].parentElement.inserted.length,1,'placed again from the list it had');
+  for (const key of ['first', 'second', 'hidden-branch']) {
+    messages[key] = {role: 'assistant', files: [{type:'file', id:'current-id', name:'nota.txt'}]};
+  }
+  context.fetch = async () => ({ok:true, json:async()=>({chat:{history:{messages}}})});
+  boxes.push({id:'message-sixth'});
+  clock=80000;timers[0]();await new Promise(setImmediate);
+  assert.equal(nodes[0].style.display,'none','an earlier chip for the same stored file disappears');
+  assert.equal(nodes[0].parentElement.nextElementSibling.style.display,'none');
+  assert.notEqual(nodes[1].style.display,'none','an invisible branch must not hide the latest chip here');
+  assert.equal(nodes[1].dataset.earendelPreviewId,'current-id');
+  nodes.pop();
+  boxes.pop();
+  clock=85000;timers[0]();await new Promise(setImmediate);
+  assert.notEqual(nodes[0].style.display,'none','the earlier branch can still open the file');
   console.log('PASS: same-name turns, hidden branch exclusion, repeated refresh');
 })();
