@@ -58,6 +58,14 @@ fn or_empty(v: &Value) -> Value {
 
 /// `reasoning.progress_of(turn, now)`
 pub fn progress_of(turn: &Value, now: f64, developer_progress: Option<Value>) -> Value {
+    // A job's turn carries its request's language (run_owned): what it shows is said in it.
+    match get(turn, "english").as_bool() {
+        Some(english) => earendel_i18n::in_language(english, || progress_now(turn, now, developer_progress)),
+        None => progress_now(turn, now, developer_progress),
+    }
+}
+
+fn progress_now(turn: &Value, now: f64, developer_progress: Option<Value>) -> Value {
     let started = get(turn, "started_at");
     let started = if truthy(started) { started.as_f64().unwrap_or(now) } else { now };
     let phase = or_empty(get(turn, "phase"));
@@ -89,6 +97,9 @@ pub fn progress_of(turn: &Value, now: f64, developer_progress: Option<Value>) ->
     out.insert("notice".into(), notice);
     out.insert("elapsed_ms".into(), json!((((now - started) * 1000.0).trunc() as i64).max(0)));
     out.insert("limit_s".into(), json!(limit_s));
+    if let Some(english) = get(turn, "english").as_bool() {
+        out.insert("english".into(), json!(english));
+    }
     Value::Object(out)
 }
 
@@ -109,7 +120,8 @@ fn clock(ms: i64) -> String {
 /// the package, command or file the person asked about).
 pub fn status_line(live: &Value) -> String {
     // In English the same words (crate::language); the Italian phase names stay the matched values.
-    let en = crate::language::english();
+    // A job's turn says them in its request's language (progress_of's `english`).
+    let en = get(live, "english").as_bool().unwrap_or_else(crate::language::english);
     let say = |italian: &'static str, english: &'static str| if en { english } else { italian };
     let mut detail = Vec::new();
     if let Some(elapsed) = count(get(live, "elapsed_ms"), 3600000) {
@@ -231,7 +243,7 @@ pub fn status_line(live: &Value) -> String {
 /// runs, so the message's live line and the side panel say «Thinking…» from the first second. The
 /// request's clock is added by whoever shows it (the page, the panel card).
 pub fn now_text(live: &Value) -> String {
-    let en = crate::language::english();
+    let en = get(live, "english").as_bool().unwrap_or_else(crate::language::english);
     let say = |italian: &str, english: &str| if en { english.to_string() } else { italian.to_string() };
     let thinking = || say("Sto pensando…", "Thinking…");
     if terminal_phase(live) {

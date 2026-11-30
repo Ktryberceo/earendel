@@ -437,6 +437,8 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
         "detail": line,
         "checks": checks,
         "elapsed_ms": get(live, "elapsed_ms"),
+        // The turn's language (its request's), for the words the page writes itself.
+        "english": get(live, "english").as_bool().unwrap_or_else(crate::language::english),
     })
 }
 
@@ -1115,6 +1117,27 @@ mod tests {
             for text in got {
                 assert!(!text.contains("Phase") && !text.contains("Fase") && !text.contains(" B") && !text.contains(':'), "{text}");
             }
+        }
+    }
+
+    /// Live 2026-11-30 (A-it-light): an Italian request's job in the English app said «Thinking…» on the
+    /// live line, above the composer and on the Background activity card. What happens now follows the
+    /// request's language (the turn's `english`, set by run_owned), like the answer.
+    #[test]
+    fn what_happens_now_follows_the_request_language() {
+        use crate::task_loop::handle::now_text;
+        for (english, request, said) in [(true, false, "Sto pensando…"), (false, true, "Thinking…")] {
+            crate::language::FORCED.with(|f| f.set(Some(english)));
+            let progress = json!({"phase": "generation", "round": 1, "round_limit": 80});
+            let live = progress_of(&json!({"kind": "developer", "phase": "progetto", "route": "develop", "started_at": 1.0, "english": request}), 3.0, Some(progress));
+            let stack = stack_payload(None, &live);
+            let mut tree = json!({});
+            running_step(&mut tree, &live);
+            crate::language::FORCED.with(|f| f.set(None));
+            assert_eq!(now_text(&live), said);
+            assert_eq!(stack["step"], json!(said));
+            assert_eq!(stack["english"], json!(request), "the page reads the turn's language from the host");
+            assert_eq!(tree["last_step"]["text"], json!(said), "the Background activity card too");
         }
     }
 

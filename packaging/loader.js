@@ -3070,6 +3070,34 @@
     return "…" + tail.slice(tail.indexOf(" ") + 1);
   }
   var THINKING = /^(?:Thinking|Sto pensando)/;
+  // The words this page writes in the running turn's language, which the host names in the stack (its
+  // request's: an Italian request in the English app said «Thinking…», «Thought for…», «2 steps», live
+  // 2026-11-30); the app's language when the host names none.
+  function turnEnglish(chat) {
+    var active = window.__earendelActiveStack;
+    var said = active && active.chat === chat && active.data ? active.data.english : undefined;
+    return typeof said === "boolean" ? said : null;
+  }
+  function say(chat, italian, english, values) {
+    var lang = turnEnglish(chat);
+    if (lang === null) return t(italian, values);
+    return String(lang ? english : italian).replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; });
+  }
+  // Open WebUI's reasoning title is in the app's language: said in the turn's.
+  var DURATION = [["a few seconds", "pochi secondi"], ["seconds", "secondi"], ["a second", "un secondo"], ["second", "secondo"],
+    ["a minute", "un minuto"], ["minutes", "minuti"], ["minute", "minuto"], ["an hour", "un\u2019ora"], ["hours", "ore"], ["hour", "ora"]];
+  function thoughtTitle(chat, title) {
+    var lang = turnEnglish(chat);
+    if (lang === null) return title;
+    var en = title.match(/^Thought(?: for (.+))?$/), it = title.match(/^Pensiero(?: per (.+))?$/);
+    var swap = function (words, from, to) {
+      DURATION.forEach(function (pair) { words = words.replace(new RegExp("\\b" + pair[from] + "\\b"), "\u0000" + pair[to]); });
+      return words.replace(/\u0000/g, "");
+    };
+    if (!lang && en) return en[1] ? "Pensiero per " + swap(en[1], 0, 1) : "Pensiero";
+    if (lang && it) return it[1] ? "Thought for " + swap(it[1], 1, 0) : "Thought";
+    return title;
+  }
   // One reasoning block (Open WebUI's Collapsible, its own header hidden): one closed grey line before it,
   // «Thought for 12 seconds» once done and, while the model thinks, its latest thought. Open WebUI keeps a
   // block's text in the page only while the block is open, so it stays open and this line shows or hides
@@ -3111,7 +3139,7 @@
     holder.__earendelPerson = null;
     // Its text with its lines (rendered paragraphs carry no newline of their own: textOf()).
     var body = Array.prototype.filter.call(holder.children, function (kid) { return kid !== native; }).map(textOf).join("\n");
-    var text = running ? lastThought(body) || t("Sto pensando…") : title || t("Ragionamento");
+    var text = running ? lastThought(body) || say(chat, "Sto pensando…", "Thinking…") : thoughtTitle(chat, title) || say(chat, "Ragionamento", "Reasoning");
     var words = head.children[0];
     if (words && words.textContent !== text) words.textContent = text;
     head.title = text;
@@ -3217,7 +3245,7 @@
       if (running) {
         var count = message.querySelectorAll("[id$='-tc'], [id$='-tool-call']").length;
         hidden = !count;
-        var counted = count === 1 ? t("1 passo") : t("{{n}} passi", {n: count});
+        var counted = count === 1 ? say(chat, "1 passo", "1 step") : say(chat, "{{n}} passi", "{{n}} steps", {n: count});
         if (count && link.textContent !== counted) link.textContent = counted;
         var now = answer.querySelector(".earendel-live-line");
         if (count && now && link.nextElementSibling !== now) now.before(link);

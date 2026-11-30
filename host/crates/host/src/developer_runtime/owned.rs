@@ -215,6 +215,10 @@ impl<'e> Rt<'e> {
         // Every text of this job (its steps, its answer, a stop or a failure) in the request's language.
         let contract = self.get(turn, "developer_contract")?;
         let request = if py::is_dict(&contract) { py::str_of(&py::dget(&contract, "request")?) } else { String::new() };
+        // The live line, the line above the composer and the panel's card say it in that language too.
+        if let Some(english) = super::answer::request_english(&request) {
+            self.set(turn, "english", json!(english))?;
+        }
         let outcome = self.wait_in_line(lp, turn, &key)
             .and_then(|_| super::answer::in_request_language(&request, || self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell)));
         // The live view refreshes from the job's start; whatever ended the body, it stops before the

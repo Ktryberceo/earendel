@@ -306,6 +306,26 @@ for (const [language, words] of [
     assert.equal(steps.textContent, words.tools);
   });
 
+  test(`${language}: the words the page writes follow the turn's language, not the app's`, async () => {
+    const w = world(language);
+    // The host names the turn's language (its request's) in the stack: the other one than the app's.
+    const english = language !== 'en';
+    await w.poll({active: true, step: english ? 'Thinking…' : 'Sto pensando…', plan: [], elapsed_ms: 1000, english});
+    const thought = collapsible(`${words.running}...`, () => '', {running: true});
+    w.content.appendChild(thought.holder);
+    w.scan();
+    const head = w.message.querySelector('.earendel-thought');
+    assert.equal(head.children[0].textContent, english ? 'Thinking…' : 'Sto pensando…');
+    thought.button.children[0].text = language === 'en' ? 'Thought for 12 seconds' : 'Pensiero per 12 secondi';
+    thought.button.children[0].attrs.class = '';
+    w.scan();
+    assert.equal(head.children[0].textContent, english ? 'Thought for 12 seconds' : 'Pensiero per 12 secondi');
+    w.content.appendChild(new El('div', {id: 'm1-0-tc'}, [new El('div', {role: 'button'})]));
+    w.content.appendChild(new El('div', {id: 'm1-1-tc'}, [new El('div', {role: 'button'})]));
+    w.scan();
+    assert.equal(w.chat.querySelector('.earendel-history-link').textContent, english ? '2 steps' : '2 passi');
+  });
+
   test(`${language}: a long plain chat answer has the live line and its reasoning line too`, async () => {
     const w = world(language);
     await w.poll({active: true, step: words.thinking, plan: [], elapsed_ms: 1000});
