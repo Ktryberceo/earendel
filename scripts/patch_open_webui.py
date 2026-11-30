@@ -126,13 +126,20 @@ STOP_NEW = 'Q=!!g()&&(q||(C==null?void 0:C.role)==="assistant"&&(C==null?void 0:
 QUEUE_OLD = 'const Pe=r(je).currentId?r(je).messages[r(je).currentId]:null;if(Pe&&Pe.role==="assistant"&&!Pe.done)if('
 QUEUE_NEW = ('const Pe=r(je).currentId?r(je).messages[r(je).currentId]:null;if(Pe&&Pe.role==="assistant"&&!Pe.done'
              '&&!(r(Wr)??[]).some(t=>String(t).startsWith("earendel-project-")))if(')
-FRONTEND_PATCHES = [('stopResponse condition', STOP_OLD, STOP_NEW), ('message queue condition', QUEUE_OLD, QUEUE_NEW)]
+# Live 2026-11-30 (de314b63): «about **70°C (~158°F)**» showed its asterisks. Open WebUI's
+# disableSingleTilde (src/lib/utils/marked/strikethrough-extension.ts) turns a `~…~` run into ONE literal
+# text token, so with two «~» approximations in a paragraph («(~8,849 m) … (~158°F)») everything between
+# them, bold included, was never parsed. Only the tilde itself is literal now; the rest is read as Markdown.
+TILDE_OLD = 'const t=/^~(?=\\S)([\\s\\S]*?\\S)~/.exec(r);return t?{type:"text",raw:t[0],text:t[0]}:!1'
+TILDE_NEW = 'const t=/^~(?=\\S)([\\s\\S]*?\\S)~/.exec(r);return t?{type:"text",raw:"~",text:"~"}:!1'
+FRONTEND_PATCHES = [('stopResponse condition', STOP_OLD, STOP_NEW), ('message queue condition', QUEUE_OLD, QUEUE_NEW),
+                    ('single-tilde text', TILDE_OLD, TILDE_NEW)]
 FRONTEND_TEXTS = {}
 
 
 def frontend_problems(site):
-    """Finds the one compiled file with each condition (stopResponse, the message queue) and
-    prepares its change."""
+    """Finds the one compiled file with each condition (stopResponse, the message queue, the
+    single-tilde tokenizer) and prepares its change."""
     FRONTEND_TEXTS.clear()
     folder = Path(site) / FRONTEND
     if not folder.is_dir():

@@ -285,6 +285,30 @@ enum ProjectPanelCheck {
                "the open chat first, never a guess")
         let one = AgentsState.parse(["active": true, "jobs": [["id": "j1", "status": "working", "chat_id": "c3", "stoppable": true]]])
         expect(arcStopChat(one, openChat: nil) == "c3" && agentStopChat("chat:m1", state: two) == "c1", "the only job's chat; a chat row's Ferma")
+        // Live on de314b63: while a job's first turn ran, the panel read «Arc non sta lavorando.» and
+        // Background activity showed no step. The host's row as /earendel/agents gives it (the board's
+        // id is the journal's job id; the chat from the turn), the journal as it stood (no tool call yet).
+        let line = "Project: generating the changes · step 1 of 80 · Time elapsed 0:23 · Phase 0:21 · Data received 1,970 B · Last data from the model 0 s ago"
+        let running = AgentsState.parse(["active": true, "jobs": [["id": "20261130T023920852Z-61e80b11", "status": "working", "role_text": "Arc",
+            "goal": "Make a simple to-do list web app in one HTML file that saves to the browser.", "chat_id": "0dbed5f6-8bca-43c0-83af-ae69dade3410",
+            "stoppable": true, "elapsed_ms": 69000, "last_step": ["text": line], "agents": []]], "chat": []])!
+        let open = "0dbed5f6-8bca-43c0-83af-ae69dade3410"
+        let rows = terminalBackground(running)
+        expect(panelBackground(rows, trees: running.trees, jobIDs: [], openChat: nil).isEmpty, "before: no project, nothing listed")
+        expect(panelBackground(rows, trees: running.trees, jobIDs: [], openChat: open).map(\.id) == ["20261130T023920852Z-61e80b11"],
+               "the open chat's running job is listed with no project yet")
+        expect(panelBackground(rows, trees: running.trees, jobIDs: [], openChat: "another").isEmpty, "another chat's job is not")
+        expect(rows.first?.lastStep == line, "its row says what happens now")
+        let journal = JournalReader.parse("""
+        {"v":1,"seq":1,"t":"2026-11-30T02:39:20.852Z","kind":"job_start","job_id":"20261130T023920852Z-61e80b11","route":"developer"}
+        {"v":1,"seq":2,"t":"2026-11-30T02:39:20.852Z","kind":"request","text":"Make a simple to-do list web app in one HTML file that saves to the browser."}
+        {"v":1,"seq":3,"t":"2026-11-30T02:39:20.852Z","kind":"baseline","files":{}}
+        """, jobID: "20261130T023920852Z-61e80b11", project: "progetto-df92259e42a3", streams: nil)
+        expect(activitySteps(journal).isEmpty, "the journal alone has no step yet")
+        expect(runningNow(journal, trees: running.trees) == line, "the running job's card shows the host's step")
+        expect(runningNow(journal, trees: []) == nil, "no live row, nothing invented")
+        // The session's project for the panel: chat-files says none until a delivery; the row names it.
+        expect(statusProject(files: nil, row: "progetto-df92259e42a3") == "progetto-df92259e42a3", "the row's project")
         var started: [URL] = []
         dock.start = { directory, columns, rows in
             started.append(directory)

@@ -24,6 +24,26 @@ func terminalBackground(_ agents: AgentsState?) -> [AgentRowModel] {
 /// A chat answer's row (the host's `chat:` id): it belongs to no job, so no project narrows it away.
 func terminalChatRow(_ row: AgentRowModel) -> Bool { row.id.hasPrefix("chat:") }
 
+/// The panel's «IN CORSO»: chat answers, the rows of this project's jobs, and the job running in the
+/// open chat (the host names its chat). Live on de314b63 a job's first minutes showed «Arc non sta
+/// lavorando.»: the session had no project yet for the panel, so its running job was filtered away.
+func panelBackground(_ background: [AgentRowModel], trees: [AgentTree], jobIDs: Set<String>, openChat: String?) -> [AgentRowModel] {
+    background.filter { row in
+        terminalChatRow(row) || trees.contains { tree in
+            (jobIDs.contains(tree.job.id) || (openChat != nil && tree.job.chatID == openChat)) && ([tree.job] + tree.agents).contains(row)
+        }
+    }
+}
+
+/// What a running job does now and for how long, as the host says it on the job's row (its status
+/// line: «Project: generating the changes · step 1 of 80 · Time elapsed 0:23 …»); the journal has
+/// nothing between the request and the first tool call. Nil when the job is not running.
+func runningNow(_ job: TerminalJob, trees: [AgentTree]) -> String? {
+    guard let row = trees.first(where: { $0.job.id == job.jobID })?.job,
+          row.status == "working" || row.status == "queued", !row.lastStep.isEmpty else { return nil }
+    return row.lastStep
+}
+
 /// The chat the «■ Stop» on Arc's tab stops: the open chat when Arc works in it (a job or a chat
 /// answer), else the one chat Arc works in; nil when nothing runs or the choice is not one chat.
 /// Build d3769b0d (2026-11-25): that Stop only interrupted a shell, so on Arc's tab it was disabled
@@ -215,6 +235,8 @@ final class TerminalPageView: NSView {
     }
 
     var transcriptDetail = "" { didSet { if oldValue != transcriptDetail { redraw() } } }
+    /// The chat the window shows: in the panel its running job is listed before it has a project.
+    var openChat: String? { didSet { if openChat != oldValue { redraw() } } }
     private var pendingFocus: (chat: String, job: String?)?
 
     func focus(chat: String, job: String?) {
@@ -251,9 +273,7 @@ final class TerminalPageView: NSView {
         if let stateFilter { jobs = jobs.filter { activityState($0, working: working, now: now) == stateFilter } }
         // The work in progress, on top, with Ferma (in the panel: this project's only).
         let ids = Set(jobs.map(\.jobID))
-        let background = embedded
-            ? state.background.filter { row in terminalChatRow(row) || trees.contains { tree in ids.contains(tree.job.id) && ([tree.job] + tree.agents).contains(row) } }
-            : state.background
+        let background = embedded ? panelBackground(state.background, trees: trees, jobIDs: ids, openChat: openChat) : state.background
         if !transcriptDetail.isEmpty { add(outputView(transcriptDetail)) }
         if stateFilter == nil || stateFilter == .running {
             add(sectionTitle(L("IN CORSO")))
@@ -386,6 +406,9 @@ final class TerminalPageView: NSView {
             views.append(quiet(L("\(steps.count - shownSteps.count) passi prima di questi"), size: 11))
         }
         for step in shownSteps { views += stepViews(step) }
+        if state == .running, let now = runningNow(job, trees: trees) {
+            views += stepViews(ActivityStep(text: now, ok: nil, command: nil))
+        }
         if !embedded, let tree = trees.first(where: { $0.job.id == job.jobID }) {
             for agent in tree.agents {
                 let row = AgentRowView(agent, child: true)
@@ -683,6 +706,7 @@ final class TerminalPresenter {
     }
 
     private func refresh() {
+        view.openChat = openChat()
         client.request("GET", "/earendel/agents") { [weak self] code, value in
             guard let self else { return }
             self.agentsAnswered = code == 200

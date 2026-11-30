@@ -1910,6 +1910,16 @@
     return node;
   }
 
+  // A link the window answers (EarendelWindow: /earendel/open-agents, only on a link activation).
+  // Open WebUI's SvelteKit router takes every same-site link with no target (client.js: it calls
+  // preventDefault and routes it itself; with no route it falls back to location.href, which the
+  // window sees as `.other`): the job line opened nothing (live 2026-11-30, de314b63). A target other
+  // than _self is left to the browser, as Open WebUI's own Markdown links are (target="_blank").
+  function leaveToWindow(link) {
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+
   var WORDS = { ok: t("verificato"), failed: t("non verificato"), pending: t("da verificare"), none: "" };
 
   function build(id, data) {
@@ -1929,6 +1939,7 @@
       if (seconds > 0) parts.push(seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " min");
       var link = element("a", "earendel-job-line", parts.join(" · "));
       link.href = "/earendel/open-agents?chat=" + encodeURIComponent(id);
+      leaveToWindow(link);
       root.appendChild(link);
       return root;
     }
@@ -1993,6 +2004,7 @@
     // stack stays one line.
     var agents = element("a", "agents", t("Agenti"));
     agents.href = "/earendel/open-agents";
+    leaveToWindow(agents);
     agents.title = t("Arc e i suoi aiuti, con Ferma per ognuno");
     now.appendChild(agents);
     root.appendChild(now);
@@ -2638,7 +2650,7 @@
       "[id$='-tc'] .rounded-2xl.space-y-2:not(:has(*)){display:none!important}",
       "[id$='-tc'][data-earendel-empty] > [role=button]{pointer-events:none;cursor:default}",
       "[id$='-tc'][data-earendel-empty] > [role=button] > div > div:last-child{display:none!important}",
-      "html[data-earendel-panels=right] #messages-container .chat-assistant :is([id$='-tc'],.earendel-activity-block,.earendel-diff){display:none!important}",
+      "html[data-earendel-panels=right] #messages-container .chat-assistant :is([id$='-tc'],.earendel-activity-block,.earendel-diff,.earendel-live-status){display:none!important}",
       "html[data-earendel-panels=right] #messages-container .chat-assistant [id$='-detail-group'] > div:first-child > button[aria-expanded][aria-label]{display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning > button{display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning:not(.earendel-reasoning-open){display:none!important}",
@@ -2897,6 +2909,36 @@
       return !!said && (said === line || said.split(" · ")[0] === head);
     });
   }
+  // A live view ends with the host status in italics (developer_runtime/live.rs: «*line*», a <p> with
+  // one <em>). Use only text that the current chat's stack identifies, so an italic paragraph in the
+  // delivery stays. Done for every answer, before anything else: live on de314b63 a job still
+  // generating had no tool block yet, scan() returned early and the line stayed in the chat. Open
+  // WebUI keys paragraphs by position (MarkdownTokens.svelte, {#each … (tokenIdx)}), so a marked <p>
+  // can later hold the delivery's text: the mark holds only while the text is the one marked.
+  function liveStatus(answer, chat) {
+    var active = window.__earendelActiveStack;
+    var data = active && active.chat === chat ? active.data : null;
+    // A marked <p> Open WebUI reused for the delivery may hold no lone <em> any more: unmark it first.
+    answer.querySelectorAll(".earendel-live-status").forEach(function (paragraph) {
+      var line = paragraph.children.length === 1 && paragraph.children[0].tagName === "EM" ? paragraph.children[0] : null;
+      if (line && paragraph.textContent.trim() === line.textContent.trim()) return;
+      paragraph.classList.remove("earendel-live-status");
+      paragraph.removeAttribute("data-earendel-status");
+    });
+    answer.querySelectorAll("p > em:only-child").forEach(function (line) {
+      var paragraph = line.parentElement;
+      var text = line.textContent;
+      var marked = paragraph.classList.contains("earendel-live-status");
+      var keep = data ? isStatus(text, data) : marked && paragraph.getAttribute("data-earendel-status") === text;
+      if (keep && (!marked || paragraph.getAttribute("data-earendel-status") !== text)) {
+        paragraph.classList.add("earendel-live-status");
+        paragraph.setAttribute("data-earendel-status", text);
+      } else if (!keep && marked) {
+        paragraph.classList.remove("earendel-live-status");
+        paragraph.removeAttribute("data-earendel-status");
+      }
+    });
+  }
   function scan(root, chat) {
     if (!root.querySelectorAll) return;
     var rendered = root.querySelectorAll("[id^='message-']");
@@ -2938,6 +2980,7 @@
           list.classList.add("earendel-activity-block");
         }
       });
+      liveStatus(answer, chat);
       var activity = message.querySelectorAll("[id$='-tc'], .earendel-activity-block, .earendel-diff");
       var link = message.querySelector(".earendel-history-link");
       if (!activity.length) { if (link) link.remove(); return; }
@@ -2955,17 +2998,10 @@
       }
       var path = "/earendel/open-agents?chat=" + encodeURIComponent(chat) + "&message=" + encodeURIComponent(message.id);
       if (link.getAttribute("href") !== path) link.href = path;
+      if (link.target !== "_blank") { link.target = "_blank"; link.rel = "noopener"; }
       var summary = tally ? tally.textContent.trim() : t("Attività in background");
       if (link.textContent !== summary) link.textContent = summary;
       link.title = t("Attività in background");
-      // A live view also ends with the host status in italics. Use only text that the
-      // current chat's stack identifies, so an italic paragraph in the delivery stays.
-      var active = window.__earendelActiveStack;
-      if (active && active.chat === chat) {
-        answer.querySelectorAll("p > em:only-child").forEach(function (line) {
-          if (isStatus(line.textContent, active.data)) line.parentElement.classList.add("earendel-activity-block");
-        });
-      }
       // The live stack already links the current answer.
       var hidden = !!live && rendered[rendered.length - 1] === message;
       if (link.hidden !== hidden) link.hidden = hidden;

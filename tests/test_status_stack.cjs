@@ -24,6 +24,15 @@ function node(tag) {
     get isConnected() { return !!this.parentElement; },
     get nextElementSibling() { if (!this.parentElement) return null; const l = this.parentElement.children; return l[l.indexOf(this) + 1] || null; }};
 }
+// Open WebUI 0.11.4's SvelteKit router (runtime/client/client.js, its click listener): a same-site
+// link whose target is empty or _self, without download or data-sveltekit-reload, is taken by the
+// router (preventDefault, client-side navigation, then location.href for an unknown path), so the
+// window never sees the click as a link activation. Live 2026-11-30 (de314b63): the job line opened nothing.
+function routerTakes(a) {
+  const target = a.target || '';
+  if (target && target !== '_self') return false;
+  return !a.download && !('data-sveltekit-reload' in (a.attributes || {}));
+}
 function text(n) { return [n.textContent, ...n.children.map(text)].join(' ').replace(/\s+/g, ' ').trim(); }
 function find(n, pred) { if (pred(n)) return n; for (const c of n.children) { const f = find(c, pred); if (f) return f; } return null; }
 
@@ -79,6 +88,7 @@ const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere 
   const agents = find(box, n => n.className === 'agents');
   assert.ok(agents && agents.textContent === 'Agenti', 'the stack links the Agenti panel while a job runs');
   assert.equal(agents.href, '/earendel/open-agents', 'the window opens the native panel for this path');
+  assert.equal(routerTakes(agents), false, 'the browser, not Open WebUI\'s router, follows the Agenti link');
   const items = [];
   (function walk(n) { if (n.tagName === 'LI') items.push(n); n.children.forEach(walk); })(box);
   assert.deepEqual(items.map(i => i.attributes['aria-label']),
@@ -103,6 +113,7 @@ const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere 
   const compact = stack();
   assert.equal(compact.children.length, 1);
   assert.equal(compact.children[0].href, '/earendel/open-agents?chat=chat-1');
+  assert.equal(routerTakes(compact.children[0]), false, 'a click on the job line reaches the window as a link activation');
   assert.match(text(compact), /4 passi.*2 min/);
   assert.ok(!text(compact).includes('Sommo le spese'));
   assert.ok(text(compact).startsWith('Scrivere i test'), 'the compact line leads with what happens now');

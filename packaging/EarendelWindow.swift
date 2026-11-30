@@ -2131,8 +2131,10 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self, self.shownChat == chat else { return }
             let files = code == 200 ? (value?["files"] as? [String] ?? []) : []
             let project = value?["project"] as? String ?? ""
-            self.showPanelProject(code == 200 && !project.isEmpty ? project : nil)
             let known = code == 200 && !project.isEmpty ? project : nil
+            // chat-files names a project only once the chat holds a delivery; while the first job runs
+            // the session's row already names it (as the status bar shows): the panel follows that.
+            self.showPanelProject(statusProject(files: known, row: self.sidebar.rows.first(where: { $0.chatID == chat })?.project))
             if known != self.shownProject {
                 self.shownProject = known
                 if self.selectedPanel == .changes && self.prefs.rightColumnOpen { self.refreshChanges() }
@@ -2201,6 +2203,8 @@ extension ChatWindow: NSMenuItemValidation {
             self.sidebar.select(self.shownChat)
             self.renderTabs()
             self.terminal.view.sessions = self.sidebar.rows
+            // A job that started in the shown chat gives its row a project: the panel follows it.
+            if let project = self.projectOfShownChat(), project != self.panelArc.project { self.showPanelProject(project) }
             self.refreshProjectNames()
             self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
         }
@@ -2738,7 +2742,8 @@ extension ChatWindow: NSMenuItemValidation {
     }
 
     /// At document start: Open WebUI follows the window's appearance, its sidebar stays closed
-    /// and hidden while the native one shows, and the page knows the view mode.
+    /// and hidden while the native one shows, its own Controls panel starts closed, and the page
+    /// knows the view mode.
     fileprivate func workspaceScript() -> WKUserScript {
         let native = sessionsShown
         let source = """
@@ -2746,6 +2751,10 @@ extension ChatWindow: NSMenuItemValidation {
           try {
             localStorage.setItem('theme', 'system');
             localStorage.setItem('earendel-view-mode', '\(prefs.mode.rawValue)');
+            // Open WebUI keeps its Controls panel (Valves, System Prompt, Advanced Params) open in every
+            // chat once `showControls` was stored true (+layout.svelte restores it at load); live on
+            // 197a969a–de314b63 it stayed open beside Earendel's own right-hand panel. Closed at each load.
+            localStorage.setItem('showControls', 'false');
             \(native ? "localStorage.setItem('sidebar', 'false');" : "")
           } catch (e) {}
           function enablePanels() { document.documentElement.setAttribute('data-earendel-panels', 'right'); }

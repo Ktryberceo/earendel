@@ -320,6 +320,29 @@ fn projects_arc_made_are_listed_next_to_imported_ones() {
     assert!(f.controller.list_projects(&s("another")).unwrap()["projects"].as_array().unwrap().is_empty());
 }
 
+/// Live 2026-11-30 (de314b63): Background activity's heading read «MAIN.JS, PACKAGE.JSON E ALTRI 2» in
+/// the English app. The name of a project Arc made counts its other files in the app's language.
+#[test]
+fn an_arc_project_s_name_counts_its_other_files_in_the_app_s_language() {
+    let f = fixture();
+    let owner = f.controller.owner(&s("account")).unwrap();
+    let made = owner.join("progetto-a1b2c3d4e5f6");
+    std::fs::create_dir_all(made.join("public")).unwrap();
+    for file in ["main.js", "package.json", "public/index.html", "README.md"] {
+        std::fs::write(made.join(file), "x").unwrap();
+    }
+    let name = |english: bool| {
+        crate::language::FORCED.with(|v| v.set(Some(english)));
+        let projects = f.controller.list_projects(&s("account")).unwrap()["projects"].as_array().unwrap().clone();
+        crate::language::FORCED.with(|v| v.set(None));
+        projects.iter().find(|p| p["project_id"] == json!("progetto-a1b2c3d4e5f6")).unwrap()["name"].as_str().unwrap().to_string()
+    };
+    let english = name(true);
+    assert!(english.ends_with(" · README.md, main.js and 2 more"), "{english}");
+    let italian = name(false);
+    assert!(italian.ends_with(" · README.md, main.js e altri 2"), "{italian}");
+}
+
 /// An Arc job on the project as the journal records it: baseline, the change, the end manifest.
 fn journaled_job(root: &Path, path: &str, text: &str) -> String {
     let manifest = |root: &Path| -> earendel_job::journal::Manifest {
