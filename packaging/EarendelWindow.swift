@@ -369,6 +369,13 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     /// AppShortcuts.routeMenuFirst's monitor, for the window's whole life.
     private var shortcutRoute: Any?
 
+    deinit {
+        [resizeObserver, avatarObserver, appearanceObserver].compactMap { $0 }.forEach(NotificationCenter.default.removeObserver)
+        [onboardingGuard, shortcutRoute].compactMap { $0 }.forEach(NSEvent.removeMonitor)
+        tokenRecovery?.invalidate()
+        workspaceTimer?.invalidate()
+    }
+
     @objc func showSettings(_ sender: Any?) {
         settings.show()
     }
@@ -1522,6 +1529,8 @@ final class ClientApprovals {
     private var asking = false
     private var answered = Set<String>()
 
+    deinit { timer?.invalidate() }
+
     func start(token: String) {
         self.token = token
         guard timer == nil, !token.isEmpty else { return }
@@ -1597,6 +1606,11 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     /// Every poll of the model engine's port: whether it answered and whether it was refused.
     var onEngine: ((Bool, Bool) -> Void)?
     private var probingEngine = false
+
+    deinit {
+        timer?.invalidate()
+        release()
+    }
 
     /// The turns running at the last poll, for the question before a quit.
     var runningTurns: Int { state.running }

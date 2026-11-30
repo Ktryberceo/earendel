@@ -590,6 +590,8 @@ final class TerminalPresenter {
     let view = TerminalPageView()
     let client = WorkspaceClient()
     private var timer: Timer?
+
+    deinit { timer?.invalidate() }
     private var account: URL?
     private var agents: AgentsState?
     private var agentsAnswered = false

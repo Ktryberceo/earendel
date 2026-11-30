@@ -365,9 +365,32 @@ final class ChatBrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextF
         ask.addButton(withTitle: L("Importa"))
         ask.addButton(withTitle: L("Annulla"))
         guard ask.runModal() == .alertFirstButtonReturn else { return }
-        guard let password = source.password() else { return report(L("Portachiavi non disponibile: nessun cookie importato.")) }
-        let cookies = chromiumCookies(database: database, key: chromiumCookieKey(password: password), domain: field.stringValue)
-        importCookies(cookies) { [weak self] in self?.page.reload() }
+        let domain = field.stringValue
+        loadCookies({
+            guard let password = source.password() else { return nil }
+            return chromiumCookies(database: database, key: chromiumCookieKey(password: password), domain: domain)
+        }) { [weak self] in self?.page.reload() }
+    }
+
+    /// Keychain approval and profile I/O may take seconds. Only WebKit and the controls need the main thread.
+    func loadCookies(_ read: @escaping () -> [HTTPCookie]?, done: @escaping () -> Void) {
+        guard more.isEnabled else { return }
+        more.isEnabled = false
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let cookies = read()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                guard let cookies else {
+                    self.more.isEnabled = true
+                    NSLog("Earendel: browser cookie import could not read the Keychain item")
+                    return self.report(L("Portachiavi non disponibile: nessun cookie importato."))
+                }
+                self.importCookies(cookies) {
+                    self.more.isEnabled = true
+                    done()
+                }
+            }
+        }
     }
 
     /// Puts `cookies` into the browser's own store.

@@ -1160,6 +1160,8 @@ final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     private var pageFailed = false
     private var asking = false
 
+    deinit { timer?.invalidate() }
+
     func start(token: String) {
         client.token = token
         guard timer == nil else { return }
