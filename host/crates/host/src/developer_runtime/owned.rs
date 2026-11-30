@@ -678,7 +678,7 @@ impl<'e> Rt<'e> {
         if py::truthy(&root) {
             let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
             let since = std::time::SystemTime::now() - std::time::Duration::from_secs_f64((monotonic() - started).max(0.0));
-            (made, facts) = self.hand_over_media(lp, turn, std::path::Path::new(&self.str(&root)?), since)?;
+            (made, facts) = self.hand_over_media(lp, turn, std::path::Path::new(&self.str(&root)?), since, &request)?;
         }
         if let Some(notice) = super::media_notice(&facts, &request) {
             text = format!("{notice}\n\n{text}");

@@ -185,7 +185,7 @@ fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_arch
     let env = FakeChat { stored: RefCell::new(Vec::new()), refuse: Some("broken.png") };
     let rt = Rt::new(&env);
     let turn = json!({"auth": {"authorization": "Bearer t"}, "deadline": monotonic() + 60.0});
-    let (made, facts) = rt.hand_over_media(&Value::Null, &turn, &root, since).unwrap();
+    let (made, facts) = rt.hand_over_media(&Value::Null, &turn, &root, since, "Make a JPEG chart and a WAV tone").unwrap();
 
     let stored: Vec<(String, String, Vec<u8>)> = env.stored.borrow().iter().map(|(_, n, k, d)| (n.clone(), k.clone(), d.clone())).collect();
     assert_eq!(stored, vec![
@@ -256,6 +256,8 @@ fn a_database_or_archive_the_job_made_is_handed_over_as_a_chip() {
     assert_eq!(media_fact("library.db", "application/vnd.sqlite3", &sqlite), "library.db (SQLite, 100 B)");
     assert!(media_fact("library.db", "application/vnd.sqlite3", b"CREATE TABLE").contains(&trf!("i suoi byte non sono un {}", "SQLite")));
     let asked = "Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.";
+    assert!(hands_over("application/vnd.sqlite3", asked) && hands_over("image/png", "Build a Flask app for my recipes"));
+    assert!(!hands_over("application/vnd.sqlite3", "Build a Flask app for my recipes"));
     assert_eq!(media_notice(&[], asked), Some(tr("Nessun file del tipo chiesto è stato creato nella cartella del progetto.").to_string()));
     let _ = std::fs::remove_dir_all(&root);
 }
