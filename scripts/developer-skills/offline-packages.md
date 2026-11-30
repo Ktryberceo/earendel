@@ -5,8 +5,10 @@ description: Libraries available offline in a job: Rust crates, Python wheels an
 Where the instructions say the job's terminal reaches the official registries, pip, npm and cargo
 download any published package from them, and this mirror is used beside them. Otherwise (no
 network) a local mirror holds a fixed set of Rust crates, Python wheels and npm packages; nothing else can be installed.
-The full list, with versions and licences, is in `MANIFEST.md` of the offline packages folder
-(its path is in the environment variable `EARENDEL_OFFLINE_PACKAGES`). A crate not listed fails with
+The full list, with versions and licences, is `manifest.json` in the offline packages folder
+(its path is in the environment variable `EARENDEL_OFFLINE_PACKAGES`): keys `npm` and `crates` are lists of
+`{name, version, license}`, `python` holds one such list per Python (`cp312`). The job's opening already
+names the packages of the request that are there. A crate not listed fails with
 «no matching package», a wheel or npm package not listed fails to install: use a listed one or the standard library.
 `install_package` (name, ecosystem pip, npm or cargo) installs a listed package and names the close ones when it is not there.
 
@@ -65,19 +67,21 @@ python3 -m venv build/venv && pip install pandas matplotlib   # or install_packa
 python3 main.py            # build/venv/bin is first on the PATH once it exists
 ```
 
-The project folder is read-only for commands: the venv must be in build/. Write the names in
+The project's Python environment is build/venv. Write the names in
 requirements.txt (one per line, no versions). run_check python_test uses build/venv. uvicorn and flask
 serve only on 127.0.0.1 and the ports in $EARENDEL_TEST_PORTS. For matplotlib in a test, `matplotlib.use("Agg")`.
 
-## Node: npm --offline, into build/node_modules
+## Node: npm install, into the project's node_modules
 
 Packages: express, ws, commander, chalk, yargs, lodash, dayjs, csv-parse, typescript (tsc), jest, vitest.
 
 ```sh
-npm install --prefix build express ws   # or install_package with ecosystem npm
-node server.js                          # require('express') finds build/node_modules
+npm install express ws      # node_modules/ and package.json at the project root, as usual (or install_package)
+npm install --save-dev jest # then run_check node_test runs jest; `npx jest` runs it by hand
+node server.js
 ```
 
-Use `require(...)` (CommonJS): ES `import` from the project does not look in build/. `tsc`, `vitest` and
-`jest` are on the PATH after the install; jest needs a package.json in the project, and vitest tests
-that `import` must sit under build/ (`vitest run --root build`). For SQLite use the built-in `node:sqlite`.
+Where the terminal has no network, add `--offline`: the mirror's cache answers. node, jest and vitest find
+`node_modules/` from the project root. A package installed with `--prefix build` (build/node_modules) is
+found by `require` and by node_test too, but ES `import` does not look there. For SQLite use the built-in
+`node:sqlite`.

@@ -63,6 +63,8 @@ struct MemWs {
     stage: Mutex<Option<Value>>,
     /// install_package waits for a message on this before it answers (a slow npm install).
     install_wait: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// What commands() answers (None: not here).
+    commands: Mutex<Option<Value>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -131,6 +133,7 @@ impl Workspace for MemWs {
             || (name == "check_web" && self.web.lock().unwrap().is_some())
             || name == "delete_file"
             || (name == crate::developer_tools::HANDOVER && self.handover.load(Ordering::SeqCst))
+            || (name == "commands" && self.commands.lock().unwrap().is_some())
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some("/owned-fixture/project".into()))
@@ -193,7 +196,7 @@ impl Workspace for MemWs {
         Ok(self.prerequisites.lock().unwrap().clone())
     }
     fn commands(&self) -> JR<Value> {
-        not_here("commands")
+        self.commands.lock().unwrap().clone().map_or_else(|| not_here("commands"), Ok)
     }
     fn check_identity(&self, _profile: &Value, _path: &Value) -> JR<Value> {
         not_here("check_identity")
@@ -5791,6 +5794,45 @@ fn quiet_turns_that_deliver_nothing_leave_the_job_going() {
     let quiet: Vec<Value> = job.history().iter().filter(|r| r["phase"] == "checks_passed_quiet").map(|r| r["step"].clone()).collect();
     assert_eq!(quiet, vec![json!(7), json!(11)], "counted again after the empty delivery: {quiet:?}");
     assert_eq!(chat.seen.lock().unwrap().len(), 12, "the job went on to its turn limit");
+}
+
+/// Turns 1-17 of the board-games job (20261129T221332791Z-fab8adc4, 54 minutes) wrote no file: they
+/// asked node and npm for their versions (`node --version; npm --version`), looked for MANIFEST.md, then
+/// parsed manifest.json three times to find express and jest, asked jest for its version, and thought
+/// 7.5 minutes and ran two experiments on what `node --test` does with jest files. The opening now
+/// carries those facts: the tools with their versions, the mirror's packages the request names and
+/// where the list is, and what node_test runs.
+#[test]
+fn the_opening_carries_what_the_first_turns_probed_for() {
+    let dir = std::env::temp_dir().join(format!("earendel-opening-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("manifest.json");
+    std::fs::write(&manifest, json!({"npm": [{"name": "@jest/core", "version": "30.5.2", "ok": true}, {"name": "express", "version": "5.3.0", "ok": true},
+        {"name": "jest", "version": "30.5.2", "ok": true}, {"name": "supertest", "version": "7.3.2", "ok": true}]}).to_string()).unwrap();
+    let ws = MemWs::with(&[]);
+    *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true, "python3": true, "rustc": true, "ffmpeg": false},
+        "versions": {"node": "v26.13.1", "npm": "11.20.0", "python3": "Python 3.12.12"},
+        "mirror_manifest": manifest.to_string_lossy()}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut board_games = contract("node");
+    board_games["request"] = s(BOARD_GAMES_REQUEST);
+    let job = tool_job(board_games);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let opening = job.opening(&h).unwrap();
+    let text = opening[1]["content"].as_str().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(text.contains("node v26.13.1") && text.contains("npm 11.20.0") && text.contains("python3 Python 3.12.12"), "versions: {text}");
+    assert!(text.contains("not installed: ffmpeg"), "{text}");
+    assert!(text.contains("express 5.3.0, jest 30.5.2") && !text.contains("supertest"), "the request's packages: {text}");
+    assert!(text.contains("$EARENDEL_OFFLINE_PACKAGES/manifest.json"), "where the full list is: {text}");
+    assert!(text.contains("node_test runs jest"), "what node_test runs: {text}");
+    let rules = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-skills/sandbox-rules.md")).unwrap();
+    let row = rules.lines().find(|l| l.starts_with("| `node_test`")).unwrap();
+    assert!(row.contains("jest"), "the guide no longer says node_test is only node --test: {row}");
+    let packages = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-skills/offline-packages.md")).unwrap();
+    assert!(!packages.contains("MANIFEST.md") && packages.contains("manifest.json"), "the guide names the file that exists");
 }
 
 /// collaudo ce4ad10e g1: `build/venv/bin/python bakery_analysis.py` failed on a missing library, the
