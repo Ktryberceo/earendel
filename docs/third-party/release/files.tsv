@@ -3,7 +3,7 @@ AppIcon.icns	Earendel repository / build-mac-app.sh
 brand/favicon.svg	Earendel repository / build-mac-app.sh
 chat-cards.js	Earendel repository / build-mac-app.sh
 developer-support/bin/screen_pattern-6be8cf8f85c147bc	Earendel repository / build-mac-app.sh
-developer-support/bin/web_check-56e632492a6e3322	Earendel repository / build-mac-app.sh
+developer-support/bin/web_check-96f245cccad82f15	Earendel repository / build-mac-app.sh
 developer-support/leggi_dati.js	Earendel repository / build-mac-app.sh
 earendel-documents	Earendel repository / build-mac-app.sh
 earendel-engine	Earendel repository / build-mac-app.sh
@@ -282,6 +282,12 @@ open-webui/site-packages/cv2/.dylibs/libzstd.1.5.7.dylib	wheel opencv-python 5.0
 open-webui/site-packages/cv2/cv2.abi3.so	wheel opencv-python 5.0.0.93 | wheel opencv-python-headless 4.13.0.92
 open-webui/site-packages/faster_whisper/assets/silero_vad_v6.onnx	wheel faster-whisper 1.2.1
 open-webui/site-packages/fd7dcdb10166ebd4db98__mypyc.cpython-312-darwin.so	wheel pytokens 0.4.1
+open-webui/site-packages/fontTools/cu2qu/cu2qu.cpython-312-darwin.so	wheel fonttools 4.68.0
+open-webui/site-packages/fontTools/feaLib/lexer.cpython-312-darwin.so	wheel fonttools 4.68.0
+open-webui/site-packages/fontTools/misc/bezierTools.cpython-312-darwin.so	wheel fonttools 4.68.0
+open-webui/site-packages/fontTools/pens/momentsPen.cpython-312-darwin.so	wheel fonttools 4.68.0
+open-webui/site-packages/fontTools/qu2cu/qu2cu.cpython-312-darwin.so	wheel fonttools 4.68.0
+open-webui/site-packages/fontTools/varLib/iup.cpython-312-darwin.so	wheel fonttools 4.68.0
 open-webui/site-packages/frozenlist/_frozenlist.cpython-312-darwin.so	wheel frozenlist 1.8.0
 open-webui/site-packages/google/_upb/_message.abi3.so	wheel protobuf 7.36.2
 open-webui/site-packages/google_crc32c/.dylibs/libcrc32c.1.1.0.dylib	wheel google-crc32c 1.9.0

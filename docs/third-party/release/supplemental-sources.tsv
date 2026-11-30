@@ -244,7 +244,6 @@ onnxruntime-node 1.21.0	0956b483c9f285a2cbfff3cbb9b15540ed8e2b00523c2e39ed9d5aa0
 onnxruntime-node 1.21.0	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	https://cdn.jsdelivr.net/gh/microsoft/onnxruntime@v1.21.0/LICENSE
 onnxruntime-web 1.22.0-dev.20250409-89f8206ba4	02f25f8c2c4f090efee69090b9264776f5593123ae2172b862fe9b942bbddeac.txt	https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.22.0-dev.20250409-89f8206ba4.tgz#package/package.json
 onnxruntime-web 1.22.0-dev.20250409-89f8206ba4	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	https://cdn.jsdelivr.net/gh/microsoft/onnxruntime@v1.22.0/LICENSE
-openai-whisper	b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d.txt	https://raw.githubusercontent.com/openai/whisper/v20250625/LICENSE
 opencore-amr 0.1.6	8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb.txt	https://ghcr.io/v2/homebrew/core/opencore-amr/blobs/sha256:6dea7b138a3e3399d4295b70cd1dd9311ecec98bf6eedb24617b91d2020404f4#LICENSE
 openexr 3.3.3	84853c91d4c2e0310741d4773469d98bb93e61029608e0ba0882a3fffdf330bd.txt	https://ghcr.io/v2/homebrew/core/openexr/blobs/sha256:ce83bbf9a04d07873a41f9232740e20890da994b9fa38b524346929f98e7ed9d#LICENSE.md
 openexr 3.3.4	84853c91d4c2e0310741d4773469d98bb93e61029608e0ba0882a3fffdf330bd.txt	https://ghcr.io/v2/homebrew/core/openexr/blobs/sha256:d5e969d9d4e1cbfb293d3ef06dac589ffa1c3bc5a4dc4039d94fb3dee16a340a#LICENSE.md

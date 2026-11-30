@@ -130,14 +130,17 @@ def file_inventory(resources):
 
 def missing_entries(resources, components, files):
     missing = []
+    listed_wheels = {key for key in components if key[0] == "wheel"}
     for metadata in resources.rglob("*.dist-info/METADATA"):
         if metadata.is_symlink():
             continue
         with metadata.open("rb") as stream:
             pkg = BytesParser().parse(stream, headersonly=True)
         key = ("wheel", pkg["Name"].lower(), pkg["Version"])
+        listed_wheels.discard(key)
         if key not in components:
             missing.append(" ".join(key))
+    missing.extend("unshipped " + " ".join(key) for key in listed_wheels)
     missing.extend("file " + path for path in file_inventory(resources) if path not in files)
     return sorted(missing)
 
