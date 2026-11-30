@@ -99,9 +99,20 @@ fn card_of(file: &Value) -> Option<Value> {
 /// A step's text as Markdown shows it literally: one line, no HTML, no emphasis or links.
 pub(crate) fn plain(value: &str) -> String {
     let line = value.split_whitespace().collect::<Vec<_>>().join(" ").replace('<', "\u{2039}").replace('>', "\u{203a}");
+    // Only where Markdown would read markup: an escape is a token of its own, and while the message
+    // streams Open WebUI draws the text before it word by word with a space after each (TextToken):
+    // «leggi\\_dati.py» read «leggi _dati.py» (live 2026-11-30). A `_` inside a word is never emphasis,
+    // a `#` after the first character is no heading, a `|` in one line is no table.
+    let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());
-    for c in line.chars() {
-        if "\\`*_[]#|~".contains(c) {
+    for (i, &c) in chars.iter().enumerate() {
+        let word = |at: Option<&char>| at.is_some_and(|x| x.is_alphanumeric());
+        let literal = match c {
+            '_' => i > 0 && word(chars.get(i - 1)) && word(chars.get(i + 1)),
+            '#' | '|' => i > 0,
+            _ => false,
+        };
+        if !literal && "\\`*_[]#|~".contains(c) {
             out.push('\\');
         }
         out.push(c);
@@ -244,6 +255,10 @@ pub struct LiveState {
     pub turn_row: usize,
     /// When the current turn stopped thinking (its folded line's seconds).
     pub thought_until: Option<f64>,
+    /// The language the view was made in: the request's (run_owned runs the job in it,
+    /// answer::in_request_language). Its posts are written by a task outside that scope, so it is kept
+    /// here (live 2026-11-30: «Ran 1 command» over «esegue: …» in an Italian request's job).
+    pub english: Option<bool>,
 }
 
 /// A finished turn's reasoning, folded in the stream.
@@ -328,6 +343,14 @@ fn step_text(row: &Value) -> String {
 fn group_of(row: &Value) -> &'static str {
     match row.get("tool").and_then(Value::as_str) {
         Some("ask_person") => "ask",
+        Some("read_skill") => "guide",
+        Some("update_plan") => "plan",
+        Some("check_web") => "web",
+        Some("view_image") => "image",
+        Some("install_package") => "package",
+        Some("finish") => "finish",
+        Some("connector_read" | "connector_write") => "connector",
+        Some("delegate") => "delegate",
         Some(tool) => kind_of(tool).unwrap_or("other"),
         None => "other",
     }
@@ -376,7 +399,35 @@ fn group_line(kind: &str, rows: &[&Value], tally: &Tally) -> String {
         "search" => format!("{} {n} {}", pick("Ha cercato sul web", "Searched the web"), if one { pick("volta", "time") } else { pick("volte", "times") }),
         "page" => format!("{} {n} {}", pick("Ha letto", "Read"), if one { pick("pagina web", "web page") } else { pick("pagine web", "web pages") }),
         "app" => format!("{} {n} {}", pick("Ha provato l\u{2019}app", "Tried the app"), if one { pick("volta", "time") } else { pick("volte", "times") }),
-        "ask" => format!("{} {n} {}", pick("Ti ha fatto", "Asked you"), if one { pick("domanda", "question") } else { pick("domande", "questions") }),
+        "ask" if one => pick("Ti ha fatto una domanda", "Asked you a question").to_string(),
+        "ask" => format!("{} {n} {}", pick("Ti ha fatto", "Asked you"), pick("domande", "questions")),
+        "guide" => {
+            let mut names: Vec<String> = Vec::new();
+            for row in rows {
+                if let Some(name) = row.get("arguments").and_then(|a| a.get("name")).and_then(Value::as_str).filter(|p| !p.is_empty()) {
+                    if !names.iter().any(|x| x == name) {
+                        names.push(name.to_string());
+                    }
+                }
+            }
+            match names.as_slice() {
+                [name] => format!("{} {}", pick("Ha letto la guida", "Read the guide"), summary_text(name)),
+                _ => format!("{} {} {}", pick("Ha letto", "Read"), names.len().max(n), pick("guide", "guides")),
+            }
+        }
+        "plan" if one => pick("Ha aggiornato il piano", "Updated the plan").to_string(),
+        "plan" => format!("{} {n} {}", pick("Ha aggiornato il piano", "Updated the plan"), pick("volte", "times")),
+        "web" if one => pick("Ha controllato la pagina", "Checked the page").to_string(),
+        "web" => format!("{} {n} {}", pick("Ha controllato la pagina", "Checked the page"), pick("volte", "times")),
+        "image" if one => pick("Ha guardato un\u{2019}immagine", "Looked at an image").to_string(),
+        "image" => format!("{} {n} {}", pick("Ha guardato", "Looked at"), pick("immagini", "images")),
+        "package" if one => pick("Ha chiesto un pacchetto", "Asked for a package").to_string(),
+        "package" => format!("{} {n} {}", pick("Ha chiesto", "Asked for"), pick("pacchetti", "packages")),
+        "finish" => pick("Ha consegnato il lavoro", "Delivered the work").to_string(),
+        "connector" if one => pick("Ha usato un connettore", "Used a connector").to_string(),
+        "connector" => format!("{} {n} {}", pick("Ha usato i connettori", "Used the connectors"), pick("volte", "times")),
+        "delegate" if one => pick("Ha affidato un compito a un aiutante", "Gave a helper a task").to_string(),
+        "delegate" => format!("{} {n} {}", pick("Ha affidato", "Gave helpers"), pick("compiti", "tasks")),
         _ => format!("{n} {}", if one { pick("passo", "step") } else { pick("passi", "steps") }),
     };
     let failed = rows.iter().filter(|r| r.get("ok") == Some(&json!(false))).count();
@@ -428,6 +479,7 @@ impl LiveState {
             thoughts: Vec::new(),
             turn_row: 0,
             thought_until: None,
+            english: crate::language::FORCED.with(|f| f.get()),
         }
     }
 
@@ -779,6 +831,18 @@ impl LiveState {
 
     /// `render()` with the turn's current live line.
     pub fn render(&self, line: &str) -> R<String> {
+        self.in_own_language(|| self.render_now(line))
+    }
+
+    /// `f` in the view's own language ([`Self::english`]), else the ambient one.
+    pub fn in_own_language<T>(&self, f: impl FnOnce() -> T) -> T {
+        match self.english {
+            Some(english) => earendel_i18n::in_language(english, f),
+            None => f(),
+        }
+    }
+
+    fn render_now(&self, line: &str) -> R<String> {
         let mut parts = Vec::new();
         // The grey lines say what the steps did: no tally line over them (founder, 2026-11-30).
         for part in [self.plan_block(false), self.stream(false)] {
@@ -900,8 +964,8 @@ impl LiveView {
     /// `render()`.
     pub fn render(&self, rt: &Rt, view: &Value) -> R<String> {
         let turn = rt.attr(view, "turn")?;
-        let line = rt.live_line(&turn, monotonic())?;
         let state = self.st().clone();
+        let line = state.in_own_language(|| rt.live_line(&turn, monotonic()))?;
         state.render(&line)
     }
 
