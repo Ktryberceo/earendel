@@ -845,6 +845,9 @@ pub struct ToolState {
     /// says what runs and for how long while a slow tool works.
     pub in_flight: Vec<InFlight>,
     pub in_flight_ids: u64,
+    /// The call the engine named while the model still writes its arguments (`earendel_call`), until
+    /// the turn's generation ends: shown in flight when nothing runs ([`Job::tool_in_flight`]).
+    pub named_call: Option<InFlight>,
     /// The model's window before the engine was asked (the measured table): the served window
     /// never raises it ([`Job::learn_served_context`]).
     pub measured_num_ctx: Option<i64>,
@@ -1263,9 +1266,14 @@ impl Job {
 
     /// The tool call running now (the newest, when builders run several), as the status shows it:
     /// `{"name", "subject", "elapsed_ms", "waiting"}`, its time read at `now`; Null when none runs.
+    /// The turn's generation ended: the call it named is no longer being written.
+    pub fn end_named_call(&self) {
+        self.tl(|t| t.named_call = None);
+    }
+
     pub fn tool_in_flight(&self, now: f64) -> Value {
         let st = self.st();
-        let Some(call) = st.tl.in_flight.last() else { return Value::Null };
+        let Some(call) = st.tl.in_flight.last().or(st.tl.named_call.as_ref()) else { return Value::Null };
         let ms = ((now - call.started) * 1000.0).max(0.0).min(86_400_000.0) as i64;
         json!({"name": call.name, "subject": call.subject, "elapsed_ms": ms, "waiting": call.waiting})
     }
@@ -5974,6 +5982,12 @@ impl Job {
     /// there, so the model does not write a file that would be refused (audit 2026-11-29).
     pub fn refuse_rewrite_early(&self, h: &Host<'_>, name: &str, path: &str) -> bool {
         let Some(turn) = self.st().tl.own_turn else { return false };
+        // The live line says which file the model is writing now («Writing md2html.py…»), not «Thinking…»;
+        // a call named without a file (ask_person, finish) is not said before it runs.
+        if !path.is_empty() {
+            let subject = in_flight_subject(name, &json!({"path": path}));
+            self.tl(|t| t.named_call = Some(InFlight { id: 0, name: name.to_string(), subject, started: monotonic(), waiting: false }));
+        }
         if name != "write_file" || path.is_empty() {
             return false;
         }
@@ -6513,6 +6527,7 @@ impl Job {
                     self.progress_event(h, Some("generation"), true, vec![]);
                 }
                 self.tl(|t| t.own_turn = None);
+                self.end_named_call();
                 generated
             };
             self.spent("actor", generating);

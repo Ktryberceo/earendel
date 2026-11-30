@@ -59,10 +59,10 @@ pub const LEAD_INS: [&str; 11] = [
 /// The profile is for answering the person, never content of what they ask for: 2026-11-25 (collaudo-app)
 /// the name from Memoria went into a game's title (next to the game's name, and as a player
 /// against the CPU) and signed an e-mail nobody asked to sign.
-pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Serve a risponderle: non scrivere il suo nome né questi dati in titoli, testi, file o firme, se la richiesta non lo chiede:";
+pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Usali in un testo o file solo se la richiesta chiede i suoi dati («la mia fattura», «una lettera da parte mia»); se non nomina nessuno, scrivi un segnaposto come «Il tuo nome»:";
 /// [`CHAT_HEAD`] when Earendel is in English: the profile file keeps both (`prompt`, `prompt_en`) and
 /// the chat filter reads the one of the app's language at each request.
-pub const CHAT_HEAD_EN: &str = "What the person asked to remember about themselves (Memory, written by them). It is for answering them: do not write their name or these details in titles, texts, files or signatures, unless the request asks for it:";
+pub const CHAT_HEAD_EN: &str = "What the person asked to remember about themselves (Memory, written by them). Put them in a text or file only when the request asks for the person's own details (\"my invoice\", \"a letter from me\"); where it names no one, write a placeholder such as \"Your name\":";
 /// [`CHAT_HEAD`] for a job, in the job's language. The job's answer is in the request's language, so the
 /// model's plan steps and summary are too, whatever language a line names (live 2026-11-30: «Answer me in
 /// English» beside an Italian request gave an Italian answer with English steps, after paragraphs of doubt).
@@ -597,6 +597,15 @@ mod tests {
 
     use super::*;
 
+    /// Acceptance 2026-11-30 (case 2): «Make me a one-page PDF invoice…» named nobody, and the «From» block
+    /// carried the name from Memory. The chat's heading says when the person's details belong in the
+    /// content and what goes there otherwise, in both languages.
+    #[test]
+    fn the_chat_heading_uses_the_person_only_when_asked_and_a_placeholder_otherwise() {
+        assert!(CHAT_HEAD_EN.contains("\"my invoice\"") && CHAT_HEAD_EN.contains("\"Your name\""), "{CHAT_HEAD_EN}");
+        assert!(CHAT_HEAD.contains("«la mia fattura»") && CHAT_HEAD.contains("«Il tuo nome»"), "{CHAT_HEAD}");
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("earendel-memory-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -880,7 +889,7 @@ mod tests {
         let mut memory = Memory::default();
         memory.add("Mi chiamo Ada Rossi", "chat", true, 0).unwrap();
         let chat = chat_text(&memory);
-        assert!(chat.contains("non scrivere il suo nome") && chat.contains("se la richiesta non lo chiede") && chat.ends_with("- Mi chiamo Ada Rossi"), "{chat}");
+        assert!(chat.contains("solo se la richiesta chiede i suoi dati") && chat.contains("se non nomina nessuno") && chat.ends_with("- Mi chiamo Ada Rossi"), "{chat}");
         let job = job_line(&memory);
         assert!(job.contains("never put their name") && job.contains("unless the request asks for it") && job.ends_with("- Mi chiamo Ada Rossi</person>"), "{job}");
     }

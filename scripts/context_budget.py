@@ -665,6 +665,12 @@ ENGLISH = {
     "il suo nome né questi dati in titoli, testi, file o firme, se la richiesta non lo chiede:":
         "What the person asked to remember about themselves (Memory, written by them). It is for answering them: "
         "do not write their name or these details in titles, texts, files or signatures, unless the request asks for it:",
+    "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Usali in un testo o file solo se la "
+    "richiesta chiede i suoi dati («la mia fattura», «una lettera da parte mia»); se non nomina nessuno, scrivi un "
+    "segnaposto come «Il tuo nome»:":
+        "What the person asked to remember about themselves (Memory, written by them). Put them in a text or file only "
+        "when the request asks for the person's own details (\"my invoice\", \"a letter from me\"); where it names no one, "
+        "write a placeholder such as \"Your name\":",
     # What the model is told (2026-11-29: Italian notes and reminders reached the model in the English app).
     OPEN_REMINDER: " [For an open question: one query for every figure you will cite, grouped as the sentence "
                    "presents it (a total per client: GROUP BY client; a single invoice: say so), and the row's currency.]",
@@ -731,6 +737,21 @@ def today_line(now=None, zone=None):
             f"fuso orario {zone}. Prossimi giorni: {coming}. Per l'ora esatta chiama get_current_timestamp.")
 
 
+# The heading personal_memory.rs wrote from 2026-11-25 (CHAT_HEAD, CHAT_HEAD_EN) and the one it writes now.
+CURRENT_PERSON_HEAD = {
+    "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Serve a risponderle: non scrivere il suo "
+    "nome né questi dati in titoli, testi, file o firme, se la richiesta non lo chiede:":
+        "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Usali in un testo o file solo se la "
+        "richiesta chiede i suoi dati («la mia fattura», «una lettera da parte mia»); se non nomina nessuno, scrivi un "
+        "segnaposto come «Il tuo nome»:",
+    "What the person asked to remember about themselves (Memory, written by them). It is for answering them: do not "
+    "write their name or these details in titles, texts, files or signatures, unless the request asks for it:":
+        "What the person asked to remember about themselves (Memory, written by them). Put them in a text or file only "
+        "when the request asks for the person's own details (\"my invoice\", \"a letter from me\"); where it names no one, "
+        "write a placeholder such as \"Your name\":",
+}
+
+
 # Memoria (host/crates/host/src/personal_memory.rs): the profile the host saved, at most this long.
 PERSON_MAX_CHARS = 2000
 
@@ -764,6 +785,11 @@ def person_line(user=None, model=None):
         elif isinstance(prompt, str):
             heading, newline, entries = prompt.partition("\n")
             prompt = say(heading) + newline + entries
+    if isinstance(prompt, str):
+        # The host writes the heading when the profile is saved: one saved before the placeholder rule
+        # (acceptance 2026-11-30, case 2) is read with the current heading.
+        heading, newline, entries = prompt.partition("\n")
+        prompt = CURRENT_PERSON_HEAD.get(heading, heading) + newline + entries
     return prompt[:PERSON_MAX_CHARS] if isinstance(prompt, str) else ""
 
 

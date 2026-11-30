@@ -19,17 +19,18 @@
   .cm-scroller { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace; line-height: 1.55; }
   .cm-content { caret-color: var(--text); padding: 6px 0; }
   .cm-cursor { border-left-color: var(--text); }
-  .cm-gutters { background: var(--gutter); color: var(--gutterText); border-right: 1px solid color-mix(in srgb, var(--gutterText) 25%, transparent); }
+  /* #editor: CodeMirror's light base theme («.ͼ2 .cm-gutters», two classes) would win over one class. */
+  #editor .cm-gutters { background: var(--gutter); color: var(--gutterText); border-right: 1px solid color-mix(in srgb, var(--gutterText) 25%, transparent); }
   .cm-lineNumbers .cm-gutterElement { padding: 0 8px 0 12px; min-width: 24px; }
   .cm-activeLine { background: var(--activeLine); }
-  .cm-activeLineGutter { background: var(--activeLine); color: var(--text); }
+  #editor .cm-activeLineGutter { background: var(--activeLine); color: var(--text); }
   .cm-selectionBackground, .cm-focused .cm-selectionBackground, ::selection { background: var(--selection) !important; }
   .cm-searchMatch { background: var(--match); outline: 1px solid color-mix(in srgb, var(--text) 30%, transparent); }
   .cm-searchMatch-selected { background: var(--selection); }
   .cm-selectionMatch { background: color-mix(in srgb, var(--selection) 50%, transparent); }
   .cm-matchingBracket { outline: 1px solid var(--gutterText); }
   .cm-foldPlaceholder { background: var(--gutter); color: var(--gutterText); border: 1px solid var(--gutterText); }
-  .cm-panels { background: var(--gutter); color: var(--text); border-color: var(--gutterText); }
+  #editor .cm-panels { background: var(--gutter); color: var(--text); border-color: var(--gutterText); }
   .cm-panels input, .cm-panels button { font: 12px -apple-system, system-ui, sans-serif; color: var(--text); }
   .cm-textfield { background: var(--background); border: 1px solid var(--gutterText); border-radius: 4px; }
   .cm-button { background: var(--background); border: 1px solid var(--gutterText); border-radius: 4px; background-image: none; }

@@ -5401,6 +5401,33 @@ fn a_rewrite_the_rule_refuses_is_refused_before_its_content() {
     assert!(!job.refuse_rewrite_early(&h, "apply_edit", "app.js") && !job.refuse_rewrite_early(&h, "write_file", "new.js"));
 }
 
+/// Acceptance 2026-11-30: for three minutes the model generated a long write_file and the live line said
+/// «Thinking…». Once the engine names the call (`earendel_call`: its tool and file), the call is in flight
+/// with that file, so the live line says «Writing md2html.py…»; the turn's end takes it away.
+#[test]
+fn a_call_the_engine_named_is_in_flight_while_the_model_writes_it() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    assert!(job.tool_in_flight(monotonic()).is_null());
+    job.st().tl.own_turn = Some(1);
+    assert!(!job.refuse_rewrite_early(&h, "write_file", "md2html.py"));
+    let seen = job.tool_in_flight(monotonic());
+    assert_eq!((seen["name"].clone(), seen["subject"].clone()), (json!("write_file"), json!("md2html.py")), "{seen}");
+    assert!(!job.refuse_rewrite_early(&h, "ask_person", ""));
+    assert_eq!(job.tool_in_flight(monotonic())["subject"], json!("md2html.py"), "a call named without a file is not said early");
+    job.end_named_call();
+    assert!(!job.refuse_rewrite_early(&h, "finish", ""));
+    assert!(job.tool_in_flight(monotonic()).is_null(), "{}", job.tool_in_flight(monotonic()));
+    assert!(!job.refuse_rewrite_early(&h, "apply_edit", "main.py"));
+    assert_eq!(job.tool_in_flight(monotonic())["subject"], json!("main.py"));
+    job.end_named_call();
+    assert!(job.tool_in_flight(monotonic()).is_null(), "gone once the turn's generation ended");
+}
+
 /// collaudo-app, build 20: after a passing check_web the model called it six more times typing other
 /// values, because only the final page came back. The result says what the page showed before any step
 /// and after each step.

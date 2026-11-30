@@ -36,7 +36,92 @@ Neighbourhood coffee in Milan
 - Monday through Friday, 08:00–17:00
 - Sunday, 09:00–14:00
 Notes: Mention the holiday schedule.
+"""# What the model passed to write_file in acceptance case 13 (2026-11-30), cover and contact trimmed.
+CAFE_DECK = """# Cornerstone Coffee
+
+A new coffee shop in the heart of town — warm, welcoming, and built for slow mornings and good conversations.
+
+---
+
+# Menu
+
+**Espresso & Coffee**
+- Espresso
+- Cappuccino
+- Flat White
+- Latte
+- Americano
+- Espresso Macchiato
+
+**Breakfast**
+- Avocado Toast with poached egg
+- Granola bowl with yogurt & berries
+- Smoked salmon open sandwich
+
+**Pastries & Bakes**
+- Butter Croissant
+- Chocolate muffin
+- Almond slice
+- Seasonal cake of the day
+
+**Hot Drinks**
+- Chai latte
+- Honey & ginger tea
+- Hot chocolate
+
+**Notes:** All menu items are made in-house daily. Decaf and plant-based milks available on request.
+
+---
+
+# Prices
+
+| Item | Price |
+|---|---|
+| Espresso | €2.50 |
+| Cappuccino | €3.50 |
+| Flat White | €3.80 |
+| Latte | €3.90 |
+| Americano | €3.20 |
+| Espresso Macchiato | €3.00 |
+| Chai Latte | €4.20 |
+| Hot Chocolate | €4.00 |
+| Avocado Toast | €7.50 |
+| Granola Bowl | €6.50 |
+| Smoked Salmon Sandwich | €8.50 |
+| Butter Croissant | €3.20 |
+| Chocolate Muffin | €3.50 |
+| Almond Slice | €3.00 |
+| Seasonal Cake of the Day | €4.50 |
+
+All prices include VAT. 10% discount for orders placed via the app.
+
+---
+
+# Opening Hours
+
+| Day | Hours |
+|---|---|
+| Monday | 7:30 – 18:00 |
+| Tuesday | 7:30 – 18:00 |
+| Wednesday | 7:30 – 18:00 |
+| Thursday | 7:30 – 18:00 |
+| Friday | 7:30 – 19:00 |
+| Saturday | 8:00 – 19:00 |
+| Sunday | 8:30 – 17:00 |
+
+**Notes:**
+- Doors open 30 minutes before service.
+- Holiday hours may vary — check our social pages for updates.
+
+---
+
+# Contact
+
+123 Meridian Street, Old Town
+**Phone:** +1 (555) 123-4567
+**Email:** hello@cornerstonecoffee.com
 """
+
 
 def sample(name, source):
     data = writer.prepare(name, source)[1]
@@ -105,11 +190,57 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(slides[0].placeholders[1].text, 'Coffee and conversation')
         self.assertIn('Item 8', slides[1].placeholders[1].text)
 
+    def assert_text_fits(self, deck, minimum=14):
+        """Every text shape: inside the slide, each line within its width, all lines within its height."""
+        from PIL import ImageFont
+        for slide in deck.slides:
+            for shape in slide.shapes:
+                if not shape.has_text_frame or not shape.text_frame.text:
+                    continue
+                self.assertLessEqual(shape.left + shape.width, deck.slide_width)
+                self.assertLessEqual(shape.top + shape.height, deck.slide_height)
+                frame = shape.text_frame
+                for p in frame.paragraphs:
+                    self.assertGreaterEqual(p.font.size.pt, minimum)
+                    font = ImageFont.truetype(str(Path(writer.FONT_DIR) / 'Arial.ttf'), int(p.font.size.pt))
+                    for line in p.text.split('\v'):
+                        self.assertLessEqual(font.getlength(line), shape.width.pt - frame.margin_left.pt - frame.margin_right.pt)
+                self.assertLessEqual(sum(len(p.text.split('\v')) * p.line_spacing.pt + p.space_after.pt for p in frame.paragraphs),
+                                     shape.height.pt - frame.margin_top.pt - frame.margin_bottom.pt)
+
+    @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
+    def test_five_requested_slides_stay_five_when_a_menu_and_price_list_are_long(self):
+        """Acceptance 2026-11-30, case 13: the model's own deck became eight slides («Menu» three times)."""
+        from pptx import Presentation
+        deck = Presentation(sample('cornerstone-coffee.pptx', CAFE_DECK))
+        self.assertEqual([s.shapes.title.text for s in deck.slides],
+                         ['Cornerstone Coffee', 'Menu', 'Prices', 'Opening Hours', 'Contact'])
+        self.assert_text_fits(deck)
+        shown = ' '.join(
+            shape.text_frame.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame)
+        for item in ('Espresso Macchiato', 'Seasonal cake of the day', 'Hot chocolate',
+                     'Seasonal Cake of the Day', '€4.50', 'All prices include VAT'):
+            self.assertIn(item, shown)
+
+    @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
+    def test_a_section_too_long_at_the_minimum_size_continues_on_a_numbered_slide(self):
+        from pptx import Presentation
+        source = '# Shop\n---\n# Menu\n' + '\n'.join(f'- Item number {i} with a fairly long description of it'
+                                                   for i in range(60))
+        deck = Presentation(sample('menu.pptx', source))
+        titles = [s.shapes.title.text for s in deck.slides]
+        self.assertGreater(len(titles), 2)
+        self.assertEqual(titles[:3], ['Shop', 'Menu', 'Menu (2)'])
+        self.assertEqual(len(set(titles)), len(titles))
+        self.assert_text_fits(deck)
+        shown = ' '.join(shape.text_frame.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame)
+        self.assertIn('Item number 59 ', shown)
+
     @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
     def test_slides_layouts_notes_bullets_and_measured_continuations(self):
         from PIL import ImageFont
         from pptx import Presentation
-        extra = 'W' * 800
+        extra = 'W' * 1200  # more than one slide holds even at the minimum size
         deck = Presentation(sample('shop.pptx', SLIDES + '## Inventory\n- ' + extra))
         self.assertAlmostEqual(deck.slide_width / deck.slide_height, 16 / 9)
         self.assertEqual(deck.slides[0].slide_layout.name, 'Title Slide')

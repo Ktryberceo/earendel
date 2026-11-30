@@ -1243,11 +1243,14 @@ pub fn media_notice(facts: &[String], request: &str) -> Option<String> {
     di::asks_for_data_file(request).then(|| tr("Nessun file del tipo chiesto è stato creato nella cartella del progetto.").to_string())
 }
 
-/// Whether a produced file of `kind` goes to the chat: a picture, a sound or a video always; a database,
-/// an archive or a binary file only when the request asked for one, so a project's working database (a
-/// web app's `app.db`) is not attached to every delivery.
+/// Whether a produced file of `kind` goes to the chat: a picture, a sound or a video when the request asked
+/// for one, a database, an archive or a binary file when it asked for one. A project's working database (a
+/// web app's `app.db`) or the sample pictures a script was tried on (acceptance 2026-11-30, case 7) are
+/// not attached to the delivery; they stay in the project.
 pub fn hands_over(kind: &str, request: &str) -> bool {
-    ["image/", "audio/", "video/"].iter().any(|p| kind.starts_with(p)) || earendel_core::developer_intent::asks_for_data_file(request)
+    use earendel_core::developer_intent as di;
+    (["image/", "audio/", "video/"].iter().any(|p| kind.starts_with(p)) && di::asks_for_media_file(request))
+        || di::asks_for_data_file(request)
 }
 
 /// The answer's `files`: the files made when there are some (a picture, a sound, a document asked for),
@@ -2513,7 +2516,7 @@ impl<'e> Rt<'e> {
     /// chat and read back: the entries for the answer's `files` ([`media_entries`]). A file whose upload
     /// fails is left out; the others and the archive still go.
     /// Also the facts of each file handed over ([`media_fact`]), for «Files created».
-    /// A database, an archive or a binary file goes only when the `request` asked for one ([`hands_over`]).
+    /// Each goes only when the `request` asked for a file of its kind ([`hands_over`]).
     pub fn hand_over_media(&self, lp: &Value, turn: &Value, root: &std::path::Path, since: std::time::SystemTime, request: &str) -> R<(Vec<Value>, Vec<String>)> {
         let mut made = Vec::new();
         let mut facts = Vec::new();

@@ -1932,6 +1932,9 @@ def slide_lines(text, font, width):
             start += 1
 
 
+SLIDE_BODY_MIN = 14  # points: the smallest body text a slide is given before it continues
+
+
 def pptx_bytes(text: str, picture=None) -> bytes:
     """Editable widescreen slides. Measure text in points before allocating each placeholder."""
     try:
@@ -1995,7 +1998,7 @@ def pptx_bytes(text: str, picture=None) -> bytes:
         else:
             current[1].append((line, kind == 'item'))
 
-    fonts = {}
+    fonts, wrapped = {}, {}
     def measured(text, size, width, bold=False):
         key = size, bold
         if key not in fonts:
@@ -2003,7 +2006,9 @@ def pptx_bytes(text: str, picture=None) -> bytes:
                 fonts[key] = ImageFont.truetype(os.path.join(FONT_DIR, PDF_FONTS['Body']['B' if bold else '']), size)
             except OSError:
                 fonts[key] = ImageFont.load_default(size=size)
-        return list(slide_lines(text, fonts[key], width))
+        if (text, size, width, bold) not in wrapped:
+            wrapped[text, size, width, bold] = list(slide_lines(text, fonts[key], width))
+        return list(wrapped[text, size, width, bold])
 
     def place(shape, left, top, width, height):
         shape.left, shape.top, shape.width, shape.height = map(Pt, (left, top, width, height))
@@ -2067,26 +2072,51 @@ def pptx_bytes(text: str, picture=None) -> bytes:
             slide, body, text_width, remaining = page(group, cover and group_index == 0)
         if notes:
             slide.notes_slide.notes_text_frame.text = '\n'.join(notes)
-        # Try two smaller, readable sizes before carrying content onto a new slide.
-        body_size = 22
-        for candidate in (22, 20, 18):
-            used = 0
-            for line, bullet in items:
-                count = len(measured(line, candidate, text_width - (30 if bullet else 4)))
-                used += count * (candidate + 7) + 9
-                if used > remaining:
+        # A slide's content fits its slide: a smaller readable size, then two columns; only what
+        # cannot fit at the minimum size continues on a slide titled «Title (2)».
+        def used(entries, size, width):
+            return sum(len(measured(line, size, width - (30 if bullet else 4))) * (size + 7) + 9
+                       for line, bullet in entries)
+        column = (text_width - 24) / 2
+        fit = None
+        for columns, candidate in [(1, 22), (1, 20), (1, 18), *((2, size) for size in (22, 20, 18, 16, SLIDE_BODY_MIN)),
+                                   (1, 16), (1, SLIDE_BODY_MIN)]:
+            if columns == 1:
+                if used(items, candidate, text_width) <= remaining:
+                    fit = candidate, len(items)
                     break
-            if used <= remaining:
-                body_size = candidate
+                continue
+            heights = [0]
+            for item in items:
+                heights.append(heights[-1] + used([item], candidate, column))
+            split = min(range(1, len(items)), default=None, key=lambda k: max(heights[k], heights[-1] - heights[k]))
+            if split and max(heights[split], heights[-1] - heights[split]) <= remaining:
+                fit = candidate, split
                 break
+        if fit:
+            body_size, split = fit
+            if split < len(items):
+                shape = slide.placeholders[1]
+                second = slide.shapes.add_textbox(0, 0, 0, 0)
+                place(second, shape.left.pt + column + 24, shape.top.pt, column, shape.height.pt)
+                shape.width = Pt(column)
+                for frame, part in ((body, items[:split]), (second.text_frame, items[split:])):
+                    for n, (line, bullet) in enumerate(part):
+                        p = frame.paragraphs[0] if n == 0 else frame.add_paragraph()
+                        paragraph(p, measured(line, body_size, column - (30 if bullet else 4)), body_size, bullet=bullet)
+                continue
+        body_size = fit[0] if fit else SLIDE_BODY_MIN
         line_height = body_size + 7
         fresh = True
+        more = 1
         for line, bullet in items:
             lines = measured(line, body_size, text_width - (30 if bullet else 4))
             while lines:
                 capacity = int((remaining - 9) // line_height)
                 if capacity <= 0:
-                    slide, body, text_width, remaining = page(groups[-1], False)
+                    more += 1
+                    last = groups[-1]
+                    slide, body, text_width, remaining = page(last[:-1] + [f'{last[-1]} ({more})'] if last else [], False)
                     fresh = True
                     continue
                 chunk, lines = lines[:capacity], lines[capacity:]
