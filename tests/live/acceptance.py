@@ -183,7 +183,8 @@ class Client:
         # transport», live 2026-11-30); the fixture server of the runner's own tests takes only polling.
         try:
             self.socket.connect(
-                self.web, auth={"token": self.token}, socketio_path="ws/socket.io", transports=["websocket"]
+                self.web, auth={"token": self.token}, socketio_path="ws/socket.io", transports=["websocket"],
+                headers={"Origin": self.host},  # the origin the app's own window has; the chat refuses any other
             )
         except Exception:
             self.socket.connect(
