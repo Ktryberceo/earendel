@@ -258,8 +258,12 @@ for (const [language, words] of [
     await w.poll({active: true, step: words.thinking, plan: [], elapsed_ms: 1000});
     // Open WebUI keys a message's blocks by position: one Collapsible is a thought while the model thinks,
     // then holds a step group when the live view is written again (live, A-en-dark-3-steps.png).
-    const block = collapsible(`${words.running}...`, () => words.first, {running: true});
+    const block = collapsible(words.steps, () => '$ ls');
     w.content.appendChild(block.holder);
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'false', 'a step group, closed');
+    block.button.children[0].text = `${words.running}...`;
+    block.button.children[0].attrs.class = 'shimmer';
     w.scan();
     assert.equal(block.button.getAttribute('aria-expanded'), 'true', 'a running thought is kept in the page');
     block.button.children[0].text = words.steps;
