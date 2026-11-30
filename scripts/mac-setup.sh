@@ -280,7 +280,7 @@ ensure_task_loop() {
       [ -n "$holder" ] || continue
       holder="${holder##*/}"
       retry="$(again)"
-      failure "La porta ${TASK_PORT}, che serve a Earendel, è usata da un altro processo: ${holder} (pid ${pid}): chiudi quel programma e ${retry}."
+      failure "Per liberare la porta ${TASK_PORT} di Earendel, chiudi ${holder} (pid ${pid}) e ${retry}."
       return 1
     fi
   done

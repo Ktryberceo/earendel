@@ -252,9 +252,9 @@ enum FirstRunCheck {
         expect(setupText("LM Studio usa 38 GB di memoria: chiudi LM Studio e premi Riprova.") ==
                say("LM Studio usa 38 GB di memoria: chiudi LM Studio e premi Riprova.",
                    "LM Studio is using 38 GB of memory: quit LM Studio and click Try again."), "memory holder and action")
-        expect(setupText("La porta 47321, che serve a Earendel, è usata da un altro processo: nginx (pid 42): chiudi quel programma e premi Riprova.") ==
-               say("La porta 47321, che serve a Earendel, è usata da un altro processo: nginx (pid 42): chiudi quel programma e premi Riprova.",
-                   "Port 47321, which Earendel needs, is used by another process: nginx (pid 42): quit that program and click Try again."), "listener and action")
+        expect(setupText("Per liberare la porta 47321 di Earendel, chiudi nginx (pid 42) e premi Riprova.") ==
+               say("Per liberare la porta 47321 di Earendel, chiudi nginx (pid 42) e premi Riprova.",
+                   "To free Earendel’s port 47321, quit nginx (pid 42) and click Try again."), "listener and action")
         // Every line mac-setup.sh and prepare-models can show has its English.
         let lines = ["Controllo questo Mac.", "Preparo il motore dei modelli.", "Preparo i modelli di Arc.", "Avvio la chat.",
                      "Configuro la chat e verifico i collegamenti.", "Preparo la ricerca web.", "Earendel è pronto.", "Ricerca web pronta.",

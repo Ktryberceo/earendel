@@ -314,8 +314,8 @@ private func setupLine(_ line: String) -> String? {
 /// The lines with values, as prepare-models and the engine write them (`%@` is a value).
 private let setupPatterns: [(String, ([String]) -> String)] = [
     // mac-setup.sh ensure_task_loop: Earendel's own port (47321) held by another program; port, program, pid, how to try again.
-    ("La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@): chiudi quel programma e %@.",  // i18n: keep, matched, not shown
-     { L("La porta \($0[0]), che serve a Earendel, è usata da un altro processo: \($0[1]) (pid \($0[2])): chiudi quel programma e \($0[3]).") }),
+    ("Per liberare la porta %@ di Earendel, chiudi %@ (pid %@) e %@.",  // i18n: keep, matched, not shown
+     { L("Per liberare la porta \($0[0]) di Earendel, chiudi \($0[1]) (pid \($0[2])) e \($0[3]).") }),
     // mac-setup.sh: lines that end with how to try again (`again`: press Retry in the window, start Earendel again from a terminal).
     ("Qualcosa è andato storto: %@, riprende da dove era arrivato.", { L("Qualcosa è andato storto: \($0[0]), riprende da dove era arrivato.") }),  // i18n: keep, matched, not shown
     ("Ollama non risponde. Aprilo dalle app e %@.", { L("Ollama non risponde. Aprilo dalle app e \($0[0]).") }),  // i18n: keep, matched, not shown

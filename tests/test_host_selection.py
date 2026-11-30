@@ -321,7 +321,7 @@ class HostSelection(unittest.TestCase):
             other.bind(('127.0.0.1', self.port))
             other.listen()
             result = self.run_setup(code=1)
-            self.assertIn('usata da un altro processo', result.stderr)
+            self.assertIn(f'liberare la porta {self.port}', result.stderr)
             self.assertEqual(self.listener(), os.getpid())
         self.assertEqual(self.starts(), [])
         # A failure the window shows, naming the program, its pid and how to try again (2026-11-29:
@@ -329,8 +329,8 @@ class HostSelection(unittest.TestCase):
         [failed] = [row for row in result.stderr.splitlines() if row.startswith('EARENDEL_FAILURE\t')]
         holder = subprocess.run(['ps', '-p', str(os.getpid()), '-o', 'comm='], capture_output=True,
                                 text=True).stdout.strip().rsplit('/', 1)[-1]
-        self.assertEqual(failed, f'EARENDEL_FAILURE\tLa porta {self.port}, che serve a Earendel, è usata da un '
-                                 f'altro processo: {holder} (pid {os.getpid()}): chiudi quel programma e '
+        self.assertEqual(failed, f'EARENDEL_FAILURE\tPer liberare la porta {self.port} di Earendel, '
+                                 f'chiudi {holder} (pid {os.getpid()}) e '
                                  'avvia di nuovo Earendel.')
 
 
