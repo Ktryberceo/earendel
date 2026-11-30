@@ -1126,6 +1126,12 @@ mod tests {
         let got = stack_payload(Some(&job), &busy);
         crate::language::FORCED.with(|f| f.set(None));
         assert_eq!(got["step"], json!("Installo express…"), "the request's clock is the one clock");
+        // A write_file the engine named while the model still writes it (acceptance 2026-11-30).
+        busy["tool"] = json!({"name": "write_file", "subject": "md2html.py", "elapsed_ms": 95000, "waiting": false});
+        crate::language::FORCED.with(|f| f.set(Some(true)));
+        let got = stack_payload(Some(&job), &busy);
+        crate::language::FORCED.with(|f| f.set(None));
+        assert_eq!(got["step"], json!("Writing md2html.py…"));
         let plain = stack_payload(None, &progress_of(&json!({"phase": "attesa", "started_at": 1.0}), 2.0, None));
         assert_eq!(plain["goal"], json!(""));
         assert_eq!(plain["step"], json!("In attesa della risposta…"));
