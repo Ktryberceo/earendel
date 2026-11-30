@@ -146,7 +146,7 @@ pub fn status_line(live: &Value) -> String {
         if let (Some(round), Some(limit)) = (round, limit) {
             if round != 0 && limit != 0 && round <= limit {
                 // A turn of the job, not a retry: «attempt 29 of 80» read as 29 failures (coordinator, 2026-11-30).
-                parts.push(if en { format!("step {round} of {limit}") } else { format!("passo {round} di {limit}") });
+                parts.push(format!("{} {round} {} {limit}", say("passo", "step"), say("di", "of")));
             }
         }
         let checks = |key: &str| count(get(progress, key), 1000000);
@@ -224,25 +224,24 @@ pub fn tool_text(tool: &Value, en: bool) -> Option<String> {
     let name = get(tool, "name").as_str().filter(|n| !n.is_empty())?;
     let subject = get(tool, "subject").as_str().unwrap_or("").trim();
     let say = |italian: &str, english: &str| if en { english.to_string() } else { italian.to_string() };
-    let with = |italian: &str, english: &str, alone_it: &str, alone_en: &str| {
-        if subject.is_empty() { say(alone_it, alone_en) } else { format!("{} {subject}", say(italian, english)) }
-    };
+    // Each text is said in both languages where it is written (`say(italian, english)`).
+    let with = |phrase: String, alone: String| if subject.is_empty() { alone } else { format!("{phrase} {subject}") };
     let what = if get(tool, "waiting") == &json!(true) {
-        with("Attendo la tua conferma per", "Waiting for your approval of", "Attendo la tua conferma", "Waiting for your approval")
+        with(say("Attendo la tua conferma per", "Waiting for your approval of"), say("Attendo la tua conferma", "Waiting for your approval"))
     } else {
         match name {
-            "install_package" => with("Installo", "Installing", "Installo un pacchetto", "Installing a package"),
-            "run_command" | "try_input_variants" => with("Eseguo", "Running", "Eseguo un comando", "Running a command"),
-            "run_check" => with("Eseguo la verifica", "Running the check", "Eseguo una verifica", "Running a check"),
-            "write_file" | "apply_edit" | "notebook_edit" => with("Scrivo", "Writing", "Scrivo il file", "Writing the file"),
-            "delete_file" => with("Elimino", "Deleting", "Elimino un file", "Deleting a file"),
-            "read_file" | "list_files" | "search_files" | "read_skill" => with("Leggo", "Reading", "Leggo i file", "Reading the files"),
-            "read_web_page" => with("Leggo la pagina", "Reading the page", "Leggo la pagina", "Reading the page"),
-            "web_search" => with("Cerco in rete:", "Searching the web:", "Cerco in rete", "Searching the web"),
-            "check_web" => with("Provo la pagina", "Trying the page", "Provo la pagina", "Trying the page"),
+            "install_package" => with(say("Installo", "Installing"), say("Installo un pacchetto", "Installing a package")),
+            "run_command" | "try_input_variants" => with(say("Eseguo", "Running"), say("Eseguo un comando", "Running a command")),
+            "run_check" => with(say("Eseguo la verifica", "Running the check"), say("Eseguo una verifica", "Running a check")),
+            "write_file" | "apply_edit" | "notebook_edit" => with(say("Scrivo", "Writing"), say("Scrivo il file", "Writing the file")),
+            "delete_file" => with(say("Elimino", "Deleting"), say("Elimino un file", "Deleting a file")),
+            "read_file" | "list_files" | "search_files" | "read_skill" => with(say("Leggo", "Reading"), say("Leggo i file", "Reading the files")),
+            "read_web_page" => with(say("Leggo la pagina", "Reading the page"), say("Leggo la pagina", "Reading the page")),
+            "web_search" => with(say("Cerco in rete:", "Searching the web:"), say("Cerco in rete", "Searching the web")),
+            "check_web" => with(say("Provo la pagina", "Trying the page"), say("Provo la pagina", "Trying the page")),
             "observe_app" => say("Osservo l'app", "Watching the app"),
-            "view_image" => with("Guardo", "Looking at", "Guardo un'immagine", "Looking at an image"),
-            "delegate" => with("Un aiuto lavora a:", "A helper works on:", "Un aiuto lavora", "A helper is working"),
+            "view_image" => with(say("Guardo", "Looking at"), say("Guardo un'immagine", "Looking at an image")),
+            "delegate" => with(say("Un aiuto lavora a:", "A helper works on:"), say("Un aiuto lavora", "A helper is working")),
             "ask_person" => say("Attendo la tua risposta", "Waiting for your answer"),
             other => format!("{} {other}", say("Uso", "Using")),
         }

@@ -524,6 +524,7 @@ const KEEP: &[(&str, &str)] = &[
     ("job/src/tool_loop.rs", "{which}: not in its official registry"),
     ("job/src/tool_loop.rs", "Install libraries with the install_package tool"),
     ("job/src/tool_loop.rs", "{head}; read_file shows it as text"),
+    ("job/src/tool_loop.rs", ", one list per Python"),
     // Words matched in a check's or the person's own sentence (Italian and English alike).
     ("job/src/check_digits.rs", "non "),
     ("job/src/tool_loop.rs", "(?i)\\bcon\\s+"),
