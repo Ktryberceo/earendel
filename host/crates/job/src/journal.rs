@@ -307,6 +307,11 @@ impl Journal {
         self.append("plan", row, true);
     }
 
+    /// The model's complete note; the running conversation shows only its first few lines.
+    pub fn assistant_note(&self, turn: i64, body: &str) {
+        self.append("assistant_note", obj(vec![("turn", json!(turn)), ("text", json!(body))]), false);
+    }
+
     /// The `intent` of a tool call, before it runs (fsynced unless read-only).
     pub fn intent(&self, turn: i64, tool: &str, arguments: &Value) -> Call {
         let mut w = self.lock();

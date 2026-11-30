@@ -97,7 +97,7 @@ enum L10n {
         if b >= 1e9 { return number(b / 1e9, digits: 1) + " GB" }
         if b >= 1e6 { return number(b / 1e6, digits: 0) + " MB" }
         if b >= 1e3 { return number(b / 1e3, digits: 0) + " KB" }
-        return L("\(bytes) byte")
+        return bytes == 1 ? L("1 byte") : L("\(bytes) byte")
     }
 
     /// "it-IT" or "en-US", for Open WebUI's `locale` and the formatters.

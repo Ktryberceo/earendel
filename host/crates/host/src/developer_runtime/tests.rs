@@ -2310,3 +2310,30 @@ fn the_live_view_keeps_the_language_of_the_request() {
     assert_eq!(english.english, Some(true));
     assert_eq!(live::LiveState::new().english, crate::language::FORCED.with(|f| f.get()));
 }
+#[test]
+fn assistant_notes_split_step_groups_and_stay_in_the_delivery_record() {
+    for (english, note) in [(true, "I found the parser."), (false, "Ho trovato il parser.")] {
+        let check = || {
+            let mut state = live::LiveState::new();
+            let step = |name| json!({"name":name, "tool":"run_command", "ok":true});
+            state.take(&json!("call"), &step("first")).unwrap();
+            let long = format!("{note} {} END", "123 ".repeat(140));
+            let tagged = format!("<think>SECRET</think>{long}");
+            for body in [" ", "<think>SECRET", &tagged, &long] {
+                state.take(&json!("assistant_note"), &json!(body)).unwrap();
+            }
+            state.take(&json!("call"), &step("second")).unwrap();
+            let shown = state.render("").unwrap();
+            assert_eq!(shown.matches("<details>").count(), 2, "{shown}");
+            assert!(shown.contains(&format!("</details>\n\n{note}")) && shown.contains("…\n\n<details>"), "{shown}");
+            assert!(!shown.contains("END") && !shown.contains("SECRET"));
+            let record = state.answer_blocks();
+            assert_eq!(record.matches(note).count(), 1);
+            assert!(!record.contains("SECRET"));
+            assert!(record.find("first").unwrap() < record.find(note).unwrap());
+            assert!(record.find("END").unwrap() < record.find("second").unwrap());
+            assert!(state.job_line().contains(if english { "2 steps" } else { "2 passi" }));
+        };
+        earendel_i18n::in_language(english, check);
+    }
+}

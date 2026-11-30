@@ -51,6 +51,38 @@ class Table(unittest.TestCase):
         self.assertEqual(placeholders('%@ then %@'), placeholders('%2$@ then %1$@'))
         self.assertNotEqual(placeholders('%@ then %@'), placeholders('%2$@ then %2$@'))
 
+    def test_one_earlier_step_has_its_own_rendering(self):
+        self.assertEqual(self.table.get('1 passo prima di questi'), '1 step before these')
+        self.assertEqual(self.table['%@ passi prima di questi'], '%@ steps before these')
+
+    def test_shortcut_changes_reach_the_title_bar(self):
+        window = (PACKAGING / 'EarendelWindow.swift').read_text()
+        refresh = window.split('func showShortcutKeys()', 1)[1].split('\n    }', 1)[0]
+        for shortcut in ('newSession', 'closeTab', 'toggleSessions', 'toggleRightColumn', 'toggleTerminal'):
+            self.assertIn(f'AppShortcuts.keycaps("{shortcut}")', refresh)
+
+    def test_undo_does_not_insert_italian_verbs_or_fallbacks_in_english(self):
+        undo = (PACKAGING / 'UndoJob.swift').read_text()
+        for literal in ('? "resta"', '? "è"', '? "un file"'):
+            self.assertNotIn(literal, undo)
+
+    def test_a_running_job_is_named_consistently_in_the_stop_and_quit_actions(self):
+        for key in ('Ferma il lavoro di Arc in questa sessione', 'Esci e ferma il lavoro',
+                    'Se esci da Earendel, il lavoro in corso si ferma.',
+                    'Salva ferma prima Arc in questo progetto. Se il lavoro non si ferma, il file resta aperto.'):
+            with self.subTest(key=key):
+                self.assertRegex(self.table[key], r'\bjob\b')
+
+    def test_chat_card_fields_keep_their_named_placeholders(self):
+        names = re.compile(r'\{\{(\w+)\}\}')
+        for key, translation in self.table.items():
+            self.assertEqual(sorted(names.findall(key)), sorted(names.findall(translation)), key)
+
+    def test_the_page_and_the_native_app_use_the_same_section_names(self):
+        page = i18n_strings.table(i18n_strings.LOADER_TABLE)
+        for key in ('Attività in background', 'File del progetto'):
+            self.assertEqual(page[key], self.table[key])
+
     def test_every_english_text_takes_the_same_values(self):
         wrong = {key: value for key, value in self.table.items() if placeholders(key) != placeholders(value)}
         self.assertEqual(wrong, {})
@@ -79,6 +111,23 @@ class Table(unittest.TestCase):
                 for m in fallback.finditer(line)
                 if i18n_strings.italianish(re.sub(r'\\\((?:[^()]|\([^()]*\))*\)', 'X', m.group(1)), '')]
         self.assertEqual(left, [], 'write the fallback as L("…") too')
+
+    def test_explicit_english_menu_titles_are_not_italian_source_keys(self):
+        settings = (PACKAGING / 'SettingsSections.swift').read_text()
+        entries = re.findall(r'SettingsMenuEntry\(title: L\("([^"]+)"\)', settings)
+        self.assertTrue(entries)
+        self.assertEqual(len(entries), settings.count("SettingsMenuEntry("))
+        for title in entries:
+            self.assertTrue(self.table[title].strip())
+            self.assertNotEqual(title, self.table[title])
+        self.assertNotIn('english: L("', settings)
+
+    def test_view_menu_titles_match_the_shortcuts_and_terminal_tooltip(self):
+        menus = (PACKAGING / 'EarendelWindow.swift').read_text()
+        for title, selector in [('Vista semplice', 'useSimpleView'), ('Vista avanzata', 'useAdvancedView')]:
+            self.assertIn(f'withTitle: L("{title}"), action: #selector(ChatWindow.{selector}', menus)
+        views = (PACKAGING / 'WorkspaceViews.swift').read_text()
+        self.assertIn('shown ? L("Nascondi il terminale") : L("Mostra il terminale")', views)
 
     def test_a_word_before_a_separator_is_found(self):
         src = 'let b = SettingsControl.button("Scarica · " + size, self, nil)\nlet c = "v" + "1.0 · "\n'

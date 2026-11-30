@@ -49,3 +49,9 @@ test('every shipped chat template resolves in both languages with the supplied v
     assert.equal(en.__earendelText(key, values), filled(translation), key);
   }
 });
+
+test('one token read or written uses the singular', () => {
+  const usage = 'prompt_eval_count: 1\neval_count: 1';
+  assert.equal(page('it-IT').__earendelUsage.summary(usage), 'Token: 1 letto, 1 scritto');
+  assert.equal(page('en-US').__earendelUsage.summary(usage), 'Tokens: 1 read, 1 written');
+});

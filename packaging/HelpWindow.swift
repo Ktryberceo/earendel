@@ -24,7 +24,7 @@ enum EarendelHelp {
         Section(title: L("Sessioni"),
                 text: L("Fai clic con il tasto destro su una sessione, nella barra laterale o nelle schede, per rinominarla o eliminarla. Elimina chiede sempre conferma.")),
         Section(title: L("Impostazioni"),
-                text: L("Impostazioni (⌘,) raccoglie modelli, aspetto, scorciatoie, sicurezza e voce. Cerca un'impostazione con ⌘F. Le scorciatoie si cambiano in Impostazioni › Scorciatoie.")),
+                text: L("Le combinazioni indicate in questo aiuto sono quelle predefinite. Impostazioni (⌘,) raccoglie modelli, aspetto, scorciatoie, sicurezza e voce. Cerca un'impostazione con ⌘F. Le scorciatoie si cambiano in Impostazioni › Scorciatoie.")),
     ]
 
     /// The window's text: each section's title in bold, then its text.

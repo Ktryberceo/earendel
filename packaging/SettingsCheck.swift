@@ -39,7 +39,7 @@ enum SettingsCheck {
         }
 
         // The menu keeps its entries, in the old order; each lands on the section that holds it.
-        let landing = Dictionary(uniqueKeysWithValues: settingsMenuEntries.map { ($0.italian, $0) })
+        let landing = Dictionary(uniqueKeysWithValues: settingsMenuEntries.map { ($0.title, $0) })
         let expected: [(String, SettingsSection, Int)] = [
             ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .models, 0),
             ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 1), ("Verifica Earendel…", .diagnostics, 0),
@@ -47,11 +47,11 @@ enum SettingsCheck {
             ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .notifications, 0),
             ("Tieni sveglio il Mac mentre Arc lavora…", .general, 1),
         ]
-        expect(settingsMenuEntries.map(\.italian) == expected.map(\.0), "menu order: \(settingsMenuEntries.map(\.italian))")
+        expect(settingsMenuEntries.map(\.title) == expected.map(\.0), "menu order: \(settingsMenuEntries.map(\.title))")
         for (title, section, pane) in expected {
             expect(landing[title]?.section == section && landing[title]?.pane == pane, "\(title) → \(section) \(pane)")
         }
-        expect(!settingsMenuEntries.contains { $0.italian.contains("precedente") || $0.english.isEmpty }, "the engine entry says what it does; English titles")
+        expect(!settingsMenuEntries.contains { $0.title.contains("precedente") || $0.title.isEmpty }, "the engine entry says what it does; no empty menu title")
 
         var fixtures: [String: (Int, [String: Any]?)] = [
             "/earendel/models/catalog": (200, ["verified_on": "2026-11-01", "choices": [
@@ -89,19 +89,19 @@ enum SettingsCheck {
         // breadcrumb saying where, the subsection's page (paged sections) shown.
         for entry in settingsMenuEntries {
             settings.show(entry.section, pane: entry.pane)
-            expect(settings.current == entry.section && settings.sub == entry.pane, "\(entry.italian): \(settings.current) \(settings.sub)")
-            for (section, pane) in settings.panes { expect(pane.isHidden == (section != entry.section), "\(entry.italian): only \(entry.section) shown") }
-            expect(settings.rows[entry.section]!.expanded && settings.rows.filter { $0.value.expanded }.count == 1, "\(entry.italian): its section open")
+            expect(settings.current == entry.section && settings.sub == entry.pane, "\(entry.title): \(settings.current) \(settings.sub)")
+            for (section, pane) in settings.panes { expect(pane.isHidden == (section != entry.section), "\(entry.title): only \(entry.section) shown") }
+            expect(settings.rows[entry.section]!.expanded && settings.rows.filter { $0.value.expanded }.count == 1, "\(entry.title): its section open")
             if entry.section.subsections.count > 1 {
                 expect(settings.subRows.map(\.title.stringValue) == entry.section.subsections && settings.subRows[entry.pane].selected
-                       && settings.subRows.filter(\.selected).count == 1, "\(entry.italian): subsections \(settings.subRows.map(\.title.stringValue))")
+                       && settings.subRows.filter(\.selected).count == 1, "\(entry.title): subsections \(settings.subRows.map(\.title.stringValue))")
             }
-            expect(settings.breadcrumb.text == settingsBreadcrumb(entry.section, sub: entry.pane).joined(separator: " › "), "\(entry.italian): \(settings.breadcrumb.text)")
+            expect(settings.breadcrumb.text == settingsBreadcrumb(entry.section, sub: entry.pane).joined(separator: " › "), "\(entry.title): \(settings.breadcrumb.text)")
             if entry.section.paged {
-                for (index, page) in settings.pages[entry.section]!.enumerated() { expect(page.isHidden == (index != entry.pane), "\(entry.italian): page \(index)") }
+                for (index, page) in settings.pages[entry.section]!.enumerated() { expect(page.isHidden == (index != entry.pane), "\(entry.title): page \(index)") }
             }
-            if entry.section == .memory { expect(settings.memory.view.isHidden == (entry.pane == 1), "\(entry.italian): Memoria page \(entry.pane == 0 ? "shown" : "hidden")") }
-            if entry.section != .connections { expect(!settings.connectors.isShown, "\(entry.italian): Connettori stops polling") }
+            if entry.section == .memory { expect(settings.memory.view.isHidden == (entry.pane == 1), "\(entry.title): Memoria page \(entry.pane == 0 ? "shown" : "hidden")") }
+            if entry.section != .connections { expect(!settings.connectors.isShown, "\(entry.title): Connettori stops polling") }
         }
         expect(settings.breadcrumb.text == "Impostazioni › Generale › Lavoro di Arc", "breadcrumb: \(settings.breadcrumb.text)")
         settings.show(.providers, pane: 0)

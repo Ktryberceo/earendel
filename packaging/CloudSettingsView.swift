@@ -233,7 +233,7 @@ final class CloudSettingsView: NSView {
                 budgetSave.isHidden = quick != nil
                 budgetField.stringValue = dollarsText(s.budget).replacingOccurrences(of: " $", with: "").replacingOccurrences(of: "$", with: "")
             }
-            budgetRow.say(L("\(cloudBudgetText(s)) · \(s.calls) richieste"))
+            budgetRow.say(s.calls == 1 ? L("\(cloudBudgetText(s)) · 1 richiesta") : L("\(cloudBudgetText(s)) · \(s.calls) richieste"))
             budgetBar.doubleValue = cloudBudgetFraction(s)
         }
         onRender?()
@@ -334,7 +334,11 @@ final class CloudSettingsView: NSView {
             // A first «Collega» picks the provider's suggested model.
             let first = !offers.contains(where: \.chosen)
             section.offers = offers.map { var o = $0; if first && o.suggested { o.chosen = true }; return o }
-            section.connectRow.say(offers.isEmpty ? L("\(section.label) non offre modelli di chat a questa chiave.") : L("\(offers.count) modelli per la tua chiave. Accendi quelli che vuoi nel selettore della chat."))
+            switch offers.count {
+            case 0: section.connectRow.say(L("\(section.label) non offre modelli di chat a questa chiave."))
+            case 1: section.connectRow.say(L("1 modello per la tua chiave. Puoi accenderlo nel selettore della chat."))
+            default: section.connectRow.say(L("\(offers.count) modelli per la tua chiave. Accendi quelli che vuoi nel selettore della chat."))
+            }
             self.showOffers(id)
             if first && section.offers.contains(where: \.chosen) { self.saveOffers(id) }
         }

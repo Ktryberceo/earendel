@@ -10,6 +10,11 @@ fn forced<T>(english: bool, f: impl FnOnce() -> T) -> T {
 }
 
 #[test]
+fn the_step_plan_uses_the_same_job_terminology_as_its_actions() {
+    assert_eq!(english_of("Tiene aggiornata la lista dei passi del lavoro."), Some("Keeps the list of job steps up to date."));
+}
+
+#[test]
 fn only_it_and_en_count() {
     assert_eq!(parse("en\n"), Some(true));
     assert_eq!(parse("it"), Some(false));
@@ -689,6 +694,26 @@ const APP_TRANSLATES: &[&str] = &[
 /// Modules compiled only for tests (`#[cfg(test)] mod x;` in their parent): they never ship.
 const TEST_ONLY: &[&str] = &["host/src/chat_agent/routing_corpus.rs", "data/src/hooks.rs", "setup/src/testing.rs"];
 
+/// The resume recognizer compares user input in both languages. The same words anywhere
+/// else still need a translation when they are displayed.
+fn resume_input(path: &str, code: &str, literal: &Lit) -> bool {
+    if path != "host/src/chat_agent.rs"
+        || !matches!(literal.value.as_str(), "puoi " | " per favore" | "completa il lavoro" | "continua il progetto")
+    {
+        return false;
+    }
+    code[..literal.start].rsplit_once("\nfn resume_request(").is_some_and(|(_, body)| !body.contains("\n}"))
+}
+
+#[test]
+fn only_the_resume_matcher_can_keep_its_input_words() {
+    let code = "\nfn resume_request() { let a = \"puoi \";\n}\nfn message() { display(\"puoi \");\n}";
+    let words = literals(code);
+    assert!(resume_input("host/src/chat_agent.rs", code, &words[0]));
+    assert!(!resume_input("host/src/chat_agent.rs", code, &words[1]));
+    assert!(!resume_input("host/src/other.rs", code, &words[0]));
+}
+
 #[test]
 fn done_files_have_no_untranslated_italian() {
     let sources = sources();
@@ -715,7 +740,7 @@ fn done_files_have_no_untranslated_italian() {
             if !italian_looking(&lit.value) || keys.contains(lit.value.as_str()) || pattern(&lit.value) {
                 continue;
             }
-            if KEEP.iter().any(|(f, prefix)| f == path && lit.value.starts_with(prefix)) {
+            if resume_input(path, &s.code, &lit) || KEEP.iter().any(|(f, prefix)| f == path && lit.value.starts_with(prefix)) {
                 continue;
             }
             // `const NAME` with its English twin `const NAME_EN` in the same file (a model prompt

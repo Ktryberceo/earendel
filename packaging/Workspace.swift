@@ -511,7 +511,12 @@ func backupSummary(status: Int32, output: String) -> (title: String, detail: Str
     let path = lines.first(where: { $0.hasPrefix("backup:") }).map { $0.dropFirst("backup:".count).trimmingCharacters(in: .whitespaces) }
     let title = path.map { L("Copia fatta: ") + URL(fileURLWithPath: $0).lastPathComponent } ?? L("Copia fatta.")
     let skipped = lines.first(where: { $0.hasPrefix("skipped:") }).flatMap { Int($0.dropFirst("skipped:".count).trimmingCharacters(in: .whitespaces)) } ?? 0
-    let detail = skipped > 0 ? L("\(skipped) file non copiati: collegamenti, file speciali o file spariti durante la copia.") : ""
+    let detail: String
+    switch skipped {
+    case 1: detail = L("1 file non copiato: collegamento, file speciale o file sparito durante la copia.")
+    case 2...: detail = L("\(skipped) file non copiati: collegamenti, file speciali o file spariti durante la copia.")
+    default: detail = ""
+    }
     return (title, detail)
 }
 

@@ -312,6 +312,8 @@ pub trait ModelStream {
     fn start(&mut self, payload: &Value, timeout: f64) -> Result<(), StreamError>;
     /// The next chunk (any JSON value; a non-dict is a model error), `None` at the end.
     fn next_chunk(&mut self) -> Result<Option<Value>, StreamError>;
+    /// The engine advertises grammar-constrained classification and idle-only prewarming.
+    fn compact_router(&mut self) -> bool { false }
     /// A chat model stands in for [`ROUTER_MODEL`] ([`router_stands_in`]): the engine would run the
     /// classifier in the slot that holds that model's chat.
     fn router_away(&mut self) -> bool {
@@ -530,12 +532,12 @@ pub fn first_action_with(
     stream: &mut dyn ModelStream,
     think: bool,
 ) -> Result<Value, AgentError> {
-    match first_action_busy(messages, model, project_mode, timeout, stream, &json!(think)) {
+    match first_action_busy(messages, model, project_mode, timeout, stream, &json!(think), false) {
         Err(AgentError::Unavailable(reason)) if reason == "truncated" && think => {}
         other => return other,
     }
     // The timeout is silence, not a budget for both calls: the retry has it whole.
-    let mut action = first_action_busy(messages, model, project_mode, timeout, stream, &json!(false))?;
+    let mut action = first_action_busy(messages, model, project_mode, timeout, stream, &json!(false), false)?;
     if let Value::Object(map) = &mut action {
         map.insert("think_retried".into(), json!(true));
     }
@@ -555,11 +557,16 @@ pub const BUSY_RETRIES: usize = 8;
 /// again as long as the engine answers. Founder, 2026-11-29: a request to make a PDF went down the chat
 /// path because the classifier «did not choose in time» while a job held the model; only a dead engine
 /// stops the route, as it stops an answer.
-fn first_action_busy(messages: &Value, model: &Value, project_mode: bool, timeout: f64, stream: &mut dyn ModelStream, think: &Value) -> Result<Value, AgentError> {
+fn first_action_busy(messages: &Value, model: &Value, project_mode: bool, timeout: f64, stream: &mut dyn ModelStream, think: &Value, compact: bool) -> Result<Value, AgentError> {
     let mut again = 0;
     loop {
         let asked = monotonic();
-        match first_action_once(messages, model, project_mode, timeout, stream, think) {
+        let action = if compact {
+            compact_action(messages, model, project_mode, timeout, stream)
+        } else {
+            first_action_once(messages, model, project_mode, timeout, stream, think)
+        };
+        match action {
             Err(AgentError::Unavailable(reason))
                 if matches!(reason.as_str(), "timeout" | "busy" | "model_error" | "unreachable")
                     && again < BUSY_RETRIES
@@ -631,9 +638,26 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     } else {
         vec![start_project_tool(), create_file_tool(), run_command_tool(), reply_tool()]
     };
+    let all = bounded_messages(messages, &system, json!(&tools).to_string().len());
+    // No output cap of Earendel's (audit 2026-11-29; founder: no output cap cuts a slow model): Ollama
+    // emits a tool call only once it is whole, and a run_command with its typed inputs outgrew the
+    // 320 / 600 tokens it had, ended with no text and fell to the chat as «truncated». The engine bounds
+    // the call at the model's maximum; prose stops at ANSWER_CHARS, thinking at ROUTER_THINKING.
+    // `earendel_internal`: the embedded engine never takes the classifier's call for the person's
+    // choice of a level (memory_mode «one»); llama-server never sees it (translate.rs keeps the
+    // sampling keys only).
+    let mut options = json!({"temperature": 0, "earendel_internal": true});
+    if think == &json!(true) {
+        options["thinking_budget_tokens"] = json!(ROUTER_THINKING);
+        options["reasoning_budget_message"] = json!(ROUTER_CLOSE);
+    }
+    Ok(json!({"model": model, "stream": true, "think": think, "options": options, "tools": tools, "messages": all}))
+}
+
+fn bounded_messages(messages: &[Value], system: &str, tool_bytes: usize) -> Vec<Value> {
     // History is bounded in characters, and attachment previews follow the current question.
     // Budget their UTF-8 bytes for the smallest router, leaving room for the template and reply.
-    let mut room = (32_768usize - 4096 - 1024).saturating_sub(system.len() + json!(&tools).to_string().len());
+    let mut room = (32_768usize - 4096 - 1024).saturating_sub(system.len() + tool_bytes);
     let mut recent = Vec::new();
     for message in messages.iter().rev() {
         let content = message["content"].as_str().unwrap_or("");
@@ -650,29 +674,103 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     }
     let mut all = vec![json!({"role": "system", "content": system})];
     all.extend(recent.into_iter().rev());
-    // No output cap of Earendel's (audit 2026-11-29; founder: no output cap cuts a slow model): Ollama
-    // emits a tool call only once it is whole, and a run_command with its typed inputs outgrew the
-    // 320 / 600 tokens it had, ended with no text and fell to the chat as «truncated». The engine bounds
-    // the call at the model's maximum; prose stops at ANSWER_CHARS, thinking at ROUTER_THINKING.
-    // `earendel_internal`: the embedded engine never takes the classifier's call for the person's
-    // choice of a level (memory_mode «one»); llama-server never sees it (translate.rs keeps the
-    // sampling keys only).
-    let mut options = json!({"temperature": 0, "earendel_internal": true});
-    if think == &json!(true) {
-        options["thinking_budget_tokens"] = json!(ROUTER_THINKING);
-        options["reasoning_budget_message"] = json!(ROUTER_CLOSE);
+    all
+}
+
+/// The embedded engine translates this schema to llama.cpp's grammar. Only command
+/// preparation needs free text. It runs after classification and keeps the normal input checks.
+fn compact_payload(messages: &Value, model: &Value, project_mode: bool) -> Result<Value, Raise> {
+    let messages = messages.as_array().ok_or_else(|| Raise::new("TypeError", "expected a list of classifier messages"))?;
+    let said = last_user_text(messages);
+    let mut routes = vec!["chat", "question", "file"];
+    if !forbids_code(&said) {
+        routes.push("develop");
+        if !asks_latest_release(&said) {
+            routes.push("command");
+        }
     }
-    Ok(json!({"model": model, "stream": true, "think": think, "options": options, "tools": tools, "messages": all}))
+    if project_mode {
+        routes = vec!["develop"];
+    }
+    let system = concat!(
+        "Classify the latest user message in context. chat: answer, explain, search, discuss or read an attachment. ",
+        "question: clarification needed. file: create or edit a downloadable document; give its format. ",
+        "develop: build or change software to keep; give its runtime, graphical (native window) and desktop (save there). ",
+        "command: run a program once on data now. Omit irrelevant or unspecified fields."
+    );
+    let schema = json!({"type":"object","properties":{
+        "route":{"type":"string","enum":routes},
+        "format":{"type":"string","enum":FILE_FORMATS},
+        "runtime":{"type":"string","enum":RUNTIMES},
+        "graphical":{"type":"boolean"},"desktop":{"type":"boolean"}
+    },"required":["route"],"additionalProperties":false});
+    Ok(json!({"model":model, "stream":true, "think":false,
+        "options":{"temperature":0,"earendel_internal":true}, "format":schema,
+        "messages":bounded_messages(messages, system, 0)}))
+}
+
+fn compact_action(messages: &Value, model: &Value, project_mode: bool, timeout: f64, stream: &mut dyn ModelStream) -> Result<Value, AgentError> {
+    let body = compact_payload(messages, model, project_mode)?;
+    stream.start(&body, timeout).map_err(stream_error)?;
+    let mut text = String::new();
+    while let Some(chunk) = stream.next_chunk().map_err(stream_error)? {
+        if truthy(&chunk["error"]) {
+            return Err(AgentError::Unavailable("model_error".into()));
+        }
+        if let Some(part) = chunk["message"]["content"].as_str() {
+            text.push_str(part);
+        }
+        if chunk["done"] == true {
+            if chunk["prompt_eval_count"].is_number() {
+                eprintln!("[earendel-host] classifier tokens: prompt {}, cached {}, output {}; prompt ns {}, output ns {}",
+                    chunk["prompt_eval_count"], chunk["prompt_cached_count"], chunk["eval_count"],
+                    chunk["prompt_eval_duration"], chunk["eval_duration"]);
+            }
+            break;
+        }
+    }
+    let invalid = || AgentError::Unavailable("invalid_response".into());
+    let choice: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
+    let route = choice["route"].as_str().ok_or_else(invalid)?;
+    if !body["format"]["properties"]["route"]["enum"].as_array().unwrap().contains(&choice["route"]) {
+        return Err(invalid());
+    }
+    if route == "command" {
+        let mut command = payload(messages, model, false, &json!(false))?;
+        command["messages"][0]["content"] = json!("Prepare the requested one-off command by calling run_command with its inputs.");
+        command["tools"] = json!([run_command_tool()]);
+        let action = read_tool_action(&command, timeout, stream)?;
+        return if action["route"] == "command" { Ok(action) } else { Err(invalid()) };
+    }
+    let mut action = empty_action(if route == "question" { "chat" } else { route });
+    match route {
+        "chat" | "question" => { action.insert("reply".into(), json!(if route == "question" { "question" } else { "answer" })); }
+        "file" => { action.insert("file_format".into(), json!(choice["format"].as_str().filter(|f| FILE_FORMATS.contains(f)).unwrap_or(""))); }
+        "develop" => {
+            action.insert("runtime".into(), json!(choice["runtime"].as_str().filter(|r| RUNTIMES.contains(r))));
+            action.insert("graphical".into(), json!(choice["graphical"] == true));
+            action.insert("desktop".into(), json!(choice["desktop"] == true));
+            let said = messages.as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or("");
+            action.insert("task".into(), json!(text::head(said, 300)));
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(Value::Object(action))
 }
 
 /// How long the primer may take, a model load included.
 pub const PRIME_TIMEOUT_S: f64 = 180.0;
 
-/// Light read the classifier's system message and tools (1,171 tokens) from nothing at the first
-/// question after startup: 3.3 s before the route (live final27, 2026-11-02). One request with that
-/// prompt and a placeholder message, one token generated, leaves them in Light's slot; the engine
-/// reuses that prefix for the next classifier call. Light only, never Heavy.
+/// The embedded engine reads the classified turn's prefix through its idle-only prewarm path.
+/// Older engines receive the original one-token Light primer.
 pub fn prime_router(stream: &mut dyn ModelStream) -> Result<(), StreamError> {
+    if stream.compact_router() {
+        let messages = json!([{"role":"user","content":crate::task_loop::prewarm::MARK}]);
+        let body = compact_payload(&messages, &json!(agent_model(&Value::Null)), false).map_err(StreamError::Raise)?;
+        stream.start(&body, PRIME_TIMEOUT_S)?;
+        while stream.next_chunk()?.is_some() {}
+        return Ok(());
+    }
     let messages = json!([{"role": "user", "content": "."}]);
     let mut body = payload(&messages, &json!(ROUTER_MODEL), false, &json!(false)).map_err(StreamError::Raise)?;
     body["options"]["num_predict"] = json!(1);
@@ -684,19 +782,8 @@ pub fn prime_router(stream: &mut dyn ModelStream) -> Result<(), StreamError> {
 /// [`prime_router`] on a thread of its own at the host's start (the chat server is still starting),
 /// against the model port; off in test runs, as the router itself.
 pub fn prime_router_in_background() {
-    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
-        return;
-    }
-    std::thread::spawn(|| {
-        let started = monotonic();
-        let base = ollama_url();
-        if !router_may_prime_at(&base) {
-            return;
-        }
-        let outcome = prime_router(&mut OllamaHttp::new(&base));
-        let said = outcome.map_or_else(|e| format!("not primed: {e:?}"), |()| "primed".to_string());
-        eprintln!("[earendel-host] classifier prompt on {ROUTER_MODEL}: {said} in {:.1} s", monotonic() - started);
-    });
+    // The host can start before its working model finishes loading.
+    reprime_after_job_in_background(crate::task_loop::runtime_env::engine_jobs_open);
 }
 
 /// How long after the last developer job the host waits for Light to be back, and how often it looks.
@@ -759,15 +846,17 @@ pub fn router_in_ps(reply: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
-/// The engine at `base` lets [`ROUTER_MODEL`] be primed now: it keeps more than one model in memory
-/// (`/api/tags`; with one, Light never loads beside the working model and nothing waits for it) and its
-/// `/api/ps` says priming unloads no chat model ([`router_may_prime`]).
+/// A compact primer can use the loaded working model: the engine runs it only while idle.
+/// Legacy single-model engines cannot provide this guarantee. Two-model engines additionally
+/// check whether bringing back Light could unload a chat model.
 pub fn router_may_prime_at(base: &str) -> bool {
-    if OllamaHttp::new(base).one_model() {
+    let mut http = OllamaHttp::new(base).probing_router();
+    let one = http.one_model();
+    if one && !http.compact_router() {
         return false;
     }
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/api/ps"), 3.0);
-    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| router_may_prime(&r))
+    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| if one { router_in_ps(&r) || router_stands_in(&r) } else { router_may_prime(&r) })
 }
 
 /// An `/api/tags` reply of the embedded engine with `memory_mode` «one» (output/memoria-modelli): only
@@ -807,19 +896,18 @@ pub fn reprime_after_job_in_background(jobs_open: fn() -> usize) {
     std::thread::spawn(move || {
         let started = monotonic();
         let base = ollama_url();
-        // A classifier sharing the working model would displace its conversation from the
-        // only slot even when the engine reports that the working model is kept forever.
-        let mut http = OllamaHttp::new(&base);
-        if http.one_model() {
+        // Legacy single-model engines lack the idle-only primer.
+        let mut http = OllamaHttp::new(&base).probing_router();
+        if http.one_model() && !http.compact_router() {
             REPRIMING.store(false, Ordering::SeqCst);
             return;
         }
         let mut may_prime = || router_may_prime_at(&base);
-        let mut prime = || prime_router(&mut http);
+        let mut prime = || prime_router(&mut OllamaHttp::new(&base).probing_router());
         let mut sleep = |s: f64| std::thread::sleep(std::time::Duration::from_secs_f64(s));
         let primed = reprime_after_job(&jobs_open, &mut may_prime, &mut prime, &mut sleep, REPRIME_WAIT_S, REPRIME_POLL_S);
-        let said = if primed { "primed again" } else { "not primed (a job opened, or Light would have unloaded a chat model)" };
-        eprintln!("[earendel-host] classifier prompt on {ROUTER_MODEL} after the job: {said} in {:.1} s", monotonic() - started);
+        let said = if primed { "primer request completed" } else { "not primed" };
+        eprintln!("[earendel-host] classifier prompt on {ROUTER_MODEL}: {said} in {:.1} s", monotonic() - started);
         REPRIMING.store(false, Ordering::SeqCst);
     });
 }
@@ -851,12 +939,16 @@ pub fn first_action_once(
     think: &Value,
 ) -> Result<Value, AgentError> {
     let payload = payload(messages, model, project_mode, think)?;
+    read_tool_action(&payload, timeout, stream)
+}
+
+fn read_tool_action(payload: &Value, timeout: f64, stream: &mut dyn ModelStream) -> Result<Value, AgentError> {
     let mut text_so_far = String::new();
     // The tool call being written (the engine's `earendel_call` pieces) and how much of it was checked.
     let mut call_so_far = String::new();
     let mut checked = 0usize;
     // `timeout` is the silence between pieces: the stream's own read limit (no wall clock on the call).
-    stream.start(&payload, timeout).map_err(stream_error)?;
+    stream.start(payload, timeout).map_err(stream_error)?;
     loop {
         let chunk = match stream.next_chunk().map_err(stream_error)? {
             Some(chunk) => chunk,
@@ -1173,7 +1265,15 @@ fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes
     let alter_control = matches!(edit.as_slice(),
         ["make", "the", control, _, ..] | ["can" | "could", "you", "make", "the", control, _, ..]
         if matches!(*control, "button" | "background" | "window" | "title" | "font" | "text" | "menu" | "label"));
-    let wish = alter_control || has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "make it"]);
+    // A requested change to a named output or control in an existing project.
+    let feature = match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["i", "d", "like", "the", noun, "to", ..] | ["i", "would", "like", "the", noun, "to", ..] =>
+            matches!(*noun, "names" | "filenames" | "button" | "menu" | "labels"),
+        ["vorrei", "che", "i" | "le" | "il", noun, _, ..] =>
+            matches!(*noun, "nomi" | "pulsante" | "menu" | "etichette"),
+        _ => false,
+    };
+    let wish = feature || alter_control || has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "make it"]);
     // «Traduci/riscrivi» changes the project only when the message names it (a program, a thing it
     // made, a file), not «traduci questa frase» (audit 2026-11-29).
     let names_project = words.iter().any(|w| PROGRAM_WORDS.contains(&w.as_str()) || MADE_THINGS.contains(&w.as_str()))
@@ -1710,7 +1810,16 @@ pub fn route_request(
             // A document in a named format is the file path by rule (live 2026-11-29: «scrivermi ora il
             // pdf» waited on an unavailable classifier and was refused as a chat turn). One made from a web
             // page too: the file turn keeps the web tools then (reasoning::apply_request).
-            if let Some(format) = asks_for_a_document(&current) {
+            let words = plain_words(&current);
+            let column_edit = matches!(words.iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
+                ["add", "a", "column", "for" | "with" | "named" | "called", _, ..] |
+                ["aggiungi", "una", "colonna", "per" | "con" | "chiamata" | "denominata", _, ..]);
+            let prior = column_edit.then(|| {
+                di::branch_users(body, &current).last().and_then(|last| di::route_of(body, Some(last), routes)).map(|r| r.value)
+            }).flatten();
+            let table = prior.as_ref().filter(|p| p["route"] == "file").and_then(|p| p["file_format"].as_str())
+                .filter(|f| matches!(*f, "csv" | "xlsx" | "tsv"));
+            if let Some(format) = asks_for_a_document(&current).or(table) {
                 let mut route = empty_action("file");
                 route.insert("file_format".into(), json!(format));
                 if file_contract::names_web_source(&current) {
@@ -1785,6 +1894,7 @@ pub fn route_request(
     let messages = conversation(body, history, routes)?;
     let decided = match decide {
         Some(decide) => decide(messages.clone(), project_mode),
+        None if stream.compact_router() => first_action_busy(&messages, &json!(model), project_mode, agent_timeout_s(), stream, &json!(false), true),
         None => {
             let quick = first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false);
             // A cloud turn never waits for the thinking confirmation (10-14 s on Light), and a model not

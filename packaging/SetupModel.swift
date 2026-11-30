@@ -403,7 +403,7 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("La copia è danneggiata: \($0[0]) non corrisponde al suo elenco dei file.") }),
     // mac-setup.sh import_docker_chats.
     ("Ho portato nella chat %@ conversazioni della versione precedente.",  // i18n: keep, matched, not shown
-     { L("Ho portato nella chat \($0[0]) conversazioni della versione precedente.") }),
+     { $0[0] == "1" ? L("Ho portato nella chat una conversazione della versione precedente.") : L("Ho portato nella chat \($0[0]) conversazioni della versione precedente.") }),
     ("Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.",  // i18n: keep, matched, not shown
      { L("Non sono riuscito a portarle nella chat: \($0[0]). Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.") }),
     ("la chat non ha preso le conversazioni (%@)", { L("la chat non ha preso le conversazioni (\($0[0]))") }),  // i18n: keep, matched, not shown

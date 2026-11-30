@@ -98,7 +98,7 @@ func artifactSymbol(_ kind: String) -> String {
 /// "547 byte", "3,8 KB", "12 MB" (decimal units, as the Finder).
 func artifactSize(_ bytes: Int64) -> String {
     let units = ["KB", "MB", "GB", "TB"]
-    guard bytes >= 1000 else { return L("\(bytes) byte") }
+    guard bytes >= 1000 else { return L10n.size(bytes) }
     var value = Double(bytes) / 1000
     var unit = 0
     while value >= 1000 && unit < units.count - 1 {

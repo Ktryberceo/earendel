@@ -48,7 +48,7 @@ def menu_pages(source: str | None = None) -> list[tuple[str, list[str]]]:
     block = source[source.index("let settingsMenuEntries"):]
     block = block[:block.index("\n]")]
     out = []
-    for m in re.finditer(r"SettingsMenuEntry\(italian: " + _STRING + r", english: [^,]+(?:\([^)]*\))?, section: \.(\w+)(?:, pane: (\d+))?\)", block):
+    for m in re.finditer(r"SettingsMenuEntry\(title: " + _STRING + r", section: \.(\w+)(?:, pane: (\d+))?\)", block):
         item, case, pane = m.group(1), m.group(2), int(m.group(3) or 0)
         if any(item.startswith(a) for a in ACTING_ENTRIES):
             continue

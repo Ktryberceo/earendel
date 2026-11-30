@@ -251,6 +251,8 @@ pub struct LiveState {
     /// Earlier turns' reasoning, each before the rows its turn added (one stream, prova guidata
     /// 2026-11-27): `at` counts rows from the job's start, dropped ones included.
     pub thoughts: Vec<Thought>,
+    /// Person-facing notes at their position between tool rows.
+    assistant_notes: Vec<(usize, String)>,
     /// Where the current turn's rows begin, counted the same way.
     pub turn_row: usize,
     /// When the current turn stopped thinking (its folded line's seconds).
@@ -477,6 +479,7 @@ impl LiveState {
             changes: Vec::new(),
             cards: Vec::new(),
             thoughts: Vec::new(),
+            assistant_notes: Vec::new(),
             turn_row: 0,
             thought_until: None,
             english: crate::language::FORCED.with(|f| f.get()),
@@ -529,6 +532,13 @@ impl LiveState {
                 self.thinking = true;
             }
             Some("text") => self.stop_thinking(),
+            Some("assistant_note") => {
+                let (body, _) = crate::task_loop::view::visible(text);
+                if !body.is_empty() && !self.assistant_notes.iter().any(|(_, seen)| seen == &body) {
+                    self.assistant_notes.push((self.dropped + self.rows.len(), body));
+                    self.stop_thinking();
+                }
+            }
             Some("plan") => {
                 let revision = text.get("revision").and_then(Value::as_u64).unwrap_or(0);
                 if let Some(steps) = text.get("steps").and_then(Value::as_array).filter(|_| revision > self.plan_revision) {
@@ -719,6 +729,22 @@ impl LiveState {
         thought_block(&self.reasoning, self.thinking && !finished, seconds)
     }
 
+    /// Insert prose between step groups. The delivery record keeps every note in full.
+    fn add_assistant_notes(&self, marks: &mut Vec<(usize, String)>, record: bool) {
+        for (at, body) in &self.assistant_notes {
+            if !record && *at < self.dropped {
+                continue;
+            }
+            let shown = if record { body } else { text::head(body, 240) };
+            let mut note = plain(shown);
+            if shown.len() < body.len() {
+                note.push('…');
+            }
+            marks.push((*at, note));
+        }
+        marks.sort_by_key(|(at, _)| *at);
+    }
+
     /// The steps and the reasonings in the order they happened: each turn's reasoning, then the
     /// rows that turn added. Rows between two reasonings fold together as before.
     pub fn stream(&self, finished: bool) -> String {
@@ -729,6 +755,7 @@ impl LiveState {
         if !current.is_empty() {
             marks.push((self.turn_row.max(self.dropped), current));
         }
+        self.add_assistant_notes(&mut marks, false);
         let mut parts: Vec<String> = Vec::new();
         let mut segment: Vec<Value> = Vec::new();
         let mut next_id = 1;
@@ -767,6 +794,7 @@ impl LiveState {
         self.rows.insert(0, json!({"name": name, "output": text, "note": true}));
         // Every later position moves by the row put first.
         self.thoughts.iter_mut().for_each(|t| t.at += 1);
+        self.assistant_notes.iter_mut().for_each(|(at, _)| *at += 1);
         self.turn_row += 1;
     }
 
@@ -779,34 +807,24 @@ impl LiveState {
         // The plan as its checklist: the details are one closed block already.
         let plan = self.plan_block(false);
         let mut parts = vec![plan, self.summary_line(true)];
-        let marks: Vec<(usize, &Thought)> = self.thoughts.iter().filter(|t| t.at >= self.dropped).map(|t| (t.at, t)).collect();
+        let mut marks: Vec<_> = self.thoughts.iter().filter(|t| t.at >= self.dropped)
+            .map(|t| (t.at, thought_text(&t.text, t.seconds))).collect();
+        if !readable_reasoning(&self.reasoning).is_empty() {
+            let seconds = (self.thought_until.unwrap_or_else(monotonic) - self.turn_started) as i64;
+            marks.push((self.turn_row.max(self.dropped), thought_text(&self.reasoning, seconds)));
+        }
+        self.add_assistant_notes(&mut marks, true);
         let mut marks = marks.into_iter().peekable();
         if self.dropped > 0 {
             parts.push(format!("*{} {}*", self.dropped, pick("passaggi precedenti", "earlier steps")));
         }
-        let current = (!readable_reasoning(&self.reasoning).is_empty()).then(|| {
-            let seconds = (self.thought_until.unwrap_or_else(monotonic) - self.turn_started) as i64;
-            (self.turn_row.max(self.dropped), thought_text(&self.reasoning, seconds))
-        });
         for (i, row) in self.rows.iter().enumerate() {
-            let at = self.dropped + i;
-            while marks.peek().is_some_and(|(m, _)| *m <= at) {
-                let (_, t) = marks.next().unwrap();
-                parts.push(thought_text(&t.text, t.seconds));
-            }
-            if let Some((m, text)) = &current {
-                if *m == at {
-                    parts.push(text.clone());
-                }
+            while marks.peek().is_some_and(|(at, _)| *at <= self.dropped + i) {
+                parts.push(marks.next().unwrap().1);
             }
             parts.push(step_text(row));
         }
-        parts.extend(marks.map(|(_, t)| thought_text(&t.text, t.seconds)));
-        if let Some((m, text)) = current {
-            if m >= self.dropped + self.rows.len() {
-                parts.push(text);
-            }
-        }
+        parts.extend(marks.map(|(_, text)| text));
         parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 

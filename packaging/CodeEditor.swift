@@ -461,7 +461,7 @@ extension FileEditor {
 final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
     static let messageName = "earendelEditor"
     let name = NSTextField(labelWithString: "")
-    let status = NSTextField(labelWithString: "")
+    let status = NSTextField(wrappingLabelWithString: "")
     let wrapButton = NSButton()
     let saveButton = NSButton()
     private(set) var web: WKWebView?
@@ -485,7 +485,7 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.font = .systemFont(ofSize: 11)
         status.textColor = .secondaryLabelColor
-        status.lineBreakMode = .byTruncatingTail
+        status.lineBreakMode = .byWordWrapping
         status.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         wrapButton.image = NSImage(systemSymbolName: "text.word.spacing", accessibilityDescription: L("A capo automatico"))
         wrapButton.setButtonType(.pushOnPushOff)
@@ -502,7 +502,7 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         saveButton.toolTip = L("Salva il file (⌘S)")
         saveButton.target = self
         saveButton.action = #selector(savePressed(_:))
-        let bar = NSStackView(views: [name, status, NSView(), wrapButton, saveButton])
+        let bar = NSStackView(views: [name, NSView(), wrapButton, saveButton])
         bar.spacing = 8
         bar.alignment = .centerY
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 8)
@@ -513,11 +513,15 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         web.navigationDelegate = self
         web.setAccessibilityLabel(L("Editor del file"))
         self.web = web
-        [bar, web].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        let message = NSStackView(views: [status])
+        message.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 8)
+        [bar, message, web].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: topAnchor), bar.leadingAnchor.constraint(equalTo: leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: trailingAnchor), bar.heightAnchor.constraint(equalToConstant: 28),
-            web.topAnchor.constraint(equalTo: bar.bottomAnchor), web.bottomAnchor.constraint(equalTo: bottomAnchor),
+            message.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            message.leadingAnchor.constraint(equalTo: leadingAnchor), message.trailingAnchor.constraint(equalTo: trailingAnchor),
+            web.topAnchor.constraint(equalTo: message.bottomAnchor), web.bottomAnchor.constraint(equalTo: bottomAnchor),
             web.leadingAnchor.constraint(equalTo: leadingAnchor), web.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         editor.onChange = { [weak self] in self?.describe() }
@@ -545,6 +549,7 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         } else {
             status.stringValue = ""
         }
+        status.isHidden = status.stringValue.isEmpty
         status.textColor = editor.problem != nil && !editor.arcWorking ? .systemRed : .secondaryLabelColor
         saveButton.isEnabled = editor.file != nil && editor.dirty && !editor.locked
         wrapButton.state = editor.wrap ? .on : .off

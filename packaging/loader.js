@@ -1145,6 +1145,7 @@
     "Date Modified": "Data di modifica",
     "Delete all contents inside this folder": "Elimina tutto il contenuto della cartella",
     "Delete {{name}}": "Elimina {{name}}",
+    "Deleted 1 of {{total}} items": "Eliminato 1 elemento su {{total}}",
     "Deleted {{ok}} of {{total}} items": "Eliminati {{ok}} elementi su {{total}}",
     "Diff settings": "Impostazioni del confronto",
     "Disable Code Interpreter": "Disattiva l’interprete di codice",
@@ -4123,8 +4124,8 @@
     var lines = [];
     if (usage.total_duration > 0) lines.push(t("Risposta in {{seconds}} s", {seconds: decimal(usage.total_duration / NS)}));
     var tokens = [];
-    if (known(read)) tokens.push(t("{{count}} letti", {count: read}));
-    if (known(written)) tokens.push(t("{{count}} scritti", {count: written}));
+    if (known(read)) tokens.push(read === 1 ? t("1 letto") : t("{{count}} letti", {count: read}));
+    if (known(written)) tokens.push(written === 1 ? t("1 scritto") : t("{{count}} scritti", {count: written}));
     if (tokens.length) lines.push(t("Token: {{list}}", {list: tokens.join(", ")}));
     if (known(speed) && speed > 0) lines.push(t("Velocità: {{speed}} token al secondo", {speed: decimal(speed)}));
     return lines.length ? lines.join("\n") : null;

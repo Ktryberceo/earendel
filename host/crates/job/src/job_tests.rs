@@ -8234,3 +8234,41 @@ fn open_level_leftovers_reports_actual_server_errors_and_browser_scope() {
     let result = guarded(&job, &h, "run_check", json!({"profile":"node_test","path":""}), 2);
     assert!(result["sandbox"].is_null() && result.to_string().contains("EPERM"), "{result}");
 }
+
+#[test]
+fn assistant_notes_stream_only_person_facing_text_between_tool_calls() {
+    let ws = MemWs::with(&[("main.py", "pass")]);
+    let cancel = Flag::default();
+    let plan = crate::developer_tools::open_tools().as_array().unwrap().iter().find(|t| t["function"]["name"] == "update_plan").unwrap();
+    assert_eq!(plan["function"]["parameters"]["properties"]["note"]["type"], "string");
+    let mut reply = turn(vec![
+        call("list_files", json!({})),
+        call("update_plan", json!({"steps":"[{\"step\":\"Private plan step\",\"status\":\"doing\"}]", "note":"The tests are next."})),
+    ]);
+    reply["thinking"] = json!("Private reasoning.");
+    let note = format!("I will read the files.\n{}", "Details. ".repeat(75));
+    reply["content"] = json!(note);
+    let chat = Script::new(vec![reply]);
+    let sink = Replaced { value: Value::Null, seen: Mutex::default() };
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.live_sink = Some(&sink);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let root = std::env::temp_dir().join(format!("earendel-notes-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&root).unwrap();
+    let journal = Arc::new(crate::journal::Journal::start(&root, "notes", json!({}), &Default::default()).unwrap());
+    job.attach_journal(journal.clone());
+    let _ = block(job.run_tool_loop(&h));
+    let records = crate::journal::read(journal.path()).unwrap().records;
+    std::fs::remove_dir_all(root).unwrap();
+    let events = sink.seen.lock().unwrap();
+    let observed: Vec<_> = events.iter().filter_map(|args| match args[0].as_str() {
+        Some("assistant_note") => args[1].as_str(),
+        Some("call") => args[1]["tool"].as_str(),
+        _ => None,
+    }).collect();
+    let recorded: Vec<_> = records.iter().filter(|r| r["kind"] == "assistant_note").map(|r| r["text"].as_str().unwrap()).collect();
+    assert_eq!(recorded, [note.as_str(), "The tests are next."]);
+    assert_eq!(observed, [note.as_str(), "list_files", "The tests are next.", "update_plan"]);
+}
