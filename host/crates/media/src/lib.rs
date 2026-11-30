@@ -152,9 +152,26 @@ pub fn keyframes(path: &Path, dir: &Path, max: usize, duration: f64) -> Result<V
     Ok(v["frames"].as_array().into_iter().flatten().filter_map(|f| Some((f["t"].as_f64()?, PathBuf::from(f["path"].as_str()?)))).collect())
 }
 
+/// Accurate Vision can time out compiling its model on a cold Mac. Its fast recognizer
+/// uses a separate path and recovered the same printed scan in under one second.
+fn run_ocr(args: &[&std::ffi::OsStr], pages: usize) -> Result<Value, String> {
+    let accurate = run(args, OCR_COLD_SECONDS + pages as u64);
+    let empty = |reply: &Value| reply["pages"].as_array().is_some_and(|items|
+        !items.is_empty() && items.iter().all(|page| page["text"].as_str().unwrap_or("").trim().is_empty()));
+    if accurate.as_ref().is_ok_and(|value| !empty(value)) || accurate.as_ref().is_err_and(|error| error == "no_helper") {
+        return accurate;
+    }
+    let mut fast_args = args.to_vec();
+    fast_args.push("fast".as_ref());
+    match run(&fast_args, 10 + pages as u64) {
+        Ok(value) if !empty(&value) => Ok(value),
+        _ => accurate,
+    }
+}
+
 /// The text Vision reads in one image.
 pub fn ocr_image(path: &Path) -> Result<String, String> {
-    let v = run(&["ocr".as_ref(), path.as_os_str()], OCR_COLD_SECONDS + 1)?;
+    let v = run_ocr(&["ocr".as_ref(), path.as_os_str()], 1)?;
     Ok(v["pages"][0]["text"].as_str().unwrap_or("").to_string())
 }
 
@@ -174,8 +191,7 @@ pub fn ocr_pdf(path: &Path, pages: &[usize]) -> Result<Vec<(usize, String)>, Str
     if pages.is_empty() {
         return Ok(Vec::new());
     }
-    let seconds = OCR_COLD_SECONDS + pages.len() as u64;
-    let v = run(&["ocr-pdf".as_ref(), path.as_os_str(), pages.join(",").as_ref()], seconds)?;
+    let v = run_ocr(&["ocr-pdf".as_ref(), path.as_os_str(), pages.join(",").as_ref()], pages.len())?;
     Ok(v["pages"].as_array().into_iter().flatten().filter_map(|p| Some((p["page"].as_u64()? as usize, p["text"].as_str()?.to_string()))).collect())
 }
 
