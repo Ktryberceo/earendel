@@ -260,7 +260,7 @@ fn a_database_or_archive_the_job_made_is_handed_over_as_a_chip() {
     assert_eq!(media_fact("library.db", "application/vnd.sqlite3", &sqlite), "library.db (SQLite, 100 B)");
     assert!(media_fact("library.db", "application/vnd.sqlite3", b"CREATE TABLE").contains(&trf!("i suoi byte non sono un {}", "SQLite")));
     let asked = "Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.";
-    assert!(hands_over("application/vnd.sqlite3", asked) && hands_over("image/png", "Build a Flask app for my recipes"));
+    assert!(hands_over("application/vnd.sqlite3", asked) && !hands_over("image/png", "Build a Flask app for my recipes"));
     assert!(!hands_over("application/vnd.sqlite3", "Build a Flask app for my recipes"));
     assert_eq!(media_notice(&[], asked), Some(tr("Nessun file del tipo chiesto è stato creato nella cartella del progetto.").to_string()));
     let _ = std::fs::remove_dir_all(&root);
@@ -283,4 +283,26 @@ fn a_named_document_is_stored_in_the_chat_as_its_own_chip() {
     assert_eq!(made, vec![json!({"type": "file", "id": "f1", "name": "video_subtitles.srt", "size": 41, "content_type": "text/plain"})]);
     assert_eq!(facts, vec!["video_subtitles.srt (SRT, 41 B)"]);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Acceptance 2026-11-30, case 7: «Write a Python script that renames every .jpg in a folder to its date
+/// taken…» attached the job's eight sample pictures (`2021-11-24.jpg`, `corrupt.jpg`…) beside the script.
+/// Pictures a job makes to try its program are not what was asked: a picture, a sound or a video goes to
+/// the chat only when the request asks for one, as a database or an archive already did.
+#[test]
+fn sample_pictures_a_script_was_tried_on_are_not_handed_over() {
+    let script = "Write a Python script that renames every .jpg in a folder to its date taken, and save it as a file.";
+    assert!(!hands_over("image/jpeg", script));
+    for (kind, asked) in [
+        ("image/png", "Make a PNG chart of monthly sales: Jan 120, Feb 135, Mar 90, Apr 160, May 175, with a title and axis labels."),
+        ("image/jpeg", "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22."),
+        ("image/gif", "Make an animated GIF of a bouncing ball."),
+        ("image/svg+xml", "Draw me an SVG logo: a blue circle with a white star inside."),
+        ("image/png", "Make a diagram of a login flow: user, form, server, database, as an image."),
+        ("video/mp4", "Make a 5-second MP4 animation of a circle growing and shrinking."),
+        ("audio/wav", "Make a WAV file with a two-second 440 Hz beep."),
+        ("image/png", "Fammi un grafico PNG delle vendite mensili."),
+    ] {
+        assert!(hands_over(kind, asked), "{asked}");
+    }
 }
