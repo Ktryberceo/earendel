@@ -717,7 +717,7 @@ struct ModelOffer: Equatable {
         if installed { return L("Scaricato e verificato") }
         if let d = download {
             switch d.state {
-            case "downloading", "verifying": return d.total > 0 ? L("Scarico… \(Int(Double(d.done) / Double(d.total) * 100))%") : L("Scarico…")
+            case "downloading", "verifying": return L10n.downloadPercent(done: d.done, total: d.total).map { L("Scarico… \($0)%") } ?? L("Scarico…")
             case "failed": return L("Non riuscito: ") + (d.error ?? "")
             case "cancelled": return L("Annullato")
             default: break
@@ -751,7 +751,7 @@ struct ModelOffer: Equatable {
     /// «Annulla · 45 %»; nil when in use («In uso come Medium» is said instead).
     var actionTitle: String? {
         if inUse { return nil }
-        if downloading, let d = download { return d.total > 0 ? L("Annulla · \(Int(Double(d.done) / Double(d.total) * 100)) %") : L("Annulla") }
+        if downloading, let d = download { return L10n.downloadPercent(done: d.done, total: d.total).map { L("Annulla · \($0) %") } ?? L("Annulla") }
         if installed || arcLevel != nil { return L("Usa come \(levelName(target))") }
         return L("Scarica e usa come \(levelName(target))")
     }

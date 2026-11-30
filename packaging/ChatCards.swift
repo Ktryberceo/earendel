@@ -65,7 +65,7 @@ struct ChatCardBoard {
                 if !vanished.contains(where: { $0.id == card.id }) { vanished.append(card) }
                 continue
             }
-            if let last = seen[card.id], let left = last.left, left - Int(now.timeIntervalSince(last.at)) <= Self.expiryMargin {
+            if let last = seen[card.id], let left = last.left, Double(left) - max(0, now.timeIntervalSince(last.at)) <= Double(Self.expiryMargin) {
                 let text = card.kind == .question ? L("Nessuna risposta in tempo: ha deciso Arc.") : L("Nessuna risposta in tempo: vale come Nega.")
                 close(card, badge: L("Tempo scaduto"), tone: "warn", text: text, now: now)
             } else {
@@ -235,7 +235,8 @@ struct ChatCardBoard {
     /// The time left in words, counted from when the host last said it.
     private func left(_ card: Confirmation, now: Date) -> String {
         guard let last = seen[card.id], let seconds = last.left else { return "" }
-        let minutes = max(1, (seconds - Int(now.timeIntervalSince(last.at)) + 59) / 60)
+        let elapsed = max(0, Int(now.timeIntervalSince(last.at)))
+        let minutes = countdownMinutes(max(0, seconds) - elapsed)
         return card.kind == .question ? L("decide Arc tra \(minutes) min") : L("tra \(minutes) min vale come Nega")
     }
 

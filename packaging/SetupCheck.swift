@@ -21,6 +21,12 @@ enum SetupCheck {
     }
 
     static func main() {
+        expect(megabytes(1e100) == "—" && remainingText(1e100) == "—", "unavailable setup measurements are marked")
+        let language = L10n.language
+        L10n.language = "en"
+        let grapheme = "Scarico \u{0301}abc…"
+        expect(!setupText(grapheme).isEmpty, "a label may start with a combining mark")
+        L10n.language = language
         steps(); download(); errors(); background()
         print("PASS")
     }

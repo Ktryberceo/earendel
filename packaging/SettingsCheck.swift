@@ -23,6 +23,8 @@ enum SettingsCheck {
     }
 
     static func main() {
+        let badOffer = ModelOffer(["role": "medium", "name": "test", "file": "test", "download": ["state": "downloading", "done": Int64.max, "total": 1]])!
+        expect(!badOffer.stateText.contains("%") && badOffer.actionTitle == L("Annulla"), "inconsistent offer counters have no percentage")
         _ = NSApplication.shared
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("settings-check-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temp) }

@@ -71,6 +71,26 @@ enum L10n {
         return englishNumbers ? text : text.replacingOccurrences(of: ".", with: ",")
     }
 
+    /// A measured whole number for display. A host reading outside Int's range is unavailable.
+    static func measuredInteger(_ rounded: Double, field: String) -> Int? {
+        guard let value = Int(exactly: rounded) else {
+            NSLog("Earendel: unavailable %@ measurement (%g)", field, rounded)
+            return nil
+        }
+        return value
+    }
+
+    /// A percentage needs a consistent pair of counters.
+    static func downloadPercent(done: Int64, total: Int64) -> Int? {
+        guard total > 0 else { return nil }
+        guard (0...total).contains(done) else {
+            NSLog("Earendel: inconsistent download byte counters (%lld of %lld)", done, total)
+            return nil
+        }
+        if done == total { return 100 }
+        return min(99, Int(Double(done) / Double(total) * 100))
+    }
+
     /// A file size in decimal units (as Finder counts), in the app's language: "5,4 GB" / "5.4 GB".
     static func size(_ bytes: Int64) -> String {
         let b = Double(bytes)

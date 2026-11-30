@@ -55,9 +55,12 @@ enum WebConsoleCheck {
         expect(console.entries.isEmpty && console.counts.stringValue == "nessun messaggio", "Pulisci")
         // Verifica Earendel refreshes once a second only while its window is open (final26).
         let verification = VerificationWindow()
+        verification.send = { _, _, done in
+            done(200, ["run_id": "check", "state": "finished", "elapsed_ms": 1e100])
+        }
         expect(!verification.ticking, "no refresh before the window opens")
         verification.show(token: "", windowID: "check")
-        expect(verification.ticking, "the open window refreshes")
+        expect(verification.ticking && verification.statusText.contains("— s"), "the open window marks unavailable duration")
         verification.close()
         expect(!verification.ticking, "closing the window stops the refresh")
         verification.show(token: "", windowID: "check")

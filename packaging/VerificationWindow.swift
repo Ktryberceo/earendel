@@ -188,13 +188,14 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         running = state == "running"
         if running { profile.selectItem(at: value["profile"] as? String == "extended" ? 1 : 0) }
         let cases = value["cases"] as? [[String: Any]] ?? []
-        let elapsed = (value["elapsed_ms"] as? Double ?? 0) / 1000
+        let seconds = (value["elapsed_ms"] as? Double ?? 0) / 1000
+        let elapsed = L10n.measuredInteger(seconds.rounded(.towardZero), field: "verification elapsed time").map(String.init) ?? "—"
         let active = value["active_case"] as? String ?? "—"
         let total = value["total_cases"] as? Int ?? 15
         let repetition = value["active_repetition"] as? Int ?? 0
         let profileName = value["profile"] as? String == "extended" ? L("Esteso") : L("Rapido")
         progress.maxValue = Double(total)
-        status.stringValue = (notice.map { $0 + "\n" } ?? "") + L("\(profileName) · \(VerificationWindow.stateWord(state)) · \(cases.count)/\(total) · caso: \(active) · ripetizione \(repetition) · \(Int(elapsed)) s")
+        status.stringValue = (notice.map { $0 + "\n" } ?? "") + L("\(profileName) · \(VerificationWindow.stateWord(state)) · \(cases.count)/\(total) · caso: \(active) · ripetizione \(repetition) · \(elapsed) s")
         progress.doubleValue = Double(cases.count)
         details.string = cases.map { "\($0["id"] ?? ""): \($0["outcome"] ?? "") · \($0["reason"] ?? "")" }.joined(separator: "\n")
             + L("\n\nBackend: risultati per caso. Rendering nativo, download e altro Mac: non osservabili dal runner.")
@@ -221,16 +222,35 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
     }
 
     private func restoreLatestReport() {
-        guard runID == nil,
-              let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        guard runID == nil else { return }
+        let root = self.root
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let value = Self.latestReport(in: root) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.runID == nil, self.panel.isVisible else { return }
+                self.render(value)
+            }
+        }
+    }
+
+    nonisolated private static func latestReport(in root: URL) -> [String: Any]? {
+        guard let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
         let reports = folders.map { $0.appendingPathComponent("report.json") }.compactMap { url -> (URL, Date)? in
             guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]), let date = values.contentModificationDate else { return nil }
             return (url, date)
         }.sorted { $0.1 > $1.1 }
-        if let url = reports.first?.0, let data = try? Data(contentsOf: url),
-           var value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        guard let url = reports.first?.0 else { return nil }
+        do {
+            let data = try Data(contentsOf: url)
+            guard var value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                NSLog("Earendel: invalid verification report format")
+                return nil
+            }
             if value["state"] as? String == "running" { value["state"] = L("parziale — stato backend da verificare") }
-            render(value)
+            return value
+        } catch {
+            NSLog("Earendel: verification report unavailable: %@", error.localizedDescription)
+            return nil
         }
     }
 

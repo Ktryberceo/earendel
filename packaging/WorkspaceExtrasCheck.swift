@@ -347,6 +347,7 @@ extension WorkspaceExtrasCheck {
         expect(testCounts("Ran 10 tests in 0.1s\nFAILED (failures=2, errors=1)")! == (7, 3), "unittest failed")
         expect(testCounts("===== 22 passed, 2 failed in 1.2s =====")! == (22, 2), "pytest")
         expect(testCounts("test result: ok. 5 passed; 0 failed; 0 ignored\ntest result: ok. 3 passed; 1 failed;")! == (8, 1), "cargo, two crates")
+        expect(testCounts("\(Int.max) passed, 1 passed") == nil, "unrepresentable counts are unavailable")
         expect(testCounts("hello") == nil, "nothing to count")
         // Plain words for each kind of command; the raw command stays behind.
         func command(_ line: String, profile: String? = nil, path: String? = nil, exit: Int? = 0, running: Bool = false, output: String? = nil) -> TerminalCommand {

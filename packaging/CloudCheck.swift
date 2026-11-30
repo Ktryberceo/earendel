@@ -11,6 +11,8 @@ enum CloudCheck {
     }
 
     static func main() {
+        let price = CloudPrice(id: "test", label: "test", input: 1, output: 1, longFrom: 1000, longFactor: 1e100)
+        expect(cloudPriceText(price).contains("×"), "a large reported price factor can be shown")
         expect(CloudState(nil) == nil && CloudState(["enabled": true]) == nil, "no gate without providers (Ollama, old engine)")
         let off: [String: Any] = ["enabled": false, "providers": [:], "models": [], "daily_budget_usd": 2.0, "active": 0]
         let offState = CloudState(off)!

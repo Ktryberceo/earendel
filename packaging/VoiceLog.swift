@@ -33,7 +33,7 @@ final class VoiceLog: NSObject, WKScriptMessageHandler {
             guard let value = body[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { continue }
             let number = value.doubleValue
             guard number.isFinite else { continue }
-            parts.append("\(key)=\(number == number.rounded() ? String(Int(number)) : String(format: "%.1f", number))")
+            parts.append("\(key)=\(String(format: number == number.rounded() ? "%.0f" : "%.1f", number))")
         }
         for key in flags {
             guard let value = body[key] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { continue }
@@ -70,11 +70,16 @@ final class VoiceLog: NSObject, WKScriptMessageHandler {
             }
             let data = Data((line + "\n").utf8)
             if let handle = try? FileHandle(forWritingTo: url) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                try? handle.close()
+                defer { try? handle.close() }
+                do {
+                    try handle.seekToEnd()
+                    try handle.write(contentsOf: data)
+                } catch {
+                    NSLog("Earendel: voice log write failed: %@", error.localizedDescription)
+                }
             } else {
-                try? data.write(to: url)
+                do { try data.write(to: url) }
+                catch { NSLog("Earendel: voice log creation failed: %@", error.localizedDescription) }
             }
         }
     }

@@ -520,6 +520,11 @@ func newApprovals(before: Set<String>?, now: [String]) -> [String] {
 
 // MARK: - Approvazione dei comandi (host: command_approval.rs)
 
+/// Round up without adding to a host-supplied count.
+func countdownMinutes(_ seconds: Int) -> Int {
+    1 + (max(1, seconds) - 1) / 60
+}
+
 /// A command of Arc waiting for the person (`GET /earendel/commands` → pending).
 struct CommandRequest: Equatable {
     let id: String
@@ -556,7 +561,7 @@ struct CommandRequest: Equatable {
 
     /// The card: what Arc wants to run and why it asks.
     var card: (title: String, text: String) {
-        let minutes = max(1, (secondsLeft + 59) / 60)
+        let minutes = countdownMinutes(secondsLeft)
         let place = origin == "chat" ? "in chat" : L("nel lavoro")
         if tooLong {
             return (L("Arc vuole eseguire un comando troppo lungo da mostrare"),
@@ -700,7 +705,7 @@ struct Confirmation: Equatable {
         let arguments = cardSafe(value["arguments"] as? String ?? "")
         title = L("Arc vuole modificare dati su \(service)")
         let shown = arguments.count > CommandRequest.shownLimit ? String(arguments.prefix(CommandRequest.shownLimit)) + "…" : arguments
-        let minutes = (value["seconds_left"] as? Int).map { L(" Tra \(max(1, ($0 + 59) / 60)) min vale come Nega.") } ?? ""
+        let minutes = (value["seconds_left"] as? Int).map { L(" Tra \(countdownMinutes($0)) min vale come Nega.") } ?? ""
         text = L("Strumento «\(tool)».") + (shown.isEmpty ? "" : L("\nDati: \(shown)")) + L("\n\nArc è fermo finché rispondi.") + minutes
         body = shown.isEmpty ? tool : "\(tool) · \(shown)"
         subject = L("\(tool) su \(service)")
@@ -722,7 +727,7 @@ struct Confirmation: Equatable {
         self.id = id
         chatID = (value["chat_id"] as? String).flatMap { validChatID($0) ? $0 : nil }
         title = L("Arc ti chiede di scegliere")
-        let minutes = (value["seconds_left"] as? Int).map { L(" Tra \(max(1, ($0 + 59) / 60)) min decide Arc.") } ?? ""
+        let minutes = (value["seconds_left"] as? Int).map { L(" Tra \(countdownMinutes($0)) min decide Arc.") } ?? ""
         text = String(cardSafe(question).prefix(CommandRequest.shownLimit)) + L("\n\nIl lavoro aspetta la tua risposta.") + minutes
         body = String(cardSafe(question).prefix(CommandRequest.shownLimit))
         subject = String(body.prefix(120))

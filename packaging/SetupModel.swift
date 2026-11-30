@@ -186,12 +186,16 @@ private func modelName(in message: String) -> String {
 /// errors) are written in Italian. In English a known line is shown through its table entry, a line
 /// with values through its pattern (each value translated too: an engine error inside a download
 /// failure); an unknown line as it came.
-func setupText(_ line: String) -> String {
+func setupText(_ line: String, depth: Int = 0) -> String {
     guard L10n.isEnglish, !line.isEmpty else { return line }
+    guard depth < 12 else {
+        NSLog("Earendel: keeping the original text of a deeply nested setup message")
+        return line
+    }
     if let known = setupLine(line) { return known }
     for (template, text) in setupPatterns {
         guard let values = captures(template, in: line) else { continue }
-        return text(values.map { setupText(englishNumber($0)) })
+        return text(values.map { setupText(englishNumber($0), depth: depth + 1) })
     }
     return line
 }
@@ -417,7 +421,8 @@ private func captures(_ template: String, in line: String) -> [String]? {
     let pattern = "^" + NSRegularExpression.escapedPattern(for: template).replacingOccurrences(of: "%@", with: "(.+?)") + "$"
     guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]),
           let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
-    return (1..<match.numberOfRanges).compactMap { Range(match.range(at: $0), in: line).map { String(line[$0]) } }
+    let source = line as NSString
+    return (1..<match.numberOfRanges).map { source.substring(with: match.range(at: $0)) }
 }
 
 /// "9,4" -> "9.4": an Italian decimal inside a translated line.
@@ -439,7 +444,8 @@ private func gigabytePair(_ text: String) -> (Double, Double)? {
 /// Whole megabytes (10^6 bytes) grouped in the app's language: 17740000000 bytes -> "17.740"
 /// ("17,740" in English).
 func megabytes(_ bytes: Double) -> String {
-    var digits = String(Int((bytes / 1_000_000).rounded(.down)))
+    guard let amount = L10n.measuredInteger((bytes / 1_000_000).rounded(.down), field: "download size") else { return "—" }
+    var digits = String(amount)
     var groups: [String] = []
     while digits.count > 3 {
         groups.insert(String(digits.suffix(3)), at: 0)
@@ -459,7 +465,7 @@ func decimal(_ value: Double, digits: Int) -> String {
 private var englishNumbers: Bool { L10n.englishNumbers }
 
 func remainingText(_ seconds: Double) -> String {
-    let s = max(0, Int(seconds.rounded()))
+    guard let s = L10n.measuredInteger(max(0, seconds.rounded()), field: "setup time remaining") else { return "—" }
     if s < 60 { return L("meno di un minuto") }
     if s < 3600 { return L("circa \((s + 30) / 60) min") }
     let hours = s / 3600, minutes = (s % 3600 + 30) / 60
