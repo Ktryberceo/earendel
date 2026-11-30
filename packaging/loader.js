@@ -1922,7 +1922,9 @@
       if (typeof window !== "undefined") window.__earendelActiveStack = {chat: id, data: data};
       var steps = Array.isArray(data.plan) ? data.plan.length : 0;
       var seconds = Math.floor((Number(data.elapsed_ms) || 0) / 1000);
-      var parts = [t("Lavoro in corso")];
+      // What happens now leads: the host's step is the tool call in flight when one runs («Installing
+      // express… 2 min», 1d2acbfe), otherwise the plan's step.
+      var parts = [data.step || t("Lavoro in corso")];
       if (steps) parts.push(steps === 1 ? t("1 passo") : t("{{n}} passi", {n: steps}));
       if (seconds > 0) parts.push(seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " min");
       var link = element("a", "earendel-job-line", parts.join(" · "));
