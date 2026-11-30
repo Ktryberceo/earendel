@@ -2086,10 +2086,11 @@ def pptx_bytes(text: str, picture=None) -> bytes:
                     fit = candidate, len(items)
                     break
                 continue
-            heights = [used(items[:k], candidate, column) for k in range(len(items) + 1)]
-            split = min(range(1, len(items)), default=None,
-                        key=lambda k: max(heights[k], used(items[k:], candidate, column)))
-            if split and max(heights[split], used(items[split:], candidate, column)) <= remaining:
+            heights = [0]
+            for item in items:
+                heights.append(heights[-1] + used([item], candidate, column))
+            split = min(range(1, len(items)), default=None, key=lambda k: max(heights[k], heights[-1] - heights[k]))
+            if split and max(heights[split], heights[-1] - heights[split]) <= remaining:
                 fit = candidate, split
                 break
         if fit:
