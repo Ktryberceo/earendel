@@ -624,8 +624,12 @@ pub fn ran_entry(what: &str, row: &Value, by: &str) -> Value {
         excerpt = errors.iter().map(py::str_of).collect::<Vec<_>>().join("; ");
     }
     let excerpt: String = text::split_ws(&excerpt).join(" ");
-    json!({"what": text::head(what, 160), "by": by, "ok": py::truthy(get(row, "ok")), "exit_code": get(row, "exit_code").clone(),
-           "excerpt": text::head(&excerpt, 200)})
+    let mut entry = json!({"what": text::head(what, 160), "by": by, "ok": py::truthy(get(row, "ok")), "exit_code": get(row, "exit_code").clone(),
+           "excerpt": text::head(&excerpt, 200)});
+    if row["observations"].is_array() {
+        entry["observations"] = row["observations"].clone();
+    }
+    entry
 }
 
 /// Reworks the end-of-job rule allows per job, and the shortest window for one (seconds).
@@ -817,6 +821,8 @@ pub struct ToolState {
     pub second_refused: BTreeSet<String>,
     /// A change told once that a delivered file of the kind asked for is byte-identical to before (item 25).
     pub unchanged_told: bool,
+    /// The model has already received its automatic browser observations at finish.
+    pub page_facts_told: bool,
     /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
     /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
     pub vision_down: bool,
@@ -3967,7 +3973,8 @@ impl Job {
             s(&py::str_of(path))
         };
         let started = monotonic();
-        let result = h.workspace.check_web(path, steps, h.cancel.as_value()).await?;
+        let print = crate::static_delivery::print_requested(self.contract_get("request").as_str().unwrap_or(""));
+        let result = h.workspace.check_web(path.clone(), steps, h.cancel.as_value(), print).await?;
         self.spent("web", started);
         self.history_push(dict(vec![
             ("phase", s("web")),
@@ -3976,6 +3983,8 @@ impl Job {
             ("console", json!(py::list(get(&result, "console")).len())),
         ]));
         let mut feedback = dict(vec![("ok", json!(py::truthy(get(&result, "ok"))))]);
+        feedback["path"] = path;
+        feedback["observations"] = json!(crate::static_delivery::page_facts(&result));
         for key in ["reason", "detail", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
             let v = get(&result, key);
             if !(v.is_null() || py::eq(v, &json!(false)) || v.as_array().is_some_and(Vec::is_empty)) {
@@ -5137,6 +5146,9 @@ impl Job {
             self.st().feedback.push(row);
         }
         let feedback = self.st().feedback.clone();
+        if let Some(notice) = self.page_notice(&feedback) {
+            return Ok((Some(notice), None));
+        }
         let failing: Vec<&Value> = feedback.iter().filter(|row| !py::truthy(get(row, "ok"))).collect();
         if !failing.is_empty() && failing.iter().all(|row| dt::host_problem(get(row, "reason"))) {
             // The model cannot fix the Mac (2026-10-20: 43 finish calls on an old Node): stop clearly.

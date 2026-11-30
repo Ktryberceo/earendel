@@ -382,8 +382,40 @@ pub fn facts_lines(facts: &[Value]) -> Vec<String> {
             line.push_str(&trf!(" — «{}»", text::head(&excerpt, 160)));
         }
         lines.push(line);
+        if profile == "check_web" {
+            for observation in fact_observations(facts, fact) {
+                lines.push(format!("  - {observation}"));
+            }
+        }
     }
     lines
+}
+
+/// One page check's browser observations as plain one-line text; none when the host checked the same
+/// page after the model did (the host's are the final ones).
+fn fact_observations(facts: &[Value], fact: &Value) -> Vec<String> {
+    let superseded = fact["by"] != "host" && facts.iter().any(|other| other["by"] == "host" && other["what"] == fact["what"]);
+    if superseded {
+        return Vec::new();
+    }
+    py::list(&fact["observations"]).iter().filter_map(Value::as_str).map(|observation| {
+        let plain = serde_json::json!(text::split_ws(observation).join(" "));
+        earendel_core::rea_contract::inert(&plain)
+    }).collect()
+}
+
+/// The browser's final observations of the delivered pages (a flat colour, an undrawn canvas, console
+/// and resource errors, A4 pages), each once: the answer lists them among its facts.
+pub fn page_observations(facts: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for fact in facts.iter().filter(|f| f["what"].as_str().is_some_and(|w| w.split_whitespace().next() == Some("check_web"))) {
+        for observation in fact_observations(facts, fact) {
+            if !out.contains(&observation) {
+                out.push(observation);
+            }
+        }
+    }
+    out
 }
 
 /// A delivery's facts as the person reads them (founder decision 2026-11-25): what ran, its exit code

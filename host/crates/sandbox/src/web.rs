@@ -340,6 +340,10 @@ impl Workspace {
     /// `ok: false` with a reason (`step_failed`, `page_errors`, `load_failed`, `http_404`,
     /// `timeout`); refusals are `no_page`, `invalid_steps`, `workspace_busy`, `web_check_unavailable`.
     pub fn check_web(&mut self, path: &str, steps: &Value, cancel: Option<&Event>) -> Result<Value> {
+        self.check_web_with_print(path, steps, cancel, false)
+    }
+
+    pub fn check_web_with_print(&mut self, path: &str, steps: &Value, cancel: Option<&Event>, print: bool) -> Result<Value> {
         let steps = match valid_steps(steps) {
             Ok(steps) => steps,
             Err(detail) => {
@@ -368,13 +372,13 @@ impl Workspace {
                 return Ok(refused);
             }
             let rest = path.splitn(4, '/').nth(3).unwrap_or("");
-            self.drive(&name, &private, &format!("http://127.0.0.1:{port}/{rest}"), path, &steps, Vec::new(), || Log::default())
+            self.drive(&name, &private, &format!("http://127.0.0.1:{port}/{rest}"), path, &steps, print, Vec::new(), || Log::default())
         } else {
             let page = if path.is_empty() { "index.html".to_owned() } else { path.trim_start_matches('/').to_owned() };
             if self.begin(true).is_none() {
                 return Ok(base("workspace_busy"));
             }
-            let browsed = self.browse(&name, &private, &page, &steps);
+            let browsed = self.browse(&name, &private, &page, &steps, print);
             self.end();
             browsed
         };
@@ -403,7 +407,7 @@ impl Workspace {
         Ok(answer)
     }
 
-    fn browse(&mut self, name: &str, private: &std::path::Path, page: &str, steps: &[Value]) -> Result<(Value, Option<Vec<u8>>)> {
+    fn browse(&mut self, name: &str, private: &std::path::Path, page: &str, steps: &[Value], print: bool) -> Result<(Value, Option<Vec<u8>>)> {
         let mut files = HashMap::new();
         let mut remaining = crate::MAX_ARCHIVE_BYTES;
         for row in self.sources()? {
@@ -420,20 +424,20 @@ impl Workspace {
         let internet = files.get(page).map(|html| crate::offline_html::internet_resources(html)).unwrap_or_default();
         let server = Server::start(files)?;
         let url = format!("http://127.0.0.1:{}/{page}", server.port);
-        self.drive(name, private, &url, page, steps, internet, move || server.finish())
+        self.drive(name, private, &url, page, steps, print, internet, move || server.finish())
     }
 
     /// Opens `url` (http://127.0.0.1:PORT/…) in the host's browser, runs `steps` and reports; `page`
     /// names it in the answer, `finish` gives what the snapshot server served and missed (nothing for
     /// a page the job's own program serves).
     #[allow(clippy::too_many_arguments)]
-    fn drive(&mut self, name: &str, private: &std::path::Path, url: &str, page: &str, steps: &[Value], internet: Vec<String>, finish: impl FnOnce() -> Log) -> Result<(Value, Option<Vec<u8>>)> {
+    fn drive(&mut self, name: &str, private: &std::path::Path, url: &str, page: &str, steps: &[Value], print: bool, internet: Vec<String>, finish: impl FnOnce() -> Log) -> Result<(Value, Option<Vec<u8>>)> {
         let tool = self.web_check_tool()?;
         self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
         let held: f64 = steps.iter().filter_map(|s| s["seconds"].as_f64()).sum();
         let seconds = BASE_SECONDS + STEP_SECONDS * steps.len() as u64 + held.ceil() as u64;
         let shot_path = private.join("screenshot.png");
-        let mut request = json!({"url": url, "steps": steps,
+        let mut request = json!({"url": url, "steps": steps, "print": print,
                              "screenshot": shot_path.to_string_lossy(), "width": 1024, "height": 768, "timeout": seconds});
         // Tests only: the window is not shown, as with the display off or the screen locked.
         if std::env::var("EARENDEL_WEB_CHECK_HIDDEN").as_deref() == Ok("1") {
@@ -467,7 +471,7 @@ impl Workspace {
         answer.insert("ok".into(), json!(ok));
         answer.insert("reason".into(), reason);
         answer.insert("page".into(), json!(page));
-        for key in ["status", "title", "steps", "controls", "blocked", "text_before", "frames", "frames_source", "drawing", "seen"] {
+        for key in ["status", "title", "steps", "controls", "blocked", "text_before", "frames", "frames_source", "drawing", "seen", "flat_colour", "print"] {
             answer.insert(key.into(), helper.remove(key).unwrap_or(Value::Null));
         }
         answer.insert("text".into(), json!(text));

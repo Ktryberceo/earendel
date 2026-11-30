@@ -97,7 +97,10 @@ pub fn parts(d: &Delivered<'_>) -> Parts {
     if d.made.is_empty() {
         out.facts.extend(media_notice(&[], d.request));
     }
-    let facts_state = d.acceptance["state"] == "facts";
+    // A page the job left unchanged still has what the browser saw of it (codex/page-facts).
+    let unchanged_page = d.acceptance["state"] == "no_changes"
+        && !earendel_job::developer_checker::page_observations(list(&d.acceptance["facts"])).is_empty();
+    let facts_state = d.acceptance["state"] == "facts" || unchanged_page;
     if facts_state {
         let facts = list(&d.acceptance["facts"]);
         let lines = earendel_job::developer_checker::facts_lines(facts);
@@ -107,8 +110,16 @@ pub fn parts(d: &Delivered<'_>) -> Parts {
         // A check the host ran that failed is said as it is; a command Arc ran is a detail, and that some
         // did not succeed is the fact, counted (live 2026-11-30: a failed `rm -rf build/sample && …` was
         // printed whole in the answer's body).
-        let host: Vec<Value> = facts.iter().filter(|f| f["by"] != "model").cloned().collect();
+        // The page's observations are facts of their own, below; a failed line does not repeat them.
+        let host: Vec<Value> = facts.iter().filter(|f| f["by"] != "model").map(|f| {
+            let mut f = f.clone();
+            if let Some(o) = f.as_object_mut() { o.remove("observations"); }
+            f
+        }).collect();
         out.facts.extend(earendel_job::developer_checker::failed_lines(&host).into_iter().map(|l| l.trim_start_matches("- ").to_string()));
+        // What the browser saw of the delivered page, each once, among the facts; the details keep them
+        // under their check in «What ran and what came out» (codex/page-facts).
+        out.facts.extend(earendel_job::developer_checker::page_observations(facts));
         let ran = facts.iter().filter(|f| f["by"] == "model").count();
         let failed = facts.iter().filter(|f| f["by"] == "model" && !py::truthy(&f["ok"])).count();
         if failed > 0 {

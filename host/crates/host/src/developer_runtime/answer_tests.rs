@@ -422,3 +422,38 @@ fn what_arc_did_not_run_is_a_fact_of_the_answer() {
         });
     }
 }
+
+/// codex/page-facts merged into the result-first answer: what the browser saw of the delivered page is
+/// said once among the answer's facts, and again only under its check inside «What Arc did», never as a
+/// second list; a page the job left unchanged keeps them too.
+#[test]
+fn a_page_jobs_browser_observations_are_among_the_facts_and_in_the_details() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let flat = earendel_i18n::tr("La pagina mostra un solo colore.").to_string();
+            let pages = earendel_i18n::trf!("Pagine A4: {}.", 2);
+            let page = json!({"what": "check_web index.html", "by": "host", "ok": true, "exit_code": null, "excerpt": "",
+                              "observations": [flat, pages]});
+            let earlier = json!({"what": "check_web index.html", "by": "model", "ok": true, "exit_code": null, "excerpt": "",
+                                 "observations": ["Errore nella console: old"]});
+            for state in ["facts", "no_changes"] {
+                let mut accepted = acceptance(vec![earlier.clone(), page.clone()], vec![]);
+                accepted["state"] = json!(state);
+                let d = Delivered {
+                    headline: "Done.".into(), what: "It is a web page.".into(), how: vec![], made: vec![], file_asked: false,
+                    request: "Make a printable CV page", summary: &json!(""), acceptance: &accepted,
+                    more_facts: vec![], more_details: vec![], sources: None,
+                };
+                let (text, head) = answer(&d, &story());
+                // The observations are written inert (Markdown escapes); read them as the chat shows them.
+                let (text, head) = (text.replace('\\', ""), head.replace('\\', ""));
+                for seen in [&flat, &pages] {
+                    assert!(head.contains(&format!("- {seen}")), "{state}: among the facts: {text}");
+                    assert_eq!(text.matches(seen.as_str()).count(), 2, "{state}: once in the facts, once under its check: {text}");
+                }
+                assert!(!text.contains("old"), "the host's later check replaces the model's: {text}");
+                shaped(&text, &head, if english { "What Arc did" } else { "Cosa ha fatto Arc" });
+            }
+        });
+    }
+}

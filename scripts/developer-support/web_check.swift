@@ -51,6 +51,23 @@ let consoleHook = """
   window.cancelAnimationFrame = (id) => { const p = pending.get(id); if (p) { nativeCAF(p[0]); clearTimeout(p[1]); pending.delete(id); } };
   const post = (kind, text) => { try { window.webkit.messageHandlers.earendel.postMessage({kind, text: String(text).slice(0, 500)}); } catch (_) {} };
   const show = (v) => { try { return typeof v === 'string' ? v : (v instanceof Error ? (v.name + ': ' + v.message) : JSON.stringify(v)); } catch (_) { return String(v); } };
+  const fetchPage = window.fetch;
+  window.fetch = async function(input, options) {
+    const target = input instanceof Request ? input.url : String(input);
+    try {
+      const response = await fetchPage.call(this, input, options);
+      if (response.status >= 400) post('resource', response.status + ' ' + target);
+      return response;
+    } catch (error) { post('resource', target + ': ' + show(error)); throw error; }
+  };
+  const xhrOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(...args) {
+    const result = xhrOpen.apply(this, args);
+    this.addEventListener('loadend', () => {
+      if (!this.status || this.status >= 400) post('resource', this.status + ' ' + args[1]);
+    }, {once: true});
+    return result;
+  };
   const original = console.error.bind(console);
   console.error = (...args) => { post('console', args.map(show).join(' ')); original(...args); };
   window.addEventListener('error', (e) => {
@@ -644,6 +661,53 @@ guard let rules = compiled else { fail("content rules: \(compileError.map { "\($
 
 let check = Check(request: request, origin: origin, rules: rules)
 var result: [String: Any] = ["url": address, "ok": false]
+
+final class PrintResult: NSObject {
+    var saved: Bool?
+    @objc func finished(_ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
+        saved = success
+    }
+}
+
+// Use WebKit's print layout (including print CSS, pagination and page breaks).
+func printFacts(_ webView: WKWebView, in directory: URL) -> [String: Any]? {
+    let pdf = directory.appendingPathComponent(UUID().uuidString + ".pdf")
+    defer { try? FileManager.default.removeItem(at: pdf) }
+    let info = NSPrintInfo(dictionary: [.jobSavingURL: pdf])
+    info.jobDisposition = .save
+    info.paperSize = NSSize(width: 595.28, height: 841.89) // A4 in points
+    info.topMargin = 28; info.bottomMargin = 28
+    info.leftMargin = 28; info.rightMargin = 28
+    let operation = webView.printOperation(with: info)
+    operation.showsPrintPanel = false
+    operation.showsProgressPanel = false
+    guard let window = webView.window else { return nil }
+    // WebKit paginates asynchronously on the main run loop while AppKit prints on its worker.
+    let completion = PrintResult()
+    operation.canSpawnSeparateThread = true
+    operation.runModal(for: window, delegate: completion, didRun: #selector(PrintResult.finished), contextInfo: nil)
+    while completion.saved == nil && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+    guard completion.saved == true, let document = CGPDFDocument(pdf as CFURL),
+          let page = document.page(at: document.numberOfPages) else { return nil }
+    var facts: [String: Any] = ["pages": document.numberOfPages]
+    // Count rows with visible ink instead of total ink: a full page of sparse text
+    // occupies much of its height, a lone running footer only a handful of rows.
+    let width = 300, height = 424
+    guard let image = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+          let bytes = image.data?.assumingMemoryBound(to: UInt8.self) else { return facts }
+    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+    image.setFillColor(gray: 1, alpha: 1)
+    image.fill(bounds)
+    image.concatenate(page.getDrawingTransform(.mediaBox, rect: bounds, rotate: 0, preserveAspectRatio: true))
+    image.drawPDFPage(page)
+    let inkRows = (0..<height).filter { y in (0..<width).contains { x in bytes[y * width + x] < 245 } }.count
+    facts["last_nearly_empty"] = inkRows * 20 <= height // at most 5% of page rows carry ink
+    return facts
+}
+
 func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
     result["steps"] = stepRows
     result["reason"] = reason ?? NSNull()
@@ -656,13 +720,17 @@ func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
         result["frames"] = pair[0] > 0 ? pair[0] : pair[1]
         result["frames_source"] = pair[0] > 0 ? "display" : "timers"
     }
-    result["console"] = check.console
-    result["blocked"] = check.blocked + sink.targets.map { "proxy: " + $0 }
+    var wantsPrint = request["print"] as? Bool == true
     let read = """
     \(stepScript)
     let drawn = {drawing: [], seen: []};
     try { drawn = drawing(); } catch (_) {}
-    return {title: document.title, text: (document.body ? document.body.innerText : '').slice(0, \(MAX_TEXT)), controls: controls(), drawing: drawn.drawing, seen: drawn.seen};
+    const printCSS = Array.from(document.styleSheets).some(sheet => {
+      const printMedia = media => Array.from(media || []).some(q => /\\bprint\\b/i.test(q));
+      try { return printMedia(sheet.media) || Array.from(sheet.cssRules).some(rule => rule.type === CSSRule.PAGE_RULE || printMedia(rule.media)); }
+      catch (_) { return false; }
+    });
+    return {printCSS, title: document.title, text: (document.body ? document.body.innerText : '').slice(0, \(MAX_TEXT)), controls: controls(), drawing: drawn.drawing, seen: drawn.seen};
     """
     if case .success(let value)? = call(check, read, [:], until: Date().addingTimeInterval(5)), let page = value as? [String: Any] {
         result["title"] = page["title"] ?? ""
@@ -670,6 +738,7 @@ func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
         result["controls"] = page["controls"] ?? []
         result["drawing"] = page["drawing"] ?? []
         result["seen"] = page["seen"] ?? []
+        wantsPrint = wantsPrint || page["printCSS"] as? Bool == true
     }
     if let path = request["screenshot"] as? String, !path.isEmpty {
         var shot: NSImage? = nil
@@ -685,6 +754,13 @@ func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
             NSGraphicsContext.current = context
             shot.draw(in: NSRect(origin: .zero, size: size))
             NSGraphicsContext.restoreGraphicsState()
+            if let bytes = bitmap.bitmapData, bitmap.bitsPerPixel == 32 {
+                let pixels = UnsafeRawPointer(bytes).assumingMemoryBound(to: UInt32.self)
+                result["flat_colour"] = (0..<bitmap.pixelsHigh).allSatisfy { y in
+                    let row = pixels.advanced(by: y * bitmap.bytesPerRow / 4)
+                    return (0..<bitmap.pixelsWide).allSatisfy { row[$0] == pixels[0] }
+                }
+            }
         }
         if shot != nil, let png = bitmap?.representation(using: .png, properties: [:]), (try? png.write(to: URL(fileURLWithPath: path))) != nil {
             result["screenshot"] = true
@@ -692,6 +768,11 @@ func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
             result["screenshot"] = false
         }
     }
+    if wantsPrint && check.loaded && reason == nil {
+        result["print"] = printFacts(check.webView, in: ruleStoreDir) ?? ["unavailable": true]
+    }
+    result["console"] = check.console
+    result["blocked"] = check.blocked + sink.targets.map { "proxy: " + $0 }
     result["elapsed_ms"] = Int(Date().timeIntervalSince(started) * 1000)
     emit(result)
 }
