@@ -682,6 +682,7 @@ impl<'e> Rt<'e> {
             py::str_of(&self.get(turn, "developer_cloud_note")?),
         ];
         let summary = self.get(&result_ref, "finish_summary")?;
+        let file_asked = !made.is_empty() && super::answer::file_asked(&request);
         let parts = if run_only {
             // A run-only answer is Arc's own: the host's headline and the answer, as they were.
             let mut result = vec![super::run_only_text(&acceptance, &summary)];
@@ -697,12 +698,13 @@ impl<'e> Rt<'e> {
                 Some(directions) => (directions, Vec::new()),
                 None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref())?,
             };
-            let chips = !made.is_empty() || !single.is_empty();
+            // The ZIP leaves the chips only when a file asked for, or the project's one file, stands for it.
+            let chips = (!made.is_empty() && file_asked) || !single.is_empty();
             super::answer::parts(&super::answer::Delivered {
                 headline,
                 what,
                 how,
-                file_asked: !made.is_empty() && super::answer::file_asked(&request),
+                file_asked,
                 made: facts.clone(),
                 request: &request,
                 summary: &summary,
@@ -718,7 +720,7 @@ impl<'e> Rt<'e> {
                             s(&self.with_details(turn, &parts.result, &parts.facts, &parts.details)?)];
             // A run-only answer carries no archive in the chat; the receipt keeps it (replays, Artefatti).
             // The files made are the result; the ZIP is a chip only when nothing else is (a project).
-            let files = super::message_files(&made, &single, &card, run_only);
+            let files = super::message_files(&made, file_asked, &single, &card, run_only);
             self.declare(lp, args, vec![("files", files), ("guard", turn.clone()), ("file_event", json!(true))])
         })?;
         self.cancelled_check(turn)?;

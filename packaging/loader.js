@@ -3052,6 +3052,8 @@
     var message = messageID && document.getElementById(messageID);
     if (message && message.closest("#messages-container")) {
       var nodes = Array.from(message.querySelectorAll("[id$='-tc'], .earendel-activity-block, .earendel-diff"));
+      // A diff inside the job's closed block is read with the block, once.
+      nodes = nodes.filter(function (node) { return !nodes.some(function (other) { return other !== node && other.contains(node); }); });
       nodes.forEach(function (node) {
         var heading = node.querySelector(":scope > [role=button], :scope > button[aria-expanded]");
         if (heading && heading.getAttribute("aria-expanded") !== "true" && !node.querySelector(".rounded-2xl.space-y-2")) heading.click();

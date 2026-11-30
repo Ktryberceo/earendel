@@ -153,14 +153,19 @@ pub fn compose(result: &[String], facts: &[String], title: &str, details: &[Stri
     out.join("\n\n")
 }
 
-/// The whole answer: the result, the facts, then the closed line holding what the host says first (how to
-/// run it, Arc's account, what ran, the sources), the job's story (`blocks`: plan, reasoning, steps) and
-/// the card of the files it changed.
-pub fn message(result: &[String], facts: &[String], details: &[String], title: &str, blocks: &str, card: &str) -> String {
+/// The whole answer: the result, the facts, the change's «Review or undo» line when there is one (`undo`),
+/// then the closed line holding what the host says first (how to run it, Arc's account, what ran, the
+/// sources), the job's story (`blocks`: plan, reasoning, steps) and the diffs (`card`).
+pub fn message(result: &[String], facts: &[String], details: &[String], title: &str, blocks: &str, card: &str, undo: &str) -> String {
     let mut inside = details.to_vec();
     inside.push(blocks.to_string());
     inside.push(card.to_string());
-    compose(result, facts, title, &inside)
+    let mut text = compose(result, facts, "", &[]);
+    if let Some(undo) = kept(undo) {
+        text = if text.is_empty() { undo } else { format!("{text}\n\n{undo}") };
+    }
+    let closed = compose(&[], &[], title, &inside);
+    [text, closed].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 /// The kinds of text document a request can name, and their content type.

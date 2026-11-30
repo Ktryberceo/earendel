@@ -921,6 +921,8 @@ fn live_view_extra(view: &LiveView, method: &str, args: &[Value]) -> Option<Valu
         "answer_blocks" => Some(json!(view.answer_blocks())),
         "answer_card" => Some(json!(view.answer_card())),
         "job_line" => Some(json!(view.job_line())),
+        "files_block" => Some(json!(view.files_block())),
+        "undo_card" => Some(json!(view.undo_card())),
         _ => None,
     }
 }
@@ -2015,6 +2017,11 @@ mod live_tests {
         let answer = live_view_extra(&view, "answer_blocks", &[]).expect("answer_blocks is dispatched");
         assert!(answer.is_string() && answer.as_str().unwrap().contains("Cosa avevo previsto"), "{answer}");
         assert!(live_view_extra(&view, "blocks", &[]).expect("blocks is dispatched").is_string());
+        // The final answer's closed line and its parts (developer_runtime::Rt::with_details).
+        for method in ["job_line", "files_block", "undo_card", "answer_card"] {
+            assert!(live_view_extra(&view, method, &[]).unwrap_or_else(|| panic!("{method} is dispatched")).is_string());
+        }
+        assert_eq!(live_view_extra(&view, "job_line", &[]), Some(json!("Cosa ha fatto Arc")), "the brief's note is not a step");
         assert_eq!(live_view_extra(&view, "teleport", &[]), None);
     }
 }

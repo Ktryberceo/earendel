@@ -516,8 +516,15 @@ impl LiveState {
     /// removed, and the link to Rivedi o annulla (EarendelWindow opens UndoJob's flow on it).
     pub fn answer_card(&self) -> String {
         let cards = self.files_block();
+        let card = self.undo_card();
+        if card.is_empty() { cards } else if cards.is_empty() { card } else { format!("{cards}\n\n{card}") }
+    }
+
+    /// The card's one line: how many files changed, their lines, and «Rivedi o annulla»; empty when the
+    /// job changed none.
+    pub fn undo_card(&self) -> String {
         if self.changes.is_empty() {
-            return cards;
+            return String::new();
         }
         let n = self.changes.len();
         let sum = |key: &str| self.changes.iter().filter_map(|f| f.get(key).and_then(Value::as_u64)).sum::<u64>();
@@ -526,8 +533,7 @@ impl LiveState {
             names.push(trf!("e altri {}", n - 3));
         }
         let files = if n == 1 { tr("1 file cambiato").to_string() } else { trf!("{} file cambiati", n) };
-        let card = format!("**{files}** \u{b7} +{} \u{2212}{} \u{b7} {} \u{b7} [{}]({UNDO_LINK})", sum("plus"), sum("minus"), names.join(", "), tr("Rivedi o annulla"));
-        if cards.is_empty() { card } else { format!("{cards}\n\n{card}") }
+        format!("**{files}** \u{b7} +{} \u{2212}{} \u{b7} {} \u{b7} [{}]({UNDO_LINK})", sum("plus"), sum("minus"), names.join(", "), tr("Rivedi o annulla"))
     }
 
     /// One fenced ```diff block per changed file: a unified diff with its `--- a/` and `+++ b/`
@@ -816,6 +822,16 @@ impl LiveView {
     /// `job_line()`.
     pub fn job_line(&self) -> String {
         self.st().job_line()
+    }
+
+    /// `files_block()`: the diffs alone.
+    pub fn files_block(&self) -> String {
+        self.st().files_block()
+    }
+
+    /// `undo_card()`.
+    pub fn undo_card(&self) -> String {
+        self.st().undo_card()
     }
 
     /// `note(name, text)`.

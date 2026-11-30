@@ -200,12 +200,14 @@ fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_arch
     assert_eq!(facts, vec!["chart.jpg (JPEG, 10 B)", "tone.wav (WAV, 9 B)"], "each file named once in «Files created», with what its bytes are");
 
     let archive = json!({"type": "file", "id": "z1", "name": "progetto.zip", "size": 3, "content_type": "application/zip"});
-    let files = message_files(&made, &[], &archive, false);
+    let files = message_files(&made, true, &[], &archive, false);
     // Founder, 2026-11-30: the files made are the result; the ZIP is linked in the answer's details.
     assert_eq!(files.as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(),
                vec!["chart.jpg", "chart.jpg", "tone.wav"], "the produced files, no ZIP beside them");
-    assert_eq!(message_files(&made, &[], &archive, true).as_array().unwrap().len(), 3, "a run-only answer carries no archive");
-    assert_eq!(message_files(&[], &[], &archive, false), json!([archive]), "a project with no file made is its ZIP");
+    assert_eq!(message_files(&made, true, &[], &archive, true).as_array().unwrap().len(), 3, "a run-only answer carries no archive");
+    assert_eq!(message_files(&[], false, &[], &archive, false), json!([archive]), "a project with no file made is its ZIP");
+    assert_eq!(message_files(&made[2..], false, &[], &archive, false), json!([made[2], archive]),
+               "a project that also made a sound (not what was asked): the sound and the project's ZIP");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -261,5 +263,24 @@ fn a_database_or_archive_the_job_made_is_handed_over_as_a_chip() {
     assert!(hands_over("application/vnd.sqlite3", asked) && hands_over("image/png", "Build a Flask app for my recipes"));
     assert!(!hands_over("application/vnd.sqlite3", "Build a Flask app for my recipes"));
     assert_eq!(media_notice(&[], asked), Some(tr("Nessun file del tipo chiesto è stato creato nella cartella del progetto.").to_string()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Live 2026-11-30: «Write an SRT subtitle file…» delivered video_subtitles.srt only inside the ZIP. A
+/// document of the kind the request names, and a project's one source file, are stored in the chat with
+/// their bytes and handed over as chips; a file that is not there is left out.
+#[test]
+fn a_named_document_is_stored_in_the_chat_as_its_own_chip() {
+    let root = project("document");
+    std::fs::write(root.join("video_subtitles.srt"), b"1\n00:00:00,000 --> 00:00:06,000\nWelcome.\n").unwrap();
+    let env = FakeChat { stored: RefCell::new(Vec::new()), refuse: None };
+    let rt = Rt::new(&env);
+    let turn = json!({"auth": {"authorization": "Bearer t"}, "deadline": monotonic() + 60.0});
+    let wanted = answer::named_documents(&json!(["write_srt.py", "video_subtitles.srt"]), "Write an SRT subtitle file for a 30-second video.");
+    let (made, facts) = rt.hand_over_named(&Value::Null, &turn, &root, &[wanted, vec!["gone.txt".to_string()]].concat()).unwrap();
+    let stored: Vec<(String, String)> = env.stored.borrow().iter().map(|(_, n, k, _)| (n.clone(), k.clone())).collect();
+    assert_eq!(stored, vec![("video_subtitles.srt".to_string(), "text/plain".to_string())]);
+    assert_eq!(made, vec![json!({"type": "file", "id": "f1", "name": "video_subtitles.srt", "size": 41, "content_type": "text/plain"})]);
+    assert_eq!(facts, vec!["video_subtitles.srt (SRT, 41 B)"]);
     let _ = std::fs::remove_dir_all(&root);
 }

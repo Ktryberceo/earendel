@@ -1254,9 +1254,12 @@ pub fn hands_over(kind: &str, request: &str) -> bool {
 /// else the project's one source file, else the ZIP of the sources (a project of several files); none on a
 /// run-only answer that made nothing. The ZIP beside a file made is not one of them: the answer's
 /// details link it (founder, 2026-11-30).
-pub fn message_files(made: &[Value], single: &[Value], archive: &Value, run_only: bool) -> Value {
-    let files = if !made.is_empty() {
+pub fn message_files(made: &[Value], file_asked: bool, single: &[Value], archive: &Value, run_only: bool) -> Value {
+    let files = if !made.is_empty() && (file_asked || run_only) {
         made.to_vec()
+    } else if !made.is_empty() {
+        // A project that also made a picture (a chart, an icon): the picture and the project.
+        made.iter().cloned().chain(std::iter::once(archive.clone())).collect()
     } else if !single.is_empty() {
         single.to_vec()
     } else if !run_only {
@@ -2264,9 +2267,14 @@ impl<'e> Rt<'e> {
     pub fn with_details(&self, turn: &Value, result: &[String], facts: &[String], details: &[String]) -> R<String> {
         let live = self.get(turn, "developer_live")?;
         let part = |method: &str| -> R<String> { if live.is_null() { Ok(String::new()) } else { self.str(&self.sync(&live, Some(method), vec![])?) } };
-        let (blocks, card) = (part("answer_blocks")?, part("answer_card")?);
+        let (blocks, diffs, undo) = (part("answer_blocks")?, part("files_block")?, part("undo_card")?);
         let title = if live.is_null() { answer::job_line(0, None) } else { part("job_line")? };
-        Ok(answer::message(result, facts, details, &title, &blocks, &card))
+        // «Review or undo» stays in sight for a change to a project that was there before: in the app the
+        // closed line's contents are only read by the panel, where a link is text (founder, 2026-11-30).
+        let contract = self.get(turn, "developer_contract")?;
+        let change = py::is_dict(&contract) && py::dget(&contract, "continues")? == json!(true);
+        let (diffs, undo) = if change { (diffs, undo) } else { ([diffs, undo].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n"), String::new()) };
+        Ok(answer::message(result, facts, details, &title, &blocks, &diffs, &undo))
     }
 
     /// `terminal_message(loop, turn, text)`. Cleanup/error reporting needs a short independent

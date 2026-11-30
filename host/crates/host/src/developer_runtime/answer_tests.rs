@@ -34,17 +34,22 @@ fn acceptance(facts: Vec<Value>, notes: Vec<String>) -> Value {
     json!({"state": "facts", "facts": facts, "notes": notes})
 }
 
-/// The answer as the chat stores it, the way `Rt::with_details` writes it, and its result part (all
-/// before the closed line).
-fn answer(d: &Delivered<'_>, state: &live::LiveState) -> (String, String) {
+/// The answer as the chat stores it, the way `Rt::with_details` writes it (for a new project the undo
+/// line is a detail, for a change it stays in sight), and its result part (all before the closed line).
+fn answer_of(d: &Delivered<'_>, state: &live::LiveState, change: bool) -> (String, String) {
     let parts = answer::parts(d);
-    let text = answer::message(&parts.result, &parts.facts, &parts.details, &state.job_line(), &state.answer_blocks(), &state.answer_card());
+    let (diffs, undo) = if change { (state.files_block(), state.undo_card()) } else { (state.answer_card(), String::new()) };
+    let text = answer::message(&parts.result, &parts.facts, &parts.details, &state.job_line(), &state.answer_blocks(), &diffs, &undo);
     let head = text.split("<details>").next().unwrap().to_string();
     (text, head)
 }
 
 /// What every answer holds whatever its kind: one closed block, last, that opens on the line; nothing of
 /// the job's story above it; no block Open WebUI groups under «Explored» anywhere.
+fn answer(d: &Delivered<'_>, state: &live::LiveState) -> (String, String) {
+    answer_of(d, state, false)
+}
+
 fn shaped(text: &str, head: &str, line: &str) {
     assert_eq!(text.matches("<details>").count(), 1, "one closed block: {text}");
     assert_eq!(text.matches("</details>").count(), 1, "nothing inside closes it early: {text}");
@@ -81,7 +86,7 @@ fn a_picture_job_answers_with_the_picture_and_one_line() {
                 assert!(inside.contains(detail), "«{detail}» is kept in the details: {inside}");
             }
             let made = media_entries(&json!({"type": "file", "id": "f1", "name": "example-org-qr.png", "size": 679, "content_type": "image/png"}));
-            let files = message_files(&made, &[], &zip, false);
+            let files = message_files(&made, true, &[], &zip, false);
             assert!(files.as_array().unwrap().iter().all(|f| f["name"] == "example-org-qr.png"), "no ZIP chip beside the picture: {files}");
         });
     }
@@ -126,7 +131,7 @@ fn a_document_job_answers_with_the_document() {
     }
     assert_eq!(answer::single_source(&json!(["catalogo.csv", "build/web-check/shot.png", ".earendel/x"])), Some("catalogo.csv".to_string()));
     let chip = json!({"type": "file", "id": "c1", "name": "catalogo.csv", "size": 10, "content_type": "text/csv"});
-    assert_eq!(message_files(&[], std::slice::from_ref(&chip), &json!({"name": "progetto.zip"}), false), json!([chip]), "the file, not the ZIP");
+    assert_eq!(message_files(&[], false, std::slice::from_ref(&chip), &json!({"name": "progetto.zip"}), false), json!([chip]), "the file, not the ZIP");
 }
 
 /// Page: the page opens by itself beside the chat; the answer says so and nothing else.
@@ -187,7 +192,7 @@ fn a_program_job_answers_with_its_one_command_and_what_failed() {
     }
     assert_eq!(answer::single_source(&json!(["main.sh", "tests/backup_test.sh"])), None);
     let zip = json!({"type": "file", "id": "z4", "name": "progetto.zip"});
-    assert_eq!(message_files(&[], &[], &zip, false), json!([zip]), "a project of several files stays one ZIP");
+    assert_eq!(message_files(&[], false, &[], &zip, false), json!([zip]), "a project of several files stays one ZIP");
 }
 
 /// Change: «Point it to https://example.org/menu instead» left the picture byte for byte as it was (live
@@ -208,13 +213,16 @@ fn a_change_job_says_what_the_person_must_know_first() {
                 made: vec!["qr.png (PNG, 396 × 396, 679 B)".into()], file_asked: true, request: "Point it to https://example.org/menu instead.",
                 summary: &json!("Changed the URL."), acceptance: &accepted, more_facts: vec![], more_details: vec![], sources: Some(&zip),
             };
-            let (text, head) = answer(&d, &state);
+            let (text, head) = answer_of(&d, &state, true);
             let done = if english { "Done. I made qr.png (PNG, 396 × 396, 679 B)." } else { "Fatto. Ho creato qr.png (PNG, 396 × 396, 679 B)." };
-            assert_eq!(head, format!("{done}\n\n- {unchanged}\n\n"), "{text}");
+            // «Review or undo» stays in sight: in the app the closed line is read by the panel as text.
+            let undo = state.undo_card();
+            assert!(undo.ends_with("(/earendel/open-undo)") && undo.contains("make_qr.py"), "{undo}");
+            assert_eq!(head, format!("{done}\n\n- {unchanged}\n\n{undo}\n\n"), "{text}");
             assert!(unchanged.contains("qr.png"));
             shaped(&text, &head, if english { "What Arc did" } else { "Cosa ha fatto Arc" });
             let inside = &text[head.len()..];
-            assert!(inside.contains("+URL = \"https://example.org/menu\"") && inside.contains("(/earendel/open-undo)"), "the change and Review or undo are inside: {inside}");
+            assert!(inside.contains("+URL = \"https://example.org/menu\"") && !inside.contains("(/earendel/open-undo)"), "the diff is inside, the undo line above: {inside}");
         });
     }
 }
