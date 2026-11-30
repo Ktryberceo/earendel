@@ -293,7 +293,9 @@ pub(crate) struct Shared {
     pub probe_cache: HashSet<ProbeKey>,
     /// The running background command (a [`Workspace::command_runner`] twin's run): its leased
     /// ports, once known, and its run marker.
-    pub background: Option<(Vec<u16>, Option<String>)>,
+    /// (its leased ports, its policy marker, whether it holds its place: true from its start until it
+    /// begins to end; a run at the open level holds no ports).
+    pub background: Option<(Vec<u16>, Option<String>, bool)>,
     /// A command runs beside the background one: its run marker, once known.
     pub beside: Option<Option<String>>,
     /// Stops the command beside: the background run sets it before it gives its ports back.
@@ -341,7 +343,7 @@ impl StateHandle {
     /// The loopback ports of the running background command, once it has them: a program it
     /// starts listens on them, and one command beside it may connect to them.
     pub fn background_ports(&self) -> Option<Vec<u16>> {
-        self.lock().background.as_ref().map(|(ports, _)| ports.clone()).filter(|p| !p.is_empty())
+        self.lock().background.as_ref().map(|(ports, _, _)| ports.clone()).filter(|p| !p.is_empty())
     }
 }
 

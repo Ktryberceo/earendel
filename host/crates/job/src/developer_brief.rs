@@ -64,6 +64,13 @@ pub const ENVIRONMENT: [(&str, &str); 4] = [
     ("shell", include_str!("../texts/brief_environment_shell.txt")),
 ];
 
+/// What the brief reads at the open level for these runtimes (the shell's text is the same at every level).
+pub const OPEN_ENVIRONMENT: [(&str, &str); 3] = [
+    ("rust", "Rust: by default one main.rs with the standard library, compiled directly by rustc into build/app, which is how the user runs it (build/app ARGS); unit tests run with rustc --test. When the request names a crate or needs one, a Cargo package (src/main.rs) with cargo add NAME. A window app on the Mac uses the host's built-in macOS module (window, drawing, keys and the features it documents), or a GUI crate (eframe, egui, macroquad) when the request names one."),
+    ("python", "Python 3 standard library first; libraries (numpy, pandas, requests, flask…) with pip install in the project's venv (python3 -m venv .venv), named in requirements.txt. The user runs it as python3 main.py ARGS."),
+    ("node", "Node.js built-in modules first; packages (express, ws, commander, jest, vitest…) with npm install when the request names them or needs them, in package.json. The user runs it as node main.js ARGS."),
+];
+
 fn environment_for(request: &Value, runtime: &Value) -> &'static str {
     let named = request.as_str().and_then(crate::static_delivery::format);
     // `html` as the runtime: the contract chose a page for a request that names no technology.
@@ -161,10 +168,13 @@ pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, writ
 /// from the mirror can be downloaded (audit 2026-11-29: it said only the offline mirror).
 pub fn brief_messages_for(request: &Value, runtime: &Value, files: &Value, written: Option<&str>, open: bool) -> Result<Value, PyFail> {
     // Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
-    let mut environment = with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref());
-    if open && !environment.is_empty() {
-        environment += " This job's terminal is open: a library the offline mirror lacks can be downloaded with pip, npm or cargo.";
-    }
+    // The open terminal is the Mac's own (founder decision 2026-11-30): libraries install with the
+    // ordinary commands, and the brief reads nothing of the local package copy.
+    let open_text = OPEN_ENVIRONMENT.iter().find(|(name, _)| Some(*name) == runtime.as_str()).map(|(_, text)| *text);
+    let mut environment = match open_text.filter(|_| open && request.as_str().and_then(crate::static_delivery::format).is_none()) {
+        Some(text) => text.to_string(),
+        None => with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref()),
+    };
     let language = request_language(request);
     // The brief guides the work in English, whatever the person's language: on Italian requests it passed
     // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
@@ -202,8 +212,15 @@ pub fn brief_messages_for(request: &Value, runtime: &Value, files: &Value, writt
         user += &format!("\n<environment>{environment} Every default you choose must fit this environment.</environment>");
     }
     user += &attached;
-    Ok(json!([{"role": "system", "content": BRIEF_INSTRUCTION}, {"role": "user", "content": user}]))
+    let instruction = if open { OPEN_BRIEF_PASSAGES.iter().fold(BRIEF_INSTRUCTION.to_string(), |text, (fenced, opened)| text.replace(fenced, opened)) } else { BRIEF_INSTRUCTION.to_string() };
+    Ok(json!([{"role": "system", "content": instruction}, {"role": "user", "content": user}]))
 }
+
+/// The (fenced, open) passages of [`BRIEF_INSTRUCTION`] the open terminal's brief swaps (2026-11-30).
+pub const OPEN_BRIEF_PASSAGES: [(&str, &str); 2] = [
+    ("it runs offline on a Mac (no network; libraries only\n  as the environment says);", "it runs on the person's Mac (libraries as the\n  environment says);"),
+    ("it installs from the offline mirror; otherwise unittest)", "it is installed with pip; otherwise unittest)"),
+];
 
 fn unpack_message(n: usize) -> String {
     if n > 2 {

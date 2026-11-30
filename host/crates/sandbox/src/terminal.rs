@@ -1,8 +1,9 @@
 //! How open a job's terminal is (founder decision 2026-11-26, ROADMAP Now 9).
 //!
 //! `Strict` is the workspace as it was: commands write only in build/, start only the listed
-//! programs, and a project file changed by a command is a failure. The chat's sandbox, the bench
-//! and the tests keep it. A job runs in one of the other two, chosen by the person in
+//! programs, and a project file changed by a command is a failure. The chat's sandbox and this
+//! crate's own tests keep it as their default; a job, the bench and the job tests run `Open` unless
+//! they name a level (2026-11-30). A job runs in one of the other two, chosen by the person in
 //! Settings › Security:
 //!
 //! - `Protected`: a normal terminal inside the project folder. Commands write

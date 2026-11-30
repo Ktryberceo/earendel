@@ -4,7 +4,8 @@
 
 ### The terminal is the Mac's own; installing a package is `npm install` (2026-11-30)
 - Founder decision: no sandbox by default anywhere. The open level is the default for the app, the
-  bench runner and every test that names no level; Protected and Ask are fenced levels a person turns
+  bench runner and every job test that names no level (the sandbox crate's own tests and the chat's
+  sandbox keep Strict); Protected and Ask are fenced levels a person turns
   on in Settings › Security (`DEFAULT_LEVEL`, guarded by a test).
 - At the open level the job's opening says in one passage that this is the Mac's own terminal with
   the network, lists the tools with their versions, and says to install with `npm install`,

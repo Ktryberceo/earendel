@@ -2256,12 +2256,18 @@ impl Job {
             if get(result, "reason").as_str().is_some_and(|r| ["no_test_summary", "no_tests_executed", "tests_failed_despite_exit_0"].contains(&r)) {
                 py::set(&mut feedback, "detail", s(dj::TEST_EVIDENCE_NOTE));
             }
-            if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
+            if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") && h.workspace.terminal() == "open" {
+                // At the open level cargo builds the project as it is: this reason means no cargo.
+                py::set(&mut feedback, "detail", s("cargo is not installed on this Mac: install Rust (rustup), or write one main.rs and use run_check rust_build and rust_test."));
+            } else if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
                 // A refusal that names a way that works (coordinator, 2026-11-25).
                 py::set(&mut feedback, "detail", s("Cargo runs here for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates: from crates.io where the terminal reaches the registries, else from the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
             }
         }
-        if let Some(name) = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string)) {
+        let missing_crate = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string));
+        if let Some(name) = missing_crate.as_ref().filter(|_| h.workspace.terminal() == "open") {
+            py::set(&mut feedback, "detail", s(&format!("{name} was not found on crates.io under that name and version. Fix the name, use another crate, or the standard library.")));
+        } else if let Some(name) = missing_crate {
             py::set(&mut feedback, "detail", s(&format!("{name} was not found: not on crates.io under that name and version where the terminal reaches the registries, and not among the offline libraries otherwise (the skill offline-packages lists them). Fix the name, use another crate, or the standard library.")));
         }
         if py::truthy(get(result, "working_directory_writes")) {
@@ -4108,9 +4114,13 @@ impl Job {
         let manifest = std::path::PathBuf::from(facts["mirror_manifest"].as_str()?);
         let root = manifest.parent()?;
         let mut ways = Vec::new();
-        let wheels: Vec<String> = std::fs::read_dir(root.join("python")).map(|dir| dir.flatten().filter(|e| e.path().is_dir()).map(|e| e.path().to_string_lossy().into_owned()).collect()).unwrap_or_default();
-        if let Some(wheels) = wheels.iter().min() {
-            ways.push(format!("pip install --no-index --find-links '{wheels}' NAME (wheels for one Python each: {})", wheels.rsplit('/').next().unwrap_or("")));
+        // The wheels of the Python this terminal runs (python3 3.12 reads python/cp312).
+        let tag = facts["versions"]["python3"].as_str().and_then(|v| v.split_whitespace().last()).and_then(|v| {
+            let mut parts = v.split('.');
+            Some(format!("cp{}{}", parts.next()?, parts.next()?))
+        });
+        if let Some(wheels) = tag.map(|tag| root.join("python").join(tag)).filter(|dir| dir.is_dir()) {
+            ways.push(format!("pip install --no-index --find-links '{}' NAME", wheels.display()));
         }
         if root.join("npm/cache").is_dir() {
             ways.push(format!("cp -Rc '{}' .npm-copy && npm install --offline --cache .npm-copy NAME", root.join("npm/cache").display()));

@@ -187,7 +187,7 @@ pub const TERMINAL_PASSAGE: &str = "- Paths are relative to the project workspac
 /// passage, Rust's and Python's libraries, and two of the no-shell instruction (the bench's).
 pub const OPEN_PASSAGES: [(&str, &str); 5] = [
     (TERMINAL_PASSAGE, TERMINAL_OPEN),
-    ("A Cargo.toml works too, with dependencies from where the\n  libraries sentence above says (run_check cargo_build and cargo_test).", "A Cargo.toml works too\n  (cargo add NAME; run_check cargo_build and cargo_test)."),
+    ("A Cargo.toml works too, with dependencies from where the\n  libraries sentence above says (run_check cargo_build and cargo_test).", "A Cargo.toml works too, with the program in\n  src/main.rs (cargo add NAME; run_check cargo_build and cargo_test)."),
     ("- Python: standard library, or libraries installed in build/venv.", "- Python: standard library, or libraries in the project's venv."),
     ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
     ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
@@ -1382,9 +1382,10 @@ mod environment_gap_tests {
         assert!(!open.contains("dependencies only from"), "{open}");
         // The brief of an open terminal says downloads work.
         let brief = crate::developer_brief::brief_messages_for(&json!("Write a CSV parser."), &json!("python"), &Value::Null, None, true).unwrap();
-        assert!(brief.to_string().contains("can be downloaded"), "{brief}");
+        // 2026-11-30: the ordinary command, not the mirror.
+        assert!(brief.to_string().contains("pip install"), "{brief}");
         let closed = crate::developer_brief::brief_messages_for(&json!("Write a CSV parser."), &json!("python"), &Value::Null, None, false).unwrap();
-        assert!(!closed.to_string().contains("can be downloaded"));
+        assert!(!closed.to_string().contains("pip install"));
     }
 
     /// Review 2026-11-29: the role line said «a local, offline project workspace» at the protected level,

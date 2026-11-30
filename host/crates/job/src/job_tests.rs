@@ -7227,6 +7227,10 @@ fn output_that_is_not_utf8_is_read_to_its_end() {
 /// holds express and jest: the system text, the first user message, the offered tool table, and each
 /// guide the opening lists, as read_skill serves it.
 fn what_the_model_reads(level: &str) -> (String, String, Value, Vec<(String, String)>) {
+    what_the_model_reads_for(level, "node", BOARD_GAMES_REQUEST)
+}
+
+fn what_the_model_reads_for(level: &str, runtime: &str, request: &str) -> (String, String, Value, Vec<(String, String)>) {
     let dir = std::env::temp_dir().join(format!("earendel-reads-{level}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let manifest = dir.join("manifest.json");
@@ -7238,8 +7242,8 @@ fn what_the_model_reads(level: &str) -> (String, String, Value, Vec<(String, Str
         "mirror_manifest": manifest.to_string_lossy()}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
-    let mut board_games = contract("node");
-    board_games["request"] = s(BOARD_GAMES_REQUEST);
+    let mut board_games = contract(runtime);
+    board_games["request"] = s(request);
     let job = tool_job(board_games);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
@@ -7301,8 +7305,23 @@ pub(crate) const FENCE_TERMS: &[&str] = &[
 fn the_open_terminal_is_told_only_the_ordinary_commands() {
     let (system, user, tools, guides) = what_the_model_reads("open");
     let table = serde_json::to_string(&tools).unwrap();
-    let mut texts = vec![("system", system.clone()), ("user", user.clone()), ("tools", table.clone())];
-    texts.extend(guides.iter().map(|(name, body)| (name.as_str(), body.clone())));
+    let mut texts = vec![("system".to_string(), system.clone()), ("user".to_string(), user.clone()), ("tools".to_string(), table.clone())];
+    texts.extend(guides.iter().map(|(name, body)| (name.clone(), body.clone())));
+    for (fenced, _) in crate::developer_brief::OPEN_BRIEF_PASSAGES {
+        assert!(crate::developer_brief::BRIEF_INSTRUCTION.contains(fenced), "the brief's passage is gone: {fenced}");
+    }
+    // What the brief (a model call before the job) reads at the open level.
+    for runtime in ["node", "python", "rust", "shell"] {
+        let brief = crate::developer_brief::brief_messages_for(&json!("Write the program the person asked for."), &json!(runtime), &Value::Null, None, true).unwrap();
+        texts.push((format!("{runtime} brief"), brief.to_string()));
+    }
+    // The other runtimes' openings too (their checks, Rust's and Python's passages, the shell rules).
+    for (runtime, request) in [("python", "Read sales.csv with pandas and print the total per month, with tests."), ("rust", "A Rust CLI with clap that counts words, with tests."), ("shell", "A shell script that renames photos by date.")] {
+        let (system, user, tools, _) = what_the_model_reads_for("open", runtime, request);
+        texts.push((format!("{runtime} system"), system));
+        texts.push((format!("{runtime} user"), user));
+        texts.push((format!("{runtime} tools"), serde_json::to_string(&tools).unwrap()));
+    }
     let mut found = Vec::new();
     for (what, text) in &texts {
         for term in FENCE_TERMS {
@@ -7349,7 +7368,7 @@ fn an_install_without_network_is_told_of_the_local_copy() {
         let ws = MemWs::with(&[("main.js", "\n")]);
         let job = level_job(&ws, level, "node");
         *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": stderr, "backend": level}));
-        *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true}, "mirror_manifest": dir.join("manifest.json").to_string_lossy()}));
+        *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true}, "versions": {"python3": "Python 3.12.12"}, "mirror_manifest": dir.join("manifest.json").to_string_lossy()}));
         let cancel = Flag::default();
         let h = host(&ws, &cancel, None, None, None);
         block(job.init(&h, Value::Null)).unwrap();

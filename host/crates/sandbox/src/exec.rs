@@ -729,11 +729,9 @@ impl Sandbox {
         }
         if request.open {
             // The person's own shell environment (crate::terminal::open_environment: their PATH,
-            // HOME and tool settings, as their Terminal has them); only the test ports and what the
-            // caller sets are added.
-            let ports = environment.iter().find(|(k, _)| k == TEST_PORTS_ENV).cloned();
+            // HOME and tool settings, as their Terminal has them); only what the caller sets is added.
+            // A fenced run's lease, if one was handed over, is not named (2026-11-30).
             environment = crate::terminal::open_environment();
-            environment.extend(ports);
         }
         for (key, value) in &request.env_set {
             set(&mut environment, key, value.clone());
