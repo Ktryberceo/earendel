@@ -249,6 +249,12 @@ enum FirstRunCheck {
         expect(e.heading == say("Preparazione interrotta.", "Setup stopped."), "fail heading: \(e.heading)")
         expect(e.error == say("Non ho completato il passo «La tua chat». Puoi riprovare: quello che è già scaricato resta.",
                               "I did not complete the step “Your chat”. You can try again: what is already downloaded stays."), "default error: \(e.error ?? "-")")
+        expect(setupText("LM Studio usa 38 GB di memoria: chiudi LM Studio e premi Riprova.") ==
+               say("LM Studio usa 38 GB di memoria: chiudi LM Studio e premi Riprova.",
+                   "LM Studio is using 38 GB of memory: quit LM Studio and click Try again."), "memory holder and action")
+        expect(setupText("La porta 47321, che serve a Earendel, è usata da un altro processo: nginx (pid 42): chiudi quel programma e premi Riprova.") ==
+               say("La porta 47321, che serve a Earendel, è usata da un altro processo: nginx (pid 42): chiudi quel programma e premi Riprova.",
+                   "Port 47321, which Earendel needs, is used by another process: nginx (pid 42): quit that program and click Try again."), "listener and action")
         // Every line mac-setup.sh and prepare-models can show has its English.
         let lines = ["Controllo questo Mac.", "Preparo il motore dei modelli.", "Preparo i modelli di Arc.", "Avvio la chat.",
                      "Configuro la chat e verifico i collegamenti.", "Preparo la ricerca web.", "Earendel è pronto.", "Ricerca web pronta.",
@@ -264,6 +270,7 @@ enum FirstRunCheck {
                      "Arc Medium (Gemma 4 26B-A4B) non è pronto in questo avvio: bad file. Intanto rispondo con Arc Light (Qwen3.5 4B).",
                      "Arc Medium (Gemma 4 26B-A4B) si scarica in background: intanto rispondo con Arc Light (Qwen3.5 4B), poi Arc Medium prende il suo posto da solo.",
                      "Arc Light ha bisogno di 11.0 GB liberi per caricarsi; macOS ne ha liberi 6.4 adesso.",
+                     "LM Studio usa 38 GB di memoria: chiudi LM Studio per fare spazio ad Arc.",
                      "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.",
                      "Arc Light ha bisogno di 14,2 GB, più dei 9,2 che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per Arc Light un modello più piccolo, poi premi Riprova.",
                      "Arc Light does not fit in memory with what the Mac has open now (it needs 9.4 GB including the margin, macOS has 5.1 free). Chiudi le app che usano più memoria e premi Riprova.",

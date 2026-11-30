@@ -141,7 +141,7 @@ class HostSelection(unittest.TestCase):
         harness = ['set -euo pipefail', f'SCRIPT_DIR={self.scripts}', f'ROOT={self.tmp}/root',
                    f'PYTHON_VERSION={platform.python_version()}', line('PYTHON_BIN'),
                    line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT'), line('HOST_BIN'), line('SETUP_BIN')]
-        for name in ('note', 'failure', 'again', 'module_is_up', 'task_host', 'chat_mode', 'engine_port', 'ensure_task_loop'):
+        for name in ('note', 'failure', 'again', 'module_is_up', 'task_host', 'chat_mode', 'engine_port', 'task_listener_is_ours', 'ensure_task_loop'):
             harness.append(function(name))
         # Any helper chat_mode may call (an earlier version probed Docker here).
         for name in re.findall(r'^([a-z_]+)\(\) \{', SETUP, re.M):
@@ -304,6 +304,18 @@ class HostSelection(unittest.TestCase):
         self.assertNotIn('ENGINELAUNCH', SETUP)
         self.assertNotIn('python3 -', function('ensure_task_loop') + function('ensure_engine'))
 
+    def test_a_foreign_listener_with_a_host_name_in_its_arguments_survives(self):
+        with subprocess.Popen([sys.executable, '-m', 'http.server', str(self.port),
+                               '--bind', '127.0.0.1', '--directory', '/tmp/task_loop.py'],
+                              stderr=subprocess.DEVNULL) as listener:
+            try:
+                self.wait_listener(listener.pid)
+                result = self.run_setup(code=1)
+                self.assertIn(f'(pid {listener.pid})', result.stderr)
+                self.assertIsNone(listener.poll())
+            finally:
+                listener.terminate()
+
     def test_another_program_on_the_port_is_never_stopped(self):
         with socket.socket() as other:
             other.bind(('127.0.0.1', self.port))
@@ -318,8 +330,24 @@ class HostSelection(unittest.TestCase):
         holder = subprocess.run(['ps', '-p', str(os.getpid()), '-o', 'comm='], capture_output=True,
                                 text=True).stdout.strip().rsplit('/', 1)[-1]
         self.assertEqual(failed, f'EARENDEL_FAILURE\tLa porta {self.port}, che serve a Earendel, è usata da un '
-                                 f'altro processo: {holder} (pid {os.getpid()}). Chiudi quel programma e '
+                                 f'altro processo: {holder} (pid {os.getpid()}): chiudi quel programma e '
                                  'avvia di nuovo Earendel.')
+
+
+class ExternalOllama(unittest.TestCase):
+    def test_using_external_ollama_preserves_its_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'rewrote-settings'
+            (root / 'install-ollama-limits.sh').write_text('touch "$SCRIPT_DIR/rewrote-settings"')
+            parts = [f'export SCRIPT_DIR="{root}"', 'OLLAMA_APP="$SCRIPT_DIR"',
+                     'phase() { :; }', 'model_engine() { echo ollama; }',
+                     'record_engine_port() { :; }', 'engine_url() { echo http://unused; }',
+                     'curl() { return 0; }', function('ensure_ollama'), 'ensure_ollama']
+            result = subprocess.run(['/bin/bash', '-eu', '-c', '\n'.join(parts)],
+                                    env={'PATH': '/usr/bin:/bin', 'HOME': directory}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(marker.exists())
 
 
 class TryAgainWording(unittest.TestCase):
@@ -708,7 +736,7 @@ class MemoryCheck(unittest.TestCase):
                     '  *) exit 9 ;;\nesac\n')
                 (scripts / 'earendel-engine').chmod(0o755)
             script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('failure'), function('note'),
-                                 function('model_engine'), function('check_memory'), 'check_memory', 'echo went-on'])
+                                 function('model_engine'), function('engine_port'), function('engine_url'), function('check_memory'), 'check_memory', 'echo went-on'])
             return subprocess.run(['/bin/bash', '-c', script], env={'PATH': f'{fake_bin}:/usr/bin:/bin', 'HOME': str(temp)},
                                   capture_output=True, text=True, timeout=30)
 
@@ -730,6 +758,14 @@ class MemoryCheck(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), (output, result.stderr))
         self.assertEqual(self.run_check('small 8 14', engine='ollama').stdout.strip(), 'went-on')
         self.assertEqual(self.run_check('small 8 14', binary=False).stdout.strip(), 'went-on')
+
+    def test_the_first_memory_warning_names_the_other_model_server(self):
+        result = self.run_check('tight 11.0 6.4 38 LM Studio', fits_code=0)
+        self.assertEqual(result.stdout.strip(), 'went-on')
+        event = next(row.removeprefix('EARENDEL_SETUP ') for row in result.stderr.splitlines() if row.startswith('EARENDEL_SETUP '))
+        self.assertEqual(json.loads(event)['detail'], 'LM Studio usa 38 GB di memoria: chiudi LM Studio per fare spazio ad Arc.')
+        again = self.run_check('tight 11.0 6.4 38 LM Studio', fits_code=0, engine_up=True)
+        self.assertIn(json.loads(event)['detail'], again.stderr)
 
     def test_a_mac_that_fits_with_too_little_free_now_is_warned_and_goes_on(self):
         result = self.run_check('tight 11.0 6.4', fits_code=0)

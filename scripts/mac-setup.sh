@@ -121,7 +121,7 @@ default_model_engine
 # the person's reserve (`earendel-engine fits`, plan::mac_fits); anything but a clear «small» (no
 # engine, Ollama chosen, an older engine) lets the setup go on.
 check_memory() {
-  local answer have need
+  local answer have need holder used
   [ "$(model_engine)" = embedded ] || return 0
   answer="$("${SCRIPT_DIR}/earendel-engine" fits 2>/dev/null || true)"
   if [[ "$answer" =~ ^small\ ([0-9]+)\ ([0-9]+)$ ]]; then
@@ -132,15 +132,20 @@ check_memory() {
   fi
   # Light fits this Mac but not the memory free now (the engine's own reading and margin): said
   # before the download, which goes on; the engine loads Light once the apps leave it room.
-  if [[ "$answer" =~ ^tight\ ([0-9.]+)\ ([0-9.]+)$ ]]; then
-    # A start with the engine already up (Riprova, a relaunch): Arc's own loaded models take that
-    # memory, so the apps are not to blame and nothing is said.
-    if curl -sf --max-time 2 "$(engine_url)/api/version" 2>/dev/null | grep -q '"engine"'; then
-      return 0
-    fi
+  if [[ "$answer" =~ ^tight\ ([0-9.]+)\ ([0-9.]+)(\ ([0-9]+)\ (LM\ Studio|llama-server|Ollama))?$ ]]; then
     need="${BASH_REMATCH[1]}"
     have="${BASH_REMATCH[2]}"
-    note "EARENDEL_SETUP {\"stage\":\"check\",\"phase\":\"warning\",\"message\":\"Arc Light ha bisogno di ${need} GB liberi per caricarsi; macOS ne ha liberi ${have} adesso.\",\"detail\":\"Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.\"}"
+    used="${BASH_REMATCH[4]:-}"
+    holder="${BASH_REMATCH[5]:-}"
+    # When only Arc's own models are known to be loaded, a relaunch needs no warning.
+    if [ -z "$holder" ] && curl -sf --max-time 2 "$(engine_url)/api/version" 2>/dev/null | grep -q '"engine"'; then
+      return 0
+    fi
+    if [ -n "$holder" ]; then
+      note "EARENDEL_SETUP {\"stage\":\"check\",\"phase\":\"warning\",\"message\":\"Arc Light ha bisogno di ${need} GB liberi per caricarsi; macOS ne ha liberi ${have} adesso.\",\"detail\":\"${holder} usa ${used} GB di memoria: chiudi ${holder} per fare spazio ad Arc.\"}"
+    else
+      note "EARENDEL_SETUP {\"stage\":\"check\",\"phase\":\"warning\",\"message\":\"Arc Light ha bisogno di ${need} GB liberi per caricarsi; macOS ne ha liberi ${have} adesso.\",\"detail\":\"Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.\"}"
+    fi
   fi
 }
 
@@ -228,6 +233,22 @@ chat_mode() {
   return 1
 }
 
+# Match the host executable, or the old bundled script run directly by Python.
+# A matching filename in another program's arguments is not ownership.
+task_listener_is_ours() {
+  local pid="$1" command executable script
+  command="$(ps -ww -p "$pid" -o args= 2>/dev/null)" || return 1
+  executable="$(ps -ww -p "$pid" -o comm= 2>/dev/null)" || return 1
+  if [ "$command" = "$HOST_BIN" ] && [ "$executable" -ef "$HOST_BIN" ]; then return 0; fi
+  case "${executable##*/}" in
+    Python|python|python3|python3.[0-9]*)
+      for script in "$HOST_BIN" "${SCRIPT_DIR}/task_loop.py"; do
+        case "$command" in "$executable $script"|"$executable -B $script") return 0 ;; esac
+      done ;;
+  esac
+  return 1
+}
+
 ensure_task_loop() {
   task_host >/dev/null || return 1
   if [ ! -x "$SETUP_BIN" ]; then
@@ -250,34 +271,32 @@ ensure_task_loop() {
       fi ;;
   esac
   # Only replace the known Earendel listener; never kill an unrelated port user.
-  local pid command holder retry replaced=""
+  local pid holder retry replaced="" i
   for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
-    command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
-    # Gone between lsof and ps (an old host finishing its own exit): nothing holds the port.
-    [ -n "$command" ] || continue
-    case "$command" in
-      *task_loop.py*|*/earendel-host|*/earendel-host\ *)
-        kill -TERM "$pid" 2>/dev/null || true
-        replaced="${replaced} ${pid}" ;;
-      *)
-        # A failure the window shows: which program, its pid and how to try again.
-        holder="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
-        holder="${holder##*/}"
-        [ -n "$holder" ] || holder="?"
-        retry="$(again)"
-        failure "La porta ${TASK_PORT}, che serve a Earendel, è usata da un altro processo: ${holder} (pid ${pid}). Chiudi quel programma e ${retry}."
-        return 1 ;;
-    esac
+    if task_listener_is_ours "$pid"; then
+      replaced="${replaced} ${pid}"
+    else
+      holder="$(ps -ww -p "$pid" -o comm= 2>/dev/null || true)"
+      [ -n "$holder" ] || continue
+      holder="${holder##*/}"
+      retry="$(again)"
+      failure "La porta ${TASK_PORT}, che serve a Earendel, è usata da un altro processo: ${holder} (pid ${pid}): chiudi quel programma e ${retry}."
+      return 1
+    fi
   done
-  # A host being replaced answers while it closes its chat: wait until it is gone (then stop only
-  # these Earendel pids), so the answer waited for below is the new host's.
-  local i=0
+  # A host being replaced still answers while it closes its chat.
   for pid in $replaced; do
+    task_listener_is_ours "$pid" || continue
+    kill -TERM "$pid" 2>/dev/null || true
+    i=0
     while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 80 ]; do
+      case "$(ps -p "$pid" -o stat= 2>/dev/null || true)" in ""|Z*) break ;; esac
       i=$((i + 1))
       sleep 0.25
     done
-    kill -KILL "$pid" 2>/dev/null || true
+    if [ "$i" -ge 80 ] && task_listener_is_ours "$pid"; then
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
   done
   local support="$SUPPORT"
   mkdir -p "$support"
@@ -404,14 +423,6 @@ ensure_ollama() {
     failure "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato."
     exit 1
   fi
-  local limits="${SCRIPT_DIR}/install-ollama-limits.sh"
-  if [ -f "$limits" ]; then
-    bash "$limits" >/dev/null
-    note "Ho messo un limite alla memoria, così il Mac resta usabile."
-  fi
-  export OLLAMA_CONTEXT_LENGTH="$EARENDEL_NUM_CTX"
-  export OLLAMA_MAX_LOADED_MODELS="$EARENDEL_MODEL_SLOTS"
-  export OLLAMA_KEEP_ALIVE=5m
   # Ollama serves on its own port, 11434: every caller reads it as the engine's address.
   record_engine_port 11434
   if curl -sf --max-time 3 "$(engine_url)/api/version" >/dev/null; then

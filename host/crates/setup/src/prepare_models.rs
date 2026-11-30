@@ -225,6 +225,36 @@ pub fn no_level(reason: &str) -> String {
     )
 }
 
+/// The largest external model server in the process table, for startup's low-memory message.
+pub fn competing_model_memory() -> Option<(&'static str, u64)> {
+    let own = std::fs::read_to_string(earendel_address::support_dir().join("engine/llama-server.pid")).ok();
+    let group = own.as_deref().and_then(|s| s.lines().next()?.parse().ok());
+    let out = std::process::Command::new("/bin/ps").args(["-wwaxo", "pgid=,rss=,comm="]).output().ok()?;
+    model_memory_holder(&String::from_utf8_lossy(&out.stdout), group)
+}
+
+/// A competing inference process using at least one GB of resident memory. ps reports KiB.
+fn model_memory_holder(rows: &str, own_router_group: Option<u32>) -> Option<(&'static str, u64)> {
+    rows.lines().filter_map(|line| {
+        let (group, rest) = line.trim().split_once(char::is_whitespace)?;
+        let (rss, command) = rest.trim_start().split_once(char::is_whitespace)?;
+        let group = group.parse::<u32>().ok()?;
+        let rss = rss.parse::<u64>().ok()?;
+        if Some(group) == own_router_group || rss < 1_000_000 { return None; }
+        let path = std::path::Path::new(command.trim());
+        let name = if path.components().any(|p| p.as_os_str() == "LM Studio.app") {
+            "LM Studio"
+        } else {
+            match path.file_name()?.to_str()? {
+                "llama-server" => "llama-server",
+                "ollama" => "Ollama",
+                _ => return None,
+            }
+        };
+        Some((name, rss))
+    }).max_by_key(|(_, rss)| *rss).map(|(name, rss)| (name, (rss * 1024 + 500_000_000) / 1_000_000_000))
+}
+
 /// `report(phase, message, detail, percent)` as the window reads it: one `EARENDEL_MODEL` line.
 fn print_report(phase: &str, message: &str, detail: &str, percent: Val) {
     let body = py::dict(vec![("phase", py::s(phase)), ("message", py::s(message)), ("detail", py::s(detail)), ("percent", percent)]);
@@ -303,6 +333,18 @@ fn clamp_percent(x: f64) -> Val {
 /// replace; defaults are the native behaviour.
 pub trait Prepare {
     fn config(&self) -> &Config;
+
+    fn memory_holder(&self) -> Option<(&'static str, u64)> {
+        competing_model_memory()
+    }
+
+    fn memory_failure(&self, fallback: String) -> String {
+        if let Some((name, gb)) = self.memory_holder() {
+            format!("{name} usa {gb} GB di memoria: chiudi {name} e premi Riprova.")
+        } else {
+            fallback
+        }
+    }
 
     fn resident(&self) -> Resident<'_>;
 
@@ -439,7 +481,7 @@ pub trait Prepare {
                 None => {}
             }
             if idle > LEVEL_IDLE_LOOKS {
-                return Err(runtime(no_level(reason)));
+                return Err(runtime(self.memory_failure(no_level(reason))));
             }
             self.sleep(2.0);
         }
@@ -585,6 +627,7 @@ pub trait Prepare {
         let light = label(LIGHT).unwrap_or(LIGHT);
         runtime(match self.never_fits(LIGHT) {
             Some((need, budget)) => too_big(light, need, budget),
+            None if reason.contains("memoria") || reason.contains("memory") => self.memory_failure(not_loaded(light, reason)),
             None => not_loaded(light, reason),
         })
     }

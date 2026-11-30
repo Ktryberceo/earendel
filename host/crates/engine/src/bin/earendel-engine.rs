@@ -259,6 +259,14 @@ fn engine_already_serving() -> Option<u16> {
     serde_json::from_slice::<Value>(&body).ok()?.get("engine").is_some().then_some(port)
 }
 
+// Keep the private router port away from both neighbours and our own public API until launch.
+fn reserve_router_port(preferred: u16) -> std::io::Result<std::net::TcpListener> {
+    match earendel_address::bind_from(preferred, 1) {
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => std::net::TcpListener::bind(("127.0.0.1", 0)),
+        result => result,
+    }
+}
+
 fn serve() -> i32 {
     // Impostazioni › Generale › Lingua: the engine's notes (cloud, memory, fallback) in the app's language.
     earendel_i18n::install();
@@ -273,7 +281,15 @@ fn serve() -> i32 {
     let store = Store::default_paths();
     let dir = engine_dir();
     let preset = dir.join("models.ini");
-    let router_port = env_port("EARENDEL_ENGINE_ROUTER_PORT", earendel_engine::ROUTER_PORT);
+    let preferred = env_port("EARENDEL_ENGINE_ROUTER_PORT", earendel_engine::ROUTER_PORT);
+    let reservation = match reserve_router_port(preferred) {
+        Ok(port) => port,
+        Err(error) => {
+            log(&format!("cannot reserve a port for llama-server: {error}"));
+            return 1;
+        }
+    };
+    let router_port = reservation.local_addr().expect("bound router socket").port();
     let bad = Arc::new(Mutex::new(BTreeSet::<PathBuf>::new()));
     let program = llama_server();
     if !program.is_file() {
@@ -492,6 +508,7 @@ fn serve() -> i32 {
     // TERM, then KILL after this: llama-server ends within a second when idle (log 2026-11-28); one
     // that does not must not keep tens of GB after Quit (release notes: everything stops in about 10 s).
     spec.stop_timeout = STOP_GRACE;
+    drop(reservation);
     let sup = Arc::new(Supervisor::start(spec));
     *status_slot.lock().unwrap() = Some(sup.clone());
     log(&format!("serving Ollama's API on 127.0.0.1:{}, llama.cpp {} router on {router_port}", facade.port(), earendel_engine::LLAMA_CPP_RELEASE));
@@ -651,7 +668,7 @@ fn main() {
             i32::from(!bad.is_empty())
         }
         // mac-setup.sh before any download: «ok»; «tight <GB Light needs with the margin> <GB macOS has
-        // free now>» when Light fits this Mac but not what is free now; «small <GiB this Mac has>
+        // free now> [<GB used> <competing model server>]» when Light fits this Mac but not what is free now; «small <GiB this Mac has>
         // <GiB of the smallest Mac sold that fits>» and exit 1 when Arc Light can never load here
         // (plan::mac_check). Light is the one this Mac would load: the catalog with the person's
         // «Usa per» file and the level the budget picks, as `serve` builds it. Unknown memory: «ok».
@@ -671,7 +688,9 @@ fn main() {
                     1
                 }
                 Some(earendel_engine::plan::MacCheck::Tight { need_gb, available_gb }) => {
-                    println!("tight {need_gb:.1} {available_gb:.1}");
+                    let holder = earendel_setup::prepare_models::competing_model_memory()
+                        .map(|(name, gb)| format!(" {gb} {name}")).unwrap_or_default();
+                    println!("tight {need_gb:.1} {available_gb:.1}{holder}");
                     0
                 }
                 _ => {
@@ -710,6 +729,15 @@ mod tests {
     use super::*;
     use earendel_engine::catalog::{Entry, Role};
     use earendel_engine::store::sha256_hex;
+
+    #[test]
+    fn a_foreign_router_listener_is_left_on_its_port() {
+        let other = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let first = other.local_addr().unwrap().port();
+        let chosen = reserve_router_port(first).unwrap();
+        assert_ne!(chosen.local_addr().unwrap().port(), first);
+        assert!(std::net::TcpStream::connect(("127.0.0.1", first)).is_ok());
+    }
 
     /// A model in Earendel's own store whose weights do not match their pinned SHA-256: the file is
     /// removed, so the model no longer resolves and the next pull downloads it again.

@@ -23,11 +23,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The launcher inside the bundled folder; also the marker of a leftover child's command line.
 /// The uploads Open WebUI sends to transcription (its default is audio/* and video/webm): there the
 /// host's media reader reads a recording or a video (scripts/open_webui_serve.py).
 pub const UPLOAD_MEDIA_TYPES: [&str; 5] = ["audio/*", "video/mp4", "video/quicktime", "video/x-m4v", "video/webm"];
 
+/// The launcher inside the bundled folder.
 pub const LAUNCHER: &str = "serve.py";
 /// Keys copied from Earendel's `.env` (the Docker service read the whole file; Postgres is gone).
 pub const ENV_KEYS: [&str; 4] = ["WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI_ADMIN_PASSWORD", "WEBUI_ADMIN_NAME"];
@@ -485,7 +485,6 @@ impl Config {
             log: self.log(),
             pid_file: self.data.join("open-webui.pid"),
             port: self.port,
-            marker: self.bundle.join(LAUNCHER).display().to_string(),
             backoff: Duration::from_secs(1),
             max_backoff: Duration::from_secs(30),
             healthy_after: Duration::from_secs(60),
@@ -513,8 +512,6 @@ pub struct Spec {
     pub log: PathBuf,
     pub pid_file: PathBuf,
     pub port: u16,
-    /// Text a leftover child's command line contains (it is stopped only then).
-    pub marker: String,
     pub backoff: Duration,
     pub max_backoff: Duration,
     pub healthy_after: Duration,
@@ -546,12 +543,26 @@ pub enum Owner {
     Other { pid: i32, name: String },
 }
 
-fn command_of(pid: i32) -> String {
+fn process_field(pid: i32, field: &str) -> String {
     earendel_child::command("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "command="])
+        .args(["-ww", "-p", &pid.to_string(), "-o", field])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
+}
+
+fn is_leftover(spec: &Spec, pid: i32) -> bool {
+    if pid <= 1 || unsafe { libc::getpgid(pid) } != pid { return false; }
+    let exe = process_field(pid, "comm=");
+    let args = spec.args.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
+    let command = process_field(pid, "command=");
+    // A framework Python can exec Python.app, changing argv[0]; its script and every argument must match.
+    let same_program = !exe.is_empty() && (Path::new(&exe) == spec.program ||
+        std::fs::canonicalize(&exe).ok().is_some_and(|path| Some(path) == std::fs::canonicalize(&spec.program).ok()));
+    let framework_python = exe.ends_with("/Python.app/Contents/MacOS/Python") &&
+        spec.program.file_name().is_some_and(|n| n.to_string_lossy().starts_with("python"));
+    (same_program || framework_python) &&
+        (command == format!("{} {args}", spec.program.display()) || command == format!("{exe} {args}"))
 }
 
 /// The owner of `port`'s listening sockets: `group` is the chat's process group, `None` when no
@@ -592,8 +603,8 @@ pub fn owner_from(mut listeners: impl FnMut() -> Vec<i32>, in_use: impl Fn() -> 
     for pid in pids {
         let pgid = unsafe { libc::getpgid(pid) };
         if group.is_none() || pgid < 0 || Some(pgid) != group {
-            let command = command_of(pid);
-            let name = command.split_whitespace().next().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
+            let exe = process_field(pid, "comm=");
+            let name = exe.rsplit('/').next().unwrap_or("").to_string();
             return Owner::Other { pid, name: if name.is_empty() { crate::language::tr("un programma").into() } else { name } };
         }
     }
@@ -603,9 +614,11 @@ pub fn owner_from(mut listeners: impl FnMut() -> Vec<i32>, in_use: impl Fn() -> 
 /// What the person reads when another program holds the chat's port.
 pub fn refusal(port: u16, owner: &Owner) -> Option<String> {
     match owner {
+        Owner::Other { pid, name } if name != "com.docker.backend" => Some(crate::language::trf!(
+            "Chiudi {} (pid {}) per liberare la porta {} della chat, poi riapri Earendel.", name, pid, port
+        )),
         Owner::Other { pid, name } => Some(crate::language::trf!(
-            "La porta {} della chat è occupata da {} (pid {}), non dalla chat di Earendel. \
-             Di solito è il vecchio contenitore Docker earendel-open-webui: fermalo in Docker Desktop, poi riapri Earendel.",
+            "Libera la porta {} della chat in Docker Desktop ({} pid {}, controlla il contenitore earendel-open-webui), poi riapri Earendel.",
             port,
             name,
             pid
@@ -641,13 +654,12 @@ fn clear_leftover(spec: &Spec) {
         return;
     };
     let _ = std::fs::remove_file(&spec.pid_file);
-    if pid <= 1 || !alive(pid) {
-        return;
-    }
-    let command = earendel_child::command("/bin/ps").args(["-p", &pid.to_string(), "-o", "command="]).output();
-    let ours = command.map(|o| String::from_utf8_lossy(&o.stdout).contains(&spec.marker)).unwrap_or(false);
-    if !ours {
-        return;
+    stop_leftover(spec, pid);
+}
+
+fn stop_leftover(spec: &Spec, pid: i32) -> bool {
+    if !is_leftover(spec, pid) {
+        return false;
     }
     note(&spec.log, &format!("stopping the chat left by an earlier start (pid {pid})"));
     kill_group(pid, libc::SIGTERM);
@@ -655,9 +667,10 @@ fn clear_leftover(spec: &Spec) {
     while alive(pid) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
-    if alive(pid) {
+    if is_leftover(spec, pid) {
         kill_group(pid, libc::SIGKILL);
     }
+    true
 }
 
 fn rotate(log: &Path) {
@@ -709,12 +722,7 @@ impl Supervisor {
             if port_in_use(spec.port) {
                 let held = owner(spec.port, None);
                 if let Owner::Other { pid, .. } = &held {
-                    if *pid > 1 && command_of(*pid).contains(&spec.marker) {
-                        note(&spec.log, &format!("stopping a chat left on port {} (pid {pid})", spec.port));
-                        kill_group(*pid, libc::SIGTERM);
-                        if self.pause(Duration::from_secs(1)) {
-                            return;
-                        }
+                    if stop_leftover(&spec, *pid) {
                         continue;
                     }
                 }

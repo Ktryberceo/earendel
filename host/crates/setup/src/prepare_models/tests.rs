@@ -16,6 +16,7 @@ type PullFn = Box<dyn Fn(&str) -> PyResult<()>>;
 /// The module with its functions replaceable, as `patch.object` does.
 #[derive(Default)]
 struct Fake {
+    holder: Option<(&'static str, u64)>,
     url: String,
     config: Option<Config>,
     installed: RefCell<VecDeque<PyResult<Models>>>,
@@ -87,6 +88,8 @@ impl Fake {
 }
 
 impl Prepare for Fake {
+    fn memory_holder(&self) -> Option<(&'static str, u64)> { self.holder }
+
     fn config(&self) -> &Config {
         self.config.as_ref().unwrap()
     }
@@ -1170,4 +1173,21 @@ fn test_looks_the_engine_cannot_answer_are_not_idle() {
     fake.loaded = Some(vec![]);
     fake.prepare().unwrap();
     assert_eq!(fake.reports.borrow().last().unwrap().1, "Arc Medium (Qwen3.8 27B) pronto.");
+}
+
+#[test]
+fn identifies_the_foreign_model_server_with_the_most_resident_memory() {
+    let rows = "20 48000000 /Applications/Earendel.app/Contents/Resources/llama-server\n22 37000000 /Applications/LM Studio.app/Contents/Frameworks/llama-server\n23 10000000 /opt/bin/llama-server";
+    assert_eq!(model_memory_holder(rows, Some(20)), Some(("LM Studio", 38)));
+    assert_eq!(model_memory_holder("23 17000000 /opt/bin/llama-server", None), Some(("llama-server", 17)));
+    assert_eq!(model_memory_holder("23 1234 /opt/bin/llama-server", None), None);
+}
+
+#[test]
+fn a_startup_blocked_by_another_loaded_model_names_it_and_the_action() {
+    let mut fake = Fake::new(&closed_url());
+    fake.holder = Some(("LM Studio", 38));
+    assert_eq!(fake.light_not_loaded("Arc Light non entra in memoria").message,
+               "LM Studio usa 38 GB di memoria: chiudi LM Studio e premi Riprova.");
+    assert!(fake.light_not_loaded("bad file").message.contains("bad file"));
 }
