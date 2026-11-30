@@ -624,7 +624,7 @@ pub fn route_rows(routing: &[(super::state::RouteKey, Value)], active: &[String]
                 "id": format!("chat:{id}"),
                 "chat_id": chat,
                 "role_text": "Arc",
-                "goal": "",
+                "goal": pick("Legge la richiesta", "Reading the request"),
                 "model": "",
                 "model_text": "",
                 "status": "working",
@@ -1197,6 +1197,7 @@ mod tests {
         assert_eq!(rows[0]["elapsed_ms"], json!(1000));
         assert!(!rows[0]["last_step"]["text"].as_str().unwrap().is_empty(), "{rows:?}");
         assert_eq!(rows[0]["stoppable"], json!(false));
+        assert_eq!(rows[0]["goal"], json!("Reading the request"), "its card has a title");
         assert!(route_rows(&routing, &[], None, 11.0).is_empty());
     }
 
