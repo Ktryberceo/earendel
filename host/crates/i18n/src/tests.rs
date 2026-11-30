@@ -557,11 +557,6 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/chat_agent.rs", "che stampa"),
     ("host/src/chat_agent.rs", "che restituisce"),
     ("host/src/chat_agent.rs", "che output"),
-    // A request to resume interrupted work (chat_agent::resume_request), matched whole.
-    ("host/src/chat_agent.rs", "puoi "),
-    ("host/src/chat_agent.rs", " per favore"),
-    ("host/src/chat_agent.rs", "completa il lavoro"),
-    ("host/src/chat_agent.rs", "continua il progetto"),
     ("host/src/lessons.rs", "ancora niente"),
     ("host/src/lessons.rs", "non va"),
     ("host/src/lessons.rs", "non funziona"),
