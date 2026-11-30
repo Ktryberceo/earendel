@@ -493,19 +493,19 @@ impl SlotCache {
 
     /// Chats idle for longer than the cache's idle time are saved, while their slot is free.
     pub fn save_idle(&self, router_port: u16) -> Vec<String> {
-        let due: Vec<(String, usize)> = {
-            let mut st = self.state();
-            let due: Vec<_> = st.unsaved.iter()
-                .flat_map(|(id, slots)| slots.iter().filter(|(_, u)| u.at.elapsed() >= self.idle).map(move |(slot, _)| (id.clone(), *slot)))
-                .filter(|(id, slot)| !st.active.get(id).is_some_and(|m| m.contains_key(slot)))
-                .collect();
-            // An arriving request must not replace the KV while the reaper writes it.
-            for (id, slot) in &due {
-                st.active.entry(id.clone()).or_default().insert(*slot, Active { turn: Turn::default(), invalidated: false });
-            }
-            due
-        };
+        let due: Vec<(String, usize)> = self.state().unsaved.iter()
+            .flat_map(|(id, slots)| slots.iter().filter(|(_, u)| u.at.elapsed() >= self.idle).map(move |(slot, _)| (id.clone(), *slot)))
+            .collect();
         due.into_iter().filter_map(|(id, slot)| {
+            {
+                let mut st = self.state();
+                let still_due = st.unsaved.get(&id).and_then(|slots| slots.get(&slot)).is_some_and(|u| u.at.elapsed() >= self.idle);
+                if !still_due || st.active.get(&id).is_some_and(|m| m.contains_key(&slot)) || st.queue.get(&id).is_some_and(|q| !q.is_empty()) {
+                    return None;
+                }
+                // Reserve only the slot being saved. Other models may start immediately.
+                st.active.entry(id.clone()).or_default().insert(slot, Active { turn: Turn::default(), invalidated: false });
+            }
             let line = self.save_unsaved(router_port, &id, slot, false);
             self.finished(&mut self.state(), &id, slot);
             line
