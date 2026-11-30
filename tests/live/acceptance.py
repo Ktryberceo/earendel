@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import getpass
+import pathlib
 import hashlib
 import html
 import json
@@ -170,6 +171,14 @@ class Client:
         self.token = self.call("/api/v1/auths/signin", {"email": email, "password": password}, web=True)[
             "token"
         ]
+        self.connect()
+
+    def use_session(self, token):
+        """A session the app's own tool minted on this Mac (`earendel-setup session-token`): no password."""
+        self.token = token.strip()
+        self.connect()
+
+    def connect(self):
         self.socket.connect(
             self.web, auth={"token": self.token}, socketio_path="ws/socket.io", transports=["polling"]
         )
@@ -551,11 +560,15 @@ def main(argv=None):
     client = Client()
     rows = []
     try:
-        email = os.environ.get("EARENDEL_TEST_EMAIL") or input("Local test account email: ")
-        password = os.environ.get("EARENDEL_TEST_PASSWORD") or getpass.getpass(
-            "Local test account password: "
-        )
-        client.signin(email, password)
+        token_file = os.environ.get("EARENDEL_TEST_TOKEN_FILE")
+        if token_file:
+            client.use_session(pathlib.Path(token_file).read_text())
+        else:
+            email = os.environ.get("EARENDEL_TEST_EMAIL") or input("Local test account email: ")
+            password = os.environ.get("EARENDEL_TEST_PASSWORD") or getpass.getpass(
+                "Local test account password: "
+            )
+            client.signin(email, password)
         for case, lang in selection:
             row = run_case(client, case, lang, folder / (case["id"] + "-" + lang), prefix, args.model)
             rows.append(row)
