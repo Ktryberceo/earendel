@@ -212,7 +212,11 @@ impl<'e> Rt<'e> {
         let job = std::cell::RefCell::new(Value::Null);
         let cell = self.env.new_dict()?;
         let key = py::str_of(&self.item(turn, "message_id")?);
-        let outcome = self.wait_in_line(lp, turn, &key).and_then(|_| self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell));
+        // Every text of this job (its steps, its answer, a stop or a failure) in the request's language.
+        let contract = self.get(turn, "developer_contract")?;
+        let request = if py::is_dict(&contract) { py::str_of(&py::dget(&contract, "request")?) } else { String::new() };
+        let outcome = self.wait_in_line(lp, turn, &key)
+            .and_then(|_| super::answer::in_request_language(&request, || self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell)));
         // The live view refreshes from the job's start; whatever ended the body, it stops before the
         // terminal message so a late refresh never covers it.
         let live = self.get(turn, "developer_live")?;
@@ -220,7 +224,7 @@ impl<'e> Rt<'e> {
             let _ = self.sync(&live, Some("close"), vec![]);
         }
         let job = job.into_inner();
-        let handled: R<()> = match outcome {
+        let handled: R<()> = super::answer::in_request_language(&request, || match outcome {
             Ok(Ended::Done) => Ok(()),
             Err(RtErr::Cancelled) => (|| {
                 if py::truthy(&job) {
@@ -251,7 +255,7 @@ impl<'e> Rt<'e> {
                 self.update(turn, vec![("outcome", s("fallita")), ("phase", s("fallita")), ("notice", s(&text)), ("settled", json!(true))])
             })(),
             Err(other) => Err(other),
-        };
+        });
         let cleanup = (|| -> R<()> {
             self.set(turn, "developer_cleanup", json!(true))?;
             if py::truthy(&job) {
@@ -632,7 +636,7 @@ impl<'e> Rt<'e> {
         let root = project_dir.as_deref().filter(|d| !d.is_empty()).map(|d| super::local_dir(d, &std::env::var("HOME").unwrap_or_default()));
         let still_there = |path: &str| root.as_ref().is_none_or(|r| r.join(path).exists());
         let cargo_run = super::cargo_run(&rows);
-        let example = super::delivery_example(&rows, &still_there);
+        let example = super::delivery_run(&rows, &still_there);
         let acceptance = self.get(&result_ref, "acceptance")?;
         let files = self.get(&result_ref, "delivered_files")?;
         // The job's own mode when it says it: a run-only contract on an empty project made files.

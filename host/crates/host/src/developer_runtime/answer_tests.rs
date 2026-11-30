@@ -225,14 +225,17 @@ fn a_program_job_answers_with_its_one_command_and_what_failed() {
                 summary: &json!("Created main.sh.\n\n- Source: $HOME/Documents."), acceptance: &accepted, more_facts: vec![], more_details: vec![], sources: None,
             };
             let (text, head) = answer(&d, &story());
+            // Live 2026-11-30 (the change «Look inside subfolders too…»): a failed command printed whole in
+            // the body. A command Arc ran is a detail; that some did not succeed is the fact, counted.
             let done = if english {
-                "Done. It is a command-line program in shell. To use it: `bash main.sh` in the project folder.\n\n- `bash main.sh`: exit -9\n\n"
+                "Done. It is a command-line program in shell. To use it: `bash main.sh` in the project folder.\n\n- Commands Arc ran that did not succeed: 1 of 2 (they are in «What Arc did»).\n\n"
             } else {
-                "Fatto. È un programma da riga di comando in shell. Per usarlo: `bash main.sh` nella cartella del progetto.\n\n- `bash main.sh`: uscita -9\n\n"
+                "Fatto. È un programma da riga di comando in shell. Per usarlo: `bash main.sh` nella cartella del progetto.\n\n- Comandi eseguiti da Arc non riusciti: 1 su 2 (sono in «Cosa ha fatto Arc»).\n\n"
             };
             assert_eq!(head, done, "{text}");
             shaped(&text, &head, if english { "What Arc did · 2 steps" } else { "Cosa ha fatto Arc · 2 passi" });
             assert!(text.contains(&format!("```\ncd {DIR}\nbash main.sh\n```")) && text.contains("bash tests/backup_test.sh"), "{text}");
+            assert!(text[head.len()..].contains("`bash main.sh`: ") && text[head.len()..].contains("-9"), "the failed run is in the details: {text}");
             assert!(!text.contains("[progetto.zip]"), "the ZIP is the chip, not a link: {text}");
         });
     }
@@ -273,6 +276,17 @@ fn a_change_job_says_what_the_person_must_know_first() {
     }
 }
 
+/// Live 2026-11-30 (dist-alpha-ac85df72, «Fammi una pagina web con un conto alla rovescia…»): one model
+/// turn of 2 min 36 s, then write_file and finish; the line said «2 steps · 3 s», the time from the first
+/// call to the last. The line's time runs from the request (the turn's `started_at`) to the delivery.
+#[test]
+fn the_job_line_says_the_time_from_the_request_to_the_delivery() {
+    let state = story();
+    let started = crate::chat_agent::support::monotonic() - 162.0;
+    let line = earendel_i18n::in_english(|| state.job_line_from(Some(started)));
+    assert_eq!(line, "What Arc did · 2 steps · 2 min 42 s", "{line}");
+}
+
 /// A command's output that holds a `<details>` cannot open or close the line's block.
 #[test]
 fn nothing_inside_the_line_can_end_it() {
@@ -282,4 +296,89 @@ fn nothing_inside_the_line_can_end_it() {
     assert_eq!(answer::compose(&["Fatto.".into()], &[], "Cosa ha fatto Arc", &[String::new()]), "Fatto.", "no empty block");
     assert_eq!(answer::job_line(1, Some(172.4)), "Cosa ha fatto Arc · 1 passo · 2 min 52 s");
     assert_eq!(earendel_i18n::in_english(|| answer::job_line(6, Some(52.0))), "What Arc did · 6 steps · 52 s");
+}
+
+/// Live 2026-11-30 (dist-alpha-ac85df72): «Fammi una pagina web con un conto alla rovescia per Capodanno.»
+/// was answered «Done. Open the file index.html…» in the English app. The job's texts follow the request's
+/// language for that turn (the brief's own `request_language`); a request that shows none keeps the app's.
+#[test]
+fn a_job_answers_in_the_language_of_its_request() {
+    let italian = "Fammi una pagina web con un conto alla rovescia per Capodanno.";
+    let line = earendel_i18n::in_english(|| answer::in_request_language(italian, || answer::job_line(2, Some(162.0))));
+    assert_eq!(line, "Cosa ha fatto Arc · 2 passi · 2 min 42 s");
+    let english = "Write a shell script that backs up my Documents folder to a dated zip on the Desktop.";
+    let line = earendel_i18n::in_language(false, || answer::in_request_language(english, || answer::job_line(1, None)));
+    assert_eq!(line, "What Arc did · 1 step");
+    let neither = "ok";
+    assert_eq!(earendel_i18n::in_english(|| answer::in_request_language(neither, || answer::job_line(0, None))), "What Arc did", "the app's language");
+}
+
+/// Live 2026-11-30 (dist-alpha-ac85df72, «Write a Python script that prints the ten largest files in a folder
+/// I give it»): the answer said «To use it: `python3 main.py`», which stops with «the following arguments are
+/// required: folder». The job's rows (its evidence file): every run on its sample folders was a multi-line
+/// command or ended in `; echo "exit=$?"`, and the folders were removed after. The one command is a run the
+/// job made that exited 0, its removed sample paths as a placeholder, or the program's own usage line; never
+/// the bare file the job never ran bare successfully.
+#[test]
+fn the_one_command_is_a_run_that_works() {
+    let root = std::env::temp_dir().join(format!("earendel-answer-run-{}", uuid4_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.py"), "import argparse\n").unwrap();
+    let exists = |p: &str| root.join(p).exists();
+    let command = |line: &str, exit: i64, out: &str| json!({"phase": "command", "command": line, "ok": exit == 0, "exit_code": exit, "stdout_head": out, "with_stdin": false});
+    let job1 = vec![
+        command("mkdir -p build/sample-many build/sample-few build/sample-empty cd build/sample-many && for i in 1 2 3; do python3 -c \"open('file$i.bin','wb').write(b'x')\"; done ", 0, "build/sample-many/file3.bin  300 bytes"),
+        command("python3 main.py; echo \"exit=$?\"", 0, "exit=2\n"),
+        command("rm -rf build/sample-many build/sample-few build/sample-empty && python3 main.py --help", 0,
+                "usage: main.py [-h] folder\n\nPrint the ten largest files in a folder, largest first.\n\npositional arguments:\n  folder      folder to scan"),
+    ];
+    assert_eq!(super::delivery_run(&job1, &exists)["command"], "python3 main.py FOLDER", "the program's own usage line");
+    // The change job: a clean chain that ran it on a sample folder it then removed (its real row was cut at
+    // 200 characters before `main.py`, so it does not qualify: a cut row is never quoted).
+    let job2 = vec![
+        command("python3 main.py build/sample && echo --- && python3 main.py; echo \"exit=$?\"", 0, "x"),
+        command("rm -rf build/sample3 && mkdir -p build/sample3 && cd build/sample3 && python3 -c \"from pathlib import Path; Path('f.txt').write_bytes(b'x'*5000)\" && cd ../.. && python3 main.py build/sample3", 0, "build/sample3/f.txt 4.9 KB"),
+        command("rm -rf build/sample build/sample2 build/sample3", 0, ""),
+    ];
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let run = super::delivery_run(&job2, &exists);
+            let placeholder = if english { "python3 main.py FOLDER" } else { "python3 main.py CARTELLA" };
+            assert_eq!(run["command"], placeholder, "{run}");
+            let (what, _) = delivery_parts(&json!({"runtime": "python"}), None, &run, Some(root.to_str().unwrap())).unwrap();
+            assert!(what.contains(&format!("`{placeholder}`")), "{what}");
+        });
+    }
+    // Only runs whose success says nothing about the program: no command at all, never the bare file.
+    let unknown = vec![command("python3 main.py; echo \"exit=$?\"", 0, "exit=2\n")];
+    let run = super::delivery_run(&unknown, &exists);
+    let (what, how) = earendel_i18n::in_english(|| delivery_parts(&json!({"runtime": "python"}), None, &run, Some(root.to_str().unwrap())).unwrap());
+    assert!(!what.contains("python3 main.py") && !how.join("\n").contains("python3 main.py"), "{what} {how:?}");
+    // A bare run that exited 0 and printed is the command, as before.
+    let bare = vec![command("python3 main.py", 0, "No files found in .")];
+    assert_eq!(super::delivery_run(&bare, &exists)["command"], "python3 main.py");
+    // A sample left under build/ is still a sample; a test file is not the program; a usage that wraps
+    // keeps its arguments on the next line.
+    std::fs::create_dir_all(root.join("build/sample")).unwrap();
+    std::fs::write(root.join("test_main.py"), "").unwrap();
+    let kept = vec![command("python3 main.py build/sample", 0, "x"), command("python3 test_main.py build/sample", 0, "ok")];
+    assert_eq!(earendel_i18n::in_english(|| super::script_run(&kept, &exists)).unwrap()["command"], "python3 main.py FOLDER");
+    let wrapped = vec![command("python3 main.py -h", 0, "usage: main.py [-h] [--top N] [--human-readable]\n               folder\n\noptions:")];
+    assert_eq!(super::delivery_run(&wrapped, &exists)["command"], "python3 main.py FOLDER");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The job writes its open-terminal note in the language of the thread that ran the command; the answer,
+/// now in the request's language, still knows it as a note about the run, in either language.
+#[test]
+fn the_open_terminal_note_is_about_the_run_in_either_language() {
+    let italian = OPEN_NOTE.to_string();
+    let english = earendel_i18n::in_english(|| tr(OPEN_NOTE).to_string());
+    assert_ne!(italian, english);
+    for note in [&italian, &english] {
+        for app in [false, true] {
+            assert!(earendel_i18n::in_language(app, || answer::about_the_run(note)), "{note}");
+        }
+    }
+    assert!(!answer::about_the_run("qr.png is unchanged"));
 }

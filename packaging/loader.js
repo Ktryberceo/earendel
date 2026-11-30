@@ -3037,6 +3037,18 @@
       if (n.nodeType === 3) { out += n.nodeValue; return; }
       if (n.nodeType !== 1 || /^(svg|style|script)$/i.test(n.tagName || "")) return;
       if (/^br$/i.test(n.tagName)) { out += "\n"; return; }
+      // A code block is its code (live 2026-11-30: «Collapse / Save / Copy / 9 / 1 / ›» ran into the
+      // steps): not its toolbar (CodeBlock.svelte), not the editor's gutters, one line per code line; a
+      // diff card is its diff, and the code block it hides is not read again.
+      if (n.style && n.style.display === "none") return;
+      var classes = n.classList;
+      if (classes && classes.contains("cm-gutters")) return;
+      if (classes && classes.contains("earendel-diff") && n.dataset && n.dataset.source) { out += "\n" + n.dataset.source + "\n"; return; }
+      if (classes && classes.contains("cm-content")) {
+        out += "\n" + Array.prototype.map.call(n.children || [], function (line) { return line.textContent; }).join("\n") + "\n";
+        return;
+      }
+      if (classes && classes.contains("sticky") && n.querySelector && n.querySelector(".copy-code-button")) return;
       var block = /^(p|div|li|pre|h[1-6]|blockquote|ul|ol|table|tr|button|summary)$/i.test(n.tagName || "");
       if (block) out += "\n";
       for (var i = 0; i < n.childNodes.length; i++) walk(n.childNodes[i]);
@@ -3068,7 +3080,7 @@
       (data.requirements || []).concat(data.connectors || []).map(function (r) { return r.text; }),
       [data.step, data.detail]).filter(Boolean).join("\n");
   }
-  window.__earendelPanelTranscript = {scan: scan, details: details, isStatus: isStatus};
+  window.__earendelPanelTranscript = {scan: scan, details: details, isStatus: isStatus, textOf: textOf};
 })();
 // End native right panels.
 

@@ -322,8 +322,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var activitySelection = 0
     /// Arc's commands again, embedded as the panel's first terminal tab (TerminalPage.swift).
     private let panelArc = TerminalPresenter()
-    /// The open sessions as tabs above the chat; the page's address decides the shown one.
-    private var tabs = SessionTabs()
+    /// The open sessions as tabs above the chat; the page's address decides the shown one. Remembered
+    /// across launches: the page opens on the shown tab's chat.
+    private var tabs = SessionTabs(.standard) { didSet { if tabs != oldValue { tabs.save(.standard) } } }
     /// The account's projects folder, once the signed-in person is known.
     private var accountFolder: URL?
     private var resizeObserver: NSObjectProtocol?
@@ -941,8 +942,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         // The first meeting with Arc, once after the installation; Impostazioni › Generale redoes it.
         if OnboardingStore.app().showAtLaunch() { startOnboarding() }
         // Fetch the local entry page so its versioned input assets cannot stay
-        // on a previous application revision. Keep cookies and chat storage.
-        view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
+        // on a previous application revision. Keep cookies and chat storage. The tabs saved at the last
+        // launch come back with the shown one's chat.
+        let start = tabs.activeChat.flatMap { URL(string: "/c/\($0)", relativeTo: chatURL) } ?? chatURL
+        view.load(URLRequest(url: start, cachePolicy: .reloadIgnoringLocalCacheData))
         // No session (client.token is set above): the one the person makes on the page is taken.
         if client.token.isEmpty { startTokenRecovery() }
         DispatchQueue.main.async { [weak self] in self?.offerDockerChats() }
@@ -1223,7 +1226,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 controller.addUserScript(startupScript(session: session))
                 controller.addUserScript(self.workspaceScript())
                 if let token = session?.token { self.setToken(token) }
-                view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
+                let start = self.tabs.activeChat.flatMap { URL(string: "/c/\($0)", relativeTo: chatURL) } ?? chatURL
+                view.load(URLRequest(url: start, cachePolicy: .reloadIgnoringLocalCacheData))
             }
         }
     }
@@ -2677,12 +2681,26 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// The panel's «+»: every section with its keys and live counts (the changes' lines, the open
     /// chat's running jobs); a choice opens its tab, or shows it when already open.
+    /// The changes' total is read again as it opens (live 2026-11-30: it was known only once the Changes
+    /// tab had loaded, so the menu showed none); the row updates when the answer lands.
     private func showPanelMenu(_ sender: NSView) {
-        let totals = changesView.totals
-        let counts = ChatPanelCounts(added: totals.added, removed: totals.removed, running: panelActivity.running(in: shownChat))
-        let menu = ChatPanelHost.menu(counts: counts, open: panelTabs.open) { [weak self] panel in self?.openPanel(panel) }
+        let menu = ChatPanelHost.menu(counts: panelCounts(), open: panelTabs.open) { [weak self] panel in self?.openPanel(panel) }
         AppShortcuts.apply(to: menu)
+        refreshChanges { [weak self, weak menu] in
+            guard let self, let menu, let row = menu.items.first else { return }
+            let fresh = ChatPanelHost.menu(counts: self.panelCounts(), open: self.panelTabs.open) { _ in }.items[0]
+            row.title = fresh.title
+            row.attributedTitle = fresh.attributedTitle
+        }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    /// The «+» menu's counts for the open chat.
+    private func panelCounts() -> ChatPanelCounts {
+        // Only the review of the shown chat's project (another chat's may still be loaded).
+        let current = changesView.review != nil && changesProject != nil && changesProject == projectOfShownChat()
+        let totals = current ? changesView.totals : (added: 0, removed: 0)
+        return ChatPanelCounts(added: totals.added, removed: totals.removed, running: panelActivity.running(in: shownChat), project: current)
     }
 
     /// View › a section (⌥⌘1…⌥⌘5): its tab opens and shows.
@@ -2752,18 +2770,20 @@ extension ChatWindow: NSMenuItemValidation {
         applyLayout()
     }
 
-    private func refreshChanges() {
+    private func refreshChanges(then done: (() -> Void)? = nil) {
         changesGeneration += 1
         let generation = changesGeneration
         guard let project = projectOfShownChat() else {
             changesProject = nil
             changesView.showMessage(L("Nessun progetto"))
+            done?()
             return
         }
         // Another project: its old list (and the «+» menu's total) goes at once.
         if changesView.review == nil || changesProject != project { changesView.showMessage(L("Caricamento…")) }
         changesProject = project
         projectsRequest("/review", body: ["project_id": project], token: client.token, windowID: windowSessionID) { [weak self] code, value in
+            defer { done?() }
             guard let self, self.changesGeneration == generation else { return }
             if code == 200, let review = UndoReview(value, projectID: project) {
                 self.changesView.show(review)

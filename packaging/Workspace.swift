@@ -237,10 +237,37 @@ func unreadSessions(_ rows: [SessionRow]) -> [String] {
 struct SessionTabs: Equatable {
     /// More than this and the leftmost tab not shown closes: the sidebar keeps the full list.
     static let limit = 10
+    static let openKey = "EarendelSessionTabs"
+    static let selectedKey = "EarendelSessionSelected"
     private(set) var chats: [String?] = [nil]
     private(set) var active = 0
 
     var activeChat: String? { chats[active] }
+
+    init() {}
+
+    /// The tabs saved at the last launch ("" is a new session's tab); a malformed value is one new
+    /// session's tab, a duplicate is kept once, a selection out of range shows the first tab.
+    init(_ defaults: UserDefaults) {
+        guard let names = defaults.object(forKey: Self.openKey) as? [String] else {
+            if defaults.object(forKey: Self.openKey) != nil { NSLog("Earendel: malformed session tabs, starting with a new session") }
+            return
+        }
+        var chats: [String?] = []
+        for name in names.prefix(Self.limit) {
+            let chat: String? = name.isEmpty ? nil : name
+            if !chats.contains(chat) { chats.append(chat) }
+        }
+        guard !chats.isEmpty else { return }
+        self.chats = chats
+        let selected = defaults.integer(forKey: Self.selectedKey)
+        active = chats.indices.contains(selected) ? selected : 0
+    }
+
+    func save(_ defaults: UserDefaults) {
+        defaults.set(chats.map { $0 ?? "" }, forKey: Self.openKey)
+        defaults.set(active, forKey: Self.selectedKey)
+    }
 
     /// The page now shows `chat` (nil: a new session). The tab that has it comes forward; the shown
     /// tab takes it when that tab is a new session; otherwise it opens in a tab after the shown one.

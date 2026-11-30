@@ -502,6 +502,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Per usarlo: {} nella cartella del progetto.", "To use it: {} in the project folder."),
     ("Durante il lavoro non è stato eseguito nessun comando, test o prova della pagina.", "No command, test or page check ran during the work."),
     ("Cosa è stato eseguito e cosa è uscito:\n\n{}", "What ran and what came out:\n\n{}"),
+    ("Comandi eseguiti da Arc non riusciti: {} su {} (sono in «Cosa ha fatto Arc»).", "Commands Arc ran that did not succeed: {} of {} (they are in «What Arc did»)."),
     ("Sorgenti del progetto: [{}]({})", "Project sources: [{}]({})"),
     ("{}\n\nCosa ho fatto: {}{}", "{}\n\nWhat I did: {}{}"),
     ("{}\n\nCosa ho fatto: {}", "{}\n\nWhat I did: {}"),

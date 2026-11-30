@@ -669,9 +669,17 @@ impl LiveState {
     /// The final answer's closed line: what Arc did, how many steps (the brief's note is not one) and
     /// how long they took.
     pub fn job_line(&self) -> String {
+        self.job_line_from(None)
+    }
+
+    /// [`Self::job_line`] timed from `started`, the request's start (the turn's `started_at`), to now,
+    /// the delivery (live 2026-11-30: a 2.7-minute job read «3 s», the time between its first and last
+    /// call); without it, from the first step to the last.
+    pub fn job_line_from(&self, started: Option<f64>) -> String {
         let steps = self.dropped + self.rows.iter().filter(|r| r.get("note") != Some(&json!(true))).count();
-        let seconds = match (self.first_started, self.last_ended) {
-            (Some(a), Some(b)) => Some(b - a),
+        let seconds = match (started, self.first_started, self.last_ended) {
+            (Some(a), _, _) => Some(monotonic() - a),
+            (None, Some(a), Some(b)) => Some(b - a),
             _ => None,
         };
         super::answer::job_line(steps, seconds)
@@ -819,9 +827,9 @@ impl LiveView {
         self.st().answer_card()
     }
 
-    /// `job_line()`.
-    pub fn job_line(&self) -> String {
-        self.st().job_line()
+    /// `job_line(started)`: [`LiveState::job_line_from`].
+    pub fn job_line(&self, started: Option<f64>) -> String {
+        self.st().job_line_from(started)
     }
 
     /// `files_block()`: the diffs alone.

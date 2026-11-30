@@ -471,7 +471,7 @@ extension WindowChromeCheck {
         expect(host.content.subviews == [b] && host.placed === b && a.superview == nil, "one section shown at a time")
         // The «+» menu: every section, a divider before the background activity, keys ⌥⌘1…5, counts.
         var picked: ChatSidePanel?
-        let menu = ChatPanelHost.menu(counts: ChatPanelCounts(added: 12, removed: 3, running: 2), open: [.files]) { picked = $0 }
+        let menu = ChatPanelHost.menu(counts: ChatPanelCounts(added: 12, removed: 3, running: 2, project: true), open: [.files]) { picked = $0 }
         let items = menu.items.filter { !$0.isSeparatorItem }
         expect(items.map { $0.identifier?.rawValue ?? "" } == ["panelChanges", "panelBrowser", "panelFiles", "panelTerminal", "panelActivity"]
                && items.map(\.title).map { $0.components(separatedBy: "   ")[0] } == ["Modifiche", "Browser", "File", "Terminale", "Attività in background"]
@@ -481,8 +481,15 @@ extension WindowChromeCheck {
         expect(items[0].attributedTitle?.string == "Modifiche   +12 −3" && items[4].attributedTitle?.string == "Attività in background   2 in corso",
                "live counts: \(items.map { $0.attributedTitle?.string ?? "" })")
         expect(items[2].state == .on && items[0].state == .off, "the open section is checked")
+        // Live 2026-11-30 (dist-alpha-ac85df72): the menu showed no count on any row. The open chat's
+        // project always has its total, +0 −0 included; the jobs running always say how many; the
+        // row's plain title (what accessibility reads) carries the same words.
         let quiet = ChatPanelHost.menu(counts: ChatPanelCounts(), open: []) { _ in }
-        expect(quiet.items[0].attributedTitle?.string == "Modifiche" && quiet.items[5].attributedTitle?.string == "Attività in background", "no counts when zero")
+        expect(quiet.items[0].attributedTitle?.string == "Modifiche" && quiet.items[5].attributedTitle?.string == "Attività in background   0 in corso",
+               "no project: no lines to count; the jobs running, 0 included: \(quiet.items.map { $0.attributedTitle?.string ?? "" })")
+        let still = ChatPanelHost.menu(counts: ChatPanelCounts(project: true), open: []) { _ in }
+        expect(still.items[0].attributedTitle?.string == "Modifiche   +0 −0" && still.items[0].title == "Modifiche   +0 −0",
+               "a project with no change: +0 −0, in the title too: \(still.items[0].title)")
         _ = (items[3] as? FilterMenuItem).map { menu.performActionForItem(at: menu.index(of: $0)) }
         expect(picked == .terminal, "a row opens its section")
         // Closing: the right neighbour shows, then the left, then none.

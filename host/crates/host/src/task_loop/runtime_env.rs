@@ -920,7 +920,7 @@ fn live_view_extra(view: &LiveView, method: &str, args: &[Value]) -> Option<Valu
         "blocks" => Some(json!(view.blocks())),
         "answer_blocks" => Some(json!(view.answer_blocks())),
         "answer_card" => Some(json!(view.answer_card())),
-        "job_line" => Some(json!(view.job_line())),
+        "job_line" => Some(json!(view.job_line(args.first().and_then(Value::as_f64)))),
         "files_block" => Some(json!(view.files_block())),
         "undo_card" => Some(json!(view.undo_card())),
         _ => None,
@@ -2022,6 +2022,9 @@ mod live_tests {
             assert!(live_view_extra(&view, method, &[]).unwrap_or_else(|| panic!("{method} is dispatched")).is_string());
         }
         assert_eq!(live_view_extra(&view, "job_line", &[]), Some(json!("Cosa ha fatto Arc")), "the brief's note is not a step");
+        // With the request's start (Rt::with_details): the time from the request to the delivery.
+        let started = crate::chat_agent::support::monotonic() - 75.0;
+        assert_eq!(live_view_extra(&view, "job_line", &[pycompat::json::float(started)]), Some(json!("Cosa ha fatto Arc · 1 min 15 s")));
         assert_eq!(live_view_extra(&view, "teleport", &[]), None);
     }
 }
