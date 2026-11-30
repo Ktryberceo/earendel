@@ -2861,7 +2861,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
               if (chat === target) show(true);
               setTimeout(function() { if (failed === target) { failed = null; if (chat === target) show(true); } }, 8000);
             };
-            window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', headers: {
+            window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', signal: AbortSignal.timeout(15000), headers: {
               'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
             }, body: '{}'}).then(r => {
               if (!r.ok && stopping === target) stopping = null;

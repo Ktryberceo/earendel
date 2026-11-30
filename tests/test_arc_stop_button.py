@@ -135,8 +135,16 @@ const originalFetch = () => {
   if (a === 'error') return Promise.resolve({ ok: false, status: 503, json: () => ({}) });
   return Promise.resolve({ ok: true, json: () => ({ chats: a === 'running' ? ['abc'] : [] }) });
 };
+global.AbortSignal.timeout = ms => {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+};
+const stalled = options => new Promise((resolve, reject) => {
+  if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('unanswered')));
+});
 const STATUS = { ok: 200, refused: 403, unconfirmed: 503 };
-global.window = { fetch: () => STOP === 'down' ? Promise.reject(new Error('down')) : Promise.resolve({ ok: STOP === 'ok', status: STATUS[STOP],
+global.window = { fetch: (_, options) => STOP === 'stalled' ? stalled(options) : STOP === 'down' ? Promise.reject(new Error('down')) : Promise.resolve({ ok: STOP === 'ok', status: STATUS[STOP],
   json: () => Promise.resolve(STOP === 'refused' ? { detail: 'Il progetto appartiene a un’altra finestra.' } : { status: STOP === 'ok' }) }) };
 BLOCK
 setInterval(poll, 2000);
@@ -191,6 +199,11 @@ const find = () => [...root.walk()].find(e => e.id === 'earendel-arc-stop');
             self.assertTrue(seen['stop'] and not seen['disabled'], f'{stop}: {seen}')
             self.assertEqual((seen['label'], seen['aria']), ('stopFailedLabel', 'stopFailedLabel'), f'{stop}: {seen}')
         self.assertIn('L("Non sono riuscito a fermare il lavoro di Arc: riprova")', self.script)
+
+    def test_a_stop_that_never_gets_a_reply_can_be_retried(self):
+        seen = self.run_stop_block('send', stop='stalled', press=True, wait=20000)
+        self.assertIn('stopUnanswered', seen['note'], seen)
+        self.assertFalse(seen['disabled'], seen)
 
     def test_stop_always_says_stopping_stopped_or_why_it_could_not(self):
         # work-swift-app-2: the outcome was only in the button's tooltip and aria-label. A note under the
