@@ -759,8 +759,8 @@ pub(crate) fn archive(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
         let Some(data) = m.data else { continue };
         let read = match Kind::of(&m.path) {
             Some(kind) => super::units(kind, &data, &inner).map(|u| u.into_iter().enumerate().map(|(i, (o, t))| (Some(format!("{}: {}", m.path, o.unwrap_or_else(|| format!("page {}", i + 1)))), t)).collect::<Units>()),
-            None => match String::from_utf8(data) {
-                Ok(text) if !text.contains('\0') => Ok(vec![(Some(m.path.clone()), tidy(&text))]),
+            None => match super::attachment_text(&m.path, &data) {
+                Some(text) => Ok(vec![(Some(m.path.clone()), tidy(&text))]),
                 _ => Err("binary".into()),
             },
         };

@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 # Read by the host's documents crate: Open WebUI's loaders need `unstructured` (not bundled) or have none.
-DOCUMENT_NAMES = ('.eml', '.mbox', '.ics', '.vcf', '.doc', '.rtf', '.odt', '.webarchive', '.epub', '.zip', '.tar', '.tgz', '.tar.gz')
+DOCUMENT_NAMES = ('.docx', '.pptx', '.eml', '.mbox', '.ics', '.vcf', '.doc', '.rtf', '.odt', '.webarchive', '.epub', '.zip', '.tar', '.tgz', '.tar.gz')
 # Binary tables: Open WebUI cannot store their text; the host's table engine reads them (query_table).
 BINARY_TABLE_NAMES = ('.parquet', '.sqlite', '.sqlite3', '.db')
 MEDIA_NAMES = ('.mp3', '.m4a', '.wav', '.aac', '.flac', '.aif', '.aiff', '.caf', '.m4b', '.mp4', '.mov', '.m4v')
@@ -43,6 +43,9 @@ def read_document(path, name=None):
     answer = host_media(path, name, timeout=OCR_TIMEOUT_S)
     if isinstance(answer, dict) and answer.get('ok') and isinstance(answer.get('text'), str):
         return answer['text']
+    if isinstance(answer, dict) and answer.get('detail') and answer.get('reason') in {
+            'unreadable', 'encrypted', 'too_large', 'busy', 'timed_out'}:
+        raise ValueError(answer['detail'])
     return None
 
 
@@ -96,3 +99,25 @@ def ocr_pages(path, pages):
     if not isinstance(answer, dict) or not answer.get('ok'):
         return {}
     return {int(n): t for n, t in answer.get('pages') or [] if isinstance(t, str) and t.strip()}
+
+
+def pdf_fields(page):
+    """AcroForm values live in widget annotations, outside a page's text stream."""
+    lines = []
+    for reference in page.get('/Annots') or []:
+        widget = reference.get_object()
+        if widget.get('/Subtype') != '/Widget':
+            continue
+        parent = widget.get('/Parent')
+        parent = parent.get_object() if parent else {}
+        name = widget.get('/T', parent.get('/T'))
+        value = widget.get('/V', parent.get('/V'))
+        if name is not None and value is not None:
+            lines.append(f'{name}: {value}')
+    return lines
+
+
+def checked_text(text):
+    if '\0' in text:
+        raise ValueError('This is a binary file. Attach a supported document or export it as text.')
+    return text

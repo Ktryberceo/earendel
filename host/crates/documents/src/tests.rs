@@ -160,3 +160,48 @@ fn a_pdf_whose_streams_inflate_past_the_limit_is_refused_before_parsing() {
     // The real fixture inflates far less than the default budget.
     assert!(extract_with(Kind::Pdf, &fixture("datasheet.pdf"), &LIMITS).is_ok());
 }
+
+#[test]
+fn word_includes_footnotes_and_keeps_only_the_current_revision() {
+    let doc = read(Kind::Word, "amendment.docx");
+    let text = doc.excerpt(1, READ_CHARS).unwrap().text;
+    assert!(text.contains("Current terms") && !text.contains("Old terms"), "{text}");
+    assert!(text.contains("Current terms[1]") && text.contains("Footnotes\n[1] Payment due in May"), "{text}");
+}
+
+#[test]
+fn a_limited_extraction_names_the_last_page_and_the_missing_remainder() {
+    let limited = Limits { max_pages: 2, ..LIMITS };
+    let doc = extract_with(Kind::Pdf, &fixture("datasheet.pdf"), &limited).unwrap();
+    assert!(doc.excerpt(1, READ_CHARS).unwrap().text.contains("remaining pages were omitted"));
+    assert!(doc.summary().contains("after page 2"));
+    let pages = paginate(vec![(Some("sheet Ledger".into()), "one\ntwo\nthree".into())], &Limits { page_chars: 5, ..limited });
+    assert!(pages[1].text.contains("remaining pages were omitted"));
+}
+
+#[test]
+fn a_filled_pdf_form_keeps_its_field_value() {
+    let doc = read(Kind::Pdf, "subscriber-form.pdf");
+    assert!(doc.pages[0].text.contains("Subscriber: FORM-716"), "{:?}", doc.pages);
+}
+
+#[test]
+fn document_errors_tell_the_reader_how_to_continue() {
+    assert!(error_detail("encrypted").contains("unlocked"));
+    assert!(error_detail("unreadable").contains("damaged"));
+    assert!(error_detail("too_large").contains("smaller"));
+}
+
+#[test]
+fn a_slide_table_keeps_each_value_with_its_column() {
+    let doc = read(Kind::PowerPoint, "seating.pptx");
+    assert_eq!(doc.pages[0].text, "Opening remarks");
+    assert!(doc.pages[1].text.contains("Venue\tSeats\nStudio\t64"), "{:?}", doc.pages);
+}
+
+#[test]
+fn attachment_text_recognizes_a_utf16_bom_before_checking_for_binary_data() {
+    assert_eq!(attachment_text("notes.txt", b"\xff\xfeL\0i\0s\0t\0").as_deref(), Some("List"));
+    assert_eq!(attachment_text("notes.txt", b"\xfe\xff\0L\0i\0s\0t").as_deref(), Some("List"));
+    assert_eq!(attachment_text("unsupported.bin", b"List\0"), None);
+}

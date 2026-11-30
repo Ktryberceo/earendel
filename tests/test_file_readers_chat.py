@@ -111,6 +111,11 @@ class HostReads(unittest.TestCase):
         made['docs'] = lambda: [Document(text_page + '\n\f\n\f')]
         docs = loaders.PDFLoader('/uploads/x_verbale.pdf').load()
         self.assertEqual(docs[0].page_content, f'{text_page}\n\fTesto letto della pagina 2\n\fTesto letto della pagina 3')
+        os.environ.pop('EARENDEL_MEDIA_URL')
+        made['docs'] = lambda: [Document(''), Document('Printed caption')]
+        docs = loaders.PDFLoader('/uploads/x_scan.pdf').load()
+        self.assertIn('scanned image', docs[0].page_content)
+        self.assertEqual(docs[1].page_content, 'Printed caption')
         # A PDF with text on every page never asks the host.
         asked = len(self.host.asked)
         made['docs'] = lambda: [Document(text_page), Document(text_page)]
@@ -137,8 +142,16 @@ class HostReads(unittest.TestCase):
         stored = Loader().load('negozio.sqlite', 'application/octet-stream', '/uploads/x_negozio.sqlite')
         self.assertIn('query_table', stored[0].page_content)
         self.assertEqual(len(self.host.asked), asked, 'a data file is stored as a note, read later by query_table')
-        for name in ['a.mbox', 'b.ics', 'c.vcf', 'd.doc', 'e.rtf', 'f.odt', 'g.webarchive', 'h.epub', 'i.zip', 'j.tar.gz', 'k.tgz']:
+        for name in ['a.mbox', 'b.ics', 'c.vcf', 'd.doc', 'e.rtf', 'f.odt', 'g.webarchive', 'h.epub', 'i.zip', 'j.tar.gz', 'k.tgz', 'terms.docx', 'slides.pptx']:
             self.assertTrue(media.is_document_name(name), name)
+
+    def test_widget_values_and_unsupported_binary_text(self):
+        page = {'/Annots': [types.SimpleNamespace(get_object=lambda: {
+            '/Subtype': '/Widget', '/T': 'Subscriber', '/V': 'FORM-716'})]}
+        self.assertEqual(media.pdf_fields(page), ['Subscriber: FORM-716'])
+        with self.assertRaisesRegex(ValueError, 'binary'):
+            media.checked_text('abc\0def')
+        self.assertEqual(media.checked_text('Café'), 'Café')
 
     def test_without_the_host_nothing_changes(self):
         os.environ.pop('EARENDEL_MEDIA_URL')
