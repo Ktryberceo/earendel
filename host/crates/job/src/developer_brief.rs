@@ -552,6 +552,12 @@ pub async fn check_brief(model: &Value, request: &Value, brief: &Value, chat: &d
 }
 
 async fn check_brief_for(model: &Value, request: &Value, brief: &Value, chat: &dyn Chat, timeout: &Value, runtime: &Value, open: bool) -> Result<(Value, Vec<Value>), PyFail> {
+    let numbered = numbered_items(brief)?;
+    // No semantic comparison is needed if every claim is the entire request verbatim.
+    // A short paraphrase or a substring can still reverse a requirement (e.g. omit "never").
+    if numbered.values().all(|claim| claim == request) {
+        return Ok((brief.clone(), Vec::new()));
+    }
     let call = ChatCall {
         timeout: timeout.clone(),
         timeout_keyword: false,
@@ -580,7 +586,6 @@ async fn check_brief_for(model: &Value, request: &Value, brief: &Value, chat: &d
         Err(error) if error.is("AttributeError") => return Err(bad()),
         Err(error) => return Err(error),
     };
-    let numbered = numbered_items(brief)?;
     let request_text = pyv::fstr(request);
     let mut wrong: Vec<(String, Value)> = Vec::new();
     let rows = if truthy(&found) { pyv::iter(&found)? } else { Vec::new() };
@@ -776,7 +781,15 @@ pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, tim
         Value::Object(m) if truthy(&metrics) && pyobj::kind(&metrics).is_none() => m.clone(),
         _ => Map::new(),
     };
-    if check {
+    // A few claims fit beside the original request on the first action. Keep the independent
+    // check when there is project context, a decision, a target or work to hand to another actor.
+    let check_with_actor = check && sources.is_empty() && !truthy(files)
+        && ["open_questions", "targets", "parts"].iter().all(|key| !truthy(&brief[key]))
+        && numbered_items(&brief)?.len() <= 3;
+    if check_with_actor {
+        brief["check_with_actor"] = json!(true);
+        metrics.insert("check".into(), json!("with first action"));
+    } else if check {
         match check_brief_for(model, request, &brief, chat, &py_min(timeout, CHECK_LIMIT_S), runtime, open).await {
             Ok((checked, contradicted)) => {
                 brief = checked;
@@ -970,6 +983,9 @@ pub fn render_for_model(brief: &Value) -> Result<String, PyFail> {
     for key in ["goal", "requirements", "interfaces", "constraints", "acceptance"] {
         out.insert(key.into(), pyv::idx(brief, key)?.clone());
     }
+    if brief["check_with_actor"] == true {
+        out.insert("instruction".into(), json!("Check these items against the original request as you take the first action. Follow the request wherever they differ."));
+    }
     let mut defaults = Vec::new();
     let list = match pyv::get(brief, "open_questions")? {
         Some(v) => pyv::iter(v)?,
@@ -1037,6 +1053,32 @@ mod tests {
             self.1.lock().unwrap().push(messages);
             let reply = self.0.lock().unwrap().remove(0);
             Box::pin(async move { Ok((json!({"content": reply.to_string()}), json!({}))) })
+        }
+    }
+
+    #[test]
+    fn a_compact_brief_is_compared_by_the_actor_when_it_starts_work() {
+        let mut plan = brief();
+        plan["requirements"] = json!(["Count the matching rows."]);
+        plan["interfaces"] = json!([]);
+        plan["constraints"] = json!([]);
+        plan["acceptance"] = json!(["Print the count."]);
+        plan["open_questions"] = json!([]);
+        let chat = Scripted(std::sync::Mutex::new(vec![plan, json!({"contradictions": []})]), std::sync::Mutex::new(vec![]));
+        let (brief, metrics) = crate::bridge::block_on(make_brief(&json!("m"), &json!("Conta le righe corrispondenti."), &json!("python"), &json!(60), &chat, &Value::Null, None, true)).unwrap();
+        assert_eq!(chat.1.into_inner().unwrap().len(), 1);
+        assert_eq!(metrics["check"], "with first action");
+        assert!(render_for_model(&brief).unwrap().contains("Check these items against the original request"));
+    }
+
+    #[test]
+    fn the_checker_spends_no_turn_comparing_a_request_with_itself() {
+        for request in ["Count blank lines.", "Conta le righe vuote."] {
+            let chat = Scripted(std::sync::Mutex::new(vec![json!({"contradictions": []})]), std::sync::Mutex::new(vec![]));
+            let brief = json!({"requirements": [request], "acceptance": [request]});
+            let result = crate::bridge::block_on(check_brief(&json!("m"), &json!(request), &brief, &chat, &json!(60), &json!("python"))).unwrap();
+            assert_eq!(result, (brief, vec![]));
+            assert!(chat.1.into_inner().unwrap().is_empty());
         }
     }
 
