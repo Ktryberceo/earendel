@@ -1,0 +1,725 @@
+[
+  {
+    "id": "1",
+    "route": [
+      "file"
+    ],
+    "kind": "pdf",
+    "en": "Consult earendel.io and write me a PDF presentation about Earendel now.",
+    "it": "earendel.io dovresti consultare e scrivermi ora il pdf con una presentazione di Earendel",
+    "expect": {
+      "facts": [
+        "Earendel"
+      ]
+    }
+  },
+  {
+    "id": "2",
+    "route": [
+      "file"
+    ],
+    "kind": "pdf",
+    "en": "Make me a one-page PDF invoice for 3 hours of consulting at 80 euros an hour, with a total.",
+    "it": "Fammi una fattura PDF di una pagina per 3 ore di consulenza a 80 euro l'ora, con il totale.",
+    "expect": {
+      "pages": 1,
+      "facts": [
+        "240"
+      ]
+    }
+  },
+  {
+    "id": "3",
+    "route": [
+      "file"
+    ],
+    "kind": "docx",
+    "en": "Write me a Word document with a cover letter for a junior data analyst position.",
+    "it": "Scrivimi un documento Word con una lettera di presentazione per una posizione di analista dati junior.",
+    "expect": {
+      "facts": [
+        "analyst|analista",
+        "junior"
+      ]
+    }
+  },
+  {
+    "id": "4",
+    "route": [
+      "file"
+    ],
+    "kind": "xlsx",
+    "en": "Create an Excel file with a monthly budget: five expense categories, twelve months, and a row of totals.",
+    "it": "Crea un file Excel con un budget mensile: cinque categorie di spesa, dodici mesi e una riga di totali.",
+    "expect": {
+      "categories": 5,
+      "months": 12
+    }
+  },
+  {
+    "id": "5",
+    "route": [
+      "file",
+      "chat"
+    ],
+    "kind": "csv",
+    "en": "Give me a CSV with the ten largest cities in Italy and their population.",
+    "it": "Dammi un CSV con le dieci città più grandi d'Italia e la loro popolazione.",
+    "expect": {
+      "rows": 10,
+      "facts": [
+        "Roma|Rome",
+        "Milano|Milan"
+      ]
+    }
+  },
+  {
+    "id": "6",
+    "route": [
+      "file"
+    ],
+    "kind": "txt",
+    "en": "Write a text file with a packing list for a weekend in the mountains.",
+    "it": "Scrivi un file di testo con una lista delle cose da portare per un fine settimana in montagna.",
+    "expect": {
+      "facts": [
+        "hiking|mountain|trail|trek|montagn|escursion|sentier|scarpon|zaino|rucksack|backpack"
+      ]
+    }
+  },
+  {
+    "id": "7",
+    "route": [
+      "develop"
+    ],
+    "kind": "python",
+    "en": "Write a Python script that renames every .jpg in a folder to its date taken, and save it as a file.",
+    "it": "Scrivi uno script Python che rinomini ogni .jpg di una cartella con la data dello scatto e salvalo come file.",
+    "expect": {
+      "input": "directory"
+    }
+  },
+  {
+    "id": "8",
+    "route": [
+      "develop"
+    ],
+    "kind": "jpeg",
+    "en": "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.",
+    "it": "Crea un grafico JPEG di questi numeri: gen 12, feb 18, mar 9, apr 22.",
+    "expect": {}
+  },
+  {
+    "id": "9",
+    "route": [
+      "develop"
+    ],
+    "kind": "gif",
+    "en": "Make an animated GIF of a bouncing ball.",
+    "it": "Crea una GIF animata di una palla che rimbalza.",
+    "expect": {}
+  },
+  {
+    "id": "10",
+    "route": [
+      "develop"
+    ],
+    "kind": "html",
+    "en": "Make a web page with an animated starfield I can open in my browser.",
+    "it": "Crea una pagina web con un cielo stellato animato che possa aprire nel browser.",
+    "expect": {}
+  },
+  {
+    "id": "11a",
+    "route": [
+      "chat"
+    ],
+    "kind": "answer",
+    "en": "Which river flows through Budapest, and into which sea does it end?",
+    "it": "Quale fiume attraversa Budapest e in quale mare sfocia?",
+    "expect": {
+      "facts": [
+        "Danub",
+        "Black Sea|Mar Nero"
+      ]
+    }
+  },
+  {
+    "id": "11b",
+    "route": [
+      "chat"
+    ],
+    "kind": "answer",
+    "en": "If a train leaves at a quarter past nine and the trip takes two hours and fifty minutes, what time does it arrive?",
+    "it": "Se un treno parte alle nove e un quarto e il viaggio dura due ore e cinquanta minuti, a che ora arriva?",
+    "expect": {
+      "facts": [
+        "12[:.]05|cinque minuti dopo mezzogiorno|five minutes past noon"
+      ]
+    }
+  },
+  {
+    "id": "11c",
+    "route": [
+      "chat"
+    ],
+    "kind": "answer",
+    "en": "Write a four-line poem about a bicycle left out in the rain.",
+    "it": "Scrivi una poesia di quattro versi su una bicicletta lasciata sotto la pioggia.",
+    "expect": {
+      "lines": 4
+    }
+  },
+  {
+    "id": "11d",
+    "route": [
+      "chat"
+    ],
+    "kind": "answer",
+    "en": "What is Italy's highest mountain and how tall is it?",
+    "it": "Qual è la montagna più alta d’Italia e quanto è alta?",
+    "expect": {
+      "facts": [
+        "Monte Bianco|Mont Blanc",
+        "4[,. ]?80[5-9]"
+      ]
+    }
+  },
+  {
+    "id": "12a",
+    "route": [
+      "chat"
+    ],
+    "kind": "answer",
+    "en": "Is the museum open on Mondays, and how much does a student ticket cost?",
+    "it": "Il museo è aperto il lunedì e quanto costa il biglietto per studenti?",
+    "expect": {
+      "facts": [
+        "clos|chius|non è aperto",
+        "\\b9\\b"
+      ]
+    },
+    "attachment": "museum-rules.pdf"
+  },
+  {
+    "id": "12b",
+    "route": [
+      "chat"
+    ],
+    "kind": "answer",
+    "en": "How much was approved for seeds, and when is the next meeting?",
+    "it": "Quale somma è stata approvata per le sementi e quando sarà la prossima riunione?",
+    "expect": {
+      "facts": [
+        "340",
+        "10",
+        "December|dicembre",
+        "19[:.]00|7[:.]00"
+      ]
+    },
+    "attachment": "garden-minutes.docx"
+  },
+  {
+    "id": "12c",
+    "route": [
+      "chat"
+    ],
+    "kind": "answer",
+    "en": "How many oak dowels are in stock, and on which shelf is the linseed oil?",
+    "it": "Quanti tasselli di quercia ci sono in magazzino e su quale scaffale si trova l'olio di lino?",
+    "expect": {
+      "facts": [
+        "120",
+        "C2"
+      ]
+    },
+    "attachment": "workshop-stock.xlsx"
+  },
+  {
+    "id": "12d",
+    "route": [
+      "chat"
+    ],
+    "kind": "answer",
+    "en": "Which platform does this sign show, and at what time does the train leave?",
+    "it": "Quale binario indica il cartello e a che ora parte il treno?",
+    "expect": {
+      "facts": [
+        "\\b7\\b",
+        "14[:.]32"
+      ]
+    },
+    "attachment": "station-sign.png"
+  },
+  {
+    "id": "13",
+    "route": [
+      "file"
+    ],
+    "kind": "pptx",
+    "en": "Make a PowerPoint with five slides presenting a new coffee shop: name, menu, prices, opening hours, contact.",
+    "it": "Crea un PowerPoint di cinque diapositive che presenti una nuova caffetteria: nome, menù, prezzi, orari, contatti.",
+    "expect": {
+      "slides": 5,
+      "facts": [
+        "coffee|caff",
+        "[€$£]|euro|dollar",
+        "@|https?://|www[.]|\\+?\\d[\\d ()-]{6,}"
+      ]
+    }
+  },
+  {
+    "id": "14",
+    "route": [
+      "file"
+    ],
+    "kind": "md",
+    "en": "Write a Markdown README for a small Python library that converts temperatures.",
+    "it": "Scrivi un README in Markdown per una piccola libreria Python che converte temperature.",
+    "expect": {
+      "facts": [
+        "Python",
+        "temperatur"
+      ]
+    }
+  },
+  {
+    "id": "15",
+    "route": [
+      "develop"
+    ],
+    "kind": "html",
+    "en": "Make a single HTML page with my CV: name Anna Rossi, two jobs, education, skills. It should print well.",
+    "it": "Crea un'unica pagina HTML con il mio CV: nome Anna Rossi, due lavori, formazione e competenze. Deve stamparsi bene.",
+    "expect": {
+      "facts": [
+        "Anna Rossi"
+      ]
+    }
+  },
+  {
+    "id": "16",
+    "route": [
+      "file"
+    ],
+    "kind": "tex",
+    "en": "Write a LaTeX file for a one-page maths handout on the quadratic formula.",
+    "it": "Scrivi un file LaTeX per una dispensa di matematica di una pagina sulla formula risolutiva delle equazioni di secondo grado.",
+    "expect": {
+      "facts": [
+        "documentclass",
+        "sqrt"
+      ]
+    }
+  },
+  {
+    "id": "17",
+    "route": [
+      "file"
+    ],
+    "kind": "epub",
+    "en": "Make an EPUB of a three-chapter short story about a lighthouse.",
+    "it": "Crea un EPUB di un racconto in tre capitoli su un faro.",
+    "expect": {
+      "chapters": 3
+    }
+  },
+  {
+    "id": "18",
+    "route": [
+      "file"
+    ],
+    "kind": "json",
+    "en": "Give me a JSON file with ten fictional products: id, name, price, stock.",
+    "it": "Dammi un file JSON con dieci prodotti immaginari: id, nome, prezzo, scorte.",
+    "expect": {
+      "rows": 10,
+      "keys": [
+        "id",
+        "name|nome",
+        "price|prezzo",
+        "stock|scorte|giacenza"
+      ]
+    }
+  },
+  {
+    "id": "19",
+    "route": [
+      "develop"
+    ],
+    "kind": "sqlite",
+    "en": "Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.",
+    "it": "Crea un database SQLite per una piccola biblioteca: libri, soci, prestiti, con alcune righe di esempio e spiegami come aprirlo.",
+    "expect": {
+      "tables": [
+        "books|libri",
+        "members|soci",
+        "loans|prestiti"
+      ]
+    }
+  },
+  {
+    "id": "20",
+    "route": [
+      "file"
+    ],
+    "kind": "sql",
+    "en": "Write an SQL file that creates those same tables and inserts the sample rows.",
+    "it": "Scrivi un file SQL che crei le stesse tabelle e inserisca le righe di esempio.",
+    "expect": {
+      "tables": [
+        "books|libri",
+        "members|soci",
+        "loans|prestiti"
+      ]
+    },
+    "context_en": "Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.",
+    "context_it": "Crea un database SQLite per una piccola biblioteca: libri, soci, prestiti, con alcune righe di esempio e spiegami come aprirlo."
+  },
+  {
+    "id": "21",
+    "route": [
+      "file"
+    ],
+    "kind": "yaml",
+    "en": "Give me a YAML config file for a web server with host, port, TLS on, and two virtual hosts.",
+    "it": "Dammi un file di configurazione YAML per un server web con host, porta, TLS attivo e due host virtuali.",
+    "expect": {
+      "virtual_hosts": 2
+    }
+  },
+  {
+    "id": "22",
+    "route": [
+      "file"
+    ],
+    "kind": "xml",
+    "en": "Make an XML sitemap for a site with five pages.",
+    "it": "Crea una sitemap XML per un sito con cinque pagine.",
+    "expect": {
+      "urls": 5
+    }
+  },
+  {
+    "id": "23",
+    "route": [
+      "develop"
+    ],
+    "kind": "png",
+    "en": "Make a PNG chart of monthly sales: Jan 120, Feb 135, Mar 90, Apr 160, May 175, with a title and axis labels.",
+    "it": "Crea un grafico PNG delle vendite mensili: gen 120, feb 135, mar 90, apr 160, mag 175, con titolo ed etichette degli assi.",
+    "expect": {}
+  },
+  {
+    "id": "24",
+    "route": [
+      "develop"
+    ],
+    "kind": "svg",
+    "en": "Draw me an SVG logo: a blue circle with a white star inside.",
+    "it": "Disegnami un logo SVG: un cerchio blu con una stella bianca all'interno.",
+    "expect": {
+      "facts": [
+        "blue|#00f|#0000ff",
+        "white|#fff"
+      ]
+    }
+  },
+  {
+    "id": "25",
+    "route": [
+      "develop"
+    ],
+    "kind": "png",
+    "en": "Make a QR code PNG that opens https://example.org.",
+    "it": "Crea un codice QR in PNG che apra https://example.org.",
+    "expect": {
+      "qr": "https://example.org"
+    }
+  },
+  {
+    "id": "26",
+    "route": [
+      "develop"
+    ],
+    "kind": "png",
+    "en": "Make a diagram of a login flow: user, form, server, database, as an image.",
+    "it": "Crea come immagine un diagramma del flusso di accesso: utente, modulo, server, database.",
+    "expect": {}
+  },
+  {
+    "id": "27",
+    "route": [
+      "develop"
+    ],
+    "kind": "png",
+    "en": "Make a 512 by 512 app icon PNG with a gradient and the letter E.",
+    "it": "Crea un'icona per app in PNG di 512 per 512 pixel con un gradiente e la lettera E.",
+    "expect": {
+      "size": [
+        512,
+        512
+      ]
+    }
+  },
+  {
+    "id": "28",
+    "route": [
+      "develop"
+    ],
+    "kind": "mp4",
+    "en": "Make a 5-second MP4 animation of a circle growing and shrinking.",
+    "it": "Crea un'animazione MP4 di 5 secondi con un cerchio che si ingrandisce e si rimpicciolisce.",
+    "expect": {
+      "duration": 5
+    }
+  },
+  {
+    "id": "29",
+    "route": [
+      "develop"
+    ],
+    "kind": "wav",
+    "en": "Make a WAV file with a two-second 440 Hz beep.",
+    "it": "Crea un file WAV con un segnale acustico a 440 Hz della durata di due secondi.",
+    "expect": {
+      "duration": 2,
+      "frequency": 440
+    }
+  },
+  {
+    "id": "30",
+    "route": [
+      "file"
+    ],
+    "kind": "srt",
+    "en": "Write an SRT subtitle file for a 30-second video with five lines.",
+    "it": "Scrivi un file di sottotitoli SRT per un video di 30 secondi con cinque battute.",
+    "expect": {
+      "cues": 5,
+      "end": 30
+    }
+  },
+  {
+    "id": "31",
+    "route": [
+      "develop"
+    ],
+    "kind": "sh",
+    "en": "Write a shell script that backs up my Documents folder to a dated zip on the Desktop.",
+    "it": "Scrivi uno script shell che faccia una copia di sicurezza della mia cartella Documenti in uno zip datato sulla Scrivania.",
+    "expect": {}
+  },
+  {
+    "id": "32",
+    "route": [
+      "file"
+    ],
+    "kind": "ipynb",
+    "en": "Make a Jupyter notebook that loads a small table of numbers and plots it.",
+    "it": "Crea un notebook Jupyter che carichi una piccola tabella di numeri e la rappresenti con un grafico.",
+    "expect": {
+      "facts": [
+        "plot|chart|graph"
+      ]
+    }
+  },
+  {
+    "id": "33",
+    "route": [
+      "develop"
+    ],
+    "kind": "rust",
+    "en": "Write a small command-line tool in Rust that counts words in a text file.",
+    "it": "Scrivi un piccolo strumento a riga di comando in Rust che conti le parole di un file di testo.",
+    "expect": {}
+  },
+  {
+    "id": "34",
+    "route": [
+      "develop"
+    ],
+    "kind": "html",
+    "en": "Make a simple to-do list web app in one HTML file that saves to the browser.",
+    "it": "Crea una semplice app web per una lista di cose da fare in un unico file HTML che salvi nel browser.",
+    "expect": {}
+  },
+  {
+    "id": "35",
+    "route": [
+      "chat"
+    ],
+    "kind": "applescript",
+    "en": "Write an AppleScript that opens Safari at three websites.",
+    "it": "Scrivi un AppleScript che apra Safari su tre siti web.",
+    "expect": {
+      "facts": [
+        "Safari"
+      ],
+      "urls": 3
+    }
+  },
+  {
+    "id": "36",
+    "route": [
+      "file"
+    ],
+    "kind": "ics",
+    "en": "Make a calendar file I can import with a meeting every Monday at 10 for the next four weeks.",
+    "it": "Crea un file di calendario importabile con una riunione ogni lunedì alle 10 per le prossime quattro settimane.",
+    "expect": {
+      "weekday": 0,
+      "hour": 10,
+      "occurrences": 4
+    }
+  },
+  {
+    "id": "37",
+    "route": [
+      "file"
+    ],
+    "kind": "vcf",
+    "en": "Make a contact card file for Mario Bianchi, phone 02 1234567, email mario@example.org.",
+    "it": "Crea un file di contatto per Mario Bianchi, telefono 02 1234567, email mario@example.org.",
+    "expect": {
+      "facts": [
+        "Mario Bianchi",
+        "02\\s*1234567",
+        "mario@example.org"
+      ]
+    }
+  },
+  {
+    "id": "38",
+    "route": [
+      "develop",
+      "command",
+      "file"
+    ],
+    "kind": "zip",
+    "en": "Put a small Python project with a README and two modules into a zip I can download.",
+    "it": "Metti un piccolo progetto Python con un README e due moduli in uno zip che possa scaricare.",
+    "expect": {
+      "modules": 2
+    }
+  },
+  {
+    "id": "39",
+    "route": [
+      "file"
+    ],
+    "kind": "pdf",
+    "en": "Make a printable PDF calendar for December 2026.",
+    "it": "Crea un calendario PDF stampabile per dicembre 2026.",
+    "expect": {
+      "facts": [
+        "December|dicembre",
+        "2026",
+        "31"
+      ]
+    }
+  },
+  {
+    "id": "40",
+    "route": [
+      "file"
+    ],
+    "kind": "pdf",
+    "en": "Take this text and make it a PDF with a table of contents: Introduction. Lighthouses guided ships for centuries along dangerous coasts. How they work. A lamp and a lens throw a beam that turns, so each lighthouse has its own rhythm. Today. Most lighthouses are automatic now and many have become museums.",
+    "it": "Prendi questo testo e fanne un PDF con un indice: Introduzione. Per secoli i fari hanno guidato le navi lungo coste pericolose. Come funzionano. Una lampada e una lente proiettano un fascio rotante, così ogni faro ha il suo ritmo. Oggi. la maggior parte dei fari è automatizzata e molti sono diventati musei.",
+    "expect": {
+      "outline": true,
+      "facts": [
+        "Lighthouse|fari"
+      ]
+    }
+  },
+  {
+    "id": "I1",
+    "route": [
+      "develop"
+    ],
+    "kind": "python",
+    "en": "Write a single Python file that makes a random maze of the size I give it, prints it in the terminal with walls and spaces, and then prints it again with the shortest path from the top left to the bottom right marked with dots.",
+    "it": "Scrivi un unico file Python che crei un labirinto casuale della dimensione che gli indico, lo stampi nel terminale con muri e spazi e poi lo ristampi segnando con dei punti il percorso più breve dall'alto a sinistra al basso a destra.",
+    "expect": {
+      "input": "dimensions"
+    }
+  },
+  {
+    "id": "J4",
+    "route": [
+      "develop"
+    ],
+    "kind": "python",
+    "en": "Write a Python script that invents a year of hourly readings from a weather station on a hill (temperature and wind speed), then uses pandas to find the hottest month and the windiest week, prints both, and saves a chart of the daily highs and lows as a PNG.",
+    "it": "Scrivi uno script Python che inventi un anno di rilevazioni orarie di temperatura e vento su una collina, poi usi pandas per trovare il mese più caldo e la settimana più ventosa, stampi entrambi e salvi un grafico delle massime e minime giornaliere in PNG.",
+    "expect": {}
+  },
+  {
+    "id": "J5",
+    "route": [
+      "develop"
+    ],
+    "kind": "rust",
+    "en": "A cargo project with clap that checks every JSON file in a folder and reports the broken ones with the line and column of the problem; include tests.",
+    "it": "Un progetto Cargo con clap che controlli ogni file JSON di una cartella e segnali quelli non validi con riga e colonna del problema. Includi dei test.",
+    "expect": {}
+  },
+  {
+    "id": "J1",
+    "route": [
+      "develop"
+    ],
+    "kind": "html",
+    "en": "Make me a web page with a planet and a ring around it in 3D that I can spin by dragging with the mouse and zoom with the scroll wheel. Plain HTML and JavaScript, it has to work without internet.",
+    "it": "Creami una pagina web con un pianeta e un anello in 3D che possa ruotare trascinando il mouse e ingrandire con la rotella. HTML e JavaScript semplici, deve funzionare senza Internet.",
+    "expect": {}
+  },
+  {
+    "id": "J7",
+    "route": [
+      "develop"
+    ],
+    "kind": "node",
+    "en": "Set up a small Node service with Express where friends can lend each other board games: add a game, lend it to someone, give it back, and list who has what. Write jest tests that call the real routes.",
+    "it": "Prepara un piccolo servizio Node con Express con cui gli amici possano prestarsi giochi da tavolo: aggiungere un gioco, prestarlo, restituirlo e vedere chi ha cosa. Scrivi test jest che chiamino le vere route.",
+    "expect": {},
+    "change_en": "I’d also like to see the lending history of a game: who had it and when.",
+    "change_it": "Conserva anche una cronologia di chi ha avuto ogni gioco e quando."
+  },
+  {
+    "id": "N10",
+    "route": [
+      "file"
+    ],
+    "kind": "geojson",
+    "en": "Give me a GeoJSON file with three points: the Colosseum, the Eiffel Tower and Big Ben.",
+    "it": "Dammi un file GeoJSON con tre punti: Colosseo, torre Eiffel e Big Ben.",
+    "expect": {
+      "points": 3,
+      "facts": [
+        "Colosse|Coloss",
+        "Eiffel",
+        "Big Ben"
+      ],
+      "locations": [
+        [
+          "Coloss|Colose",
+          12.492,
+          41.89
+        ],
+        [
+          "Eiffel",
+          2.294,
+          48.858
+        ],
+        [
+          "Big Ben",
+          -0.125,
+          51.501
+        ]
+      ]
+    }
+  }
+]
