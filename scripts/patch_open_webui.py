@@ -32,6 +32,13 @@ PATCHES = [
     ('open_webui/retrieval/loaders/local.py',
      'class TextLoader:',
      'from earendel_media import checked_text\n\n\nclass TextLoader:'),
+    # The host has saved the title before notifying the page. Open WebUI consumes a string
+    # for chat:title, but its HTTP event endpoint previously required an object for all events.
+    (CHATS, 'class EventForm(BaseModel):\n    type: str\n    data: dict\n',
+     'from typing import Literal\n\n\nclass TitleEventForm(BaseModel):\n'
+     "    type: Literal['chat:title']\n    data: str\n\n\n"
+     'class EventForm(BaseModel):\n    type: str\n    data: dict\n'),
+    (CHATS, '    form_data: EventForm,\n', '    form_data: EventForm | TitleEventForm,\n'),
     (MIDDLEWARE,
      "                            if not title:\n"
      "                                title = messages[0].get('content', user_message)\n",
@@ -142,8 +149,12 @@ QUEUE_NEW = ('const Pe=r(je).currentId?r(je).messages[r(je).currentId]:null;if(P
 # them, bold included, was never parsed. Only the tilde itself is literal now; the rest is read as Markdown.
 TILDE_OLD = 'const t=/^~(?=\\S)([\\s\\S]*?\\S)~/.exec(r);return t?{type:"text",raw:t[0],text:t[0]}:!1'
 TILDE_NEW = 'const t=/^~(?=\\S)([\\s\\S]*?\\S)~/.exec(r);return t?{type:"text",raw:"~",text:"~"}:!1'
+# The group label reads a Markdown token's raw attribute. Its siblings already use Gt
+# to decode attributes before displaying them as text.
+GROUP_NAME_OLD = 'const ae=((Ze=ve==null?void 0:ve.attributes)==null?void 0:Ze.name)??"tool";'
+GROUP_NAME_NEW = 'const ae=Gt(((Ze=ve==null?void 0:ve.attributes)==null?void 0:Ze.name)??"tool");'
 FRONTEND_PATCHES = [('stopResponse condition', STOP_OLD, STOP_NEW), ('message queue condition', QUEUE_OLD, QUEUE_NEW),
-                    ('single-tilde text', TILDE_OLD, TILDE_NEW)]
+                    ('single-tilde text', TILDE_OLD, TILDE_NEW), ('grouped tool name', GROUP_NAME_OLD, GROUP_NAME_NEW)]
 FRONTEND_TEXTS = {}
 
 

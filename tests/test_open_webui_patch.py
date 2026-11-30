@@ -107,6 +107,30 @@ class OpenWebUIPatch(unittest.TestCase):
         new = next(n for _, o, n in pw.PATCHES if o == old)
         return new
 
+    def test_title_event_accepts_the_saved_string_and_keeps_other_events_structured(self):
+        # Run the route's patched annotations without requiring the bundled Pydantic.
+        from typing import get_args, get_origin, Literal
+        source = 'class EventForm(BaseModel):\n    type: str\n    data: dict\n'
+        signature = '    form_data: EventForm,\n'
+        for file, old, new in pw.PATCHES:
+            if file == pw.CHATS:
+                source = source.replace(old, new)
+                signature = signature.replace(old, new)
+        scope = {'BaseModel': object}
+        exec(source, scope)
+        models = eval(signature.strip().removeprefix('form_data: ').rstrip(','), scope)
+        def accepts(kind, data):
+            for model in get_args(models) or (models,):
+                fields = model.__annotations__
+                if get_origin(fields['type']) is Literal and kind not in get_args(fields['type']):
+                    continue
+                if isinstance(data, fields['data']):
+                    return True
+            return False
+        self.assertTrue(accepts('chat:title', 'Monthly budget'))
+        self.assertTrue(accepts('status', {'done': True}))
+        self.assertFalse(accepts('status', 'Monthly budget'))
+
     def test_the_memory_review_without_a_model_raised_and_no_longer_does(self):
         old = next(o for _, o, _ in pw.PATCHES if 'review_memory_after_turn' in o)
         rest = ("                metadata=metadata,\n                form_data=form_data,\n"
@@ -157,7 +181,7 @@ class OpenWebUIPatch(unittest.TestCase):
         chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}' + pw.QUEUE_OLD + 'x){}', encoding='utf-8')
         (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;', encoding='utf-8')
         markdown = site / pw.FRONTEND / 'chunks' / 'Md34Ef.js'
-        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};', encoding='utf-8')
+        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};' + pw.GROUP_NAME_OLD, encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
         self.assertIn(pw.TILDE_NEW, markdown.read_text(encoding='utf-8'))
         self.assertIn('if(q||Q||g()){if(g())', chunk.read_text(encoding='utf-8'))
@@ -170,6 +194,17 @@ class OpenWebUIPatch(unittest.TestCase):
         self.assertNotEqual(pw.apply(site), [], 'applied twice: the anchors are gone, the build stops')
         self.assertIn('patch_open_webui.py', (ROOT / 'scripts/bundle-open-webui.sh').read_text(encoding='utf-8'))
 
+
+    def test_explored_displays_the_decoded_name_once(self):
+        import subprocess
+        anchor = 'const ae=((Ze=ve==null?void 0:ve.attributes)==null?void 0:Ze.name)??"tool";'
+        code = next((new for _, old, new in pw.FRONTEND_PATCHES if old == anchor), anchor)
+        # Gt is the pinned chunk's HTML-entity decoder, already used for arguments and results.
+        script = ("const Gt=s=>s.replaceAll('&quot;', '\"').replaceAll('&amp;', '&');"
+                  "const ve={attributes:{name:'ls &quot;A &amp; B&quot; &amp;quot;'}}; let Ze;"
+                  + code + "process.stdout.write(ae)")
+        result = subprocess.check_output(['node', '-e', script], text=True)
+        self.assertEqual(result, 'ls "A & B" &quot;')
 
     def test_stop_always_asks_the_server_to_stop_a_saved_chat(self):
         """Build 23: Stop on a project job sent nothing, because Open WebUI asked the server only with

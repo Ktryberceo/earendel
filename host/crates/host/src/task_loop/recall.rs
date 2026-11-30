@@ -362,7 +362,9 @@ pub fn note_phase(turn: &TurnRef, message: Option<&Value>, prose: &str) -> Res<V
         Some(m) => assess(m)?,
         None => empty_view(),
     };
-    if truthy(get(&view, "pending")) {
+    let pending = get(&view, "pending").as_array().and_then(|calls| calls.first());
+    turn.set("pending_chat_tool", pending.cloned().unwrap_or(Value::Null));
+    if pending.is_some() {
         turn.set("phase", json!("strumento"));
     } else if message.is_some_and(truthy) && prose.is_empty() && thought_only(message.unwrap_or(&Value::Null), prose)? {
         turn.set("phase", json!("pensiero"));

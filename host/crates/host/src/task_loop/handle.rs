@@ -67,7 +67,12 @@ pub fn progress_of(turn: &Value, now: f64, developer_progress: Option<Value>) ->
         ""
     } else {
         let file = if truthy(get(turn, "file_contract")) { file_phase_label(phase_text) } else { None };
-        file.unwrap_or_else(|| phase_label(phase_text))
+        match (phase_text, get(turn, "pending_chat_tool").as_str()) {
+            ("strumento", Some("fetch_url")) => crate::language::pick("Leggo la pagina…", "Reading the page…"),
+            ("strumento", Some("search_web")) => crate::language::pick("Cerco in rete…", "Searching the web…"),
+            ("strumento", Some("write_file")) => crate::language::pick("Scrivo il file…", "Writing the file…"),
+            _ => file.unwrap_or_else(|| phase_label(phase_text)),
+        }
     };
     let limit = get(turn, "limit_s");
     let limit_s = if truthy(limit) { limit.as_f64().map(|l| l.trunc() as i64).or_else(|| limit.as_str().and_then(|s| web::py_int(s, 10)).map(|v| v as i64)).unwrap_or(0) } else { 0 };
