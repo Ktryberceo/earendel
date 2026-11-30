@@ -63,8 +63,10 @@ pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Mem
 /// [`CHAT_HEAD`] when Earendel is in English: the profile file keeps both (`prompt`, `prompt_en`) and
 /// the chat filter reads the one of the app's language at each request.
 pub const CHAT_HEAD_EN: &str = "What the person asked to remember about themselves (Memory, written by them). It is for answering them: do not write their name or these details in titles, texts, files or signatures, unless the request asks for it:";
-/// [`CHAT_HEAD`] for a job, in the job's language.
-pub const JOB_HEAD: &str = "What the person asked Arc to remember about them (their own words). It is for working with them: never put their name or these details into the files, titles, texts or signatures you make unless the request asks for it (for example \"sign it with my name\"):";
+/// [`CHAT_HEAD`] for a job, in the job's language. The job's answer is in the request's language, so the
+/// model's plan steps and summary are too, whatever language a line names (live 2026-11-30: «Answer me in
+/// English» beside an Italian request gave an Italian answer with English steps, after paragraphs of doubt).
+pub const JOB_HEAD: &str = "What the person asked Arc to remember about them (their own words). It is for working with them: never put their name or these details into the files, titles, texts or signatures you make unless the request asks for it (for example \"sign it with my name\"). Your plan steps and finish summary are in the language of the request, whatever language a line below names:";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -881,6 +883,19 @@ mod tests {
         assert!(chat.contains("non scrivere il suo nome") && chat.contains("se la richiesta non lo chiede") && chat.ends_with("- Mi chiamo Ada Rossi"), "{chat}");
         let job = job_line(&memory);
         assert!(job.contains("never put their name") && job.contains("unless the request asks for it") && job.ends_with("- Mi chiamo Ada Rossi</person>"), "{job}");
+    }
+
+    /// Live 2026-11-30 (dist-alpha-f711d93c, re-check 2): the person's note «Answer me in English» beside an
+    /// Italian request. The host answered in Italian (the request's language), the model wrote its plan
+    /// steps and finish summary in English, so «What Arc did» mixed the two, and its reasoning spent
+    /// paragraphs (two of its first three turns) weighing the note against the job's language. The job's
+    /// profile says which wins.
+    #[test]
+    fn the_job_profile_says_the_request_language_wins_for_its_texts() {
+        let mut memory = Memory::default();
+        memory.add("Answer me in English.", "chat", true, 0).unwrap();
+        let job = job_line(&memory);
+        assert!(job.contains("plan steps and finish summary") && job.contains("language of the request"), "{job}");
     }
 
 }
