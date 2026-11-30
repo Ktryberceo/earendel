@@ -7,7 +7,7 @@ fetch, plan and MCP were already at parity (§3). Verified with fakes and, for G
 sandbox; nothing here was run against a model, the running app or the engine. Each Earendel claim
 cites `path:line`; each reference claim cites the page or the source file it comes from.
 
-## Summary for Giuseppe
+## Summary
 
 - Work on projects (the «job») already has almost everything Claude Code and Codex have: reading,
   writing and editing files, commands in a sandbox, build and tests, a plan, web search and reading,

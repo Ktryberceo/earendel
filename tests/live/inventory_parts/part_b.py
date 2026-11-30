@@ -1902,7 +1902,7 @@ def b086(ctx):
     if not help_button and not ctx.d.dry:
         b_back(ctx, "Connettori")
         return ("NOT_RUN", "«Crea un token» sits in the token row, shown only once a service's program is installed and it waits for "
-                           "a token (ConnectorsPage.swift:299-301, 360-362): installing GitHub's server is a download, Giuseppe's call")
+                           "a token (ConnectorsPage.swift:299-301, 360-362): installing GitHub's server is a download, the operator's call")
     ctx.d.press("AXButton", "=" + ctx.L("Crea un token"), window=W)
     app = ctx.d.wait(lambda: (a := b_front_app(ctx)) not in ("Earendel", "") and a, 8)
     c.ok("the service's help page opens in the browser", app, app or "")
@@ -1921,7 +1921,7 @@ def _connected_only(ctx, what: str):
     connected = [r for r in _con_cards(ctx) if "Collegato" in r["desc"]]
     b_back(ctx)
     if not connected and not ctx.d.dry:
-        return ("NOT_RUN", f"{what} needs a connected service: connecting one needs Giuseppe's account or token")
+        return ("NOT_RUN", f"{what} needs a connected service: connecting one needs the operator's account or token")
     return None
 
 
@@ -1947,7 +1947,7 @@ def b089(ctx):
     disclose = ctx.d.find("*", "~" + ctx.L("Strumenti che Arc può usare:"), window=W, limit=1)
     if not disclose and not ctx.d.dry:
         b_back(ctx)
-        return ("NOT_RUN", "the tools list shows on a connected service: connecting needs Giuseppe's account or token")
+        return ("NOT_RUN", "the tools list shows on a connected service: connecting needs the operator's account or token")
     label = b_first(disclose)
     ctx.d.press("*", "=" + label, window=W)
     c.ok("the boxes open", ctx.d.wait(lambda: ctx.d.find("AXCheckBox", "*", window=W, limit=1), 4))
@@ -1963,7 +1963,7 @@ def b090(ctx):
     disclose = ctx.d.find("*", "~" + ctx.L("Strumenti che Arc può usare:"), window=W, limit=1)
     if not disclose and not ctx.d.dry:
         b_back(ctx)
-        return ("NOT_RUN", "the tool boxes show on a connected service: connecting needs Giuseppe's account or token")
+        return ("NOT_RUN", "the tool boxes show on a connected service: connecting needs the operator's account or token")
     before = b_first(disclose)
     ctx.d.press("*", "=" + before, window=W)
     box = ctx.d.wait(lambda: ctx.d.find("AXCheckBox", "*", window=W, limit=1), 4) or [{}]
@@ -3049,7 +3049,7 @@ def b154(ctx):
     revoke = ctx.d.find("AXButton", "=" + ctx.L("Revoca"), window=W2, limit=1)
     if not revoke and not ctx.d.dry:
         b_close_settings(ctx)
-        return ("NOT_RUN", "no connected app: connecting one is done by Giuseppe (earendel-host mcp from a client)")
+        return ("NOT_RUN", "no connected app: connecting one is done by the operator (earendel-host mcp from a client)")
     ctx.d.press("AXButton", "=" + ctx.L("Revoca"), window=W2, required=False)  # an app-modal alert: the press waits for it
     alert = ctx.d.wait(lambda: [r for r in ctx.d.find("AXButton", "=" + ctx.L("Annulla"), limit=3) if r.get("window") != W2] or
                        ctx.d.find("AXButton", "=" + ctx.L("Annulla"), window=W2, sheet=True, limit=1), 5) or []
@@ -3057,7 +3057,7 @@ def b154(ctx):
     c.ok("alert «Revocare «<nome>»?»", "Revocare" in text or "Revocare" in b_text(ctx, window=W2, sheet=True), b_short(text, 80))
     ctx.d.press("AXButton", "=" + ctx.L("Annulla"), window=(alert[0]["window"] if alert else W2), required=False)
     c.ok("Annulla: still connected", ctx.d.find("AXButton", "=" + ctx.L("Revoca"), window=W2, limit=1))
-    c.note("the revoke itself is Giuseppe's (it cuts a real client off)")
+    c.note("the revoke itself is the operator's (it cuts a real client off)")
     b_close_settings(ctx)
     return c.done()
 
@@ -3581,7 +3581,7 @@ def b162(ctx):
     ctx.work_window()
     if not _downloads_chip(ctx) and not ctx.d.dry:
         return ("NOT_RUN", f"no model is downloading (Heavy «{h['state'] or '?'}»): the pause of the status bar's chip has nothing to stop; "
-                           "starting a download is Giuseppe's call")
+                           "starting a download is the operator's call")
     status, evidence = _pause_resume(ctx, "Metti in pausa i download", "Riprendi i download")
     return status, "the status bar's pause replaces «Interrompi»: " + evidence
 
@@ -3593,7 +3593,7 @@ def b163(ctx):
     h = _heavy_card(ctx)
     b_close_settings(ctx)
     if not h["ready"] and not ctx.d.dry:
-        return ("NOT_RUN", f"Heavy is not on this Mac («{h['state'] or '?'}»): downloading it is Giuseppe's call")
+        return ("NOT_RUN", f"Heavy is not on this Mac («{h['state'] or '?'}»): downloading it is the operator's call")
     c = BCheck(ctx)
     ctx.new_session()
     original = selector_choice(ctx)
@@ -3640,7 +3640,7 @@ def b166(ctx):
 
 # --- the rows ------------------------------------------------------------------------------------
 
-GIUSEPPE = "lo fa Giuseppe"
+OPERATOR_REQUIRED = "requires the operator"
 
 CHECKS = [
     Row("B-001", "Agenti (barra laterale)", b001),
@@ -3726,18 +3726,18 @@ CHECKS = [
     Row("B-081", "Connettori (barra laterale)", b081),
     Row("B-082", "Connettori › Torna alla conversazione", b082),
     Row("B-083", "Connettori › interruttore del servizio", b083),
-    Row("B-084", "Connettori › Collega / Collega di nuovo", _founder(f"{GIUSEPPE}: OAuth consent with his account")),
-    Row("B-085", "Connettori › Incolla qui il token + Salva token", _founder(f"{GIUSEPPE}: needs a real service token")),
+    Row("B-084", "Connettori › Collega / Collega di nuovo", _founder(f"{OPERATOR_REQUIRED}: OAuth consent with his account")),
+    Row("B-085", "Connettori › Incolla qui il token + Salva token", _founder(f"{OPERATOR_REQUIRED}: needs a real service token")),
     Row("B-086", "Connettori › Crea un token", b086),
-    Row("B-087", "Connettori › Scollega", _founder(f"{GIUSEPPE}: needs a connected service (G-107: it now asks «Scollegare …?» first)")),
+    Row("B-087", "Connettori › Scollega", _founder(f"{OPERATOR_REQUIRED}: needs a connected service (G-107: it now asks «Scollegare …?» first)")),
     Row("B-088", "Connettori › Modifiche permesse senza chiedere", b088),
     Row("B-089", "Connettori › Strumenti che Arc può usare: N di M", b089),
     Row("B-090", "Connettori › casella per strumento", b090),
-    Row("B-091", "Connettori › In attesa della tua conferma › Consenti", _founder(f"{GIUSEPPE}: a write on a connected service (G-095: it also comes as a card)")),
-    Row("B-092", "Connettori › In attesa della tua conferma › Rifiuta", _founder(f"{GIUSEPPE}: a write on a connected service")),
-    Row("B-093", "Connettori › Installa il connettore (Blender)", _founder(f"{GIUSEPPE}: installs into a real app")),
-    Row("B-094", "Connettori › Disinstalla", _founder(f"{GIUSEPPE}: an installed connector")),
-    Row("B-095", "Connettori › Installa in un progetto Unity…", _founder(f"{GIUSEPPE}: a Unity test project")),
+    Row("B-091", "Connettori › In attesa della tua conferma › Consenti", _founder(f"{OPERATOR_REQUIRED}: a write on a connected service (G-095: it also comes as a card)")),
+    Row("B-092", "Connettori › In attesa della tua conferma › Rifiuta", _founder(f"{OPERATOR_REQUIRED}: a write on a connected service")),
+    Row("B-093", "Connettori › Installa il connettore (Blender)", _founder(f"{OPERATOR_REQUIRED}: installs into a real app")),
+    Row("B-094", "Connettori › Disinstalla", _founder(f"{OPERATOR_REQUIRED}: an installed connector")),
+    Row("B-095", "Connettori › Installa in un progetto Unity…", _founder(f"{OPERATOR_REQUIRED}: a Unity test project")),
     Row("B-096", "Connettori › App sul Mac (vuoto)", b096),
     Row("B-097", "Quick Entry › ⌃⌥Spazio (apre)", _qe_row(b097, True)),
     Row("B-098", "Quick Entry › ⌃⌥Spazio (chiude)", _qe_row(b098, True)),
@@ -3792,10 +3792,10 @@ CHECKS = [
     Row("B-147", "Verifica › Mostra report", b147),
     Row("B-148", "Verifica › Esporta report…", b148),
     Row("B-149", "Impostazioni › App collegate (pagina)", b149),
-    Row("B-150", "Avviso client › Consenti", _founder(f"{GIUSEPPE}: an MCP/ACP client started from his tools")),
-    Row("B-151", "Avviso client › Non consentire", _founder(f"{GIUSEPPE}: an MCP/ACP client started from his tools")),
-    Row("B-152", "App collegate › Richieste in attesa › Consenti", _founder(f"{GIUSEPPE}: a pending client")),
-    Row("B-153", "App collegate › Richieste in attesa › Non consentire", _founder(f"{GIUSEPPE}: a pending client")),
+    Row("B-150", "Avviso client › Consenti", _founder(f"{OPERATOR_REQUIRED}: an MCP/ACP client started from his tools")),
+    Row("B-151", "Avviso client › Non consentire", _founder(f"{OPERATOR_REQUIRED}: an MCP/ACP client started from his tools")),
+    Row("B-152", "App collegate › Richieste in attesa › Consenti", _founder(f"{OPERATOR_REQUIRED}: a pending client")),
+    Row("B-153", "App collegate › Richieste in attesa › Non consentire", _founder(f"{OPERATOR_REQUIRED}: a pending client")),
     Row("B-154", "App collegate › Revoca", b154),
     Row("B-155", "Barra di stato › chip dei download", b155),
     Row("B-156", "Barra di stato › Metti in pausa i download", b156),

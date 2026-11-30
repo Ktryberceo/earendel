@@ -1503,7 +1503,7 @@ mod tests {
             assert_eq!((&c["needs_launch"], &c["needs_build"]), (&json!(true), &json!(true)));
         }
         for text in ["Fammi un convertitore in Python e in Rust", "Fammi un convertitore in Go",
-                     "Fammi un convertitore nella cartella /Users/giuseppe/Documenti"] {
+                     "Fammi un convertitore nella cartella /Users/person/Documenti"] {
             let c = routed(text, develop(Value::Null, false));
             assert_eq!(c["skill_error"], json!("input_invalid"), "{text}");
         }

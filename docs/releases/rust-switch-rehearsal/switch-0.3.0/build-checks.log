@@ -16,10 +16,10 @@ source=Notarized Developer ID
 /Users/user/Repos/Formray/earendel/output/dist-0.3.0/Earendel.app: valid on disk
 /Users/user/Repos/Formray/earendel/output/dist-0.3.0/Earendel.app: satisfies its Designated Requirement
 CodeDirectory v=20500 size=32569 flags=0x10000(runtime) hashes=1012+2 location=embedded
-Authority=Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)
+Authority=Developer ID Application: [identity omitted]
 Timestamp=29 Oct 2026 at 12:02:36 PM
 CodeDirectory v=20500 size=4924 flags=0x10000(runtime) hashes=148+2 location=embedded
-Authority=Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)
+Authority=Developer ID Application: [identity omitted]
 Timestamp=29 Oct 2026 at 12:02:36 PM
 The validate action worked!
 /Users/user/Repos/Formray/earendel/output/dist-0.3.0/Earendel.app: accepted

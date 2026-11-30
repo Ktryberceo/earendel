@@ -102,7 +102,7 @@ def not_run(rid: str, title: str, reason: str) -> None:
     CHECKS.append(Row(rid, title, lambda ctx: ("NOT_RUN", reason)))
 
 
-FOUNDER = "lo fa Giuseppe"
+FOUNDER = "requires the operator"
 
 
 # --- G.1 Menu, scorciatoie, Aiuto ------------------------------------------------------------
@@ -598,7 +598,7 @@ def g027(ctx):
     finally:
         g_close_settings(ctx)
     if _chatgpt_connected(blob) and not ctx.d.dry:
-        return "NOT_RUN", "a ChatGPT account is connected: the not-connected state shows only after Scollega (lo fa Giuseppe)"
+        return "NOT_RUN", "a ChatGPT account is connected: the not-connected state shows only after Scollega (requires the operator)"
     ok = "Usa il tuo abbonamento ChatGPT Plus o Pro nelle chat, senza chiave API." in blob and "Continua con ChatGPT" in blob
     no_cloud = "Il motore dei modelli in uso non ha il cloud" in blob
     return g_ok(ctx, ok, f"not connected: text and «Continua con ChatGPT» shown {ok}; «motore senza cloud» note shown {no_cloud} (expected only with another engine)")
@@ -626,7 +626,7 @@ def g031(ctx):
     try:
         blob = _accounts(ctx)
         if not _chatgpt_connected(blob) and not ctx.d.dry:
-            return "NOT_RUN", "needs a connected ChatGPT account (lo fa Giuseppe)"
+            return "NOT_RUN", "needs a connected ChatGPT account (requires the operator)"
         ctx.d.press("AXButton", "=Scollega", window=SET)
         text = g_sheet_text(ctx, SET)
         g_cancel_sheet(ctx, SET)

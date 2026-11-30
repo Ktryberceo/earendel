@@ -11,10 +11,8 @@ import os
 import urllib.error
 import urllib.request
 
-# The engine's address as the chat itself was given it (OLLAMA_BASE_URL: host chat_server.rs in the
-# app, docker-compose.yml in Docker), with the engine's port that pin-chat-models writes here at every
-# start: a container started again by `docker start` keeps the address it was created with, which
-# names the old port after the engine moved (another program on its default). 0: the address as given.
+# The native chat host supplies OLLAMA_BASE_URL. pin-chat-models records the engine's
+# current port at startup. A zero override keeps the address supplied by the host.
 ENGINE_PORT = 0
 
 
@@ -61,10 +59,8 @@ import time
 import urllib.error
 import urllib.request
 
-# The engine's address as the chat itself was given it (OLLAMA_BASE_URL: host chat_server.rs in the
-# app, docker-compose.yml in Docker), with the engine's port that pin-chat-models writes here at every
-# start: a container started again by `docker start` keeps the address it was created with, which
-# names the old port after the engine moved (another program on its default). 0: the address as given.
+# The native chat host supplies OLLAMA_BASE_URL. pin-chat-models records the engine's
+# current port at startup. A zero override keeps the address supplied by the host.
 ENGINE_PORT = 0
 
 

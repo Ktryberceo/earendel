@@ -1,6 +1,6 @@
 # 128 GB Mac: procedure to measure the large models
 
-For Giuseppe, 25 October 2026. There is no SSH connection between the two Macs, so the measurement
+For the founder, 25 October 2026. There is no SSH connection between the two Macs, so the measurement
 runs on the 128 GB Mac by itself and at the end leaves **a zip file on the Desktop** to bring back
 (AirDrop or a USB stick). Why these models and what we measure: [plan-128gb.md](plan-128gb.md).
 

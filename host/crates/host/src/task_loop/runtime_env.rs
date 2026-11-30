@@ -2154,7 +2154,7 @@ mod personality_tests {
     #[test]
     fn a_jobs_personality_is_its_last_context_line() {
         let concise = crate::arc_settings::PERSONALITIES[0].1;
-        assert_eq!(super::personality_last("Oggi è lunedì.", "La persona: Giuseppe.", Some(concise)), format!("Oggi è lunedì.\nLa persona: Giuseppe.\n{concise}"));
+        assert_eq!(super::personality_last("Oggi è lunedì.", "La persona: TestUser.", Some(concise)), format!("Oggi è lunedì.\nLa persona: TestUser.\n{concise}"));
         assert_eq!(super::personality_last("Oggi è lunedì.", "", Some(concise)), format!("Oggi è lunedì.\n{concise}"));
         assert_eq!(super::personality_last("Oggi è lunedì.", "", None), "Oggi è lunedì.");
     }

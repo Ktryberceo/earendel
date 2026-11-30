@@ -12,7 +12,7 @@ Local telemetry writes one attempt directory under `~/Library/Logs/Earendel/Setu
 
 48 tests pass on host and with final bundled CPython 3.12.14 outside the repository. They include the binary/XML pipe regression, owned-mount cleanup, HTTP resume, diagnostic redaction/export, heartbeat/failure streaming and existing cancellation/model/readiness tests. The official Ollama DMG was downloaded, mounted and signature-verified without installing it. A controlled native failure generated a real ZIP, its Show report action selected it in Finder, and retry created a separate attempt.
 
-The extracted app completed preparation and displayed a successful native PRONTO reply. Signature and Gatekeeper remained valid afterwards. Evidence and exact boundaries: [validation](validation/0.1.13/native-observations.md).
+The extracted app completed preparation and displayed a successful native PRONTO reply. Signature and Gatekeeper remained valid afterwards.
 
 ## Distribution
 

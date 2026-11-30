@@ -1,4 +1,4 @@
-//! The per-job action journal (milestone J1 of docs/design/journal-and-workspace-ui.md §2) and
+//! The per-job action journal and
 //! "review and undo the last job" built on it.
 //!
 //! One append-only JSONL file per job, `<project>/.earendel/journal/<job_id>.jsonl`, in the

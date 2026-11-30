@@ -1,6 +1,6 @@
 # EAR-101 — literal text export contract
 
-Contract version: **1.0.0**. Skill ID: **`document.text.export`**. This is a product specification, not an installed Codex skill or an executable skill package. Task state, ownership and activation belong only to [ROADMAP.md](../../../ROADMAP.md). [Acceptance card](acceptance.md) defines the implementation gates; [scoping evidence](../../validation/ear-101/scoping.md) records what was inspected.
+Contract version: **1.0.0**. Skill ID: **`document.text.export`**. This is a product specification, not an installed Codex skill or an executable skill package. Task state, ownership and activation belong only to [ROADMAP.md](../../../ROADMAP.md). [Acceptance card](acceptance.md) defines the implementation gates.
 
 ## One bounded outcome
 
@@ -25,7 +25,7 @@ Inspection reference: repository `d9a92db`, distributed app source `8bb38c5`, Ea
 | EAR-002 `runtime_diagnostics.py` provides correlated, allowlisted local events/export | Allowlist this fixed skill ID/version and bounded reason codes; they are absent today. Do not log the text, filename or content hash |
 | `packaging/EarendelWindow.swift` uses `WKDownload` and `NSSavePanel` | Reuse visible attachment and Scarica flow; verify actual save/cancel and saved bytes natively. No new save destination or automatic filesystem write |
 
-The [0.1.20 release record](../../release-0.1.20.md) documents file/download/lifecycle gates; its [v2 observations](../../validation/ear-006/observations-v2.md) do not prove this new skill contract.
+The [0.1.20 release record](../../releases/release-0.1.20.md) documents file/download/lifecycle gates; its v2 observations do not prove this new skill contract.
 
 ## Activation and exclusions
 

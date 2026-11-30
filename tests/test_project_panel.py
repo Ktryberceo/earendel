@@ -56,7 +56,7 @@ class Wiring(unittest.TestCase):
     def test_the_window_uses_the_panel_the_tabs_and_the_filters(self):
         self.assertIn('private let rightColumn = ProjectPanelView(frame: .zero)', self.window)
         self.assertNotIn('RightColumnView', self.window + self.views)
-        # The panel opens in both views now (it was Advanced only, and Giuseppe could not find the
+        # The panel opens in both views now (it was Advanced only, and the founder could not find the
         # terminal); the button in the bar and ⌥⌘B toggle it.
         toggle = self.window[self.window.index('@objc func toggleRightColumn'):]
         toggle = toggle[:toggle.index('\n    }\n')]

@@ -12,7 +12,7 @@ Native **Verifica Earendel** now selects Rapido or Esteso. The extended versione
 
 ## Gates and evidence
 
-[Detailed observations](validation/ear-004/observations.md) distinguish development, earlier candidate and definitive package.
+Detailed observations distinguish development, earlier candidate and definitive package.
 
 | Gate | Definitive-package observation |
 |---|---|

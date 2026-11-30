@@ -3,8 +3,7 @@
 Learned skills refuse bench task text; the app carries only hashes of it (M1.24). Each hash is the
 first 16 hex digits of the SHA-256 of a 6-word run of a bench request (bench/tasks/*/request.txt,
 never bench/gate/). The Rust host reads the file (earendel_core::developer_skill_learning, same
-words, runs and hashes); this script is the build's copy of the frozen Python host's
-`developer_skill_learning.py bench-shingles`, with the same output byte for byte.
+words, runs and hashes).
 
     python3 scripts/bench_shingles.py > bench_shingles.json
 """

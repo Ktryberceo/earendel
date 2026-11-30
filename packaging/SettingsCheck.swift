@@ -1208,7 +1208,7 @@ enum SettingsCheck {
         // ⌘F and ⌘K reach the field.
         settings.focusSearch()
         // Export: the listed keys only, never anything else in the defaults.
-        defaults.set("Giuseppe", forKey: AvatarPrefs.nameKey)
+        defaults.set("TestUser", forKey: AvatarPrefs.nameKey)
         defaults.set(false, forKey: ArcWorkSettings.awakeKey)
         defaults.set(333.0, forKey: PaneWidths.sidebarKey)
         defaults.set("segreto", forKey: "cloudKeyAnthropic")
@@ -1217,7 +1217,7 @@ enum SettingsCheck {
         settings.exportSettings.performClick(nil)
         let exported = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
         let values = exported["settings"] as! [String: Any]
-        expect(exported["format"] as? String == "earendel-impostazioni" && values["EarendelPersonName"] as? String == "Giuseppe"
+        expect(exported["format"] as? String == "earendel-impostazioni" && values["EarendelPersonName"] as? String == "TestUser"
                && values["keepMacAwakeWhileArcWorks"] as? Bool == false && values["EarendelSidebarWidth"] as? Double == 333 && values["cloudKeyAnthropic"] == nil,
                "export: \(values)")
         expect(settings.footerStatus.stringValue == "Impostazioni esportate in esportate.json." && !settings.footerStatus.isHidden, "export said: \(settings.footerStatus.stringValue)")
@@ -1228,7 +1228,7 @@ enum SettingsCheck {
         try! #"{"allow_commands": ["rm -rf build"], "personality": "concisa"}"#.write(to: hostFile, atomically: true, encoding: .utf8)
         SettingsConfirm.choice = { asked.append($0); return nil }
         settings.resetSettings.performClick(nil)
-        expect(asked == ["Ripristinare i predefiniti?"] && defaults.string(forKey: AvatarPrefs.nameKey) == "Giuseppe", "reset asks first")
+        expect(asked == ["Ripristinare i predefiniti?"] && defaults.string(forKey: AvatarPrefs.nameKey) == "TestUser", "reset asks first")
         SettingsConfirm.choice = { asked.append($0); return 0 }
         settings.resetSettings.performClick(nil)
         expect(defaults.object(forKey: AvatarPrefs.nameKey) == nil && defaults.object(forKey: PaneWidths.sidebarKey) == nil

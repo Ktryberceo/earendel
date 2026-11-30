@@ -1,5 +1,5 @@
 //! The offline toolchain pack (M2): pinned Node, Rust and ffmpeg that
-//! `scripts/prepare-toolchains.py` installs into `~/Library/Application Support/Earendel/toolchains`
+//! `scripts/prepare_toolchains.py` installs into `~/Library/Application Support/Earendel/toolchains`
 //! (or the folder `EARENDEL_TOOLCHAINS` names). A tool its `manifest.json` lists is preferred over
 //! one found on `PATH` (Homebrew, rustup), so a Mac without either builds with the same versions
 //! and Arc's builds never depend on what else is installed.

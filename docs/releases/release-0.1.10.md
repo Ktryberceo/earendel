@@ -9,7 +9,7 @@ Delivered baseline:
 | Commit | `cc84d40` on `codex/earendel-stability-delivery` |
 | App | `/Applications/Earendel.app` |
 | Zip | `dist/Earendel-0.1.10.zip` |
-| Notarization | `ae252680-84e5-4bff-a188-78d57da342f3`, keychain profile `aegis-notary`, status Accepted |
+| Notarization | `ae252680-84e5-4bff-a188-78d57da342f3`, status Accepted |
 | Ticket | `xcrun stapler validate` succeeded on the installed app |
 
 An independent check confirmed a valid signature, Gatekeeper `accepted` / `Notarized Developer ID`, a valid ticket, and that the 33 bundle files in the zip match the installed app. After the checks below, on 2026-09-24, `codesign --verify --deep --strict` was still valid, the staple still validated, and `spctl --assess --type execute --verbose=2` still reported `accepted` / `Notarized Developer ID`. No `__pycache__` was inside the bundle. Code and configuration were not changed, so the 45-minute session was not repeated.

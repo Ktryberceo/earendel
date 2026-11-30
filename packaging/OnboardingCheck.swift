@@ -173,7 +173,7 @@ enum OnboardingCheck {
         let defaults = fresh("launch")
         expect(OnboardingStore(defaults: defaults).shouldShow, "a first launch shows the presentation")
         let view = make(defaults, host: FakeMemoryHost(), log: LookLog(), voice: false)
-        view.nameField.stringValue = "Giuseppe"
+        view.nameField.stringValue = "TestUser"
         view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         while !view.flow.atSummary { view.continuePressed(nil) }
         view.continuePressed(nil)
@@ -221,7 +221,7 @@ enum OnboardingCheck {
         view.onClose = { closed = true }
         var language: String?
         view.onLanguage = { language = $0 }
-        view.nameField.stringValue = "Giuseppe"
+        view.nameField.stringValue = "TestUser"
         view.continuePressed(nil)
         expect(view.flow.step == .accent && !view.skip.isHidden, "Salta is shown on the accent step")
         view.dotPressed(view.dots[1])
@@ -345,7 +345,7 @@ enum OnboardingCheck {
         let defaults = fresh("redo")
         let host = FakeMemoryHost()
         let first = make(defaults, host: host, log: LookLog(), voice: false)
-        first.nameField.stringValue = "Giuseppe"
+        first.nameField.stringValue = "TestUser"
         go(first, .about)
         first.aboutField.stringValue = "Faccio app."
         while !first.flow.atSummary { first.continuePressed(nil) }
@@ -357,14 +357,14 @@ enum OnboardingCheck {
 
         // Rifai: the same answers come back, ready to change.
         let again = make(defaults, host: host, log: LookLog(), voice: false)
-        expect(again.flow.answers.name == "Giuseppe" && again.flow.answers.about == "Faccio app.", "Rifai starts from the saved answers")
-        expect(again.nameField.stringValue == "Giuseppe", "the name field shows it")
+        expect(again.flow.answers.name == "TestUser" && again.flow.answers.about == "Faccio app.", "Rifai starts from the saved answers")
+        expect(again.nameField.stringValue == "TestUser", "the name field shows it")
         again.nameField.stringValue = "Beppe"
         go(again, .about)
         again.aboutField.stringValue = ""
         while !again.flow.atSummary { again.continuePressed(nil) }
         again.continuePressed(nil)
-        expect(host.texts.contains("Mi chiamo Beppe.") && !host.texts.contains("Mi chiamo Giuseppe."), "the name entry is edited: \(host.texts)")
+        expect(host.texts.contains("Mi chiamo Beppe.") && !host.texts.contains("Mi chiamo TestUser."), "the name entry is edited: \(host.texts)")
         expect(host.entries.first { $0["text"] as? String == "Mi chiamo Beppe." }?["id"] as? String == ids[0], "same entry, same id")
         expect(host.texts.contains("Rispondimi in italiano."), "an entry deleted meanwhile is written again")
         expect(!host.texts.contains { $0.hasPrefix("Di me") }, "an answer emptied removes its entry")
@@ -511,7 +511,7 @@ enum OnboardingCheck {
         check(view, "name")
         expect(view.nameHint.stringValue == "Write your name to continue." && view.nameField.accessibilityLabel() == "Name"
                && view.callField.accessibilityLabel() == "Arc calls you", "the name step in English: \(view.nameHint.stringValue)")
-        view.nameField.stringValue = "Giuseppe"
+        view.nameField.stringValue = "TestUser"
         view.callField.stringValue = "Beppe"
         view.continuePressed(nil)
         while !view.flow.atSummary {
@@ -555,7 +555,7 @@ enum OnboardingCheck {
                 try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(L10n.language)-\(name)-\(step).png"))
             }
             shot("1-name")
-            view.nameField.stringValue = "Giuseppe"
+            view.nameField.stringValue = "TestUser"
             view.callField.stringValue = "Beppe"
             view.continuePressed(nil)
             view.dotPressed(view.dots[1])
@@ -763,7 +763,7 @@ enum OnboardingCheck {
                                   memory: OnboardingMemory(store: store, send: FakeMemoryHost().send), voice: false)
         view.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
         view.appearance = NSAppearance(named: .aqua)
-        view.nameField.stringValue = "Giuseppe"
+        view.nameField.stringValue = "TestUser"
         view.continuePressed(nil)
         func fill() -> NSColor? {
             view.layoutSubtreeIfNeeded()
@@ -816,7 +816,7 @@ enum OnboardingCheck {
         expect(view.appsGrid.shownIDs.all == ["github"], "and narrows the grid: \(view.appsGrid.shownIDs.all)")
     }
 
-    /// Giuseppe: no macOS control beside the app's own. Every step, the summary and the end are
+    /// The founder: no macOS control beside the app's own. Every step, the summary and the end are
     /// walked; a native button, switch, menu, segmented choice, field or bordered scroll fails, as in
     /// SettingsCheck. «Salta» and «Indietro» stand as tall as «Continua».
     static func noNativeControlAtAnyStep() {
@@ -836,7 +836,7 @@ enum OnboardingCheck {
             }
         }
         audit("name")
-        view.nameField.stringValue = "Giuseppe"
+        view.nameField.stringValue = "TestUser"
         var seen = Set<String>()
         while !view.flow.atSummary {
             let step = "\(view.flow.step)"
@@ -872,7 +872,7 @@ enum OnboardingCheck {
             let size = view.frame.size
             expect(size.width <= PaneWidths.chatMin && size.height <= 320, "\(moment) needs \(size), more than the narrowest chat")
         }
-        view.nameField.stringValue = "Giuseppe"
+        view.nameField.stringValue = "TestUser"
         var seen = Set<String>()
         while !view.flow.atSummary {
             if seen.insert("\(view.flow.step)").inserted {
@@ -904,18 +904,18 @@ enum OnboardingCheck {
 
     static func greetingWithoutAModel() {
         var answers = OnboardingAnswers()
-        answers.name = "Giuseppe"
-        expect(OnboardingGreeting.fixed(answers) == "Piacere, Giuseppe. Quando vuoi, sono qui.", "fixed Italian line")
+        answers.name = "TestUser"
+        expect(OnboardingGreeting.fixed(answers) == "Piacere, TestUser. Quando vuoi, sono qui.", "fixed Italian line")
         answers.language = "en-US"
-        expect(OnboardingGreeting.fixed(answers).hasPrefix("Nice to meet you, Giuseppe"), "fixed English line")
-        expect(OnboardingGreeting.clean("<think>x</think>\n\"Ciao Giuseppe, benvenuto!\"\nAltro") == "Ciao Giuseppe, benvenuto!", "one clean line")
+        expect(OnboardingGreeting.fixed(answers).hasPrefix("Nice to meet you, TestUser"), "fixed English line")
+        expect(OnboardingGreeting.clean("<think>x</think>\n\"Ciao TestUser, benvenuto!\"\nAltro") == "Ciao TestUser, benvenuto!", "one clean line")
         expect(OnboardingGreeting.clean(String(repeating: "a", count: 200)) == nil && OnboardingGreeting.clean("  ") == nil, "a long or empty reply keeps the fixed line")
         expect(!OnboardingGreeting.prompt(answers).contains("Sviluppo"), "the model gets only name and language")
-        let view = make(fresh("greet"), host: FakeMemoryHost(), log: LookLog(), voice: false, greeting: "Ciao Giuseppe, eccomi.")
-        view.nameField.stringValue = "Giuseppe"
+        let view = make(fresh("greet"), host: FakeMemoryHost(), log: LookLog(), voice: false, greeting: "Ciao TestUser, eccomi.")
+        view.nameField.stringValue = "TestUser"
         while !view.flow.atSummary { view.continuePressed(nil) }
         view.continuePressed(nil)
-        expect(view.greeting == "Ciao Giuseppe, eccomi.", "the model's line replaces the fixed one when it comes")
+        expect(view.greeting == "Ciao TestUser, eccomi.", "the model's line replaces the fixed one when it comes")
         let long = OnboardingAnswers(name: String(repeating: "x", count: 400), about: String(repeating: "y", count: 400))
         expect(long.memory.allSatisfy { $0.text.count <= 300 }, "every memory entry fits the host's 300 characters")
     }

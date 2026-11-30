@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dist="${1:-dist}"
 version="$(tr -d '[:space:]' < VERSION)"
-profile="${EARENDEL_NOTARY_PROFILE:-aegis-notary}"
+profile="${EARENDEL_NOTARY_PROFILE:?Set EARENDEL_NOTARY_PROFILE to your notarytool keychain profile}"
 app="${dist}/Earendel.app"
 codesign --verify --deep --strict "$app"
 work="$(mktemp -d "${dist}/.notary-XXXXXX")"

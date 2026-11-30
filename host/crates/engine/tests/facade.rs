@@ -2789,7 +2789,7 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
 }
 
 /// A tiny llama GGUF (4096 tokens of context, a small attention), enough for «Usa per».
-/// 2026-11-24: Giuseppe set this Mac's models' budget to 45 GB (`memory_reserve_gb` 23.719 on 64 GiB). The
+/// 2026-11-24: the founder set this Mac's models' budget to 45 GB (`memory_reserve_gb` 23.719 on 64 GiB). The
 /// plan and /earendel/machine honoured it, but «Usa per» and the inspection of a file measured the room with
 /// the default reserve (41.2 GB): a 42.1 GB Heavy file was refused although the budget holds it. Every
 /// path uses the configured budget: the file is taken, and loads with one slot.
@@ -3284,7 +3284,7 @@ fn a_waiting_heavy_does_not_load_while_swap_is_growing_and_loads_once_it_holds()
     assert_eq!(loads("qwen3.6-35b-coding"), 1, "swap still: Heavy loads by itself");
 }
 
-/// final27h: with Giuseppe's apps open (anonymous 17.7 GB, wired 20.2) Light and Heavy do not both fit
+/// final27h: with the founder's apps open (anonymous 17.7 GB, wired 20.2) Light and Heavy do not both fit
 /// (≈23 GB left beside Light for Heavy's 25.4 + margin). Heavy, the default chat model, has priority:
 /// Light is unloaded once, logged, and its requests (the classifier, no thinking) go to Heavy.
 #[test]

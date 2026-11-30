@@ -571,7 +571,7 @@ def voice_button(ctx):
 @row("H-030", "Voice call opens: orb on the page, voice.log writes «open» and a level line a second")
 def h030(ctx):
     if not ctx.opts.foreground:
-        raise NotRun("needs Giuseppe or a --foreground night run: the call opens the real microphone")
+        raise NotRun("needs the operator or a --foreground night run: the call opens the real microphone")
     new_session(ctx)
     log = log_since(VOICE_LOG)
     button = voice_button(ctx)
@@ -614,22 +614,22 @@ def h030(ctx):
 
 @row("H-031", "Voice call: a spoken question gets a spoken answer (orb listening → thinking → speaking)")
 def h031(ctx):
-    raise NotRun("needs Giuseppe: a real voice at the microphone; watch the orb swell, turn and ripple amber")
+    raise NotRun("needs the operator: a real voice at the microphone; watch the orb swell, turn and ripple amber")
 
 
 @row("H-032", "Voice call: the dead-microphone note «Il microfono non manda suono…»")
 def h032(ctx):
-    raise NotRun("needs Giuseppe: an input that sends silence (choose a muted input in System Settings › Sound)")
+    raise NotRun("needs the operator: an input that sends silence (choose a muted input in System Settings › Sound)")
 
 
 @row("H-033", "Voice with the Mac's memory full: the friendly sentence, never a raw 503")
 def h033(ctx):
-    raise NotRun("needs Giuseppe: memory must be really full (a Heavy job under swap); expected «Arc non riesce ad ascoltare adesso…»")
+    raise NotRun("needs the operator: memory must be really full (a Heavy job under swap); expected «Arc non riesce ad ascoltare adesso…»")
 
 
 @row("H-034", "Voice orb with Reduce Motion: one still frame per state")
 def h034(ctx):
-    raise NotRun("needs Giuseppe: Reduce Motion is a system setting the suite does not change")
+    raise NotRun("needs the operator: Reduce Motion is a system setting the suite does not change")
 
 
 # =================================================================================================
@@ -801,7 +801,7 @@ def h048(ctx):
 
 @row("H-049", "Job: connector_write asks with the connector card for each write")
 def h049(ctx):
-    raise NotRun("needs Giuseppe: a write goes to a real connected service and its card must be answered by the person")
+    raise NotRun("needs the operator: a write goes to a real connected service and its card must be answered by the person")
 
 
 @row("H-050", "Job: read_file on an attached recording returns its transcript")
@@ -829,7 +829,7 @@ def h050(ctx):
 def cloud_model(ctx, provider_words=("Haiku",)) -> str:
     labels = sc.cloud_labels()
     if not labels:
-        raise NotRun("no cloud model turned on in cloud.json (Giuseppe's keys)")
+        raise NotRun("no cloud model turned on in cloud.json (the operator's keys)")
     if sc.budget_left_usd() < 0.10:
         raise NotRun(f"cloud budget left {sc.budget_left_usd():.2f} USD")
     label = next((l for l in labels if any(w in l for w in provider_words)), None)
@@ -891,7 +891,7 @@ def h061(ctx):
 
 @row("H-062", "Cloud job with the folder's consent: the job's calls go to the cloud model")
 def h062(ctx):
-    raise NotRun("needs Giuseppe: consent to send a project folder off the Mac is the person's decision")
+    raise NotRun("needs the operator: consent to send a project folder off the Mac is the person's decision")
 
 
 @row("H-063", "Regression 2026-11-02: an xAI answer is counted in the budget (tokens and cost above 0)")

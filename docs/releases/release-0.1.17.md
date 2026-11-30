@@ -8,7 +8,7 @@ SHA-256: `62a8b938b55ffd5a52e665d0682f520afaf1c25fa42435d864ba82f5b0417ef2`
 
 Apple notarization: Accepted `4ed2de8f-8d4e-4afe-8b4c-d94a1ae1547c`.
 
-Choose **Earendel → Verifica Earendel…** for native Start, active case/progress/elapsed time, scoped Stop, readable report and local ZIP export. A versioned synthetic suite exercises the actual app backend and EAR-002 diagnostics, with deterministic structured data/artifact checks, bounded execution and explicit unavailable/incomplete outcomes. [Usage and limitations](portable-verification.md).
+Choose **Earendel → Verifica Earendel…** for native Start, active case/progress/elapsed time, scoped Stop, readable report and local ZIP export. A versioned synthetic suite exercises the actual app backend and EAR-002 diagnostics, with deterministic structured data/artifact checks, bounded execution and explicit unavailable/incomplete outcomes. [Usage and limitations](../portable-verification.md).
 
 ## Release gates
 
@@ -18,7 +18,7 @@ Choose **Earendel → Verifica Earendel…** for native Start, active case/progr
 - First-action PDF, actual preview, native save/cancel, exact downloaded bytes and replay without duplicates verified. Preview needed a window resize: the known layout limitation remains.
 - Post-use codesign, stapling and Gatekeeper accepted; all 1,707 bundled files unchanged and no additional bytecode. Previous 0.1.16 ZIP preserved unchanged. No shared Docker/Ollama restart or Heavy download.
 
-[Detailed evidence and failed-candidate history](validation/ear-003/observations.md). The first final candidate failed early cancellation and was not delivered; its evidence is retained separately. The delivered source serializes Stop, waits for observable provider admission and prevents later dispatch after an uncertain stop.
+The first final candidate failed early cancellation and was not delivered; its evidence is retained separately. The delivered source serializes Stop, waits for observable provider admission and prevents later dispatch after an uncertain stop.
 
 ## Boundaries
 

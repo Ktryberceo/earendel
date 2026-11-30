@@ -1,4 +1,4 @@
-# Fine-tuning for Earendel — a guide for Giuseppe
+# Fine-tuning for Earendel — a practical guide
 
 25 October 2026. Written to understand and decide, with Earendel's numbers. The technical details
 are in [tinker-plan.md](tinker-plan.md); the new models in

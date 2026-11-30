@@ -144,10 +144,10 @@ mod tests {
     #[test]
     fn mints_the_session_of_the_account_env_names() {
         let temp = crate::testing::TempDir::new("session");
-        let (env, db) = chat(temp.path(), "WEBUI_SECRET_KEY=k3y=x\nWEBUI_ADMIN_EMAIL=Giu@earendel.local\nWEBUI_ADMIN_PASSWORD=changed-in-the-chat\n",
-                             &[("u-admin", "first@earendel.local", "admin", 1), ("u-giu", "giu@earendel.local", "admin", 2)]);
+        let (env, db) = chat(temp.path(), "WEBUI_SECRET_KEY=k3y=x\nWEBUI_ADMIN_EMAIL=Alias@earendel.local\nWEBUI_ADMIN_PASSWORD=changed-in-the-chat\n",
+                             &[("u-admin", "first@earendel.local", "admin", 1), ("u-alias", "alias@earendel.local", "admin", 2)]);
         let token = mint(&env, &db, 1_700_000_000, "j1").unwrap();
-        assert_eq!(payload(&token), serde_json::json!({"id": "u-giu", "exp": 1_700_000_000 + LIFETIME_S, "jti": "j1", "iat": 1_700_000_000}));
+        assert_eq!(payload(&token), serde_json::json!({"id": "u-alias", "exp": 1_700_000_000 + LIFETIME_S, "jti": "j1", "iat": 1_700_000_000}));
         let unsigned = token.rsplit_once('.').unwrap().0;
         let expected = sign(br#"{"alg":"HS256","typ":"JWT"}"#, payload(&token).to_string().as_bytes(), b"k3y=x");
         assert_eq!(token, expected);

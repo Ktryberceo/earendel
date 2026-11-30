@@ -204,7 +204,7 @@ This is the tested path (`tests/test_host_selection.py`, 4/4 in check.sh; detail
 | check.sh | green on merge `78385a4e`, 20 min 34 s: python-suites 1,378, python-root 33, 6 Node suites, rust-sdk, rust-host 551 (549 in parallel, 2 retried alone, 0 failed), rust-differentials PASS (app interpreter from the main checkout's `output/dist-0.2.23`). Log: [rust-switch-rehearsal/check-2026-10-26.log](rust-switch-rehearsal/check-2026-10-26.log) |
 | rc1 bundle | `output/dist-0.3.0-rc1/Earendel.app` in that worktree, i.e. `/Users/user/Repos/Formray/earendel/.claude/worktrees/agitated-germain-d061de/output/dist-0.3.0-rc1/Earendel.app`: superseded: lacks `82369d12`, so every verified developer job fails at delivery |
 | rc1 zip | `output/dist-0.3.0-rc1/Earendel-0.3.0-rc1.zip`, SHA-256 `6cac3670ab709071796f82d6222c3a3c5c3f82a8526cc30237f6af9a07c62628` |
-| Signing | `codesign --verify --deep --strict` OK; `earendel-host` and `earendel-migrate`: Developer ID Application: Giuseppe Albrizio (G82L8GHKMW), `flags=0x10000(runtime)`, timestamped |
+| Signing | `codesign --verify --deep --strict` OK; `earendel-host` and `earendel-migrate`: Developer ID Application, `flags=0x10000(runtime)`, timestamped |
 | Notarization | Accepted, id `396343a8-4b1f-4e5b-a7a1-93adaa8c1283`; staple validated; `spctl`: accepted, source=Notarized Developer ID |
 | Readiness (no model) | [`isolated_check.py`](rust-switch-rehearsal/isolated-check-rc1.log) 10/10: earendel-host first answer 39 ms, RSS 9.2 MiB, `/earendel/task-loop` 200 with mac-setup's revision; 403 without login; import + list; restart keeps projects and key; rollback to the bundle's `task_loop.py` on the same data; back to Rust |
 | App launch | not done: the installed Earendel (pid 93463, `task_loop.py`) served 47321, and the app's setup would warm models on the live Ollama |
@@ -299,7 +299,7 @@ is the product.
    crash or stall on M1/M2, see LEARNINGS); Heavy `qwen3.6:35b-coding` as GGUF q4_K_M from the
 @@ -151,4 +159,9 @@
  - Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
-   `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
+   `Developer ID Application`, the configured notary profile.
  - Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`
 -  (use `EARENDEL_DIST_DIR` for a fresh output directory).
 +  (use `EARENDEL_DIST_DIR` for a fresh output directory). The build compiles the Rust host with

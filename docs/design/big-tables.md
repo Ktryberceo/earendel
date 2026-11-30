@@ -4,7 +4,7 @@ Status: 2026-11-03, branch `ai/big-tables` (from `ai/final27` + `ai/final28-real
 from primary sources and from the code; measurements in §7 come from the tests in
 `host/crates/tables/tests/`. Nothing here was run against a model or the running app.
 
-## Summary for Giuseppe
+## Summary
 
 - Claude Code, Codex and Anthropic's xlsx skill never «read» a big table: they open it with a
   program (pandas, DuckDB) and ask the file questions. The model sees only the columns, a few rows

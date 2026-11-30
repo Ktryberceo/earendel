@@ -3,7 +3,7 @@ the host, so the person could not stop it. While `GET /earendel/running` lists t
 composer's send button shows as Open WebUI's own Stop (same place, same look), and it stops through
 the chat's own stop route, with the window and the login the host checks for that job.
 
-2026-11-05 (Giuseppe): the earlier floating red pill was detached from the composer, styled outside
+2026-11-05 (the founder): the earlier floating red pill was detached from the composer, styled outside
 the theme and a third way to stop the same job; no floating element remains."""
 from pathlib import Path
 import re

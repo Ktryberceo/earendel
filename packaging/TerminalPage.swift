@@ -27,7 +27,7 @@ func terminalChatRow(_ row: AgentRowModel) -> Bool { row.id.hasPrefix("chat:") }
 /// The chat the «■ Stop» on Arc's tab stops: the open chat when Arc works in it (a job or a chat
 /// answer), else the one chat Arc works in; nil when nothing runs or the choice is not one chat.
 /// Build d3769b0d (2026-11-25): that Stop only interrupted a shell, so on Arc's tab it was disabled
-/// and Giuseppe pressed it about a hundred times while a job ran, with nothing sent.
+/// and the founder pressed it about a hundred times while a job ran, with nothing sent.
 func arcStopChat(_ agents: AgentsState?, openChat: String?) -> String? {
     let jobs = (agents?.trees ?? []).map(\.job).filter { $0.stoppable && ($0.status == "working" || $0.status == "queued") }
     let chats = (jobs + (agents?.chat ?? [])).compactMap(\.chatID).filter(validStopChat)

@@ -1,5 +1,5 @@
-//! Connectors: Earendel as an MCP client of the services the person uses for software work
-//! (docs/design/connectors.md). The host talks to each vendor's official MCP server directly,
+//! Connectors: Earendel as an MCP client of the services the person uses for software work.
+//! The host talks to each vendor's official MCP server directly,
 //! with no gateway in between, so only two parties see a call: this Mac and the service the
 //! person connected.
 //!
@@ -129,7 +129,7 @@ fn description(id: &str) -> String {
     DESCRIPTIONS.iter().find(|(i, _)| *i == id).map(|(_, d)| d.to_string()).unwrap_or_default()
 }
 
-/// The first five (docs/design/connectors.md §4). `support` is Earendel's Application Support.
+/// The five built-in connectors. `support` is Earendel's Application Support.
 pub fn catalog(support: &Path) -> Vec<Connector> {
     let http = |id: &str, title: &str, description: &str, url: &str| Connector {
         id: id.into(),

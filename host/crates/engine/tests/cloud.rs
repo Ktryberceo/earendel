@@ -128,7 +128,7 @@ fn anthropic_answer() -> Vec<String> {
         sse("ping", json!({"type": "ping"})),
         sse("content_block_start", json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})),
         sse("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Ciao "}})),
-        sse("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Giuseppe"}})),
+        sse("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "TestUser"}})),
         sse("content_block_stop", json!({"type": "content_block_stop", "index": 0})),
         sse("content_block_start", json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_9", "name": "finish", "input": {}}})),
         sse("content_block_delta", json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"ok\": "}})),
@@ -329,7 +329,7 @@ fn anthropic_stream_becomes_ollama_frames_with_the_notice_first() {
     let frames = lines(&body);
     let first = frames[0]["message"]["content"].as_str().unwrap();
     assert!(first.contains("Anthropic") && first.contains("uscita dal Mac"), "the notice comes first: {first}");
-    assert!(text_of(&frames).ends_with("Ciao Giuseppe"), "{}", text_of(&frames));
+    assert!(text_of(&frames).ends_with("Ciao TestUser"), "{}", text_of(&frames));
     let call = frames.iter().find(|f| f["message"].get("tool_calls").is_some()).unwrap();
     assert_eq!(call["message"]["tool_calls"][0]["function"]["name"], "finish");
     assert_eq!(call["message"]["tool_calls"][0]["function"]["arguments"], json!({"ok": true}), "object arguments, as Ollama");
@@ -530,7 +530,7 @@ fn whole_answer_when_the_caller_does_not_stream() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["done"], true);
     let content = v["message"]["content"].as_str().unwrap();
-    assert!(content.contains("uscita dal Mac") && content.ends_with("Ciao Giuseppe"), "{content}");
+    assert!(content.contains("uscita dal Mac") && content.ends_with("Ciao TestUser"), "{content}");
     assert_eq!(v["message"]["tool_calls"][0]["function"]["arguments"], json!({"ok": true}));
 }
 
@@ -597,7 +597,7 @@ fn the_daily_budget_stops_the_next_call_before_it_leaves() {
     let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 0.009)), &[(Provider::Anthropic, FAKE_KEY)]);
     let (_, body) = from_earendel(&w, "/api/chat", chat(SONNET));
-    assert!(text_of(&lines(&body)).contains("Ciao Giuseppe"));
+    assert!(text_of(&lines(&body)).contains("Ciao TestUser"));
     // The answer's bound was lowered to what 0.9 cents pay for at $10/M (under 900 tokens).
     let first = calls.lock().unwrap()[0].json();
     let bound = first["max_tokens"].as_u64().unwrap();
@@ -632,7 +632,7 @@ fn every_call_writes_one_egress_record_without_content_or_key() {
     assert_eq!(r["output_tokens"], 500);
     let all = every_file(&w.dir);
     assert!(!contains(&all, FAKE_KEY), "the key is in no file of the support folder");
-    assert!(!contains(&all, "Ciao Giuseppe") && !contains(&all, "e poi?"), "no content is kept");
+    assert!(!contains(&all, "Ciao TestUser") && !contains(&all, "e poi?"), "no content is kept");
     let status = request(w.port, "GET", "/earendel/cloud", None, &[]).1;
     assert!(!contains(&status, FAKE_KEY));
 }
@@ -1412,7 +1412,7 @@ fn a_cloud_job_holds_its_estimate_and_its_calls_draw_from_it() {
 
     let (status, body) = from_earendel(&w, "/api/chat", chat(SONNET));
     assert_eq!(status, 200);
-    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"), "the job's call left the Mac");
+    assert!(text_of(&lines(&body)).ends_with("Ciao TestUser"), "the job's call left the Mac");
     let egress = std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap();
     assert_eq!(egress.lines().count(), 1, "one record per call");
     // 1000 in and 500 out at $2 / $10 = $0.007, drawn from the hold.
@@ -1460,7 +1460,7 @@ fn xai_usage_from_its_documented_stream_is_counted_exactly() {
     let w = xai_world(provider);
     let (status, body) = from_earendel(&w, "/api/chat", chat("cloud/xai/grok-4.3"));
     assert_eq!(status, 200);
-    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"));
+    assert!(text_of(&lines(&body)).ends_with("Ciao TestUser"));
     let r = last_egress(&w);
     assert_eq!((r["input_tokens"].clone(), r["output_tokens"].clone(), r["usage_estimated"].clone()), (json!(41), json!(3), json!(false)));
     // 41 in at $1.25/M and 3 out at $2.50/M.
@@ -1475,7 +1475,7 @@ fn a_call_without_reported_usage_counts_a_prudent_estimate_never_zero() {
     let w = xai_world(provider);
     let (status, body) = from_earendel(&w, "/api/chat", chat("cloud/xai/grok-4.7"));
     assert_eq!(status, 200);
-    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"));
+    assert!(text_of(&lines(&body)).ends_with("Ciao TestUser"));
     let r = last_egress(&w);
     let sent = calls.lock().unwrap()[0].body.len() as u64;
     assert_eq!(r["bytes_out"], sent);
@@ -1548,7 +1548,7 @@ fn a_cloud_model_answers_only_callers_that_carry_earendels_pass() {
     // The same requests from Earendel itself are answered.
     let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[("X-Earendel-Cloud", good.as_str())]);
     assert_eq!(status, 200);
-    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"));
+    assert!(text_of(&lines(&body)).ends_with("Ciao TestUser"));
     let (status, _) = request(w.port, "POST", "/api/generate", Some(generate), &[("X-Earendel-Cloud", good.as_str())]);
     assert_eq!(status, 200);
     assert_eq!(calls.lock().unwrap().len(), 2);

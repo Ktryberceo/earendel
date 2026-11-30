@@ -190,7 +190,9 @@ release builds; cleaning artifacts your own sessions created.
 - Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
   `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
 - Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`
-  (use `EARENDEL_DIST_DIR` for a fresh output directory). The build compiles the Rust host with
+  (use `EARENDEL_DIST_DIR` for a fresh output directory). Export `EARENDEL_NOTARY_PROFILE` with the
+  profile named above. Set `EARENDEL_SIGNING_IDENTITY` when more than one Developer ID Application
+  identity is available. The build compiles the Rust host with
   `cargo build --release --locked` (or takes it from `EARENDEL_HOST_BIN_DIR`) and signs
   `earendel-host` and `earendel-migrate` with hardened runtime.
 - Checks need Rust (`cargo`), Python ≥ 3.11 and Node ≥ 22; `check.sh` fails if `cargo` is missing.

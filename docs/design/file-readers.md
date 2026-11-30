@@ -6,7 +6,7 @@ Measurements in §5 come from the tests in `host/crates/media/tests/`, `host/cra
 and a by-hand run noted there. No model, app or live suite was run: whisper and the vision model are
 fakes in every test.
 
-## Summary for Giuseppe
+## Summary
 
 - Arc now reads **audio recordings** (mp3, m4a, wav, aac, flac, aiff, caf): it decodes them with
   macOS's AVFoundation, cuts them into 2-minute pieces at moments of silence and has them transcribed

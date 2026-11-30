@@ -2877,7 +2877,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       };
       // The chat's own Stop goes away once the host takes a project job over. While the host says this
       // window's open chat has a job running, the composer's send button shows as Open WebUI's own Stop
-      // (its classes and icon, in the same place); no composer, no Stop (Giuseppe, 2026-11-05: the
+      // (its classes and icon, in the same place); no composer, no Stop (the founder, 2026-11-05: the
       // floating red pill was detached from the composer and styled outside the theme).
       (function() {
         let button = null, chat = null, stopping = null, failed = null, misses = 0, polling = null;

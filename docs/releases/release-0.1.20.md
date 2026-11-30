@@ -26,7 +26,7 @@ A file request keeps its requested format when document content mentions other f
 | User activity | Native typing stopped a separate run with user_activity, cleanup released; subsequent visible INTERVENTO-006 reply |
 | Post-use integrity | All 1,710 bundle files unchanged; no added/changed bytecode; strict/deep codesign, stapled ticket and Gatekeeper accepted after use |
 
-[Detailed v2 observations](validation/ear-006/observations-v2.md) retain the separate backend/native/package boundaries. [V1 failed attempts](validation/ear-006/observations.md) remain unchanged. A prospective v2 corpus clarified punctuation/newlines with unchanged expected content; failed v1 responses were not relabelled. The earlier transient resource-release failure has not recurred in v2 completed campaigns; no root cause or universal elimination is claimed.
+Detailed v2 observations retain the separate backend/native/package boundaries. V1 failed attempts remain unchanged. A prospective v2 corpus clarified punctuation/newlines with unchanged expected content; failed v1 responses were not relabelled. The earlier transient resource-release failure has not recurred in v2 completed campaigns; no root cause or universal elimination is claimed.
 
 ## Limits and manual installation
 

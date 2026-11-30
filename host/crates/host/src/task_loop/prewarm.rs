@@ -312,7 +312,7 @@ mod tests {
         json!({"model": "qwen3.6:35b-coding", "chat_id": "c1", "id": "m2", "stream": true,
                "messages": [{"role": "system", "content": "Rispondi breve."}, {"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao!"}, {"role": "user", "content": "e ora?"}],
                "files": [{"type": "file", "id": "old"}], "tool_ids": ["web"], "features": {"web_search": false},
-               "params": {"temperature": 0.6}, "variables": {"{{USER_NAME}}": "Giuseppe"}, "session_id": "s", "earendel_thinking": "alto",
+               "params": {"temperature": 0.6}, "variables": {"{{USER_NAME}}": "TestUser"}, "session_id": "s", "earendel_thinking": "alto",
                "background_tasks": {"title_generation": true}})
     }
 
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(s["model"], "qwen3.6:35b-coding");
         assert_eq!(s["tool_ids"], json!(["web"]));
         assert_eq!(s["features"], json!({"web_search": false}));
-        assert_eq!(s["variables"], json!({"{{USER_NAME}}": "Giuseppe"}));
+        assert_eq!(s["variables"], json!({"{{USER_NAME}}": "TestUser"}));
         assert_eq!(s["messages"], json!([{"role": "system", "content": "Rispondi breve."}]), "only the person's system message");
         for k in ["chat_id", "id", "files", "session_id", "earendel_thinking", "background_tasks", "stream"] {
             assert!(s.get(k).is_none(), "{k}");

@@ -96,7 +96,7 @@ Excluded before measuring:
   phonemizes Italian.
 - Apple premium/enhanced Italian voices: not installed on this Mac (only `compact` Alice and the
   Eloquence voices). They are downloaded by hand in System Settings → Accessibility → Spoken
-  Content; the coordinator asks Giuseppe. A product that depends on them asks every person to do
+  Content; the coordinator asks the founder. A product that depends on them asks every person to do
   the same.
 - Apple SpeechTranscriber has no language detection: it needs the locale (Italian or English)
   before the person speaks. Whisper detects it.
