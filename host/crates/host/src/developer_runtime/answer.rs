@@ -23,6 +23,17 @@ pub fn about_the_run(note: &str) -> bool {
     note == tr(earendel_job::developer_checker::OPEN_TERMINAL_NOTE)
 }
 
+/// `f` in the language of the person's request for this turn (the brief's `request_language`, which
+/// names it to the model too); a request that shows neither keeps the app's (live 2026-11-30: an Italian
+/// request was answered in English because only the app's language was read).
+pub fn in_request_language<T>(request: &str, f: impl FnOnce() -> T) -> T {
+    match earendel_job::developer_brief::request_language(&json!(request)) {
+        Some("Italian") => earendel_i18n::in_language(false, f),
+        Some(_) => earendel_i18n::in_language(true, f),
+        None => f(),
+    }
+}
+
 /// What a finished job's answer is made of, before it is written ([`compose`]).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Parts {
