@@ -178,3 +178,19 @@ run's files and questions).
 The driver comes from the coordinator's tools of 2026-11-02 (`ax`, `key`, `typeto`, `winid`,
 `hidkey`). Its pointer commands (`click`, `dclick`, `rclick`, `mclick`, `drag`) post HID events and
 are used only through the guarded `Driver` methods above.
+
+## Files editor operator inventory
+
+Use a disposable project with two text files. Give the first a long line and a unique word on line 12.
+Run in both interface languages. Record the file contents and a screenshot of each sheet.
+
+| Control | Action | Expected result |
+|---|---|---|
+| Save | Edit the first file, press Save, edit again and press ⌘S. | Each edit appears on disk and clears the unsaved dot. |
+| Wrap | Toggle the toolbar button and ⌥Z on the long line. | The line wraps and unwraps. Its bytes on disk stay identical. |
+| Find and go to line | ⌘F, search for the unique word, Escape, ⌘L, enter 12. | The match is highlighted and the cursor reaches line 12. |
+| Leave an edited file | Select the second file or close the Files tab. Try Cancel, Don’t Save and Save with different edits. | Cancel keeps the selection and draft. Don’t Save preserves disk bytes. Save writes the edit before leaving. |
+| Quit or restart | With an edit, try ⌘Q, the red window button and Settings › Restart. Exercise all three answers. | One sheet on the work window. Escape keeps the window and draft. Save writes before exit. Don’t Save preserves disk bytes. A cancelled restart opens no successor. |
+| Quit during work | Repeat with Arc working in another project, then in the edited project. | The same sheet also explains that quitting stops work. Cancel leaves Arc running. For the edited project, Save waits for Stop confirmation, then writes. If Stop fails the edit stays open and the file stays untouched. |
+| Editor process recovery | Make two edits and reload only the editor’s web page via Web Inspector. | Both edits and the dot return. Save writes exactly what is on screen. |
+| Deleted file | Delete the edited file from the disposable project in Finder. Wait for the tree to refresh, then Save. | The file reappears at its original path with the draft and original line endings. |
