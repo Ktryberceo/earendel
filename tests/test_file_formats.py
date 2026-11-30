@@ -30,7 +30,7 @@ La stella più lontana. La mente più vicina.
 - Documenti e tabelle: i totali li calcola Earendel, non il modello.
 - Prezzo: 0 € «gratis», “sempre”.
 
----
+[pagebreak]
 
 ## Modelli
 | Livello | Modello |
@@ -56,7 +56,7 @@ class FormatTests(unittest.TestCase):
     def test_pdf_pages_carry_the_markdown_text_without_its_marks(self):
         _name, payload = writer.prepare('Earendel-presentazione.pdf', DECK)
         pages = pdf_text(payload)
-        self.assertEqual(len(pages), 2, 'a --- line starts a new page')
+        self.assertEqual(len(pages), 2, 'a [pagebreak] line starts a new page')
         text = ' '.join(pages)
         for words in ('Earendel', 'La stella più lontana.', 'Progetti veri — scrive', '0 € «gratis», “sempre”', 'Gemma 4 26B'):
             self.assertIn(words, text)
@@ -246,7 +246,7 @@ VAT (22%): EUR 94.60
 let total = 524.60;
 ```
 
----
+[pagebreak]
 
 # Second page
 """
@@ -330,7 +330,7 @@ class RichPdfTests(unittest.TestCase):
         uris = [a.get_object()['/A']['/URI'] for a in self.reader.pages[0].get('/Annots', [])]
         self.assertIn('https://example.com/terms', uris)
         self.assertTrue(any('Courier' in p[3] for p in self.parts if 'total' in p[0]), 'code in a monospaced face')
-        self.assertEqual(len(self.reader.pages), 2, 'a --- line starts a page')
+        self.assertEqual(len(self.reader.pages), 2, 'a [pagebreak] line starts a page')
         self.assertIn('1 / 2', text)
         fonts = [f.get_object()['/BaseFont'] for f in self.reader.pages[0]['/Resources']['/Font'].values()]
         self.assertTrue(any('Arial' in str(f) for f in fonts), 'the TrueType face is embedded')
@@ -456,8 +456,88 @@ class PdfOutlineAndTableTests(unittest.TestCase):
         spots = {}
         page.extract_text(visitor_text=lambda t, cm, tm, f, s: t.strip() and spots.setdefault(t.strip(), tm[5] + cm[5]))
         self.assertGreater(spots['Mon'] - spots['28'], 0.45 * float(page.mediabox.height), 'the rows still fill the page')
-        # A --- line elsewhere still starts a new page.
-        self.assertEqual(len(self.read('# One\n\nText.\n\n---\n\n# Two\n\nText.\n').pages), 2)
+        # A [pagebreak] line still starts a new page.
+        self.assertEqual(len(self.read('# One\n\nText.\n\n[pagebreak]\n\n# Two\n\nText.\n').pages), 2)
+
+
+# Acceptance 2026-11-30 (accept-261130-9cbc5bb726ea, case 2): «Make me a one-page PDF invoice for 3 hours of
+# consulting at 80 euros an hour, with a total.» The model wrote three --- lines as separators and the PDF
+# had four pages, each mostly empty. Trimmed; the name in «From» replaced.
+SEPARATED_INVOICE = """# INVOICE
+
+**Invoice number:** INV-2026-031
+**Date:** 30 November 2026
+
+---
+
+**From:**
+Your name
+Consulting
+
+**Bill to:**
+Client Name
+Client Address
+
+---
+
+| Description | Qty | Rate | Amount |
+|---|---|---|---|
+| Consulting services | 3 hours | €80 / hour | €240.00 |
+
+---
+
+**Subtotal:** €240.00
+**VAT:** €0.00
+**Total due:** €240.00
+
+Thank you for your business.
+"""
+
+
+class RuleIsNotAPageTests(unittest.TestCase):
+    """A --- line is a rule, as in any Markdown; only a [pagebreak] line starts a new page or slide."""
+
+    def test_the_model_reads_rules_not_page_breaks(self):
+        kinds = [block[0] for block in writer.md_document(SEPARATED_INVOICE)]
+        self.assertNotIn('break', kinds)
+        self.assertEqual(kinds.count('rule'), 3)
+        self.assertNotIn('break', [kind for kind, _value in writer.md_blocks(SEPARATED_INVOICE)])
+        self.assertNotIn('break', [kind for kind, _value in writer.md_blocks('a\n\n***\n\nb\n\n___\n\nc')])
+
+    @patch.dict(sys.modules, {'fpdf': None})
+    def test_the_plain_pdf_invoice_is_one_page_and_a_marker_still_breaks(self):
+        self.assertEqual(len(pdf_text(writer.prepare('invoice.pdf', SEPARATED_INVOICE)[1])), 1)
+        self.assertEqual(len(pdf_text(writer.prepare('a.pdf', '# One\n\n[pagebreak]\n\n# Two\n')[1])), 2)
+
+    @unittest.skipUnless(fpdf_present(), 'the bundle\'s fpdf2 and pypdf')
+    def test_the_pdf_invoice_is_one_page_and_a_marker_still_breaks(self):
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(writer.prepare('invoice.pdf', SEPARATED_INVOICE)[1]))
+        self.assertEqual(len(reader.pages), 1)
+        text = reader.pages[0].extract_text()
+        for words in ('INVOICE', 'Bill to:', 'Consulting services', 'Total due:'):
+            self.assertIn(words, text)
+        self.assertEqual(len(PdfReader(io.BytesIO(writer.prepare('a.pdf', '# One\n\nText.\n\n[pagebreak]\n\n# Two\n')[1])).pages), 2)
+        self.assertEqual(len(PdfReader(io.BytesIO(writer.prepare('a.pdf', '# One\n\nText.\n\n[Page Break]\n\n# Two\n')[1])).pages), 2)
+
+    def test_the_word_invoice_has_no_page_break(self):
+        def document(text):
+            with zipfile.ZipFile(io.BytesIO(writer.prepare('invoice.docx', text)[1])) as archive:
+                return archive.read('word/document.xml').decode()
+        self.assertNotIn('w:type="page"', document(SEPARATED_INVOICE))
+        self.assertIn('w:type="page"', document('# One\n\n[pagebreak]\n\n# Two\n'))
+
+    @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
+    def test_rules_do_not_make_slides(self):
+        from pptx import Presentation
+        def slides(text):
+            return len(Presentation(io.BytesIO(writer.prepare('a.pptx', text)[1])).slides)
+        # The invoice's lines overflow one slide into its measured continuation, under the same title; before,
+        # each --- began a slide with no title.
+        deck = Presentation(io.BytesIO(writer.prepare('invoice.pptx', SEPARATED_INVOICE)[1]))
+        self.assertEqual({slide.shapes.title.text for slide in deck.slides}, {'INVOICE'})
+        self.assertEqual(slides('## One\n- a\n\n***\n\n- b\n'), 1)
+        self.assertEqual(slides('## One\n- a\n\n[pagebreak]\n\n- b\n'), 2)
 
 
 # Live 2026-11-30 (item 4): every cell an inline string, typed totals, the sheet named «Foglio» in English.
