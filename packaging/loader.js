@@ -2760,7 +2760,7 @@
       holder.classList.toggle("earendel-reasoning", thought);
       // One count for both kinds, so a block keeps its key whatever its header says.
       counts[message.id] = (counts[message.id] || 0) + 1;
-      found.push({key: message.id + ":reasoning-" + counts[message.id], kind: thought ? "reasoning" : "details", head: button, open: button.getAttribute("aria-expanded") === "true"});
+      found.push({key: message.id + ":reasoning-" + counts[message.id], kind: thought ? "reasoning" : "details", head: button, holder: holder, title: title, open: button.getAttribute("aria-expanded") === "true"});
     }
     return found;
   }
@@ -2787,7 +2787,17 @@
     if (driving || !target || typeof target.closest !== "function") return;
     var hit = toolBlock(target);
     if (hit) byPerson[api.chat() + "|" + hit.id] = !hit.open;
+    // Any other block's header (a plain <details>: the host's grey step lines): the choice is kept on
+    // its holder with the words it had, since Open WebUI keys blocks by position and reuses a holder
+    // for another block (live 2026-11-30: a thought's slot became «Read leggi_dati.py», drawn open).
+    var button = target.closest("button[aria-expanded]:not([aria-label])");
+    var holder = button && button.parentElement;
+    if (holder && !holder.id && !holder.classList.contains("earendel-reasoning") && button.closest("[id^='message-']")) {
+      holder.__earendelPerson = {open: button.getAttribute("aria-expanded") !== "true", title: stem(words(button))};
+    }
   }, true);
+  // A block's kind in its words: «Ran 1 command» and «Ran 2 commands» are one group growing.
+  function stem(title) { return String(title || "").replace(/\s+/g, " ").trim().split(/\d/)[0].trim(); }
   function click(head) {
     driving = true;
     try { head.click(); } finally { driving = false; }
@@ -2817,6 +2827,14 @@
       if (block.kind === "group" || block.kind === "step") {
         var keep = quiet && block.kind === "group" ? true : key in byPerson ? byPerson[key] && !block.empty : false;
         if (block.open !== keep) click(block.head);
+        continue;
+      }
+      // In the quiet conversation every other block (the host's grey step lines) is closed on every pass
+      // unless the person opened it: Open WebUI draws a reused one open (founder, 2026-11-30).
+      if (quiet && block.kind === "details") {
+        var choice = block.holder && block.holder.__earendelPerson;
+        var open = !!(choice && choice.open && choice.title === stem(block.title));
+        if (block.open !== open) click(block.head);
         continue;
       }
       var want = !quiet && chosen === "detailed" && !block.empty;
@@ -2936,7 +2954,7 @@
   document.addEventListener("earendel-appearance", function () { apply(); });
   setInterval(function () { apply(); }, 500);
   // `chat` is the page's chat; AppearanceCheck names one on its page, which has no /c/ address.
-  var api = {apply: apply, choose: choose, level: level, fill: fill, chat: chatId, LEVELS: LEVELS};
+  var api = {apply: apply, choose: choose, level: level, fill: fill, chat: chatId, LEVELS: LEVELS, click: click};
   window.__earendelTranscript = api;
 })();
 
@@ -2993,6 +3011,11 @@
   // the result above it (founder, 2026-11-30). Open WebUI draws it as a Collapsible, a button with
   // aria-expanded and no aria-label straight inside its holder.
   var JOB = /^(?:What Arc did|Cosa ha fatto Arc)(?: · |$)/;
+  // The page's own clicks, never taken for the person's (Transcript view keeps what the person opened).
+  function drive(head) {
+    var view = window.__earendelTranscript;
+    if (view && view.click) view.click(head); else head.click();
+  }
   function jobBlock(message) {
     var buttons = message.querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) {
@@ -3064,7 +3087,8 @@
     var running = !!holder.querySelector(".shimmer") || THINKING.test(title);
     // Open in the page only while its text is needed: the model still thinks, or the person opened it.
     var want = running || open;
-    if (native && (native.getAttribute("aria-expanded") === "true") !== want && typeof native.click === "function") native.click();
+    if (native && (native.getAttribute("aria-expanded") === "true") !== want && typeof native.click === "function") drive(native);
+    holder.__earendelPerson = null;
     // Its text with its lines (rendered paragraphs carry no newline of their own: textOf()).
     var body = Array.prototype.filter.call(holder.children, function (kid) { return kid !== native; }).map(textOf).join("\n");
     var text = running ? lastThought(body) || t("Sto pensando…") : title || t("Ragionamento");
@@ -3134,7 +3158,8 @@
       if (!answer || message.parentElement.closest("[id^='message-']")) return;
       // A reasoning line whose block Open WebUI took away (the delivery replaced the live view) goes too.
       message.querySelectorAll(".earendel-thought").forEach(function (head) {
-        if (!head.__earendelHolder || head.nextElementSibling !== head.__earendelHolder) head.remove();
+        var holder = head.__earendelHolder;
+        if (!holder || head.nextElementSibling !== holder || !holder.classList.contains("earendel-reasoning")) head.remove();
       });
       message.querySelectorAll(".earendel-reasoning").forEach(function (holder) { thought(holder, root, chat); });
       liveStatus(answer, chat);
@@ -3221,7 +3246,7 @@
       nodes = nodes.filter(function (node) { return !nodes.some(function (other) { return other !== node && other.contains(node); }); });
       nodes.forEach(function (node) {
         var heading = node.querySelector(":scope > [role=button], :scope > button[aria-expanded]");
-        if (heading && heading.getAttribute("aria-expanded") !== "true" && !node.querySelector(".rounded-2xl.space-y-2")) heading.click();
+        if (heading && heading.getAttribute("aria-expanded") !== "true" && !node.querySelector(".rounded-2xl.space-y-2")) drive(heading);
       });
       await new Promise(function (resolve) { setTimeout(resolve, 0); });
       return nodes.map(function (node) { return (node.dataset && node.dataset.source) || textOf(node); }).filter(Boolean).join("\n\n");

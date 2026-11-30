@@ -450,8 +450,8 @@ enum AppearanceCheck {
         let blocks = run(nativeMessage + ".querySelectorAll('.earendel-reasoning').length")
         expect((Int(blocks) ?? 0) > 0 && run(thoughts + ".length") == blocks, "one reasoning line per reasoning block: \(run(thoughts + ".length")) of \(blocks)")
         let done = "document.getElementById('thinkHead').parentElement.previousElementSibling"
-        expect(run(done + ".className + ' ' + " + done + ".getAttribute('aria-expanded') + ' ' + " + done + ".textContent") == "earendel-thought false Thought for 3 seconds\u{203a}",
-               "a finished thought is a closed line «Thought for 3 seconds»: \(run(done + ".textContent"))")
+        expect(run(done + ".classList.contains('earendel-thought') + ' ' + " + done + ".getAttribute('aria-expanded') + ' ' + " + done + ".textContent") == "true false Thought for 3 seconds\u{203a}",
+               "a finished thought is a closed line «Thought for 3 seconds»: \(run(done + ".className + ' ' + " + done + ".getAttribute('aria-expanded') + ' ' + " + done + ".textContent"))")
         expect(run(nativeMessage + ".querySelectorAll('.earendel-history-link').length") == "1", "one activity link per completed answer")
         expect(!shown("thinkHead") && !shown("groupHead") && !shown("j-0-0-tc") && !shown("thinkHeadBody") && shown("answer"), "native chat shows the answer and keeps the steps in the panel")
         _ = run(done + ".click(); 'ok'")

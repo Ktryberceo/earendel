@@ -124,9 +124,11 @@ function world(language) {
   const window = {__earendelText: (text, values) => String(english && EN[text] ? EN[text] : text).replace(/\{\{(\w+)\}\}/g, (m, k) => (values && k in values ? String(values[k]) : m))};
   let answer = null;
   const timers = [];
+  const listeners = {};
   const document = {
     readyState: 'loading', documentElement: html, head: new El('head'),
-    createElement: (t) => new El(t), createElementNS: (_n, t) => new El(t), addEventListener() {},
+    createElement: (t) => new El(t), createElementNS: (_n, t) => new El(t),
+    addEventListener(name, f) { (listeners[name] = listeners[name] || []).push(f); },
     getElementById: (id) => (id === 'message-input-container' ? composer : id === 'messages-container' ? root
       : id === 'earendel-stack' ? composerParent.children.find((c) => c.id === 'earendel-stack') || null : null),
   };
@@ -144,7 +146,9 @@ function world(language) {
   const live = () => chat.querySelector('.earendel-live-line');
   const lineText = () => live() && live().children[1].textContent;
   const stackText = () => { const box = document.getElementById('earendel-stack'); return box ? box.textContent : null; };
-  return {window, root, message, chat, content, scan, poll, live, lineText, stackText, tick: (ms) => { now += ms; }};
+  // The person's click: the page's capture listeners see it before the header's own handler.
+  const personClick = (el) => { (listeners.click || []).forEach((f) => f({target: el})); el.click(); };
+  return {window, root, message, chat, content, scan, poll, live, lineText, stackText, personClick, tick: (ms) => { now += ms; }};
 }
 
 for (const [language, words] of [
@@ -232,6 +236,37 @@ for (const [language, words] of [
     w.scan();
     assert.equal(w.live(), null);
     assert.equal(w.stackText(), null);
+  });
+
+  test(`${language}: a step group starts closed and stays so, even in a slot Open WebUI reused from a thought`, async () => {
+    const w = world(language);
+    await w.poll({active: true, step: words.thinking, plan: [], elapsed_ms: 1000});
+    // Open WebUI keys a message's blocks by position: one Collapsible is a thought while the model thinks,
+    // then holds a step group when the live view is written again (live, A-en-dark-3-steps.png).
+    const block = collapsible(`${words.running}...`, () => words.first, {running: true});
+    w.content.appendChild(block.holder);
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'true', 'a running thought is kept in the page');
+    block.button.children[0].text = words.steps;
+    block.button.children[0].attrs.class = '';
+    w.scan();
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'false', 'the step group is closed');
+    assert.equal(w.message.querySelector('.earendel-thought'), null, 'no line of the old thought is left above it');
+    // The person opens it: it stays open across passes; closes it: it stays closed.
+    w.personClick(block.button);
+    w.scan();
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'true', 'a group the person opened stays open');
+    w.personClick(block.button);
+    w.scan();
+    assert.equal(block.button.getAttribute('aria-expanded'), 'false');
+    // A group Open WebUI draws open by itself is closed again.
+    const other = collapsible(words.steps, () => '$ ls');
+    w.content.appendChild(other.holder);
+    other.button.click();
+    w.scan();
+    assert.equal(other.button.getAttribute('aria-expanded'), 'false', 'every group starts closed');
   });
 
   test(`${language}: a long plain chat answer has the live line and its reasoning line too`, async () => {
