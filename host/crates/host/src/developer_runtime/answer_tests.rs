@@ -225,14 +225,17 @@ fn a_program_job_answers_with_its_one_command_and_what_failed() {
                 summary: &json!("Created main.sh.\n\n- Source: $HOME/Documents."), acceptance: &accepted, more_facts: vec![], more_details: vec![], sources: None,
             };
             let (text, head) = answer(&d, &story());
+            // Live 2026-11-30 (the change «Look inside subfolders too…»): a failed command printed whole in
+            // the body. A command Arc ran is a detail; that some did not succeed is the fact, counted.
             let done = if english {
-                "Done. It is a command-line program in shell. To use it: `bash main.sh` in the project folder.\n\n- `bash main.sh`: exit -9\n\n"
+                "Done. It is a command-line program in shell. To use it: `bash main.sh` in the project folder.\n\n- Commands Arc ran that did not succeed: 1 of 2 (they are in «What Arc did»).\n\n"
             } else {
-                "Fatto. È un programma da riga di comando in shell. Per usarlo: `bash main.sh` nella cartella del progetto.\n\n- `bash main.sh`: uscita -9\n\n"
+                "Fatto. È un programma da riga di comando in shell. Per usarlo: `bash main.sh` nella cartella del progetto.\n\n- Comandi eseguiti da Arc non riusciti: 1 su 2 (sono in «Cosa ha fatto Arc»).\n\n"
             };
             assert_eq!(head, done, "{text}");
             shaped(&text, &head, if english { "What Arc did · 2 steps" } else { "Cosa ha fatto Arc · 2 passi" });
             assert!(text.contains(&format!("```\ncd {DIR}\nbash main.sh\n```")) && text.contains("bash tests/backup_test.sh"), "{text}");
+            assert!(text[head.len()..].contains("`bash main.sh`: ") && text[head.len()..].contains("-9"), "the failed run is in the details: {text}");
             assert!(!text.contains("[progetto.zip]"), "the ZIP is the chip, not a link: {text}");
         });
     }

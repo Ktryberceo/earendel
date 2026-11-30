@@ -102,7 +102,16 @@ pub fn parts(d: &Delivered<'_>) -> Parts {
         if lines.is_empty() {
             out.facts.push(tr("Durante il lavoro non è stato eseguito nessun comando, test o prova della pagina.").to_string());
         }
-        out.facts.extend(earendel_job::developer_checker::failed_lines(facts).into_iter().map(|l| l.trim_start_matches("- ").to_string()));
+        // A check the host ran that failed is said as it is; a command Arc ran is a detail, and that some
+        // did not succeed is the fact, counted (live 2026-11-30: a failed `rm -rf build/sample && …` was
+        // printed whole in the answer's body).
+        let host: Vec<Value> = facts.iter().filter(|f| f["by"] != "model").cloned().collect();
+        out.facts.extend(earendel_job::developer_checker::failed_lines(&host).into_iter().map(|l| l.trim_start_matches("- ").to_string()));
+        let ran = facts.iter().filter(|f| f["by"] == "model").count();
+        let failed = facts.iter().filter(|f| f["by"] == "model" && !py::truthy(&f["ok"])).count();
+        if failed > 0 {
+            out.facts.push(trf!("Comandi eseguiti da Arc non riusciti: {} su {} (sono in «Cosa ha fatto Arc»).", failed, ran));
+        }
         for note in list(&d.acceptance["notes"]).iter().map(py::str_of) {
             if about_the_run(&note) {
                 out.details.push(note);
