@@ -359,3 +359,18 @@ fn the_one_command_is_a_run_that_works() {
     assert_eq!(super::delivery_run(&bare, &exists)["command"], "python3 main.py");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The job writes its open-terminal note in the language of the thread that ran the command; the answer,
+/// now in the request's language, still knows it as a note about the run, in either language.
+#[test]
+fn the_open_terminal_note_is_about_the_run_in_either_language() {
+    let italian = OPEN_NOTE.to_string();
+    let english = earendel_i18n::in_english(|| tr(OPEN_NOTE).to_string());
+    assert_ne!(italian, english);
+    for note in [&italian, &english] {
+        for app in [false, true] {
+            assert!(earendel_i18n::in_language(app, || answer::about_the_run(note)), "{note}");
+        }
+    }
+    assert!(!answer::about_the_run("qr.png is unchanged"));
+}

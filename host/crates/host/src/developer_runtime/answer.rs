@@ -19,8 +19,10 @@ use crate::language::pick;
 /// The facts a delivery records that are about how the job ran, not about the result: said in the
 /// details. The open terminal is the default level, so its note came with every job (founder,
 /// 2026-11-30: the QR code's answer listed it under «Worth a look»).
+/// In either language: the job wrote it where its command ran, the answer follows the request's.
 pub fn about_the_run(note: &str) -> bool {
-    note == tr(earendel_job::developer_checker::OPEN_TERMINAL_NOTE)
+    let italian = earendel_job::developer_checker::OPEN_TERMINAL_NOTE;
+    note == italian || earendel_i18n::english_of(italian) == Some(note)
 }
 
 /// `f` in the language of the person's request for this turn (the brief's `request_language`, which
