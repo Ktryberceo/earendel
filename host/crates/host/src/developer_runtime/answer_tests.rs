@@ -99,6 +99,9 @@ fn a_document_job_answers_with_the_document() {
     let request = "Write an SRT subtitle file for a 30-second video with five lines.";
     let files = json!(["write_srt.py", "video_subtitles.srt", "build/run/x.srt"]);
     assert_eq!(answer::named_documents(&files, request), vec!["video_subtitles.srt"]);
+    // A kind named by its proper name, if such a request reaches a job (live test 2026-11-30, item 32).
+    let notebook = "Make a Jupyter notebook that loads a small table of numbers and plots it.";
+    assert_eq!(answer::named_documents(&json!(["make_notebook.py", "numbers.ipynb"]), notebook), vec!["numbers.ipynb"]);
     assert!(answer::file_asked(request));
     assert!(answer::named_documents(&json!(["sample.csv", "main.py"]), "Write a Python script that reads a CSV and sums a column").is_empty(),
             "a file a program reads is not what was asked");

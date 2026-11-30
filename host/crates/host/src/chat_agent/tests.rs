@@ -1268,6 +1268,37 @@ fn an_epub_asked_for_is_the_file_path_with_its_format() {
     assert_eq!(asks_for_a_document("What is an EPUB file?"), None);
 }
 
+/// Live test 2026-11-30, item 32: «Make a Jupyter notebook that loads a small table of numbers and plots it.»
+/// went to the classifier, then to a page job (index.html, no .ipynb). A text file kind named in what is
+/// made is the file path by rule, with that kind, as a PDF or an EPUB is; code kinds stay with the project
+/// path and the classifier, and an interface named after the kind is a project.
+#[test]
+fn a_text_file_kind_asked_for_is_the_file_path_with_its_kind() {
+    let route_of = |text: &str| {
+        let mut routes = Routes::new();
+        let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+        let mut never = |_: Value, _: bool| -> Result<Value, AgentError> { Ok(json!({"route": "develop", "runtime": "python", "graphical": false, "desktop": false})) };
+        let mut idle = Script::new(vec![]);
+        route_request(&mut body, false, None, Some(&mut never), &mut routes, None, &mut idle).unwrap().unwrap()
+    };
+    for (text, kind) in [("Make a Jupyter notebook that loads a small table of numbers and plots it.", "ipynb"),
+                         ("Write an SRT subtitle file for a 30-second video with five lines.", "srt"),
+                         ("Create an .ics calendar file for a board game night every Friday", "ics"),
+                         ("Make a GeoJSON file of five parks in Rome", "geojson"),
+                         ("Scrivi un file SRT di sottotitoli per un video di 30 secondi", "srt")] {
+        let route = route_of(text);
+        assert_eq!((route["route"].clone(), route["file_format"].clone(), route["source"].clone()), (json!("file"), json!(kind), json!("rule")), "{text}: {route}");
+    }
+    assert_eq!(asks_for_a_document("Build a GPX viewer app that draws my runs"), None);
+    assert_eq!(asks_for_a_document("Make a .sh file that backs up my notes"), None, "code: the project path and the classifier");
+    assert_eq!(asks_for_a_document("How do I make a Jupyter notebook?"), None);
+    assert_eq!(asks_for_a_document("Make a .py file that plots a sine wave"), None, "code: the project path and the classifier");
+    assert_eq!(asks_for_a_document("Write a LaTeX formula for the area of a circle"), None);
+    // A picture kind asked for is the picture's job, whatever tool draws it.
+    let route = route_of("Make a Graphviz diagram of the login flow as a PNG");
+    assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("develop"), json!("media_file")), "{route}");
+}
+
 /// Live test 2026-11-30, item 19 (defect 17): «Create a SQLite database of a small library…» went to a
 /// one-off command that printed nothing and made no file. A file only a program can produce (a database,
 /// an archive, a binary data file) is the script job by rule, in English and Italian; a document with a

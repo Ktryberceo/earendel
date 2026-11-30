@@ -200,12 +200,12 @@ pub fn with_open(what: &str, open: Option<&str>) -> String {
 }
 
 /// The kinds of text document a request can name, and their content type.
-const DOCUMENTS: [(&str, &str); 20] = [
+const DOCUMENTS: [(&str, &str); 24] = [
     ("srt", "text/plain"), ("vtt", "text/vtt"), ("sql", "text/plain"), ("csv", "text/csv"), ("tsv", "text/tab-separated-values"),
     ("json", "application/json"), ("txt", "text/plain"), ("md", "text/markdown"), ("markdown", "text/markdown"), ("yaml", "text/plain"),
     ("yml", "text/plain"), ("xml", "application/xml"), ("ics", "text/calendar"), ("vcf", "text/vcard"), ("toml", "text/plain"),
     ("ini", "text/plain"), ("gpx", "application/gpx+xml"), ("kml", "application/vnd.google-earth.kml+xml"), ("geojson", "application/geo+json"),
-    ("pdf", "application/pdf"),
+    ("pdf", "application/pdf"), ("ipynb", "application/x-ipynb+json"), ("tex", "text/plain"), ("bib", "text/plain"), ("dot", "text/plain"),
 ];
 
 /// The document kinds a request asks to be made («Write an SRT subtitle file…», «a CSV of…»): a make verb
@@ -226,7 +226,9 @@ pub fn asked_documents(request: &str) -> Vec<&'static str> {
     if !make.is_search(&intent) || program.is_search(&intent) {
         return Vec::new();
     }
-    DOCUMENTS.iter().map(|(ext, _)| *ext).filter(|ext| pycompat::pyre!(r"[A-Za-z0-9]+", pycompat::re::I).finditer(&intent).iter().any(|w| w.as_str().eq_ignore_ascii_case(ext))).collect()
+    // A kind named by its proper name counts too («a Jupyter notebook» is an .ipynb).
+    let named = di::named_text_kind(request);
+    DOCUMENTS.iter().map(|(ext, _)| *ext).filter(|ext| named == Some(*ext) || pycompat::pyre!(r"[A-Za-z0-9]+", pycompat::re::I).finditer(&intent).iter().any(|w| w.as_str().eq_ignore_ascii_case(ext))).collect()
 }
 
 /// Whether the files a job handed over are what the request asked for: a picture, a sound, a video, a

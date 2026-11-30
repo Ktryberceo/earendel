@@ -1569,6 +1569,14 @@ pub fn asks_for_a_document(text: &str) -> Option<&'static str> {
             found = Some(format);
         }
     }
+    // A text file kind named in what is made (a notebook, subtitles, a calendar, GeoJSON, LaTeX…) is that
+    // file, written as text (live test 2026-11-30, item 32: a Jupyter notebook became a page).
+    // Code (a .py or .sh file) stays with the project path and the classifier, as «crea un file Python».
+    if found.is_none_or(str::is_empty) {
+        if let Some(kind) = di::named_text_kind(text).filter(|kind| !matches!(*kind, "py" | "sh")) {
+            return Some(kind);
+        }
+    }
     found
 }
 
