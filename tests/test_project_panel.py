@@ -31,6 +31,13 @@ class ProjectPanel(unittest.TestCase):
                                     *sources, '-framework', 'Cocoa', '-framework', 'WebKit'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
+            # Run the released page action and its window-header wrapper in the panel's fake chat.
+            window = (PACKAGING / 'EarendelWindow.swift').read_text().split('private func startupScript(', 1)[1]
+            script = window.split('let source = """', 1)[1].split('"""', 1)[0]
+            script = script.replace(r'\(windowSessionID)', 'test-window').replace(r'\(tokenLine)', '')
+            script = script.replace(r'\(L10n.loaderTableJSON())', '{}')
+            script = re.sub(r'\\\((?:[^()]|\([^()]*\))*\)', 'test-label', script).replace('\\\\', '\\')
+            (Path(directory) / 'chat-startup.js').write_text(script)
             env = dict(os.environ, EARENDEL_CODE_EDITOR_DIR=str(PACKAGING / 'code-editor'))
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=180, cwd=directory, env=env)
         self.assertEqual(ran.returncode, 0, ran.stderr[-4000:])

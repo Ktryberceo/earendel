@@ -358,11 +358,19 @@ enum ConfirmAction {
         alert.alertStyle = .warning
         alert.addButton(withTitle: action).hasDestructiveAction = true
         alert.addButton(withTitle: L("Annulla")).keyEquivalent = "\u{1b}"
-        guard let window else {
-            if alert.runModal() == .alertFirstButtonReturn { run() }
-            return
+        present(alert, on: window) { if $0 == .alertFirstButtonReturn { run() } }
+    }
+
+    static func present(_ alert: NSAlert, on parent: NSWindow?, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        alert.buttons.first?.keyEquivalent = "\r"
+        if alert.buttons.count > 1 { alert.buttons.last?.keyEquivalent = "\u{1b}" }
+        NSApp.activate(ignoringOtherApps: true)
+        guard let window = parent ?? NSApp.mainWindow else {
+            return completion(alert.runModal())
         }
-        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        alert.beginSheetModal(for: window, completionHandler: completion)
     }
 }
 

@@ -914,17 +914,16 @@ final class TerminalPresenter {
             self.agentsAnswered = code == 200
             self.agents = code == 200 ? AgentsState.parse(value) : nil
             self.noteRunning()
+            if self.view.compact, let shown = self.view.shown {
+                self.view.show(TerminalState(background: terminalBackground(self.agents), jobs: shown.jobs, agentsKnown: self.agentsAnswered),
+                               trees: self.agents?.trees ?? [])
+            }
         }
     }
 
     private func refresh() {
         view.openChat = openChat()
-        client.request("GET", "/earendel/agents") { [weak self] code, value in
-            guard let self else { return }
-            self.agentsAnswered = code == 200
-            self.agents = code == 200 ? AgentsState.parse(value) : nil
-            self.noteRunning()
-        }
+        refreshAgents()
         guard let account else {
             client.request("GET", "/api/v1/auths/") { [weak self] code, value in
                 guard let self, code == 200, let id = value?["id"] as? String else {
@@ -968,6 +967,15 @@ final class TerminalPresenter {
 
     /// Ferma asks first (confirmStop), then the host stops it.
     func stop(_ id: String) {
+        if view.compact, let row = view.chatShown.running.first(where: { $0.id == id }),
+           let chat = row.chatID, validStopChat(chat), let stopChat {
+            guard stopping.insert(chat).inserted else { return }
+            stopChat(chat) { [weak self] code in
+                if code == 200 { self?.refresh() }
+                else { self?.stopping.remove(chat) }
+            }
+            return
+        }
         confirmStop(view.window) { [weak self] in self?.sendStop(id) }
     }
 

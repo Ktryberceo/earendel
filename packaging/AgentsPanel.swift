@@ -92,12 +92,7 @@ func agentStopChat(_ id: String, state: AgentsState?) -> String? {
 /// the request that matches its turn's). `done` gets the HTTP status, 0 when it did not run.
 func runChatStop(in webView: WKWebView?, chat: String, done: @escaping (Int) -> Void) {
     guard let webView else { return done(0) }
-    let script = """
-    const reply = await window.fetch('/api/tasks/chat/' + encodeURIComponent(chat) + '/stop', {method: 'POST', headers: {
-      'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
-    }, body: '{}'});
-    return reply.status;
-    """
+    let script = "return await window.earendelStopChat(chat)"
     webView.callAsyncJavaScript(script, arguments: ["chat": chat], in: nil, in: .page) { result in
         let code: Int
         switch result {

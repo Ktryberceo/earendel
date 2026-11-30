@@ -1,4 +1,5 @@
 import Cocoa
+import WebKit
 
 /// Checks of the project panel (tests/test_project_panel.py compiles and runs it): the terminal
 /// screen fed with the sequences shells and programs write, a real /bin/sh in a pseudo-terminal in a
@@ -681,7 +682,8 @@ enum ProjectPanelCheck {
         expect(chatActivity(background: both, trees: trees, jobs: [mine, finished, elsewhere], chat: "another", now: Date()).running.map(\.id) == ["j-other"],
                "switching chat switches the list")
         expect(chatActivity(background: both, trees: trees, jobs: [mine], chat: nil, now: Date()) == ChatActivity(), "no chat, nothing")
-        let compact = TerminalPageView()
+        let presenter = TerminalPresenter()
+        let compact = presenter.view
         compact.compactInPanel()
         compact.chatFilter = open
         compact.show(TerminalState(background: both, jobs: [mine, finished, elsewhere], agentsKnown: true), trees: trees)
@@ -693,6 +695,38 @@ enum ProjectPanelCheck {
         expect(said.contains("In corso 1") && said.contains("Finiti 1 · 1 non riuscito") && !said.contains(where: { $0.contains("j-other") }),
                "heading, card and the finished line: \(said)")
         expect(compact.stopButtons["agent:20261130T023920852Z-61e80b11"] != nil, "the running card has its Stop")
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let chatPage = WKWebView(frame: .zero, configuration: config)
+        let startup = try! String(contentsOfFile: "chat-startup.js", encoding: .utf8)
+        let fakeHost = """
+        localStorage.setItem('token', 'test-login');
+        window.requests = [];
+        window.fetch = async (request) => {
+          if (request instanceof Request) {
+            window.requests.push([request.method, new URL(request.url).pathname,
+              request.headers.get('Authorization'), request.headers.get('X-Earendel-Window')].join(' '));
+          }
+          return new Response('{}', {status: 403});
+        };
+        """
+        chatPage.configuration.userContentController.addUserScript(WKUserScript(source: fakeHost + "\n" + startup, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        chatPage.loadHTMLString("<body><div id='message-input-container'></div></body>", baseURL: URL(string: "http://127.0.0.1:47321/c/" + open))
+        wait(10) { !chatPage.isLoading }
+        var status: Int?
+        presenter.stopChat = { chat, done in
+            runChatStop(in: chatPage, chat: chat) { code in status = code; done(code) }
+        }
+        ConfirmAction.answer = { _ in false }
+        compact.stopButtons["agent:" + mine.jobID]!.performClick(nil)
+        ConfirmAction.answer = nil
+        expect(texts(compact).contains("Fermo in corso") && compact.stopButtons.isEmpty, "the card reflects the pending request")
+        wait(10) { status != nil }
+        var requests: [String]?
+        chatPage.evaluateJavaScript("window.requests") { value, _ in requests = value as? [String] }
+        wait(5) { requests != nil }
+        expect(requests == ["POST /api/tasks/chat/" + open + "/stop Bearer test-login test-window"], "only the selected job's authenticated Stop: \(requests ?? [])")
+        expect(status == 403 && compact.stopButtons["agent:" + mine.jobID]?.isEnabled == true, "a refused Stop can be retried")
         expect(stepsSummary([ActivityStep(text: "a", ok: true, command: nil, times: 3), ActivityStep(text: "b", ok: false, command: nil)], helpersRunning: 2)
                == "4 passi, 2 in corso, 1 non riuscito", "the steps folded in one line")
         expect(stepsSummary([ActivityStep(text: "a", ok: true, command: nil)], helpersRunning: 0) == "1 passo", "zero parts left out")
