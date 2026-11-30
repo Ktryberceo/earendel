@@ -661,7 +661,8 @@ impl ProjectSessions {
         let mut sources: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
         sources.sort();
         let shown = sources.iter().take(2).copied().collect::<Vec<_>>().join(", ");
-        let more = if sources.len() > 2 { format!(" e altri {}", sources.len() - 2) } else { String::new() };
+        // In the app's language: Background activity shows this name as a heading (live 2026-11-30).
+        let more = if sources.len() > 2 { format!(" {}", crate::language::trf!("e altri {}", sources.len() - 2)) } else { String::new() };
         Ok(Some(json!({
             "project_id": name,
             "name": format!("Arc · {year:04}-{month:02}-{day:02} {hour:02}:{minute:02} · {shown}{more}"),
