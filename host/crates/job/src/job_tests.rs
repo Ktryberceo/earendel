@@ -7581,4 +7581,15 @@ fn a_database_request_is_told_the_file_is_the_delivery_and_finishes_once_it_exis
     ws.files.lock().unwrap().insert("library.db".into(), "SQLite format 3\u{0}".into());
     let (after, _) = block(job.finish(&h, &s("Done: library.db."), 2)).unwrap();
     assert!(after.as_ref().is_none_or(|r| r["reason"] != json!("media_file_required")), "{after:?}");
+    // The kind asked for counts: a chart request is not done by a database.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!("Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    ws.files.lock().unwrap().insert("data.db".into(), "SQLite format 3\u{0}".into());
+    let (refused, _) = block(job.finish(&h, &s("Done: chart.jpg."), 1)).unwrap();
+    assert_eq!(refused.expect("a .db is not the chart")["reason"], json!("media_file_required"));
 }

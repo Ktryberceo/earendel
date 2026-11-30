@@ -5012,10 +5012,14 @@ impl Job {
         if earendel_core::developer_intent::asks_for_program_made_file(&request) {
             let rows = h.workspace.list_files()?;
             let before = self.st().tl.start_hashes.clone();
+            // The kind asked for counts: a chart is not done by a .db, nor a database by a picture.
+            let (pictures, data) = MEDIA_EXTENSIONS.split_at(20);
+            let media = earendel_core::developer_intent::asks_for_media_file(&request);
+            let wanted = |ext: &str| (media && pictures.contains(&ext)) || (earendel_core::developer_intent::asks_for_data_file(&request) && data.contains(&ext));
             let made = py::list(&rows).iter().any(|row| {
                 let path = py::str_of(get(row, "path"));
                 let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-                MEDIA_EXTENSIONS.contains(&ext.as_str())
+                wanted(ext.as_str())
                     && get(row, "bytes").as_f64().unwrap_or(0.0) > 0.0
                     && before.get(&path) != Some(&py::str_of(get(row, "sha256")))
             });

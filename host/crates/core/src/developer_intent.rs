@@ -1327,6 +1327,19 @@ mod tests {
         }
     }
 
+    /// Live test 2026-11-30, item 19: a database, an archive or a binary file asked for is a short Python
+    /// script that writes it (no page, no clarification), «tell me how to open it» included.
+    #[test]
+    fn a_data_file_is_a_script_that_writes_it() {
+        for text in ["Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.",
+                     "Crea un database SQLite di una piccola biblioteca con libri, soci e prestiti",
+                     "Make a zip archive with three text files of haiku"] {
+            assert!(asks_for_data_file(text), "{text}");
+            let c = routed(text, develop(Value::Null, false));
+            assert_eq!((c["static_format"].clone(), c["runtime"].clone()), (Value::Null, json!("python")), "{text}: {c}");
+        }
+    }
+
     /// collaudo b3c3e7b4 i4 (and f72833bb e4): a Python project «con i dati salvati in un file JSON» was
     /// contracted as the delivery of one JSON file: the delivery listed «output.json: no» and the
     /// project's memory said the person opens output.json. A project in a language, or a program used
