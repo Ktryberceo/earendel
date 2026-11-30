@@ -178,6 +178,15 @@ fn a_page_job_answer_has_one_open_control_for_its_page() {
     assert_eq!(answer::delivered_page(&[], &json!(["main.py", "about.html", "index.html"])), Some("index.html".to_string()));
     assert_eq!(answer::delivered_page(&[], &json!(["about.html", "main.py"])), Some("about.html".to_string()));
     assert_eq!(answer::delivered_page(&[], &json!(["main.py", "build/web-check/page.html", "docs/help.html"])), None, "a page at the top only");
+    // What the publication passes: the receipt binding, the finish rows, the delivered files.
+    let receipt = json!({"workspace_slug": "progetto-abc", "user_message_id": "u1"});
+    let rows = [json!({"phase": "check", "origin": "finish", "profile": "check_web", "ok": true, "path": "index.html"})];
+    let link = answer::page_link(&receipt, &rows, &json!(["index.html"]), false).unwrap();
+    assert!(link.contains(&format!("/earendel/open-page?id={}&name=index.html", crate::task_loop::artifacts::artifact_id("progetto-abc", "index.html"))), "{link}");
+    assert_eq!(answer::page_link(&receipt, &rows, &json!(["index.html"]), true), None, "a file asked for is the result");
+    assert_eq!(answer::page_link(&json!({}), &rows, &json!(["index.html"]), false), None, "no project");
+    assert_eq!(answer::page_link(&json!({"workspace_slug": "../x"}), &rows, &json!(["index.html"]), false), None);
+    assert_eq!(answer::page_link(&receipt, &[], &json!(["main.py"]), false), None, "no page");
     let id = crate::task_loop::artifacts::artifact_id("progetto-abc", "my page.html");
     for english in [false, true] {
         earendel_i18n::in_language(english, || {

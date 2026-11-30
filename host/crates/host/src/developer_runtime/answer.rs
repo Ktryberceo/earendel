@@ -191,6 +191,13 @@ pub fn open_page(slug: &str, relative: &str) -> String {
     format!("[{}](/earendel/open-page?id={id}&name={})", pick("Apri", "Open"), crate::chat_commands::quote(name))
 }
 
+/// The «Open» of a delivery ([`open_page`]): its project from the job's receipt binding
+/// (`workspace_slug`), its page from [`delivered_page`]; none when the files asked for are the result.
+pub fn page_link(receipt: &Value, rows: &[Value], files: &Value, file_asked: bool) -> Option<String> {
+    let slug = receipt.get("workspace_slug").filter(|slug| py::slug_ok(slug))?.as_str()?;
+    (!file_asked).then(|| delivered_page(rows, files)).flatten().map(|page| open_page(slug, &page))
+}
+
 /// What a delivery is, with the page's «Open» after it when there is one.
 pub fn with_open(what: &str, open: Option<&str>) -> String {
     match open {

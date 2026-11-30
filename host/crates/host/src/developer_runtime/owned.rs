@@ -699,10 +699,8 @@ impl<'e> Rt<'e> {
                 None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref())?,
             };
             // A page job's answer opens its page again in the side panel's Browser tab.
-            let slug = py::dget(&self.get(turn, "developer_receipt")?, "workspace_slug").unwrap_or(Value::Null);
-            let slug = if py::slug_ok(&slug) { slug.as_str().unwrap_or_default().to_string() } else { String::new() };
-            let page = (!file_asked && !slug.is_empty()).then(|| super::answer::delivered_page(&rows, &files)).flatten();
-            let what = super::answer::with_open(&what, page.map(|p| super::answer::open_page(&slug, &p)).as_deref());
+            let open = super::answer::page_link(&self.get(turn, "developer_receipt")?, &rows, &files, file_asked);
+            let what = super::answer::with_open(&what, open.as_deref());
             // The ZIP leaves the chips only when a file asked for, or the project's one file, stands for it.
             let chips = (!made.is_empty() && file_asked) || !single.is_empty();
             super::answer::parts(&super::answer::Delivered {
