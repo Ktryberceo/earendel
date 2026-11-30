@@ -1,0 +1,238 @@
+//! The pictures, sounds and videos a job made, handed to the chat: uploaded to a fake Open WebUI and
+//! attached to the answer in the shape the chat page draws (live test 2026-11-30, item 8 «redo»).
+
+use super::*;
+use std::cell::RefCell;
+
+/// A fake Open WebUI: `POST /api/v1/files/` stores the upload under a new id, `GET
+/// /api/v1/files/<id>/content` gives it back. An upload of a file named in `refuse` answers 500.
+struct FakeChat {
+    stored: RefCell<Vec<(String, String, String, Vec<u8>)>>,
+    refuse: Option<&'static str>,
+}
+
+/// The part of a multipart body between `marker` and the next CRLF.
+fn field<'a>(body: &'a str, marker: &str) -> &'a str {
+    let start = body.find(marker).map(|i| i + marker.len()).unwrap_or(body.len());
+    let rest = &body[start..];
+    &rest[..rest.find(['\r', '"']).unwrap_or(rest.len())]
+}
+
+impl Env for FakeChat {
+    fn exchange(&self, _: &Value, method: &str, path: &str, _: &Value, body: Option<Vec<u8>>, _: Option<f64>, _: Option<f64>) -> R<(Value, Value)> {
+        match method {
+            "POST" => {
+                assert_eq!(path, "/api/v1/files/?process=false");
+                let raw = body.expect("a multipart body");
+                let text = String::from_utf8_lossy(&raw).to_string();
+                let name = field(&text, "filename=\"").to_string();
+                let kind = field(&text, "Content-Type: ").to_string();
+                if self.refuse == Some(name.as_str()) {
+                    return Ok((json!(500), json!("{\"detail\": \"disk full\"}")));
+                }
+                let head = text.find("\r\n\r\n").unwrap() + 4;
+                let tail = raw.len() - raw.windows(4).rev().position(|w| w == b"\r\n--").map(|p| p + 4).unwrap();
+                let id = format!("f{}", self.stored.borrow().len() + 1);
+                self.stored.borrow_mut().push((id.clone(), name, kind, raw[head..tail].to_vec()));
+                Ok((json!(200), json!(json!({"id": id}).to_string())))
+            }
+            "GET" => {
+                let id = path.trim_start_matches("/api/v1/files/").trim_end_matches("/content");
+                let stored = self.stored.borrow();
+                let (_, _, _, data) = stored.iter().find(|row| row.0 == id).expect("a stored file");
+                Ok((json!(200), py::bytes_value(data)))
+            }
+            other => panic!("unexpected {other} {path}"),
+        }
+    }
+    fn call(&self, _: &Value, _: Option<&str>, _: Vec<Value>, _: Map<String, Value>, _: Mode, _: Option<f64>) -> R<Value> {
+        Ok(Value::Null)
+    }
+    fn call_keep(&self, _: &Value, _: Option<&str>, _: Option<f64>) -> R<(Value, Value)> {
+        unimplemented!()
+    }
+    fn call_refs(&self, _: &Value, _: &str, _: Vec<Value>) -> R<Value> {
+        unimplemented!()
+    }
+    fn get(&self, _: &Value, _: &Value, _: bool) -> R<Value> {
+        Ok(Value::Null)
+    }
+    fn item(&self, _: &Value, key: &str, _: bool) -> R<Value> {
+        Err(RtErr::key(key))
+    }
+    fn set_item(&self, _: &Value, _: &str, _: Value) -> R<()> {
+        Ok(())
+    }
+    fn update(&self, _: &Value, _: Map<String, Value>) -> R<()> {
+        Ok(())
+    }
+    fn pop(&self, _: &Value, _: &str) -> R<Value> {
+        Ok(Value::Null)
+    }
+    fn values(&self, _: &Value) -> R<Vec<Value>> {
+        Ok(vec![])
+    }
+    fn attr(&self, _: &Value, _: &str, default: Option<Value>, _: bool) -> R<Value> {
+        Ok(default.unwrap_or(Value::Null))
+    }
+    fn set_attr(&self, _: &Value, _: &str, _: Value) -> R<()> {
+        Ok(())
+    }
+    fn has_attr(&self, _: &Value, _: &str) -> R<bool> {
+        Ok(false)
+    }
+    fn callable(&self, _: &Value) -> R<bool> {
+        Ok(false)
+    }
+    fn str(&self, v: &Value) -> R<String> {
+        Ok(py::str_of(v))
+    }
+    fn same(&self, a: &Value, b: &Value) -> bool {
+        a == b
+    }
+    fn global(&self, _: &str) -> Global {
+        Global { value: Value::Null, native: true }
+    }
+    fn current_task(&self) -> Value {
+        Value::Null
+    }
+    fn create_task(&self, _: &Value, _: Vec<Value>, _: Map<String, Value>) -> R<Value> {
+        unimplemented!()
+    }
+    fn closure(&self, _: &str, _: Map<String, Value>, _: bool) -> R<Value> {
+        unimplemented!()
+    }
+    fn new_dict(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn on_done_finish_owned(&self, _: &Value, _: Vec<Value>) -> R<()> {
+        unimplemented!()
+    }
+    fn wait_task(&self, _: &Value, _: f64) -> R<()> {
+        unimplemented!()
+    }
+    fn sleep(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn acquire(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn release(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn environ(&self, _: &str) -> R<Option<String>> {
+        Ok(None)
+    }
+    fn home(&self) -> R<String> {
+        Ok("/nonexistent-home".into())
+    }
+    fn routes(&self) -> R<di::Routes> {
+        Ok(di::Routes::new())
+    }
+    fn engine(&self) -> R<Value> {
+        Ok(json!("tools"))
+    }
+    fn heavy_model(&self) -> R<Value> {
+        Ok(json!("qwen3.6:35b-coding"))
+    }
+    fn heavy_inventory(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn job_class(&self, choice: &JobChoice) -> R<Value> {
+        Ok(choice.to_value())
+    }
+    fn workspace(&self, _: &str) -> R<Value> {
+        unimplemented!()
+    }
+    fn sessions_stop_project(&self, _: &str) -> R<()> {
+        unimplemented!()
+    }
+    fn sessions_migration_binding(&self, _: &Value, _: &Value) -> R<Value> {
+        unimplemented!()
+    }
+    fn sessions_project(&self, _: &Value, _: &Value) -> R<Value> {
+        unimplemented!()
+    }
+    fn rea_runner(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn rea_aggregate_mode(&self) -> R<Value> {
+        unimplemented!()
+    }
+}
+
+fn project(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("earendel-media-{name}-{}", uuid4_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+/// Live test 2026-11-30, item 8 «redo» (build de314b63): the job's chart.jpg was uploaded and attached
+/// (message files `chart.jpg` image/jpeg, then `progetto.zip`), yet the chat showed only the ZIP's chip.
+/// Open WebUI 0.11.4's ResponseMessage draws a file whose `content_type` is `image/…` as a picture with
+/// `src = file.url`, and the card had no `url`: the picture fell back to the placeholder and no chip was
+/// drawn. A picture now reaches the message as the picture itself (its content URL) and as a chip the
+/// person clicks and downloads; a sound or a video as a chip with its own type; a refused upload is left
+/// out without sinking the others; the files come before the archive.
+#[test]
+fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_archive() {
+    let root = project("handover");
+    let since = std::time::SystemTime::now() - std::time::Duration::from_secs(5);
+    std::fs::write(root.join("chart.jpg"), b"\xff\xd8\xff\xe0 chart").unwrap();
+    std::fs::write(root.join("tone.wav"), b"RIFF tone").unwrap();
+    std::fs::write(root.join("broken.png"), b"\x89PNG broken").unwrap();
+    std::fs::write(root.join("main.py"), b"print(1)").unwrap();
+    let env = FakeChat { stored: RefCell::new(Vec::new()), refuse: Some("broken.png") };
+    let rt = Rt::new(&env);
+    let turn = json!({"auth": {"authorization": "Bearer t"}, "deadline": monotonic() + 60.0});
+    let (made, facts) = rt.hand_over_media(&Value::Null, &turn, &root, since).unwrap();
+
+    let stored: Vec<(String, String, Vec<u8>)> = env.stored.borrow().iter().map(|(_, n, k, d)| (n.clone(), k.clone(), d.clone())).collect();
+    assert_eq!(stored, vec![
+        ("chart.jpg".to_string(), "image/jpeg".to_string(), b"\xff\xd8\xff\xe0 chart".to_vec()),
+        ("tone.wav".to_string(), "audio/wav".to_string(), b"RIFF tone".to_vec()),
+    ], "the bytes on disk, with their own type; the refused picture is not there");
+    assert_eq!(made, vec![
+        json!({"type": "image", "id": "f1", "name": "chart.jpg", "size": 10, "content_type": "image/jpeg", "url": "/api/v1/files/f1/content"}),
+        json!({"type": "file", "id": "f1", "name": "chart.jpg", "size": 10}),
+        json!({"type": "file", "id": "f2", "name": "tone.wav", "size": 9, "content_type": "audio/wav"}),
+    ]);
+    assert_eq!(facts, vec!["chart.jpg (JPEG, 10 B)", "tone.wav (WAV, 9 B)"], "each file named once in «Files created», with what its bytes are");
+
+    let archive = json!({"type": "file", "id": "z1", "name": "progetto.zip", "size": 3, "content_type": "application/zip"});
+    let files = message_files(&made, &archive, false);
+    assert_eq!(files.as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(),
+               vec!["chart.jpg", "chart.jpg", "tone.wav", "progetto.zip"], "the produced files first, the ZIP after");
+    assert_eq!(message_files(&made, &archive, true).as_array().unwrap().len(), 3, "a run-only answer carries no archive");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The checks at finish for a produced file are facts, not a test suite: it exists, what its bytes are
+/// (not only its extension), that it is not empty and, for a picture, its size in pixels. A file whose
+/// bytes are not what its name says is said so; the host does not judge the picture.
+#[test]
+fn a_produced_file_is_described_by_its_bytes() {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend_from_slice(&[0, 0, 4, 176, 0, 0, 2, 238]);
+    png.resize(2048, 0);
+    assert_eq!(media_fact("chart.png", "image/png", &png), "chart.png (PNG, 1200 × 750, 2.0 KB)");
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 2, 238, 4, 176];
+    jpeg.resize(37478, 0);
+    assert_eq!(media_fact("chart.jpg", "image/jpeg", &jpeg), "chart.jpg (JPEG, 1200 × 750, 36.6 KB)");
+    let gif = b"GIF89a\x40\x01\xf0\x00rest".to_vec();
+    assert_eq!(media_fact("ball.gif", "image/gif", &gif), "ball.gif (GIF, 320 × 240, 14 B)");
+    assert_eq!(media_fact("clip.mp4", "video/mp4", b"\0\0\0\x18ftypisom"), "clip.mp4 (MP4, 12 B)");
+    assert_eq!(media_fact("chart.jpg", "image/jpeg", b"<html>not a picture</html>"), format!("chart.jpg ({}, 26 B)", trf!("i suoi byte non sono un {}", "JPEG")));
+}
+
+/// The delivery's line about the produced files: their facts when there are some; for a request that
+/// asked for a picture, sound or video and got none, that it was not made (never silence and a ZIP).
+#[test]
+fn the_delivery_says_which_files_were_made_or_that_none_was() {
+    let facts = vec!["chart.jpg (JPEG, 1200 × 750, 36.6 KB)".to_string()];
+    assert_eq!(media_notice(&facts, "Make a JPEG chart of these numbers: Jan 12."),
+               Some(trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", "chart.jpg (JPEG, 1200 × 750, 36.6 KB)")));
+    assert_eq!(media_notice(&[], "Make a JPEG chart of these numbers: Jan 12."),
+               Some(tr("Nessuna immagine, suono o video è stato creato nella cartella del progetto.").to_string()));
+    assert_eq!(media_notice(&[], "Write a Python script that renames photos by date."), None);
+}

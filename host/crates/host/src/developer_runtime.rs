@@ -38,6 +38,8 @@ pub const STOP_FACTS_S: f64 = 30.0;
 pub mod webui;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod media_tests;
 
 pub use bridge_impl::{bridge, register};
 pub use jobs::JobChoice;
@@ -1129,6 +1131,114 @@ pub fn produced_media(root: &std::path::Path, since: std::time::SystemTime) -> V
     out
 }
 
+/// How one uploaded picture, sound or video sits in the answer's `files`, as Open WebUI 0.11.4's
+/// ResponseMessage draws them: an entry whose `content_type` is `image/…` is drawn as a picture from its
+/// `url` (with no `url`, the placeholder and no chip: live test 2026-11-30, item 8 «redo»), any other as a
+/// chip. So a picture is the picture itself and also a chip without the image type, which the person
+/// clicks and downloads; a sound or a video is a chip with its own type.
+pub fn media_entries(card: &Value) -> Vec<Value> {
+    let kind = card["content_type"].as_str().unwrap_or_default();
+    if !kind.starts_with("image/") {
+        return vec![card.clone()];
+    }
+    let mut picture = card.clone();
+    picture["type"] = json!("image");
+    picture["url"] = json!(format!("/api/v1/files/{}/content", card["id"].as_str().unwrap_or_default()));
+    let mut chip = card.clone();
+    if let Some(map) = chip.as_object_mut() {
+        map.remove("content_type");
+    }
+    vec![picture, chip]
+}
+
+/// What a produced file's bytes are, for «Files created»: the format its first bytes show (not its
+/// extension), a picture's size in pixels when the header gives it, and its size. Facts only: the host
+/// does not judge the picture (founder decision 2026-11-25). A file whose bytes are not the type its
+/// name says is said so.
+pub fn media_fact(name: &str, kind: &str, data: &[u8]) -> String {
+    let at = |range: std::ops::Range<usize>| data.get(range).unwrap_or_default();
+    let label = match kind {
+        "image/jpeg" => "JPEG", "image/png" => "PNG", "image/gif" => "GIF", "image/webp" => "WebP", "image/svg+xml" => "SVG",
+        "image/bmp" => "BMP", "image/tiff" => "TIFF", "video/mp4" => "MP4", "video/quicktime" => "MOV", "video/webm" => "WebM",
+        "audio/wav" => "WAV", "audio/mpeg" => "MP3", "audio/ogg" => "Ogg", "audio/flac" => "FLAC", "audio/mp4" => "M4A",
+        "audio/aiff" => "AIFF", other => other,
+    };
+    let matches = match kind {
+        "image/jpeg" => data.starts_with(&[0xff, 0xd8, 0xff]),
+        "image/png" => data.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/gif" => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
+        "image/webp" => at(0..4) == b"RIFF" && at(8..12) == b"WEBP",
+        "image/svg+xml" => String::from_utf8_lossy(at(0..data.len().min(4096))).contains("<svg"),
+        "image/bmp" => data.starts_with(b"BM"),
+        "image/tiff" => data.starts_with(b"II*\0") || data.starts_with(b"MM\0*"),
+        "video/mp4" | "video/quicktime" | "audio/mp4" => at(4..8) == b"ftyp" || at(4..8) == b"moov" || at(4..8) == b"wide",
+        "video/webm" => data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]),
+        "audio/wav" => at(0..4) == b"RIFF" && (data.len() < 12 || at(8..12) == b"WAVE"),
+        "audio/mpeg" => data.starts_with(b"ID3") || (data.len() > 1 && data[0] == 0xff && data[1] & 0xe0 == 0xe0),
+        "audio/ogg" => data.starts_with(b"OggS"),
+        "audio/flac" => data.starts_with(b"fLaC"),
+        "audio/aiff" => data.starts_with(b"FORM"),
+        _ => true,
+    };
+    let be16 = |i: usize| at(i..i + 2).try_into().map(u16::from_be_bytes).ok().map(u32::from);
+    let le16 = |i: usize| at(i..i + 2).try_into().map(u16::from_le_bytes).ok().map(u32::from);
+    let be32 = |i: usize| at(i..i + 4).try_into().map(u32::from_be_bytes).ok();
+    let pixels = if !matches {
+        None
+    } else {
+        match kind {
+            "image/png" if at(12..16) == b"IHDR" => be32(16).zip(be32(20)),
+            "image/gif" => le16(6).zip(le16(8)),
+            "image/bmp" => at(18..22).try_into().map(i32::from_le_bytes).ok().zip(at(22..26).try_into().map(i32::from_le_bytes).ok())
+                .map(|(w, h)| (w.unsigned_abs(), h.unsigned_abs())),
+            "image/jpeg" => {
+                // The first start-of-frame marker (C0–CF but C4, C8, CC) holds height then width.
+                let mut i = 2;
+                let mut found = None;
+                while i + 9 < data.len() && data[i] == 0xff {
+                    let marker = data[i + 1];
+                    if (0xc0..=0xcf).contains(&marker) && ![0xc4, 0xc8, 0xcc].contains(&marker) {
+                        found = be16(i + 7).zip(be16(i + 5));
+                        break;
+                    }
+                    i += 2 + be16(i + 2).unwrap_or(0) as usize;
+                }
+                found
+            }
+            _ => None,
+        }
+    };
+    let size = match data.len() {
+        n if n < 1024 => format!("{n} B"),
+        n if n < 1024 * 1024 => format!("{:.1} KB", n as f64 / 1024.0),
+        n => format!("{:.1} MB", n as f64 / (1024.0 * 1024.0)),
+    };
+    let what = if matches { label.to_string() } else { trf!("i suoi byte non sono un {}", label) };
+    match pixels {
+        Some((w, h)) => format!("{name} ({what}, {w} × {h}, {size})"),
+        None => format!("{name} ({what}, {size})"),
+    }
+}
+
+/// The delivery's line about the produced files ([`media_fact`] each), or, when the request asked for a
+/// picture, a sound or a video and none was made, that none was.
+pub fn media_notice(facts: &[String], request: &str) -> Option<String> {
+    if !facts.is_empty() {
+        return Some(trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", facts.join(", ")));
+    }
+    earendel_core::developer_intent::asks_for_media_file(request)
+        .then(|| tr("Nessuna immagine, suono o video è stato creato nella cartella del progetto.").to_string())
+}
+
+/// The answer's `files`: the produced files first, then the ZIP of the sources (none on a run-only answer).
+pub fn message_files(made: &[Value], archive: &Value, run_only: bool) -> Value {
+    let mut files = made.to_vec();
+    if !run_only {
+        files.push(archive.clone());
+    }
+    Value::Array(files)
+}
+
 /// The folder a [`shell_path`] names (`~` expanded, backslash escapes removed).
 pub fn local_dir(dir: &str, home: &str) -> std::path::PathBuf {
     let expanded = match dir.strip_prefix('~') {
@@ -1961,6 +2071,25 @@ impl<'e> Rt<'e> {
         let card = self.upload_bytes(lp, turn, &self.str(&name)?, "application/zip", &data)?;
         self.set(turn, "developer_upload_id", card["id"].clone())?;
         Ok(card)
+    }
+
+    /// The pictures, videos and sounds the job's run made in `root` since `since`, each stored in the
+    /// chat and read back: the entries for the answer's `files` ([`media_entries`]). A file whose upload
+    /// fails is left out; the others and the archive still go.
+    /// Also the facts of each file handed over ([`media_fact`]), for «Files created».
+    pub fn hand_over_media(&self, lp: &Value, turn: &Value, root: &std::path::Path, since: std::time::SystemTime) -> R<(Vec<Value>, Vec<String>)> {
+        let mut made = Vec::new();
+        let mut facts = Vec::new();
+        for (relative, path, kind) in produced_media(root, since) {
+            let Ok(data) = std::fs::read(&path) else { continue };
+            let name = relative.rsplit('/').next().unwrap_or(&relative).to_string();
+            let remaining = self.publication_remaining(turn)?;
+            if let Ok(card) = self.with_timeout(remaining, || self.upload_bytes(lp, turn, &name, kind, &data)) {
+                made.extend(media_entries(&card));
+                facts.push(media_fact(&name, kind, &data));
+            }
+        }
+        Ok((made, facts))
     }
 
     /// One file stored in the chat, read back and compared: its card (`{"type": "file", …}`).
