@@ -8,5 +8,10 @@
     "refs/tags/v0.1.2",
     "refs/tags/v0.1.3"
   ],
-  "emails": ["giuseppe@formray.io"]
+  "emails": [
+    "giuseppe@formray.io"
+  ],
+  "sealed": [
+    "bench/gate/"
+  ]
 }

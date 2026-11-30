@@ -177,7 +177,14 @@ def build(output, mailmap, replace, paths_file):
         presence = git(mirror, 'cat-file', '--batch-check', data=private_ids)
         require(all(row.endswith(b' missing') for row in presence.splitlines()),
                 'private input already in source history')
-        removed = inventory(mirror, paths)
+        # Blobs that ever lived under a sealed prefix must be gone under every name. The other removed
+        # paths are bulk leftovers (old output folders) that hold byte-identical copies of ordinary
+        # source files, which stay public at their own paths: for those the paths must be gone, not the
+        # content. Without a `sealed` list every removed path is sealed.
+        sealed = [tuple(prefix.encode().rstrip(b'/').split(b'/')) for prefix in policy.get('sealed', [])]
+        strict = tuple(path for path in paths if any(path[:len(prefix)] == prefix for prefix in sealed)) if sealed else paths
+        require(strict or not sealed, 'no removed path under a sealed prefix')
+        removed = inventory(mirror, strict) if strict else set()
         git(mirror, 'config', '--remove-section', 'remote.origin')
         git(mirror, 'symbolic-ref', 'HEAD', MAIN)
         for ref in source_refs.keys() - selected:
