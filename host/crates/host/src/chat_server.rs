@@ -44,6 +44,14 @@ pub const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 /// of the model's served context in all, and the answer says when a page was cut or not read.
 pub const CHAT_PAGE_CHARS: usize = 40_000;
 pub const CHAT_PAGES_PER_ANSWER: usize = 5;
+/// The chat's tool rounds in one answer are not capped at a small number (founder: a limit that cuts a
+/// model doing what was asked is ruled out). The engine ends the tool use when the model goes round in
+/// circles (a round of calls already made, or two rounds in a row that bring nothing new: facade.rs
+/// `answer_now`); this many rounds is only the guard against a runaway.
+pub const CHAT_TOOL_ROUNDS_BACKSTOP: usize = 40;
+/// Open WebUI's own stop, above the engine's backstop: the engine's last round (the answer, or the file
+/// asked for) always comes before Open WebUI's «Tool-call limit reached» with no text.
+pub const CHAT_TOOL_CALL_ITERATIONS: usize = CHAT_TOOL_ROUNDS_BACKSTOP + 8;
 /// Characters per token of a fetched page (final26: one 8,000-character page added ≈ 2,560 tokens).
 pub const PAGE_CHARS_PER_TOKEN: f64 = 3.1;
 
@@ -317,8 +325,9 @@ impl Config {
         if !servers.is_empty() {
             set("TOOL_SERVER_CONNECTIONS", &serde_json::Value::Array(servers).to_string());
         }
-        // Open WebUI's default is 256 tool calls per answer (S4 row 43: a chat looped until stopped).
-        set("CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS", "6");
+        // Open WebUI's default is 256 tool calls per answer (S4 row 43: a chat looped until stopped). The
+        // loop is now caught where it happens (the engine's answer_now); this is only Open WebUI's backstop.
+        set("CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS", &CHAT_TOOL_CALL_ITERATIONS.to_string());
         match &self.search {
             Search::Off => set("ENABLE_WEB_SEARCH", "false"),
             Search::External { url, key } => {

@@ -1675,62 +1675,109 @@ fn a_preload_or_passthrough_whose_room_a_refused_unload_did_not_free_is_refused(
     assert_eq!(calls("/models/load", "qwen3.6-35b-coding"), 0, "and loaded nothing");
 }
 
-/// Live test final15: six web searches in a row and Open WebUI's "Tool-call limit reached" instead
-/// of an answer. After four rounds of tool calls in one turn the model is asked without tools.
-#[test]
-fn after_four_tool_rounds_in_a_turn_the_model_answers_without_tools() {
-    let w = world(vec!["qwen3.5-9b"]);
-    let tools = json!([{"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}}]);
-    let turn = |rounds: usize| {
-        let mut m = vec![json!({"role": "user", "content": "una domanda di prima"}), json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_web", "arguments": {}}}]}),
-                         json!({"role": "tool", "content": "vecchio"}), json!({"role": "assistant", "content": "risposta"}), json!({"role": "user", "content": "chi ha vinto?"})];
-        for _ in 0..rounds {
-            m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_web", "arguments": {"query": "x"}}}]}));
-            m.push(json!({"role": "tool", "content": "risultati"}));
+/// A chat turn's request after `rounds` (calls, result) pairs, after an earlier turn that does not count.
+fn chat_turn(question: &str, rounds: &[(Vec<Value>, &str)], tools: &Value) -> Value {
+    let mut m = vec![json!({"role": "user", "content": "una domanda di prima"}), json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_web", "arguments": {"query": "x"}}}]}),
+                     json!({"role": "tool", "content": "vecchio"}), json!({"role": "assistant", "content": "risposta"}), json!({"role": "user", "content": question})];
+    for (calls, result) in rounds {
+        m.push(json!({"role": "assistant", "content": "", "tool_calls": calls}));
+        for _ in calls {
+            m.push(json!({"role": "tool", "content": result}));
         }
-        json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools})
-    };
-    let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
-    request(w.port, "POST", "/api/chat", Some(turn(3)));
-    assert!(sent(&w).get("tools").is_some(), "three rounds: tools still offered (earlier turns do not count)");
-    request(w.port, "POST", "/api/chat", Some(turn(4)));
-    let b = sent(&w);
-    assert!(b.get("tools").is_none(), "{b}");
-    let last = b["messages"].as_array().unwrap().last().unwrap().clone();
-    assert!(last["content"].as_str().unwrap().contains("answer now from the results above"), "{last}");
+    }
+    json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools})
 }
 
-/// Collaudo-finale g4 and h1, LEARNINGS final27y: a chat turn whose rounds were document or file
-/// tools (not web searches) reached Open WebUI's stop at six and answered «Tool-call limit reached»
-/// with no text. Every tool round of a request that is not a job's counts, a mixed round too; a
-/// job (the job crate's mark) keeps its tools (the test below).
+fn tool_call(name: &str, args: Value) -> Value {
+    json!({"function": {"name": name, "arguments": args}})
+}
+
+fn sent_chat(w: &World) -> Value {
+    w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap()
+}
+
+fn tool_names(b: &Value) -> Vec<String> {
+    b["tools"].as_array().map(|t| t.iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect()).unwrap_or_default()
+}
+
+/// Live 2026-11-29 (chat 37c30017): five rounds of research, then the fixed stop at four rounds took the
+/// tools away and the PDF asked for never came. A model that keeps finding new things keeps its tools
+/// (founder: no small fixed cap); one going round in circles is stopped: the same call again ends the
+/// tool use with an answer from what it found (live test final15, collaudo-finale g4/h1: before, Open
+/// WebUI's «Tool-call limit reached» with no text). Earlier turns do not count.
 #[test]
-fn on_the_chat_page_every_tool_round_counts_toward_the_answer() {
+fn a_turn_finding_new_things_keeps_its_tools_and_the_same_call_again_ends_with_an_answer() {
     let w = world(vec!["qwen3.5-9b"]);
-    let tools = json!([
-        {"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}},
-        {"type": "function", "function": {"name": "search_document", "parameters": {"type": "object", "properties": {}}}},
-        {"type": "function", "function": {"name": "write_file", "parameters": {"type": "object", "properties": {}}}}
-    ]);
-    let call = |n: &str| json!({"function": {"name": n, "arguments": {}}});
-    let turn = |rounds: Vec<Vec<Value>>| {
-        let mut m = vec![json!({"role": "user", "content": "cosa dice il contratto?"})];
-        for calls in rounds {
-            m.push(json!({"role": "assistant", "content": "", "tool_calls": calls}));
-            m.push(json!({"role": "tool", "content": "ancora in elaborazione"}));
-        }
-        json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools})
-    };
-    let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
-    request(w.port, "POST", "/api/chat", Some(turn(vec![vec![call("search_document")]; 3])));
-    assert!(sent(&w).get("tools").is_some(), "three rounds: tools still offered");
-    request(w.port, "POST", "/api/chat", Some(turn(vec![vec![call("search_document")]; 4])));
-    let b = sent(&w);
-    assert!(b.get("tools").is_none(), "four document rounds: {b}");
-    assert!(b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("answer now from the results above"));
-    let mixed = vec![vec![call("write_file")], vec![call("search_web"), call("search_document")], vec![call("write_file")], vec![call("search_document")]];
-    request(w.port, "POST", "/api/chat", Some(turn(mixed)));
-    assert!(sent(&w).get("tools").is_none(), "a mixed round counts");
+    let tools = json!([{"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}},
+                       {"type": "function", "function": {"name": "search_document", "parameters": {"type": "object", "properties": {}}}}]);
+    let results: Vec<String> = (0..8).map(|i| format!("risultato nuovo {i}")).collect();
+    let distinct: Vec<(Vec<Value>, &str)> = (0..8)
+        .map(|i| (vec![tool_call(if i % 2 == 0 { "search_web" } else { "search_document" }, json!({"query": format!("q{i}")}))], results[i].as_str()))
+        .collect();
+    request(w.port, "POST", "/api/chat", Some(chat_turn("chi ha vinto?", &distinct, &tools)));
+    assert_eq!(tool_names(&sent_chat(&w)), ["search_web", "search_document"], "eight useful rounds: tools still offered");
+
+    let same = vec![(vec![tool_call("search_web", json!({"query": "x"}))], "risultati"); 3];
+    request(w.port, "POST", "/api/chat", Some(chat_turn("chi ha vinto?", &same, &tools)));
+    let b = sent_chat(&w);
+    assert!(b.get("tools").is_none(), "the same call three times: {b}");
+    let last = b["messages"].as_array().unwrap().last().unwrap().clone();
+    assert!(last["content"].as_str().unwrap().contains("answer now from the results above"), "{last}");
+    // Arguments sent as text count as the same call too.
+    let texts = vec![(vec![tool_call("search_document", json!("{\"query\": \"a\"}"))], "uno"), (vec![tool_call("search_document", json!({"query": "a"}))], "due")];
+    request(w.port, "POST", "/api/chat", Some(chat_turn("cosa dice il contratto?", &texts, &tools)));
+    assert!(sent_chat(&w).get("tools").is_none());
+}
+
+/// S4 row 43: a chat looped on search_memories with ever new queries that found nothing new. Rounds that
+/// bring no result not already seen, two in a row, end the tool use too; a runaway stops at the backstop.
+#[test]
+fn rounds_that_bring_nothing_new_or_a_runaway_end_the_tool_use() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let tools = json!([{"type": "function", "function": {"name": "search_memories", "parameters": {"type": "object", "properties": {}}}}]);
+    let stale = |n: usize| (0..n).map(|i| (vec![tool_call("search_memories", json!({"query": format!("q{i}")}))], "nessun ricordo")).collect::<Vec<_>>();
+    request(w.port, "POST", "/api/chat", Some(chat_turn("ti ricordi?", &stale(2), &tools)));
+    assert!(sent_chat(&w).get("tools").is_some(), "one round with nothing new is not yet a circle");
+    request(w.port, "POST", "/api/chat", Some(chat_turn("ti ricordi?", &stale(3), &tools)));
+    assert!(sent_chat(&w).get("tools").is_none(), "two rounds in a row with nothing new");
+    let results: Vec<String> = (0..earendel_engine::facade::MAX_TOOL_ROUNDS).map(|i| format!("r{i}")).collect();
+    let runaway: Vec<(Vec<Value>, &str)> = results.iter().enumerate().map(|(i, r)| (vec![tool_call("search_memories", json!({"query": i}))], r.as_str())).collect();
+    request(w.port, "POST", "/api/chat", Some(chat_turn("ti ricordi?", &runaway[..runaway.len() - 1], &tools)));
+    assert!(sent_chat(&w).get("tools").is_some(), "below the backstop");
+    request(w.port, "POST", "/api/chat", Some(chat_turn("ti ricordi?", &runaway, &tools)));
+    assert!(sent_chat(&w).get("tools").is_none(), "at the backstop");
+}
+
+/// When the person asked for a file and the turn's tool use ends before it was written, write_file stays
+/// offered alone and the model is asked to write it now; once written, the turn answers without tools.
+/// (Searches here: fetch_url has its own limit of pages per answer, limit_pages.)
+#[test]
+fn a_file_asked_for_can_still_be_written_when_the_tool_use_ends() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let tools = json!([{"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}},
+                       {"type": "function", "function": {"name": "write_file", "parameters": {"type": "object", "properties": {}}}}]);
+    let ask = "earendel.io dovresti consultare e scrivermi ora il pdf";
+    let results: Vec<String> = (0..8).map(|i| format!("pagina {i}")).collect();
+    let mut rounds: Vec<(Vec<Value>, &str)> =
+        (0..8).map(|i| (vec![tool_call("search_web", json!({"query": format!("earendel {i}")}))], results[i].as_str())).collect();
+    request(w.port, "POST", "/api/chat", Some(chat_turn(ask, &rounds, &tools)));
+    assert_eq!(tool_names(&sent_chat(&w)), ["search_web", "write_file"], "eight useful rounds, then write_file is still there");
+    rounds.push((vec![tool_call("search_web", json!({"query": "earendel 0"}))], "pagina 0"));
+    request(w.port, "POST", "/api/chat", Some(chat_turn(ask, &rounds, &tools)));
+    let b = sent_chat(&w);
+    assert_eq!(tool_names(&b), ["write_file"], "circling with the file still owed: {b}");
+    assert!(b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("call write_file now"));
+    let receipt = "{\"ok\": true, \"operation\": \"write_file\", \"file\": {\"id\": \"f\"}}";
+    rounds.push((vec![tool_call("write_file", json!({"path": "Earendel.pdf"}))], receipt));
+    request(w.port, "POST", "/api/chat", Some(chat_turn(ask, &rounds, &tools)));
+    assert_eq!(tool_names(&sent_chat(&w)), ["search_web", "write_file"], "a new round (the file) is not a circle");
+    rounds.push((vec![tool_call("write_file", json!({"path": "Earendel.pdf"}))], receipt));
+    request(w.port, "POST", "/api/chat", Some(chat_turn(ask, &rounds, &tools)));
+    assert!(sent_chat(&w).get("tools").is_none(), "written, then the same call again: the turn answers");
+    // A question that asks for no file ends without tools, write_file included.
+    let same = vec![(vec![tool_call("search_web", json!({"query": "a"}))], "x"); 2];
+    request(w.port, "POST", "/api/chat", Some(chat_turn("chi è il fondatore?", &same, &tools)));
+    assert!(sent_chat(&w).get("tools").is_none());
 }
 
 /// Live test final26 (docs/measurements/2026-11-final26-web-timing.md): one fetched page added about
@@ -1847,7 +1894,7 @@ fn a_developer_job_s_tool_rounds_never_take_its_tools_away() {
 /// Open WebUI's «Tool-call limit reached» and no answer. Every request that is not a job's counts
 /// every round.
 #[test]
-fn a_chat_with_web_search_off_answers_after_four_tool_rounds_too() {
+fn a_chat_with_web_search_off_ends_a_repeated_call_too() {
     let w = world(vec!["qwen3.5-9b"]);
     let tools = json!([
         {"type": "function", "function": {"name": "search_document", "parameters": {"type": "object", "properties": {}}}},
@@ -1862,11 +1909,11 @@ fn a_chat_with_web_search_off_answers_after_four_tool_rounds_too() {
         json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools, "options": {"earendel_turn": "msg-7"}})
     };
     let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
-    request(w.port, "POST", "/api/chat", Some(turn(3)));
-    assert!(sent(&w).get("tools").is_some(), "three rounds: tools still offered");
-    request(w.port, "POST", "/api/chat", Some(turn(4)));
+    request(w.port, "POST", "/api/chat", Some(turn(1)));
+    assert!(sent(&w).get("tools").is_some(), "one round: tools still offered");
+    request(w.port, "POST", "/api/chat", Some(turn(2)));
     let b = sent(&w);
-    assert!(b.get("tools").is_none(), "four rounds with no web tool offered: {b}");
+    assert!(b.get("tools").is_none(), "the same call again with no web tool offered: {b}");
     assert!(b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("answer now from the results above"), "{b}");
 }
 

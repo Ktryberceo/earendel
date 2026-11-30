@@ -12,6 +12,7 @@ import re
 from calculator import answer_matches, extract
 from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export
 from file_contract import earendel_english
+from file_contract import names_web_source, web_file_note
 from developer_intent import developer_request, developer_instruction, route_of, DEVELOPER_LIMIT_S
 from rea_intent import rea_request
 
@@ -298,8 +299,10 @@ def apply_request(body):
             restrict_text_export(body, contract)
         body['tool_ids'] = ['write_file']
         features = body.get('features') or {}
-        body['features'] = {**features, 'web_search': False, 'memory': False}
-        _ensure_system(body, file_instruction(contract))
+        # A file made from a web page keeps the web tools (fetch_url, search_web come with web_search).
+        web = not contract.get('skill_id') and names_web_source(latest_user_text(body))
+        body['features'] = {**features, 'web_search': bool(web), 'memory': False}
+        _ensure_system(body, file_instruction(contract) + (' ' + web_file_note() if web else ''))
     if decision.kind == CALCULATION:
         # Exact local arithmetic needs neither search-query generation nor tools.
         # Those pre-generation tasks delay the result and can swallow cancellation.

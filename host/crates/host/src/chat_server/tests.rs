@@ -137,13 +137,17 @@ fn attached_documents_stay_in_the_system_message() {
     assert_eq!(get(&env, "RAG_SYSTEM_CONTEXT"), Some("true"));
 }
 
-/// S4 row 43 (2026-10-29): Open WebUI's default of 256 tool calls per answer let a chat loop on
-/// write_file/search_memories until stopped; the chat inside the app caps it at 6.
+/// S4 row 43 (2026-10-29): Open WebUI's default of 256 tool calls per answer let a chat loop until
+/// stopped, and the fix capped every answer at 6, which also cut a model doing what was asked (live
+/// 2026-11-29: research used the rounds, the PDF asked for never came). The engine catches the loop
+/// now (facade.rs answer_now); Open WebUI's stop sits above the engine's backstop.
 #[test]
-fn a_chat_answer_makes_at_most_six_tool_calls() {
+fn open_webui_s_tool_stop_sits_above_the_engine_s_backstop() {
     let temp = Temp::new();
     let env = config(&temp.0, Search::Off).child_env(&[]);
-    assert_eq!(get(&env, "CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS"), Some("6"));
+    let stop: usize = get(&env, "CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS").unwrap().parse().unwrap();
+    assert_eq!(stop, CHAT_TOOL_CALL_ITERATIONS);
+    assert!(stop > CHAT_TOOL_ROUNDS_BACKSTOP + 1, "{stop}");
 }
 
 #[test]

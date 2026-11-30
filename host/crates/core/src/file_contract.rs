@@ -336,6 +336,34 @@ pub fn skill_payload_matches(payload: Option<&[u8]>, contract: &Value) -> Result
 }
 
 /// The instruction for the model; `Err` = Python KeyError when a free-form contract has no suffix.
+/// What a file turn that names a web page is told besides [`FILE_INSTRUCTION`]: read first, then write.
+pub const WEB_FILE_NOTE: &str = "La richiesta nomina una pagina, un sito o il web: leggili prima con fetch_url o search_web, poi chiama write_file con il contenuto.";
+pub const WEB_FILE_NOTE_EN: &str = "The request names a page, a site or the web: read them first with fetch_url or search_web, then call write_file with the content.";
+
+/// Formats that look like a domain's ending in «nome.pdf»: a file name, not a site.
+const NOT_DOMAINS: [&str; 22] = [
+    "pdf", "csv", "txt", "md", "json", "html", "htm", "docx", "xlsx", "pptx", "doc", "xls", "py", "js", "ts", "css", "xml", "yaml",
+    "yml", "sh", "swift", "rs",
+];
+
+/// The request names a web page to read: a URL, a domain («earendel.io»), the web or a site. A file
+/// turn that does keeps the web tools (live 2026-11-29: «earendel.io dovresti consultare e scrivermi ora
+/// il pdf» is one request, read the page and make the file). Python: file_contract.names_web_source.
+pub fn names_web_source(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    let named = |w: &str| matches!(w, "web" | "website" | "sito" | "online" | "internet" | "cercalo" | "cercala" | "cerca" | "search" | "url" | "link");
+    if words.into_iter().any(named) {
+        return true;
+    }
+    text.split_whitespace().any(|token| {
+        let token = token.trim_matches(|c: char| !c.is_alphanumeric() && c != '/' && c != '.' && c != ':').trim_end_matches('.');
+        token.contains("://") || token.to_lowercase().starts_with("www.") || token.rsplit_once('.').is_some_and(|(stem, tld)| {
+            !stem.is_empty() && (2..=6).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_lowercase()) && !NOT_DOMAINS.contains(&tld)
+        })
+    })
+}
+
 pub fn file_instruction(contract: &Value) -> Result<String, String> {
     if get(contract, "skill_id").as_str() == Some(FRONTEND_ID) {
         return Ok(earendel_i18n::pick(FRONTEND_INSTRUCTION, crate::frontend_prototype::FRONTEND_INSTRUCTION_EN).to_string());

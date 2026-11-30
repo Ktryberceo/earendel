@@ -423,11 +423,12 @@ fn tool_turn(model: &str, rounds: usize, job: bool) -> Value {
 }
 
 /// Audit 2026-11-29: cloud requests skipped the answer-now stop, so a cloud chat of six tool rounds
-/// ended with Open WebUI's «Tool-call limit reached» and no answer. After four rounds the model is
-/// asked to answer: the tools stay defined (Anthropic refuses tool_use blocks without them) and
-/// tool_choice forbids another call; a job (marked) keeps calling.
+/// ended with Open WebUI's «Tool-call limit reached» and no answer. A cloud chat going round in circles
+/// (here the same call again; 2026-11-29: no fixed small count any more) is asked to answer: the tools
+/// stay defined (Anthropic refuses tool_use blocks without them) and tool_choice forbids another call;
+/// a job (marked) keeps calling.
 #[test]
-fn a_cloud_chat_answers_after_four_tool_rounds_and_a_cloud_job_keeps_its_tools() {
+fn a_cloud_chat_going_round_in_circles_answers_and_a_cloud_job_keeps_its_tools() {
     let (anthropic, a_calls) = fake(|_| Reply::Sse(anthropic_answer()));
     let (openai, o_calls) = fake(|_| Reply::Sse(openai_answer()));
     let mut c = anthropic_on(&format!("http://127.0.0.1:{anthropic}"), 2.0);
@@ -444,11 +445,11 @@ fn a_cloud_chat_answers_after_four_tool_rounds_and_a_cloud_job_keeps_its_tools()
         }
     };
 
-    assert_eq!(from_earendel(&w, "/api/chat", tool_turn(SONNET, 3, false)).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", tool_turn(SONNET, 1, false)).0, 200);
     let b = a_calls.lock().unwrap().last().unwrap().json();
-    assert!(b.get("tool_choice").is_none() && b["tools"].is_array(), "three rounds: the model may still call: {b}");
+    assert!(b.get("tool_choice").is_none() && b["tools"].is_array(), "one round: the model may still call: {b}");
 
-    assert_eq!(from_earendel(&w, "/api/chat", tool_turn(SONNET, 4, false)).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", tool_turn(SONNET, 2, false)).0, 200);
     let b = a_calls.lock().unwrap().last().unwrap().json();
     assert_eq!(b["tool_choice"], json!({"type": "none"}), "{b}");
     assert!(b["tools"].is_array(), "the tools stay defined beside the tool_use blocks: {b}");

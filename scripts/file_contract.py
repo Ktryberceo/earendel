@@ -140,6 +140,35 @@ SKILL_FILE_INSTRUCTION_EN = (
 )
 
 
+WEB_FILE_NOTE = ('La richiesta nomina una pagina, un sito o il web: leggili prima con fetch_url o search_web, '
+                 'poi chiama write_file con il contenuto.')
+WEB_FILE_NOTE_EN = ('The request names a page, a site or the web: read them first with fetch_url or search_web, '
+                    'then call write_file with the content.')
+_WEB_WORDS = {'web', 'website', 'sito', 'online', 'internet', 'cercalo', 'cercala', 'cerca', 'search', 'url', 'link'}
+_NOT_DOMAINS = {'pdf', 'csv', 'txt', 'md', 'json', 'html', 'htm', 'docx', 'xlsx', 'pptx', 'doc', 'xls', 'py', 'js', 'ts',
+                'css', 'xml', 'yaml', 'yml', 'sh', 'swift', 'rs'}
+
+
+def names_web_source(text):
+    """The request names a web page to read: a URL, a domain («earendel.io»), the web or a site. A file
+    turn that does keeps the web tools (live 2026-11-29). The host's file_contract::names_web_source."""
+    text = text or ''
+    if any(w in _WEB_WORDS for w in re.split(r'[^\w]+|_', text.lower()) if w):
+        return True
+    for token in text.split():
+        token = re.sub(r'^[^\w/.:]+|[^\w/.:]+$', '', token).rstrip('.')
+        if '://' in token or token.lower().startswith('www.'):
+            return True
+        stem, dot, tld = token.rpartition('.')
+        if dot and stem and 2 <= len(tld) <= 6 and all('a' <= c <= 'z' for c in tld) and tld not in _NOT_DOMAINS:
+            return True
+    return False
+
+
+def web_file_note():
+    return WEB_FILE_NOTE_EN if earendel_english() else WEB_FILE_NOTE
+
+
 def skill_input_error(contract):
     return FRONTEND_INPUT_ERROR if contract.get('skill_id') == FRONTEND_ID else SKILL_INPUT_ERROR
 
