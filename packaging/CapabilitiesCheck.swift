@@ -125,6 +125,13 @@ enum CapabilitiesCheck {
         off.state = "off"
         page.update(off)
         expect(learning.state.stringValue == "Spento" && learning.toggle.state == .off && learning.toggle.isEnabled, "the host's answer is shown")
+        // Reloaded after Light was loaded in place of Heavy: the models are redrawn, not the first load's.
+        var swapped = capabilities
+        swapped.models = [CapabilityModel(name: "Gemma 4 E4B", quant: "Q8_0", slotText: "Arc Light", context: 32768, loaded: true),
+                          CapabilityModel(name: "Inkling 2 Mini", quant: "Q8_0", slotText: "Arc Heavy", context: 262144, loaded: false)]
+        page.show(swapped)
+        let after = descendants(page).compactMap { ($0 as? NSTextField)?.stringValue }
+        expect(after.contains("Arc Light · contesto 32.768 token · in memoria") && after.contains("Arc Heavy · contesto 262.144 token"), "models redrawn: \(after)")
         page.close.performClick(nil)
         expect(closed == 1, "Torna alla conversazione")
 

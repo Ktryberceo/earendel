@@ -80,7 +80,7 @@ struct CapabilityModel: Equatable {
 struct Capabilities: Equatable {
     var groups: [CapabilityGroup]
     /// `nil` when the model engine did not answer.
-    let models: [CapabilityModel]?
+    var models: [CapabilityModel]?
 
     init?(_ value: [String: Any]) {
         guard let groups = value["groups"] as? [[String: Any]] else { return nil }
@@ -362,7 +362,9 @@ final class CapabilitiesView: NSView {
     }
 
     func show(_ capabilities: Capabilities) {
-        if capabilities.groups.map({ $0.tools.map(\.id) }) == shown?.groups.map({ $0.tools.map(\.id) }) {
+        // Same rows and same models: only the tools' states change. A model loaded, swapped or downloaded
+        // since the page last loaded redraws the list (it kept «in memoria» of the first load).
+        if capabilities.groups.map({ $0.tools.map(\.id) }) == shown?.groups.map({ $0.tools.map(\.id) }) && capabilities.models == shown?.models {
             for tool in capabilities.groups.flatMap(\.tools) { update(tool) }
             shown = capabilities
             return
