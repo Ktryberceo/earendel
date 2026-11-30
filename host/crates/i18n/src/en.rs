@@ -500,6 +500,7 @@ pub static EN: &[(&str, &str)] = &[
      "It is a web page: it opens by itself in the browser beside the chat; the globe at the top opens it again, and it is also in Artifacts."),
     ("Ho creato {}.", "I made {}."),
     ("Ho scritto {}.", "I wrote {}."),
+    ("Cosa Arc non ha eseguito: {}", "What Arc did not run: {}"),
     ("Controlli passati: {}.", "Checks that passed: {}."),
     ("Controlli non passati: {}.", "Checks that did not pass: {}."),
     ("Per usarlo: {} nella cartella del progetto.", "To use it: {} in the project folder."),

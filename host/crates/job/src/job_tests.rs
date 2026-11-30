@@ -7899,3 +7899,41 @@ fn a_quiet_delivery_says_what_was_made() {
         assert!(summary.contains(passed) && summary.contains("node_check") && summary.contains("node_test"), "{summary}");
     }
 }
+
+/// Live 2026-11-30 (E1, the backup script): the job tried the script only on sample folders it made, as
+/// the open terminal tells it to, but nothing told the person it had not run on the real Documents.
+/// finish takes what Arc did not run and why (at the open level), and the delivery lists it among its
+/// facts; a second finish replaces it.
+#[test]
+fn finish_says_what_was_not_run() {
+    let field = |table: &Value| py::list(table).iter().find(|t| t["function"]["name"] == "finish").map(|t| t["function"]["parameters"]["properties"]["not_run"].is_object());
+    assert_eq!(field(crate::developer_tools::open_tools()), Some(true), "offered at the open level");
+    assert_eq!(field(crate::developer_tools::tools()), Some(false), "the fenced tables stay as pinned");
+    let ws = MemWs::with(&[("main.sh", "zip -r \"$HOME/Desktop/d.zip\" \"$HOME/Documents\"\n")]);
+    *ws.level.lock().unwrap() = "open".into();
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "shell_check", "path": ""}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let job = tool_job(contract("shell"));
+            block(job.init(&h, Value::Null)).unwrap();
+            job.init_tool_loop(8);
+            job.st().tl.start_state = Some("before".into());
+            let finish = |not_run: &str| {
+                let arguments = job.tool_arguments("finish", &json!({"summary": "Backs up Documents.", "not_run": not_run})).unwrap();
+                block(job.call_tool(&h, "finish", &arguments, 1)).unwrap()
+            };
+            let _ = finish("an earlier draft");
+            let (_, done) = finish("the real backup of ~/Documents: it would zip 40 GB; I ran it on build/sample only.");
+            let done = done.expect("delivered");
+            let notes: Vec<String> = done["acceptance"]["notes"].as_array().unwrap().iter().map(py::str_of).collect();
+            let head = if english { "What Arc did not run: " } else { "Cosa Arc non ha eseguito: " };
+            assert!(notes.contains(&format!("{head}the real backup of ~/Documents: it would zip 40 GB; I ran it on build/sample only.")), "{notes:?}");
+            assert!(!notes.iter().any(|n| n.contains("an earlier draft")), "replaced: {notes:?}");
+        });
+    }
+}

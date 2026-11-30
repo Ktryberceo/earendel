@@ -168,7 +168,7 @@ pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no 
 /// The open terminal (founder decisions 2026-11-29 and 2026-11-30: the job's terminal is the Mac's
 /// own, and installing a package is what a developer types): what its job reads in place of the
 /// whole terminal passage of [`TOOL_INSTRUCTION`] ([`TERMINAL_PASSAGE`]).
-pub const TERMINAL_OPEN: &str = "- Paths are relative to the project folder. run_command is the Mac's own terminal, the person's: their shell, PATH, programs and network, in the project folder. Install what the project needs with the ordinary commands (npm install NAME; pip install NAME in a venv you make, python3 -m venv .venv; cargo add NAME) and run its own tests (npm test, pytest or python3 -m unittest, cargo test); run_check runs them the same way. What a command changes outside the project folder the person cannot undo from the app. Try a program that acts on the person's own folders or files outside the project on a small sample folder you make inside the project, never on the real ones, and say in finish what you ran and what you did not.\n";
+pub const TERMINAL_OPEN: &str = "- Paths are relative to the project folder. run_command is the Mac's own terminal, the person's: their shell, PATH, programs and network, in the project folder. Install what the project needs with the ordinary commands (npm install NAME; pip install NAME in a venv you make, python3 -m venv .venv; cargo add NAME) and run its own tests (npm test, pytest or python3 -m unittest, cargo test); run_check runs them the same way. What a command changes outside the project folder the person cannot undo from the app. Try a program that acts on the person's own folders or files outside the project on a small sample folder you make inside the project, never on the real ones, and say in finish's not_run what you did not run.\n";
 /// The passage of [`TOOL_INSTRUCTION`] about the fenced terminal: its wall, its one Python and where
 /// its libraries come from. Only the fenced levels read it.
 pub const TERMINAL_PASSAGE: &str = "- Paths are relative to the project workspace. run_check builds and tests the project.\n  run_command is a normal terminal in the project folder: a POSIX shell (pipes, redirects,\n  globs) with the Mac's usual programs (python3, pip, pytest, node, npm, npx, cargo, git, the\n  Unix tools) and your built program. Commands may create and change files anywhere in the project.\n  Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).\n  python3, pip and pytest are one Python, the project's own (build/venv).\n  Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).\n  Programs and tests may call the installed programs as child processes.\n";
@@ -294,6 +294,11 @@ pub fn open_tools() -> &'static Value {
         let mut table = tools().clone();
         if let Value::Array(list) = &mut table {
             list.retain(|t| t["function"]["name"] != "install_package");
+            // What the open terminal tells Arc to try on a sample instead is said apart (live 2026-11-30, E1).
+            if let Some(finish) = list.iter_mut().find(|t| t["function"]["name"] == "finish") {
+                finish["function"]["parameters"]["properties"]["not_run"] = json!({"type": "string",
+                    "description": "Optional: what you did not run and why (the person's real folders, a long or costly run), in one or two sentences (at most 300 characters)."});
+            }
             for tool in list.iter_mut() {
                 let description = tool["function"]["description"].as_str().unwrap_or("").to_string();
                 let open = OPEN_TOOL_WORDS.iter().fold(description, |text, (fenced, open)| text.replace(fenced, open));
@@ -456,7 +461,7 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 20] = [
     ("check_web", &[], &["steps", "path"]),
     ("update_plan", &["steps"], &[]),
     ("read_skill", &["name"], &[]),
-    ("finish", &["summary"], &["memory"]),
+    ("finish", &["summary"], &["memory", "not_run"]),
     ("delegate", crate::developer_subagent::ARGUMENTS.0, crate::developer_subagent::ARGUMENTS.1),
 ];
 
@@ -1434,7 +1439,8 @@ mod environment_gap_tests {
     fn the_open_terminal_tries_programs_on_a_sample_not_the_persons_folders() {
         let open = instruction_for(TOOL_INSTRUCTION, "open");
         assert!(open.contains("small sample folder you make inside the project, never on the real ones"), "{open}");
-        assert!(open.contains("say in finish what you ran and what you did not"), "{open}");
+        // What it did not run goes in finish's own field, which the delivery lists among its facts.
+        assert!(open.contains("say in finish's not_run what you did not run"), "{open}");
         // The person's attached files are copies in the project (build/in/): those are still run on.
         assert!(open.contains("own folders or files outside the project"), "{open}");
         assert!(REAL_INPUT_REQUIRED_NOTE.contains("build/in/"), "attachments are inside the project");

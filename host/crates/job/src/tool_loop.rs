@@ -831,6 +831,8 @@ pub struct ToolState {
     /// What a finish gate that only guesses (a form, an intention) found: written in the delivery for
     /// the person, never a refusal (coordinator's rule, 2026-11-25).
     pub delivery_notes: Vec<String>,
+    /// The delivery note made of finish's `not_run`, replaced by a later finish.
+    pub not_run_note: Option<String>,
     /// The tool calls running now, oldest first ([`Job::tool_in_flight`]): the status the person sees
     /// says what runs and for how long while a slow tool works.
     pub in_flight: Vec<InFlight>,
@@ -3386,6 +3388,17 @@ impl Job {
                 self.stop_background();
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
                 let summary = self.with_web_sources(&arg("summary"));
+                // What Arc did not run and why: a fact of the delivery, the latest finish's only.
+                let not_run = text::strip(&py::str_or_empty(&arg("not_run"))).to_string();
+                let note = (!not_run.is_empty()).then(|| trf!("Cosa Arc non ha eseguito: {}", text::head(&not_run, 300)));
+                self.tl(|t| {
+                    if let Some(old) = std::mem::replace(&mut t.not_run_note, note.clone()) {
+                        t.delivery_notes.retain(|n| *n != old);
+                    }
+                });
+                if let Some(note) = note {
+                    self.delivery_note(note);
+                }
                 self.tl(|t| {
                     t.memory_note = memory;
                     t.finish_summary = summary.clone();
