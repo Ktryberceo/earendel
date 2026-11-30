@@ -701,6 +701,12 @@ fn light_is_found_in_the_loaded_models() {
     assert!(!router_in_ps(b"not json"));
 }
 
+#[test]
+fn a_shared_working_model_keeps_its_slot_after_a_job() {
+    let ps = br#"{"memory_mode":"one","models":[{"name":"qwen3.6:35b-coding","expires_at":"2318-01-01T00:00:00Z"}]}"#;
+    assert!(!router_may_prime(ps));
+}
+
 /// Live final27d: after the job Light was out (11.5 GB available beside Heavy) and the engine loaded
 /// it back only three minutes later; the first chat loaded it and took 14.1 s. Light out and Heavy
 /// kept forever: priming loads Light now, beside Heavy, which the engine never unloads for it.
