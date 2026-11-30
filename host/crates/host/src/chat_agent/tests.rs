@@ -1120,6 +1120,8 @@ fn edits_and_unrelated_builds_after_delivery_get_separate_contracts() {
         ("Create a Python app for inventory", "Write a helper script for this project", true),
         ("Create a Python app for inventory", "It crashes when the file is missing, fix it", true),
         ("Create a Python app for inventory", "Build a Python script to convert miles to kilometers", false),
+        ("Create a Python app for inventory", "Make me a countdown timer", false),
+        ("Crea una app Python per il magazzino", "Crea una pagina web per il mio negozio", false),
         ("Crea una app Python per il magazzino", "Se manca il file si blocca, correggilo", true),
         ("Crea una app Python per il magazzino", "Scrivi uno script Python per convertire miglia in chilometri", false),
     ] {

@@ -28,7 +28,7 @@ mod http;
 pub(crate) mod support;
 
 use earendel_core::developer_context::pyobj;
-use earendel_core::developer_intent::{self as di, Routes};
+use earendel_core::developer_intent::{self as di, Routes, MADE_THINGS};
 use earendel_core::file_contract;
 use earendel_core::py::get;
 use earendel_i18n::{tr, trf};
@@ -1016,14 +1016,6 @@ const MAKE_VERBS: [&str; 48] = [
     "sviluppare", "genera", "generami", "voglio", "vorrei", "serve", "servirebbe", "make", "build",
     "create", "write", "develop", "code", "need", "want", "generate", "prepare", "progetta", "progettami", "inventa",
     "scrivermi", "farmi", "prepararmi", "crearmi", "costruirmi", "realizzarmi",
-];
-/// Things a person asks to be made that are delivered as files to try.
-const MADE_THINGS: [&str; 46] = [
-    "programma", "programmino", "gioco", "giochino", "videogioco", "app", "applicazione", "pagina", "sito", "tool", "strumento",
-    "script", "utility", "convertitore", "calcolatrice", "calcolatore", "simulatore", "simulazione", "animazione", "visualizzazione",
-    "dashboard", "bot", "gestionale", "quiz", "timer", "cronometro", "orologio", "editor", "cli", "programmi", "giochi", "applicazioni",
-    "game", "page", "website", "site", "program", "application", "simulator", "simulation", "animation", "visualization", "widget",
-    "webapp", "player", "generatore",
 ];
 /// Words that ask for an explanation or a piece of code in the answer, not for files.
 const ANSWER_ONLY: [&str; 16] = [

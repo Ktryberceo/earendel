@@ -962,6 +962,15 @@ fn insert(v: &mut Value, key: &str, value: Value) {
     v.as_object_mut().unwrap().insert(key.to_string(), value);
 }
 
+/// Things a person asks to be made that are delivered as files to try.
+pub const MADE_THINGS: [&str; 46] = [
+    "programma", "programmino", "gioco", "giochino", "videogioco", "app", "applicazione", "pagina", "sito", "tool", "strumento",
+    "script", "utility", "convertitore", "calcolatrice", "calcolatore", "simulatore", "simulazione", "animazione", "visualizzazione",
+    "dashboard", "bot", "gestionale", "quiz", "timer", "cronometro", "orologio", "editor", "cli", "programmi", "giochi", "applicazioni",
+    "game", "page", "website", "site", "program", "application", "simulator", "simulation", "animation", "visualization", "widget",
+    "webapp", "player", "generatore",
+];
+
 /// "crea un nuovo gioco": a new program, even in a chat that already has one.
 ///
 /// «add a new level», «aggiungi un altro nemico» change the program they are in (routing corpus
@@ -972,12 +981,17 @@ pub fn asks_for_new_program(current: &str) -> bool {
     let creation = pyre!(concat!(
         r"^(?:(?:please|per favore|ora|now|puoi|can you|could you)\s+)*(?:build|create|write|make|develop|",
         r"crea(?:mi)?|scrivi(?:mi)?|costruisci(?:mi)?|prepara(?:mi)?|fammi|realizza(?:mi)?)\s+",
-        r"(?:(?:a|an|un|una|uno)\s+|un['’])(?:[\w-]+\s+){0,3}",
-        r"(?:program(?:ma)?|script|app|applicazione|game|gioco|progetto|project|tool|strumento|website|sito|cli)\b"), I);
+        r"(?:me\s+)?(?:(?:a|an|un|una|uno)\s+|un['’])"), I);
+    let request = current.trim().to_lowercase();
+    let makes_artifact = creation.match_(&request).is_some_and(|prefix| {
+        request[prefix.end()..].split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(5)
+            .take_while(|w| !matches!(*w, "for" | "of" | "in" | "to" | "per" | "del" | "di" | "nel"))
+            .any(|w| MADE_THINGS.contains(&w) || matches!(w, "project" | "progetto"))
+    });
     let in_project = pyre!(concat!(
         r"\b(?:for it|to it|inside it)\b|\b(?:in|for|to|inside|into|within)\s+(?:the|this|my|our|existing|current)\s+(?:(?:current|existing)\s+)?(?:project|app|game|site|script|program|tool)\b|",
         r"\b(?:nel|nello|nella|per il|per la|per lo|in questo|in questa|al|alla)\s+(?:progetto|app|gioco|sito|script|programma)\b"), I);
-    (creation.is_search(current.trim()) && !in_project.is_search(current))
+    (makes_artifact && !in_project.is_search(current))
         || pyre!(r"\b(?:da\s+zero|from\s+scratch|ricominci\w*|start\s+over)\b", I).is_search(current)
         || pyre!(concat!(
             r"\b(?:nuov[oaie]|altr[oaie]|new|another|different|diversa|diverso)\s+(?:\w+\s+)?",
