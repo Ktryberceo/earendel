@@ -203,6 +203,12 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             let n = SLOT_DECODED.fetch_add(step, std::sync::atomic::Ordering::SeqCst) + step;
             json_reply(&mut stream, "200 OK", json!([{"id": 0, "is_processing": true, "next_token": {"has_next_token": true, "n_decoded": n}}]))
         }
+        // The fixture server has no vocabulary. Use one token per message character for the
+        // preflight, including requests that exercise custom templates and the vision adapter.
+        ("POST", "/v1/chat/completions/input_tokens") => {
+            let n = body["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).map(|s| s.chars().count()).sum::<usize>();
+            json_reply(&mut stream, "200 OK", json!({"input_tokens": n}))
+        }
         ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("advancing prewarm") => {
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
             for processed in 1..=8 {
