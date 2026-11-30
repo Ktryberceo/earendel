@@ -1363,11 +1363,46 @@ pub fn delivery_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Value 
 /// arguments, else the script's own usage line, else `{"no_run": true}`, so the delivery shows no command
 /// rather than the bare file the job never ran bare successfully.
 pub fn delivery_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Value {
+    if let Some(service) = service_run(rows, exists) {
+        return service;
+    }
     let found = delivery_example(rows, exists);
     if !found.is_null() {
         return found;
     }
     script_run(rows, exists).or_else(|| usage_run(rows, exists)).unwrap_or_else(|| json!({"no_run": true}))
+}
+
+/// A service the job started in the background and then reached (live 2026-11-30, J7: «Done. It is a
+/// service in Node.», with no word on how to start it or where it answers): the background run of a
+/// project script (or `npm start`), and, when a later clean run at the open level named
+/// `localhost:PORT` or `127.0.0.1:PORT`, that address. A fenced level serves it on a leased port, so
+/// its address is not the one the person gets. `{"command", "chain", "service", "address"?}`.
+pub fn service_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
+    let address = pycompat::pyre!(r"(?:https?://)?(localhost|127\.0\.0\.1):(\d{2,5})\b");
+    for (at, row) in rows.iter().enumerate().rev() {
+        let (Some("background"), Some(line)) = (row.get("phase").and_then(Value::as_str), row.get("command").and_then(Value::as_str)) else { continue };
+        // A long run the host moved to the background is a program's run, not a service started.
+        if row.get("moved") == Some(&json!(true)) {
+            continue;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let skip = words.iter().take_while(|w| pycompat::pyre!(r"^[A-Za-z_]\w*=").is_search(w)).count();
+        let npm = matches!(&words[skip..], ["npm", "start"] | ["npm", "run", _]);
+        if !npm && script_of(&words[skip..], &[], exists).is_none() {
+            continue;
+        }
+        let reached = rows[at + 1..].iter().filter(|r| {
+            r["phase"] == "command" && r["ok"] == json!(true) && r["exit_code"] == json!(0) && r["backend"] == "open"
+                && r["stdout_head"].as_str().is_some_and(|o| !o.trim().is_empty())
+        }).find_map(|r| address.search(r["command"].as_str().unwrap_or("")).map(|m| format!("http://{}:{}", m.group(1).unwrap_or(""), m.group(2).unwrap_or(""))));
+        let mut found = json!({"command": words.join(" "), "chain": true, "service": true});
+        if let Some(address) = reached {
+            found["address"] = json!(address);
+        }
+        return Some(found);
+    }
+    None
 }
 
 /// A command's top-level parts joined by `&&`, or None when it has anything else outside quotes (`;`, a
@@ -1600,9 +1635,29 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
             command = Some(entry.to_string());
         }
     }
+    // A service starts with the project's own start script (package.json), unless the job started it
+    // with another run, the one that answered at the address (live 2026-11-30, J7).
+    let role = py::dget(contract, "role")?;
+    let service = example.get("service") == Some(&json!(true));
+    let starts = service || role.as_str() == Some("backend");
+    let address = example.get("address").and_then(Value::as_str).filter(|_| service);
+    if starts {
+        let root = project_dir.map(|d| local_dir(d, &std::env::var("HOME").unwrap_or_default()));
+        if let Some(start) = root.and_then(|r| package_script(&r, "start")) {
+            if !service || command.as_deref() == Some(start.as_str()) {
+                command = Some("npm start".to_string());
+            }
+        }
+    }
     let Some(dir) = project_dir else {
         return Ok((trf!("{} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.", text), Vec::new()));
     };
+    // Without a command the host saw run, it does not say what kind of program it is (a library, a
+    // program that needs a file): only that it is a project in its language.
+    if command.is_none() && !starts && role.as_str() != Some("frontend") {
+        text = trf!("È {}", tr("un progetto"));
+        text.push_str(&language.map_or(".".to_string(), |l| format!(" in {l}.")));
+    }
     let (ran, notes) = match &command {
         Some(c) => person_command(c, &local_dir(dir, &std::env::var("HOME").unwrap_or_default())),
         None => (String::new(), Vec::new()),
@@ -1617,8 +1672,13 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     // Support is never the headline: founder, 2026-11-30).
     if command.is_some() {
         let ticks = "`".repeat(1 + shown.split(|c| c != '`').map(str::len).max().unwrap_or(0));
+        let quoted = format!("{ticks}{shown}{ticks}");
         text.push(' ');
-        text.push_str(&trf!("Per usarlo: {} nella cartella del progetto.", format!("{ticks}{shown}{ticks}")));
+        text.push_str(&match (starts, address) {
+            (true, Some(address)) => trf!("Per avviarlo: {} nella cartella del progetto; risponde su {}.", quoted, address),
+            (true, None) => trf!("Per avviarlo: {} nella cartella del progetto.", quoted),
+            _ => trf!("Per usarlo: {} nella cartella del progetto.", quoted),
+        });
     }
     let mut how = Vec::new();
     // The `cd` only before the command the answer shows; without one, nothing to type (live 2026-11-30:
@@ -1644,6 +1704,12 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         how.push(trf!("\n\nDurante le prove `{}` ha stampato `{}`.", ran, output).trim_start().to_string());
     }
     Ok((text, how))
+}
+
+/// The command of a package.json script (`start`) in the project folder `root`, when it has one.
+pub fn package_script(root: &std::path::Path, name: &str) -> Option<String> {
+    let package: Value = serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).ok()?).ok()?;
+    package["scripts"][name].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 /// A run-only job's answer in the chat: the host's headline and Arc's report, no archive and no

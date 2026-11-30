@@ -833,6 +833,8 @@ pub struct ToolState {
     pub delivery_notes: Vec<String>,
     /// The delivery note made of finish's `not_run`, replaced by a later finish.
     pub not_run_note: Option<String>,
+    /// The delivery note made of finish's `how_to_use`, replaced by a later finish.
+    pub how_to_use_note: Option<String>,
     /// The tool calls running now, oldest first ([`Job::tool_in_flight`]): the status the person sees
     /// says what runs and for how long while a slow tool works.
     pub in_flight: Vec<InFlight>,
@@ -3389,14 +3391,17 @@ impl Job {
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
                 let summary = self.with_web_sources(&arg("summary"));
                 // What Arc did not run and why: a fact of the delivery, the latest finish's only.
-                let not_run = text::strip(&py::str_or_empty(&arg("not_run"))).to_string();
+                // How the person uses it beyond the command (a service's routes, a library's call): the same.
+                let said = |key: &str| text::strip(&py::str_or_empty(&arg(key))).to_string();
+                let (not_run, how_to_use) = (said("not_run"), said("how_to_use"));
                 let note = (!not_run.is_empty()).then(|| trf!("Cosa Arc non ha eseguito: {}", text::head(&not_run, 300)));
+                let usage = (!how_to_use.is_empty()).then(|| trf!("Come si usa: {}", text::head(&how_to_use, 300)));
                 self.tl(|t| {
-                    if let Some(old) = std::mem::replace(&mut t.not_run_note, note.clone()) {
+                    for old in [std::mem::replace(&mut t.not_run_note, note.clone()), std::mem::replace(&mut t.how_to_use_note, usage.clone())].into_iter().flatten() {
                         t.delivery_notes.retain(|n| *n != old);
                     }
                 });
-                if let Some(note) = note {
+                for note in [note, usage].into_iter().flatten() {
                     self.delivery_note(note);
                 }
                 self.tl(|t| {
