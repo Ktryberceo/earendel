@@ -1579,7 +1579,7 @@
   function load() {
     if (Date.now() - loadedAt < 15000) return Promise.resolve(names);
     loadedAt = Date.now();
-    return Promise.resolve(original.call(window, "/earendel/status", { headers: { Authorization: "Bearer " + token() }, credentials: "same-origin" }))
+    return Promise.resolve(original.call(window, "/earendel/status", { headers: { Authorization: "Bearer " + token() }, credentials: "same-origin", signal: AbortSignal.timeout(3000) }))
       .then(function (r) { return r && r.ok ? r.json() : null; })
       .then(function (status) {
         var rows = (status && status.downloads && status.downloads.models) || [];
