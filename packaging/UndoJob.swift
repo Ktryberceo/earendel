@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 
 /// Annulla questo lavoro: the files Arc's last job in a project changed, shown with their
 /// differences before anything changes, then put back as they were (live test on final17: a
@@ -14,6 +15,8 @@ struct UndoFile {
     let plus: Int?
     let minus: Int?
     let diff: String?
+    /// The host cut the diff at its limit (64 KB).
+    let diffTruncated: Bool
 
     init?(_ value: [String: Any]) {
         guard let path = value["path"] as? String, !path.isEmpty, let op = value["op"] as? String else { return nil }
@@ -21,6 +24,7 @@ struct UndoFile {
         plus = (value["plus"] as? NSNumber)?.intValue
         minus = (value["minus"] as? NSNumber)?.intValue
         diff = value["diff"] as? String
+        diffTruncated = value["diff_truncated"] as? Bool ?? false
     }
 }
 
@@ -433,4 +437,394 @@ final class UndoMenuTarget: NSObject {
     private let action: () -> Void
     init(_ action: @escaping () -> Void) { self.action = action }
     @objc func changed() { action() }
+}
+
+// MARK: - The side panel's Changes
+
+/// One line of a unified diff as the Changes section shows it: its kind, its numbers before and after.
+struct DiffLine: Equatable {
+    enum Kind: Equatable { case context, added, removed, hunk }
+    let kind: Kind
+    let old: Int?
+    let new: Int?
+    let text: String
+}
+
+/// The diff's lines with their numbers; the `---`/`+++` header and «\ No newline» notes are left out.
+/// A hunk header that does not parse keeps its line and numbers nothing after it, with one log line.
+func diffLines(_ diff: String) -> [DiffLine] {
+    var out: [DiffLine] = []
+    var old: Int?, new: Int?
+    var inHunk = false
+    for line in diff.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+        if line.hasPrefix("@@") {
+            inHunk = true
+            let numbers = line.split(separator: " ").dropFirst().prefix(2).map { part in
+                Int(part.dropFirst().split(separator: ",").first ?? "")
+            }
+            if numbers.count == 2, let a = numbers[0], let b = numbers[1] { (old, new) = (a, b) } else {
+                NSLog("Earendel: unreadable diff hunk header %@", line)
+                (old, new) = (nil, nil)
+            }
+            out.append(DiffLine(kind: .hunk, old: nil, new: nil, text: line))
+            continue
+        }
+        guard inHunk, !line.hasPrefix("\\") else { continue }
+        if line.hasPrefix("+") {
+            out.append(DiffLine(kind: .added, old: nil, new: new, text: String(line.dropFirst())))
+            new = new.map { $0 + 1 }
+        } else if line.hasPrefix("-") {
+            out.append(DiffLine(kind: .removed, old: old, new: nil, text: String(line.dropFirst())))
+            old = old.map { $0 + 1 }
+        } else if line.hasPrefix(" ") {
+            out.append(DiffLine(kind: .context, old: old, new: new, text: String(line.dropFirst())))
+            old = old.map { $0 + 1 }
+            new = new.map { $0 + 1 }
+        }
+    }
+    return out
+}
+
+/// «+N −M» in green and red; nothing for a file without line counts (a picture, a binary).
+func changeCounts(_ file: UndoFile, size: CGFloat = 11.5) -> NSAttributedString {
+    let out = NSMutableAttributedString()
+    guard let plus = file.plus, let minus = file.minus, plus > 0 || minus > 0 else { return out }
+    let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
+    out.append(NSAttributedString(string: "+\(plus)", attributes: [.font: font, .foregroundColor: undoAddedColor]))
+    out.append(NSAttributedString(string: " −\(minus)", attributes: [.font: font, .foregroundColor: undoRemovedColor]))
+    return out
+}
+
+/// A row of the Changes list: chevron, the file's icon, name, folder (dimmer), counts and «open».
+final class ChangeFileRow: NSView {
+    let path: String
+    let chevron = NSImageView()
+    let name = NSTextField(labelWithString: "")
+    let folder = NSTextField(labelWithString: "")
+    let counts = NSTextField(labelWithString: "")
+    let open = NSButton()
+    var onToggle: (() -> Void)?
+    var onOpen: (() -> Void)?
+    var expanded = false { didSet { describe() } }
+
+    init(_ file: UndoFile) {
+        path = file.path
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let icon = NSImageView(image: NSWorkspace.shared.icon(for: UTType(filenameExtension: (file.path as NSString).pathExtension) ?? .data))
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        chevron.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
+        chevron.contentTintColor = .secondaryLabelColor
+        chevron.widthAnchor.constraint(equalToConstant: 10).isActive = true
+        name.stringValue = (file.path as NSString).lastPathComponent
+        name.font = .systemFont(ofSize: 12.5, weight: file.op == "deleted" ? .regular : .medium)
+        name.textColor = file.op == "deleted" ? .secondaryLabelColor : .labelColor
+        name.lineBreakMode = .byTruncatingMiddle
+        let parent = (file.path as NSString).deletingLastPathComponent
+        folder.stringValue = parent
+        folder.font = .systemFont(ofSize: 11.5)
+        folder.textColor = .tertiaryLabelColor
+        folder.lineBreakMode = .byTruncatingHead
+        folder.isHidden = parent.isEmpty
+        counts.attributedStringValue = changeCounts(file)
+        for label in [name, folder] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        counts.setContentCompressionResistancePriority(.required, for: .horizontal)
+        counts.setContentHuggingPriority(.required, for: .horizontal)
+        open.image = NSImage(systemSymbolName: "arrow.up.forward", accessibilityDescription: nil)
+        open.symbolConfiguration = .init(pointSize: 10, weight: .medium)
+        open.isBordered = false
+        open.imagePosition = .imageOnly
+        open.contentTintColor = .secondaryLabelColor
+        open.toolTip = L("Mostra il file in File")
+        open.setAccessibilityLabel(L("Mostra \(name.stringValue) in File"))
+        open.target = self
+        open.action = #selector(openPressed(_:))
+        open.isHidden = file.op == "deleted"
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [chevron, icon, name, folder, spacer, counts, open])
+        row.spacing = 6
+        row.setCustomSpacing(8, after: icon)
+        row.alignment = .centerY
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 5), row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+        ])
+        toolTip = file.path
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        let said = [name.stringValue, parent, counts.stringValue].filter { !$0.isEmpty }.joined(separator: ", ")
+        setAccessibilityLabel(said)
+        describe()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func describe() {
+        chevron.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        setAccessibilityExpanded(expanded)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        onToggle?()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onToggle?()
+        return true
+    }
+
+    @objc private func openPressed(_ sender: Any?) { onOpen?() }
+}
+
+/// A diff line's row: the numbers before and after, then the text, on a green, red or grey band.
+final class DiffLineView: NSView {
+    let line: DiffLine
+
+    init(_ line: DiffLine) {
+        self.line = line
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        func number(_ value: Int?) -> String { value.map { String($0) } ?? "" }
+        let numbers = line.kind == .hunk ? "" : number(line.old).leftPadded(5) + number(line.new).leftPadded(5) + "  "
+        let mark = line.kind == .added ? "+" : line.kind == .removed ? "−" : " "
+        let text = NSMutableAttributedString(string: numbers, attributes: [.font: mono, .foregroundColor: NSColor.tertiaryLabelColor])
+        text.append(NSAttributedString(string: line.kind == .hunk ? line.text : mark + " " + line.text,
+                                       attributes: [.font: mono, .foregroundColor: line.kind == .hunk ? NSColor.secondaryLabelColor : NSColor.labelColor]))
+        let label = NSTextField(labelWithAttributedString: text)
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4), label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 1), label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+        ])
+        toolTip = line.kind == .hunk ? nil : line.text
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let color: NSColor
+            switch line.kind {
+            case .added: color = undoAddedColor.withAlphaComponent(0.16)
+            case .removed: color = undoRemovedColor.withAlphaComponent(0.16)
+            case .hunk: color = NSColor.secondaryLabelColor.withAlphaComponent(0.08)
+            case .context: color = .clear
+            }
+            layer?.backgroundColor = color.cgColor
+        }
+    }
+}
+
+private extension String {
+    func leftPadded(_ width: Int) -> String { count >= width ? self : String(repeating: " ", count: width - count) + self }
+}
+
+/// The side panel's Changes: what Arc's last job in the project changed, before that job → now,
+/// one row per file with its +added −removed; a click on a row opens its diff in place (several
+/// can be open), «Comprimi tutto» closes them, the search field narrows the files by path.
+final class ChangesPanelView: NSView, NSSearchFieldDelegate {
+    let compared = NSTextField(labelWithString: L("Prima dell’ultimo lavoro di Arc → ora"))
+    let request = NSTextField(labelWithString: "")
+    let search = NSSearchField()
+    let collapse = NSButton()
+    let message = NSTextField(wrappingLabelWithString: "")
+    private let list = NSStackView()
+    private(set) var review: UndoReview?
+    /// The files whose diff is open; kept when the review is read again.
+    private(set) var expanded: Set<String> = []
+    private(set) var rows: [ChangeFileRow] = []
+    /// At most this many lines of a file's diff are drawn; the rest is counted.
+    static let shownLines = 400
+    /// A row's «open»: the window shows the file in the Files section.
+    var onOpen: ((String) -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        compared.font = .systemFont(ofSize: 12, weight: .semibold)
+        compared.textColor = .labelColor
+        compared.lineBreakMode = .byTruncatingTail
+        request.font = .systemFont(ofSize: 11.5)
+        request.textColor = .secondaryLabelColor
+        request.lineBreakMode = .byTruncatingTail
+        for label in [compared, request] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        search.placeholderString = L("Cerca un file")
+        search.controlSize = .small
+        search.sendsSearchStringImmediately = true
+        search.delegate = self
+        search.target = self
+        search.action = #selector(searchChanged(_:))
+        search.setAccessibilityLabel(L("Cerca tra i file cambiati"))
+        search.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        collapse.title = L("Comprimi tutto")
+        collapse.image = NSImage(systemSymbolName: "rectangle.compress.vertical", accessibilityDescription: nil)
+        collapse.imagePosition = .imageLeading
+        collapse.isBordered = false
+        collapse.font = .systemFont(ofSize: 11.5)
+        collapse.contentTintColor = EarendelPalette.accent
+        collapse.target = self
+        collapse.action = #selector(collapseAll(_:))
+        collapse.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        message.font = .systemFont(ofSize: 12)
+        message.textColor = .tertiaryLabelColor
+        message.alignment = .center
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 0
+        list.translatesAutoresizingMaskIntoConstraints = false
+        let document = ChangesFlipped()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(list)
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = document
+        let tools = NSStackView(views: [search, collapse])
+        tools.spacing = 8
+        [compared, request, tools, scroll, message].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        NSLayoutConstraint.activate([
+            compared.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            compared.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            compared.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            request.topAnchor.constraint(equalTo: compared.bottomAnchor, constant: 2),
+            request.leadingAnchor.constraint(equalTo: compared.leadingAnchor),
+            request.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            tools.topAnchor.constraint(equalTo: request.bottomAnchor, constant: 8),
+            tools.leadingAnchor.constraint(equalTo: compared.leadingAnchor),
+            tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            scroll.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            list.topAnchor.constraint(equalTo: document.topAnchor),
+            list.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            list.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16),
+            message.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            message.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            message.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+        ])
+        showMessage(L("Caricamento…"))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// The total of added and removed lines, for the «+» menu.
+    var totals: (added: Int, removed: Int) {
+        (review?.files ?? []).reduce((0, 0)) { ($0.0 + ($1.plus ?? 0), $0.1 + ($1.minus ?? 0)) }
+    }
+
+    /// A word in place of the list: loading, no project, no changes, the host's refusal.
+    func showMessage(_ text: String) {
+        review = nil
+        request.stringValue = ""
+        render()
+        message.stringValue = text
+        message.isHidden = false
+    }
+
+    func show(_ review: UndoReview) {
+        // A file no longer changed closes; the others stay as the person left them.
+        expanded.formIntersection(review.files.map(\.path))
+        self.review = review
+        let text = review.request.count > 120 ? String(review.request.prefix(120)) + "…" : review.request
+        request.stringValue = text.isEmpty ? "" : "«\(text)»"
+        request.toolTip = review.request
+        render()
+        message.stringValue = review.files.isEmpty ? L("Nessuna modifica") : ""
+        message.isHidden = !review.files.isEmpty
+    }
+
+    /// Opens or closes a file's diff.
+    func toggle(_ path: String) {
+        if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) }
+        render()
+    }
+
+    @objc func collapseAll(_ sender: Any?) {
+        expanded = []
+        render()
+    }
+
+    @objc private func searchChanged(_ sender: Any?) { render() }
+    func controlTextDidChange(_ obj: Notification) { render() }
+
+    /// The files shown: those whose path holds the search's words, without case or accents.
+    var shownFiles: [UndoFile] {
+        let query = search.stringValue.trimmingCharacters(in: .whitespaces).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let files = review?.files ?? []
+        guard !query.isEmpty else { return files }
+        return files.filter { $0.path.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(query) }
+    }
+
+    private func render() {
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        rows = []
+        collapse.isEnabled = !expanded.isEmpty
+        let files = shownFiles
+        if review != nil, files.isEmpty, !(review?.files.isEmpty ?? true) {
+            add(quiet(L("Nessun file corrisponde alla ricerca.")))
+        }
+        for file in files {
+            let row = ChangeFileRow(file)
+            row.expanded = expanded.contains(file.path)
+            row.onToggle = { [weak self] in self?.toggle(file.path) }
+            row.onOpen = { [weak self] in self?.onOpen?(file.path) }
+            rows.append(row)
+            add(row)
+            if row.expanded { diff(of: file).forEach(add) }
+        }
+    }
+
+    /// The open file's diff lines, at most `shownLines`, then what is left out.
+    private func diff(of file: UndoFile) -> [NSView] {
+        guard let text = file.diff, !text.isEmpty else {
+            return [quiet(file.op == "deleted" ? L("File cancellato.") : L("Nessuna differenza di testo da mostrare (file non di testo o troppo grande)."))]
+        }
+        let lines = diffLines(text)
+        var views: [NSView] = lines.prefix(Self.shownLines).map(DiffLineView.init)
+        if lines.count > Self.shownLines { views.append(quiet(L("Altre \(lines.count - Self.shownLines) righe non mostrate."))) }
+        if file.diffTruncated { views.append(quiet(L("La differenza è tagliata: il file è cambiato molto."))) }
+        return views
+    }
+
+    private func quiet(_ text: String) -> NSView {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 11.5)
+        label.textColor = .secondaryLabelColor
+        let box = NSView()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 30), label.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: 4), label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -4),
+        ])
+        return box
+    }
+
+    private func add(_ view: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        list.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+    }
+}
+
+/// The Changes list's document: rows from the top.
+private final class ChangesFlipped: NSView {
+    override var isFlipped: Bool { true }
 }

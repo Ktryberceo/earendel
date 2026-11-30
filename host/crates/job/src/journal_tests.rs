@@ -693,6 +693,25 @@ fn a_job_built_twice_and_run_once_writes_one_journal() {
     assert!(run.journal().is_some());
 }
 
+/// 2026-11-30: `job_start` names the job's chat, so the app's side panel can list one chat's jobs
+/// (its Background activity is the open chat's); a job without a chat writes none.
+#[test]
+fn job_start_names_the_chat() {
+    let t = Temp::new("chat-id");
+    let root = t.0.as_path();
+    let ws = RustWs::open(root, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let contract = json!({"request": "Fai un gioco.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    for chat in ["0dbed5f6-8bca-43c0-83af-ae69dade3410", ""] {
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract.clone(), s("m"), Value::Null);
+        job.st().tl.chat_id = chat.into();
+        job.defer_journal(json!({"model": "m", "request": contract["request"], "route": "developer"}));
+        job.open_journal(&ws);
+        let read = journal::read(job.journal().unwrap().path()).unwrap();
+        let start = read.records.iter().find(|r| r["kind"] == "job_start").unwrap();
+        if chat.is_empty() { assert!(start.get("chat_id").is_none(), "{start}") } else { assert_eq!(start["chat_id"], json!(chat), "{start}") }
+    }
+}
+
 /// 2026-11-01: the brief, its pieces and the parts note are in the journal as soon as the brief is
 /// ready, before any helper or Arc's first tool call, not only at the end of the job.
 #[test]

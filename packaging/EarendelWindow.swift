@@ -183,6 +183,14 @@ private func installMenus() {
     view.addItem(withTitle: L("Mostra il terminale"), action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "t").keyEquivalentModifierMask = [.command, .control]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleTerminal")
     view.items.last?.target = target
+    // The side panel's sections, as its «+» lists them (⌥⌘1…⌥⌘5, remappable).
+    for panel in ChatSidePanel.allCases {
+        let item = view.addItem(withTitle: panel.title, action: #selector(ChatWindow.openPanelSection(_:)), keyEquivalent: panel.defaultKey)
+        item.keyEquivalentModifierMask = [.command, .option]
+        item.identifier = NSUserInterfaceItemIdentifier(panel.shortcutID)
+        item.image = NSImage(systemSymbolName: panel.symbol, accessibilityDescription: nil)
+        item.target = target
+    }
     view.addItem(NSMenuItem.separator())
     let appearanceItem = NSMenuItem(title: L("Aspetto"), action: nil, keyEquivalent: "")
     let appearance = NSMenu()
@@ -303,8 +311,14 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     /// The project panel: the session's files and the terminals (ProjectPanel.swift).
     private let rightColumn = ProjectPanelView(frame: .zero)
     private let panelHost = ChatPanelHost()
-    private var selectedPanel: ChatSidePanel = .files
+    /// The side panel's open sections and the shown one, remembered across launches.
+    private var panelTabs = ChatPanelTabs(.standard)
+    private var selectedPanel: ChatSidePanel { panelTabs.selected ?? .files }
+    /// The panel's Changes (UndoJob.swift) and Background activity (the open chat's jobs only).
+    private let changesView = ChangesPanelView(frame: .zero)
+    private let panelActivity = TerminalPresenter()
     private var changesGeneration = 0
+    private var changesProject: String?
     private var activitySelection = 0
     /// Arc's commands again, embedded as the panel's first terminal tab (TerminalPage.swift).
     private let panelArc = TerminalPresenter()
@@ -478,6 +492,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         client.token = token
         // Arc's terminal tab took the token once, when the workspace was built (startWorkspace).
         panelArc.client.token = token
+        panelActivity.client.token = token
         arcActivity.start(token: token)
         clientApprovals.start(token: token)
         startRoutines(token: token)
@@ -866,6 +881,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let chatStop: (String, @escaping (Int) -> Void) -> Void = { [weak self] chat, done in runChatStop(in: self?.webView, chat: chat, done: done) }
         terminal.stopChat = chatStop
         panelArc.stopChat = chatStop
+        panelActivity.stopChat = chatStop
         // Behind and around the page (overscroll, before the first paint): the page's own colour.
         view.underPageBackgroundColor = EarendelPalette.page
         view.pageZoom = CGFloat(AppearanceSettings(.standard).interfaceScale) / 100
@@ -873,12 +889,13 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = false
-        if prefs.terminalBottom && prefs.terminalShown { selectedPanel = .terminal }
+        // The terminals are in one place: with the bottom section shown, not in a tab.
+        if bottomShown { panelTabs.close(.terminal) }
         let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: view, right: panelHost, status: statusBar)
         artifactsPage = attachArtifactsPage(root: root, over: view, client: client)
         let browser = ChatBrowserView(frame: .zero, store: chatBrowserStore())
         browser.onClose = { [weak self] in
-            if self?.selectedPanel == .browser { self?.closePanel() }
+            if self?.selectedPanel == .browser { self?.closeSection(.browser) }
             self?.client.request("POST", "/earendel/artifacts/live/stop") { _, _ in }
         }
         chatBrowser = browser
@@ -886,8 +903,24 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         workspaceLayout = layout
         layout.toggle.target = self
         layout.toggle.action = #selector(toggleSessions(_:))
+        // The three toggles at the bar's right end: sessions, bottom section, side panel.
+        layout.sessionsToggle.target = self
+        layout.sessionsToggle.action = #selector(toggleSessions(_:))
+        layout.bottomToggle.target = self
+        layout.bottomToggle.action = #selector(toggleTerminal(_:))
         layout.panelToggle.target = self
-        layout.panelToggle.action = #selector(showPanelMenu(_:))
+        layout.panelToggle.action = #selector(toggleRightColumn(_:))
+        panelHost.onSelect = { [weak self] panel in self?.openPanel(panel) }
+        panelHost.onClose = { [weak self] panel in self?.closeSection(panel) }
+        panelHost.onMenu = { [weak self] view in self?.showPanelMenu(view) }
+        panelHost.onHide = { [weak self] in self?.closePanel() }
+        panelHost.onExpand = { [weak self] in self?.workspaceLayout?.panelExpanded.toggle() }
+        layout.onPanelExpanded = { [weak self] expanded in self?.panelHost.expanded = expanded }
+        panelHost.onClear = { [weak self] in self?.rightColumn.terminals.activeShell?.write("\u{0C}") }
+        changesView.onOpen = { [weak self] path in
+            self?.openPanel(.files)
+            self?.rightColumn.select(path: path)
+        }
         layout.tabs.onSelect = { [weak self] index in self?.showTab(index) }
         layout.tabs.onClose = { [weak self] index in self?.closeTab(at: index) }
         layout.tabs.onNew = { [weak self] in self?.newConversation(nil) }
@@ -1059,13 +1092,13 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 let query = url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }
                 if let chat = query?.first(where: { $0.name == "chat" })?.value, chat == shownChat {
                     let message = query?.first(where: { $0.name == "message" })?.value ?? ""
-                    if message.isEmpty { terminal.view.focus(chat: chat, job: nil) }
+                    if message.isEmpty { panelActivity.view.focus(chat: chat, job: nil) }
                     let generation = activitySelection
                     webView.callAsyncJavaScript("return await window.__earendelPanelTranscript.details(message, chat)",
                                                 arguments: ["message": message, "chat": chat], in: nil, in: .page) { [weak self] result in
                         guard let self, self.shownChat == chat, self.selectedPanel == .activity, self.activitySelection == generation,
                               case .success(let value) = result, let text = value as? String else { return }
-                        self.terminal.view.transcriptDetail = text
+                        self.panelActivity.view.transcriptDetail = text
                     }
                 }
             }
@@ -1913,9 +1946,10 @@ extension ChatWindow: NSMenuItemValidation {
             .capabilities: { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } },
             .routines: { [weak self] in self?.showRoutines() },
             .memory: { [weak self] in if let self, let chat = self.webView { self.memory.show(over: chat) } },
-            .terminal: { [weak self] in self?.openPanel(.activity) },
+            // Attività di Arc: every chat's work, over the chat; the panel's tab is the open chat's.
+            .terminal: { [weak self] in if let self, let chat = self.webView { self.terminal.show(over: chat, token: self.client.token) } },
             .connectors: { [weak self] in if let self, let chat = self.webView { self.connectors.show(over: chat) } },
-        ], agents: { [weak self] in self?.openPanel(.activity) })
+        ], agents: { [weak self] in if let self, let chat = self.webView { self.terminal.show(over: chat, token: self.client.token) } })
         sidebar.onSettings = { [weak self] in self?.showSettings(nil) }
         avatarObserver = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
             self?.pushAvatars(profile: true)
@@ -1973,7 +2007,9 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self else { return done(false) }
             self.panelArc.stopArc(chat: chat, window: self.window, started: started, done: done)
         }
-        terminal.view.onClose = { [weak self] in self?.closePanel() }
+        _ = panelActivity.panel(token: client.token)
+        panelActivity.openChat = { [weak self] in self?.shownChat }
+        panelActivity.view.chatFilter = shownChat
         terminal.view.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
         statusBar.onProject = { [weak self] view in self?.showProjectMenu(view) }
@@ -2011,7 +2047,14 @@ extension ChatWindow: NSMenuItemValidation {
                                      animated: animated && !EarendelLook.reducesMotion)
         workspaceLayout?.toggle.isHidden = prefs.webSidebar
         workspaceLayout?.showPanel(prefs.rightColumnOpen)
-        if prefs.rightColumnOpen && panelHost.subviews.isEmpty { openPanel(selectedPanel) }
+        if !prefs.rightColumnOpen { panelHost.expanded = false }
+        // The bottom section (⌃⌘T): the terminals across the window, under sessions, chat and panel.
+        if let layout = workspaceLayout {
+            if bottomShown { rightColumn.moveTerminals(toBottom: true, deck: layout.deck) }
+            else if rightColumn.terminalsBelow { rightColumn.moveTerminals(toBottom: false, deck: layout.deck) }
+            layout.showTerminal(bottomShown)
+        }
+        if prefs.rightColumnOpen && panelHost.placed == nil { openPanel(selectedPanel) }
         statusBar.update(status: statusBar.status, mode: mode, chat: shownChat, project: projectOfShownChat())
         webView?.evaluateJavaScript("try{localStorage.setItem('earendel-view-mode','\(mode.rawValue)')}catch(e){}")
     }
@@ -2064,8 +2107,9 @@ extension ChatWindow: NSMenuItemValidation {
         guard chat != shownChat else { return }
         shownChat = chat
         shownProject = nil
-        terminal.view.transcriptDetail = ""
-        if selectedPanel == .changes && prefs.rightColumnOpen { refreshChanges() }
+        panelActivity.view.transcriptDetail = ""
+        panelActivity.view.chatFilter = chat
+        if panelTabs.open.contains(.changes) { refreshChanges() }
         if let chat, let pending = pendingCloud {
             pendingCloud = nil
             if pending.known.contains(chat) {
@@ -2137,7 +2181,7 @@ extension ChatWindow: NSMenuItemValidation {
             self.showPanelProject(statusProject(files: known, row: self.sidebar.rows.first(where: { $0.chatID == chat })?.project))
             if known != self.shownProject {
                 self.shownProject = known
-                if self.selectedPanel == .changes && self.prefs.rightColumnOpen { self.refreshChanges() }
+                if self.panelTabs.open.contains(.changes) { self.refreshChanges() }
                 self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: chat, project: self.projectOfShownChat())
             }
             let payload: [String: Any] = ["chat": chat, "project": project, "files": files]
@@ -2331,7 +2375,7 @@ extension ChatWindow: NSMenuItemValidation {
         for chat in finished {
             let since = (workingSince.removeValue(forKey: chat) ?? clock) - 5
             guard chat == shownChat else { continue }
-            if selectedPanel == .changes && prefs.rightColumnOpen { refreshChanges() }
+            if panelTabs.open.contains(.changes) { refreshChanges() }
             lookForDeliveredPage(chat: chat, since: since, answersLeft: 6, failures: 0)
         }
     }
@@ -2410,7 +2454,7 @@ extension ChatWindow: NSMenuItemValidation {
     private func navigate(to path: String) {
         capabilities.hide()
         memory.hide()
-        if selectedPanel == .activity && prefs.rightColumnOpen { closePanel() }
+        terminal.hide()
         connectors.hide()
         pages.reveal(nil)
         // The path goes in as a JSON string, never spliced into the source: a chat id comes from
@@ -2573,6 +2617,7 @@ extension ChatWindow: NSMenuItemValidation {
         guard let project else {
             rightColumn.show(folder: nil, name: nil)
             panelArc.project = nil
+            panelActivity.project = nil
             return
         }
         guard let account = accountFolder else {
@@ -2590,10 +2635,12 @@ extension ChatWindow: NSMenuItemValidation {
               FileManager.default.fileExists(atPath: folder.path) else {
             rightColumn.show(folder: nil, name: nil)
             panelArc.project = nil
+            panelActivity.project = nil
             return
         }
         rightColumn.show(folder: folder, name: project)
         panelArc.project = project
+        panelActivity.project = project
     }
 
     /// Open WebUI's archived chats, for the sidebar's ARCHIVIATE section.
@@ -2619,41 +2666,67 @@ extension ChatWindow: NSMenuItemValidation {
         applyLayout()
     }
 
-    @objc private func showPanelMenu(_ sender: NSButton) {
-        let menu = panelHost.menu(running: arcActivity.runningTurns) { [weak self] panel in
-            guard let self else { return }
-            if self.prefs.rightColumnOpen && self.selectedPanel == panel { self.closePanel() }
-            else { self.openPanel(panel) }
-        }
-        if prefs.rightColumnOpen {
-            menu.items[ChatSidePanel.allCases.firstIndex(of: selectedPanel)!].state = .on
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
+    /// The panel's «+»: every section with its keys and live counts (the changes' lines, the open
+    /// chat's running jobs); a choice opens its tab, or shows it when already open.
+    private func showPanelMenu(_ sender: NSView) {
+        let totals = changesView.totals
+        let counts = ChatPanelCounts(added: totals.added, removed: totals.removed, running: panelActivity.running(in: shownChat))
+        let menu = ChatPanelHost.menu(counts: counts, open: panelTabs.open) { [weak self] panel in self?.openPanel(panel) }
+        AppShortcuts.apply(to: menu)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
     }
+
+    /// View › a section (⌥⌘1…⌥⌘5): its tab opens and shows.
+    @objc func openPanelSection(_ sender: NSMenuItem) {
+        guard let panel = ChatSidePanel.allCases.first(where: { $0.shortcutID == sender.identifier?.rawValue }) else {
+            NSLog("Earendel: unknown side panel section in the menu")
+            return
+        }
+        openPanel(panel)
+    }
+
+    /// The bottom section shows the terminals (the founder's layout Sviluppo).
+    private var bottomShown: Bool { prefs.terminalBottom && prefs.terminalShown }
 
     private func closePanel() {
         prefs.rightColumnOpen = false
-        prefs.terminalShown = false
-        if selectedPanel == .activity { terminal.hide() }
+        workspaceLayout?.panelExpanded = false
+        panelHost.expanded = false
         applyLayout()
     }
 
+    /// Sviluppo shows the terminals at the bottom: the Terminal tab gives them back first.
+    private func closeTerminalTab() {
+        panelTabs.close(.terminal)
+        panelTabs.save(.standard)
+        panelHost.show(panelTabs)
+    }
+
+    /// A tab's ×: the section leaves the panel; with the last one the panel closes.
+    private func closeSection(_ panel: ChatSidePanel) {
+        panelTabs.close(panel)
+        panelTabs.save(.standard)
+        panelHost.show(panelTabs)
+        if let next = panelTabs.selected { openPanel(next) } else { closePanel() }
+    }
+
+    /// Opens `panel`'s tab (beside the open ones) and shows it in place.
     private func openPanel(_ panel: ChatSidePanel) {
-        if selectedPanel == .activity && panel != .activity { terminal.hide() }
-        selectedPanel = panel
-        prefs.terminalBottom = panel == .terminal
-        prefs.terminalShown = panel == .terminal
+        panelTabs.show(panel)
+        panelTabs.save(.standard)
+        panelHost.show(panelTabs)
         prefs.rightColumnOpen = true
+        panelHost.clearable = false
         switch panel {
         case .files:
-            if rightColumn.terminals.superview === rightColumn.split {
-                rightColumn.split.removeArrangedSubview(rightColumn.terminals)
-                rightColumn.terminals.removeFromSuperview()
-            }
             panelHost.place(rightColumn)
             pushProjectFiles()
         case .terminal:
+            // One set of terminals: the tab takes them from the bottom section, which closes.
+            if bottomShown { prefs.terminalShown = false }
+            if let layout = workspaceLayout { rightColumn.moveTerminals(toBottom: false, deck: layout.deck); layout.showTerminal(false) }
             panelHost.place(rightColumn.terminals)
+            panelHost.clearable = true
             pushProjectFiles()
         case .browser:
             guard let browser = chatBrowser else { return }
@@ -2661,10 +2734,10 @@ extension ChatWindow: NSMenuItemValidation {
             browser.showEmpty()
         case .activity:
             activitySelection += 1
-            terminal.view.transcriptDetail = ""
-            panelHost.place(terminal.view)
-            terminal.show(over: panelHost, token: client.token)
+            panelHost.place(panelActivity.view)
+            panelActivity.view.isHidden = false
         case .changes:
+            panelHost.place(changesView)
             refreshChanges()
         }
         applyLayout()
@@ -2673,18 +2746,22 @@ extension ChatWindow: NSMenuItemValidation {
     private func refreshChanges() {
         changesGeneration += 1
         let generation = changesGeneration
-        let loading = NSTextField(wrappingLabelWithString: L("Caricamento…"))
-        panelHost.place(loading)
         guard let project = projectOfShownChat() else {
-            loading.stringValue = L("Nessun progetto")
+            changesProject = nil
+            changesView.showMessage(L("Nessun progetto"))
             return
         }
+        // Another project: its old list (and the «+» menu's total) goes at once.
+        if changesView.review == nil || changesProject != project { changesView.showMessage(L("Caricamento…")) }
+        changesProject = project
         projectsRequest("/review", body: ["project_id": project], token: client.token, windowID: windowSessionID) { [weak self] code, value in
-            guard let self, self.selectedPanel == .changes, self.changesGeneration == generation else { return }
+            guard let self, self.changesGeneration == generation else { return }
             if code == 200, let review = UndoReview(value, projectID: project) {
-                if review.files.isEmpty { loading.stringValue = L("Nessuna modifica") }
-                else { self.panelHost.place(undoDetailsView(review)) }
-            } else { loading.stringValue = undoRefusal(code: code, value: value) }
+                self.changesView.show(review)
+            } else {
+                if code == 200 { NSLog("Earendel: the project review had no valid file list") }
+                self.changesView.showMessage(code == 200 ? L("Il runtime non ha restituito un elenco valido dei file.") : undoRefusal(code: code, value: value))
+            }
         }
     }
 
@@ -2692,8 +2769,23 @@ extension ChatWindow: NSMenuItemValidation {
         if prefs.rightColumnOpen { closePanel() } else { openPanel(selectedPanel) }
     }
 
+    /// ⌃⌘T and the bottom-section button: the terminals across the window's bottom open and close.
+    /// Opened while the panel's Terminal tab holds them, the tab closes and they move down.
     @objc func toggleTerminal(_ sender: Any?) {
-        if prefs.rightColumnOpen && selectedPanel == .terminal { closePanel() } else { openPanel(.terminal) }
+        if bottomShown {
+            prefs.terminalShown = false
+        } else {
+            prefs.terminalBottom = true
+            prefs.terminalShown = true
+            if panelTabs.open.contains(.terminal) {
+                panelTabs.close(.terminal)
+                panelTabs.save(.standard)
+                panelHost.show(panelTabs)
+                if let next = panelTabs.selected { openPanel(next) } else { prefs.rightColumnOpen = false }
+            }
+        }
+        applyLayout()
+        if bottomShown { pushProjectFiles() }
     }
 
     @objc func toggleSessions(_ sender: Any?) {
@@ -2780,8 +2872,10 @@ extension ChatWindow: NSMenuItemValidation {
             menuItem.title = PanelToggleButton.title(shown: prefs.rightColumnOpen)
             return webView != nil
         case #selector(toggleTerminal(_:)):
-            let open = prefs.rightColumnOpen && selectedPanel == .terminal
-            menuItem.title = open ? L("Nascondi il terminale") : L("Mostra il terminale")
+            menuItem.title = bottomShown ? L("Nascondi il terminale") : L("Mostra il terminale")
+            return webView != nil
+        case #selector(openPanelSection(_:)):
+            menuItem.state = prefs.rightColumnOpen && menuItem.identifier?.rawValue == selectedPanel.shortcutID ? .on : .off
             return webView != nil
         case #selector(renameShownSession(_:)), #selector(deleteShownSession(_:)):
             return webView != nil && shownChat != nil
@@ -3454,7 +3548,8 @@ extension ChatWindow {
 
     /// A layout from la presentazione or Aspetto › Finestra, already saved: the columns, the panel.
     fileprivate func applyLayoutPreset() {
-        if prefs.rightColumnOpen { openPanel(prefs.terminalBottom ? .terminal : .files) }
+        if bottomShown { closeTerminalTab() }
+        if prefs.rightColumnOpen { openPanel(panelTabs.selected ?? .files) }
         applyLayout(animated: true)
         refreshSessions()
         if prefs.rightColumnOpen { pushProjectFiles() }

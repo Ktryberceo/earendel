@@ -1121,7 +1121,11 @@ final class SessionTabView: NSView {
     var closable = true { didSet { restyle() } }
     private var hovered = false { didSet { restyle() } }
 
-    init(title text: String, state: String) {
+    /// The dot's or the icon's width, for the bar's title-fitted widths.
+    let markWidth: CGFloat
+
+    init(title text: String, state: String, symbol: String? = nil) {
+        markWidth = symbol == nil ? 6 : 14
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let style = dotStyle(for: state)
@@ -1142,11 +1146,22 @@ final class SessionTabView: NSView {
         close.toolTip = L("Chiudi la tab (⌘W)")
         close.target = self
         close.action = #selector(closePressed(_:))
-        [dot, title, close].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        // A section's icon stands where a session's state dot does.
+        let mark: NSView
+        if let symbol {
+            let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+            icon.symbolConfiguration = .init(pointSize: 11, weight: .regular)
+            icon.contentTintColor = SidebarPalette.quiet
+            icon.widthAnchor.constraint(equalToConstant: markWidth).isActive = true
+            mark = icon
+        } else {
+            mark = dot
+        }
+        [mark, title, close].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            mark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: 7),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             close.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 4),
             close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
@@ -1231,6 +1246,8 @@ final class SessionTabsBar: NSView, TitlebarControl {
         var state: String
         /// False for a tab that cannot close (the terminal's Comandi di Arc).
         var closable = true
+        /// An SF Symbol in place of the state dot (the side panel's sections).
+        var symbol: String? = nil
     }
 
     var onSelect: ((Int) -> Void)?
@@ -1275,7 +1292,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
         if tabs != shown.tabs {
             tabViews.forEach { $0.removeFromSuperview() }
             tabViews = tabs.enumerated().map { index, tab in
-                let view = SessionTabView(title: tab.title, state: tab.state)
+                let view = SessionTabView(title: tab.title, state: tab.state, symbol: tab.symbol)
                 view.closable = tab.closable
                 view.translatesAutoresizingMaskIntoConstraints = true
                 view.onSelect = { [weak self] in self?.onSelect?(index) }
@@ -1322,7 +1339,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
             return Array(repeating: width, count: tabViews.count)
         }
         // Dot, gaps and the close button around the title (SessionTabView's layout).
-        let wanted = tabViews.map { min(maxTab, max(minTab, ceil($0.title.intrinsicContentSize.width) + 10 + 6 + 7 + 4 + 16 + 6)) }
+        let wanted = tabViews.map { min(maxTab, max(minTab, ceil($0.title.intrinsicContentSize.width) + 10 + $0.markWidth + 7 + 4 + 16 + 6)) }
         let total = wanted.reduce(0, +)
         guard total > room, total > 0 else { return wanted }
         return wanted.map { max(minTab, floor($0 * room / total)) }
@@ -1336,26 +1353,53 @@ final class SessionTabsBar: NSView, TitlebarControl {
     @objc private func newPressed(_ sender: Any?) { onNew?() }
 }
 
-/// The plus menu at the right of the title bar. The accent indicates an open panel.
+/// The three buttons at the title bar's right end: the sessions column (⌃⌘S), the bottom section
+/// with the terminals (⌃⌘T) and the side panel (⌥⌘B). Each is tinted with the accent while what it
+/// toggles is shown; the tooltip names the action and its keys. c685963c had replaced them with a
+/// single «+» menu, and the founder could no longer show or hide the three parts (2026-11-30).
 final class PanelToggleButton: NSButton, TitlebarControl {
-    var shown = false { didSet { contentTintColor = shown ? EarendelPalette.accent : SidebarPalette.quiet } }
+    enum Kind { case sessions, bottom, panel }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    let kind: Kind
+    var shown = false { didSet { describe() } }
+
+    static func symbol(_ kind: Kind) -> String {
+        switch kind {
+        case .sessions: return "sidebar.left"
+        case .bottom: return "rectangle.bottomhalf.inset.filled"
+        case .panel: return "sidebar.right"
+        }
+    }
+
+    init(_ kind: Kind) {
+        self.kind = kind
+        super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        image = NSImage(systemSymbolName: Self.symbol(kind), accessibilityDescription: nil)
         symbolConfiguration = .init(pointSize: 14, weight: .regular)
         imagePosition = .imageOnly
         isBordered = false
         setButtonType(.momentaryChange)
-        toolTip = L("Pannelli")
-        setAccessibilityLabel(L("Pannelli"))
-        contentTintColor = SidebarPalette.quiet
+        describe()
     }
 
     required init?(coder: NSCoder) { nil }
 
     static func title(shown: Bool) -> String { shown ? L("Nascondi il pannello laterale") : L("Mostra il pannello laterale") }
+
+    static func bottomTitle(shown: Bool) -> String { shown ? L("Nascondi il pannello in basso") : L("Mostra il pannello in basso") }
+
+    private func describe() {
+        let title: String, keys: String
+        switch kind {
+        case .sessions: (title, keys) = (SidebarToggleButton.title(shown: shown), "⌃⌘S")
+        case .bottom: (title, keys) = (Self.bottomTitle(shown: shown), "⌃⌘T")
+        case .panel: (title, keys) = (Self.title(shown: shown), "⌥⌘B")
+        }
+        toolTip = "\(title) (\(keys))"
+        setAccessibilityLabel(title)
+        contentTintColor = shown ? EarendelPalette.accent : SidebarPalette.quiet
+    }
 }
 
 /// The edge between two columns: drag it to resize them (the cursor says so), double-click it to
@@ -1410,10 +1454,20 @@ final class WorkspaceLayout {
     /// The sidebar's own width (it slides out of the strip instead of squeezing).
     let sidebarInner: NSLayoutConstraint
     let rightWidth: NSLayoutConstraint
-    /// Sessions stay accessible beside the traffic lights when the panel menu is open.
+    /// sidebar.left in the title bar, beside the traffic lights (alignToggle places it).
     let toggle: SidebarToggleButton
     let toggleLeading: NSLayoutConstraint
-    let panelToggle = PanelToggleButton(frame: .zero)
+    let panelToggle = PanelToggleButton(.panel)
+    /// Left of the panel toggle: the bottom section (⌃⌘T) and the sessions column (⌃⌘S).
+    let bottomToggle = PanelToggleButton(.bottom)
+    let sessionsToggle = PanelToggleButton(.sessions)
+    /// The side panel over the whole width beside the sessions (the panel's expand button); the
+    /// chat steps aside until it is pressed again or the panel closes.
+    var panelExpanded = false { didSet { if panelExpanded != oldValue { refit(); onPanelExpanded?(panelExpanded) } } }
+    /// The panel's expand button follows (a drag of the edge ends the expanded panel).
+    var onPanelExpanded: ((Bool) -> Void)?
+    weak var chatView: NSView?
+    private var hidingChat = false
     /// The chat's trailing edge at the window's edge, active while the panel is closed: a hidden
     /// panel keeps its content's minimum width (89 pt on d3769b0d), so the chat must not end at it.
     var chatToEnd: NSLayoutConstraint!
@@ -1456,6 +1510,7 @@ final class WorkspaceLayout {
         sidebarEdge.onReset = { [weak self] in self?.widths.sidebar = PaneWidths.sidebarDefault; self?.refit() }
         panelEdge.onDrag = { [weak self] x in
             guard let self, let root = self.root else { return }
+            self.panelExpanded = false
             self.widths.panel = PaneWidths.dragPanel(to: Double(root.bounds.width - x), sidebar: self.sidebarShown ? Double(self.sidebarWidth.constant) : 0,
                                                       window: Double(root.bounds.width))
             self.refit()
@@ -1499,6 +1554,7 @@ final class WorkspaceLayout {
     /// Opens or closes the bottom terminal at its saved height (less in a short window).
     func showTerminal(_ shown: Bool) {
         deckShown = shown
+        bottomToggle.shown = shown
         refit()
     }
 
@@ -1518,7 +1574,16 @@ final class WorkspaceLayout {
             sidebarInner.constant = fit.sidebar
             sidebarWidth.constant = fit.sidebar
         }
-        rightWidth.constant = panelShown ? fit.panel : 0
+        // Expanded: everything beside the sessions; the chat (0 wide) and its tabs hide meanwhile.
+        let expanded = panelShown && panelExpanded && (root?.bounds.width ?? 0) > 0
+        let whole = max(fit.panel, (root?.bounds.width ?? 0) - (sidebarShown ? fit.sidebar : 0))
+        rightWidth.constant = panelShown ? (expanded ? whole : fit.panel) : 0
+        // Only on a change: the presentation hides the chat too, and a resize must not show it.
+        if expanded != hidingChat {
+            hidingChat = expanded
+            chatView?.isHidden = expanded
+            tabs.isHidden = expanded
+        }
         // Deactivate before activating, so the two edges never hold the chat at once.
         if panelShown { chatToEnd?.isActive = false; chatAtEdge.isActive = true } else { chatAtEdge.isActive = false; chatToEnd?.isActive = true }
         sidebarEdge.isHidden = !sidebarShown
@@ -1529,6 +1594,7 @@ final class WorkspaceLayout {
     /// unless asked not to, for example with reduced motion.
     func showSidebar(_ shown: Bool, _ sidebar: NSView, animated: Bool) {
         toggle.shown = shown
+        sessionsToggle.shown = shown
         sidebarShown = shown
         let fit = fitted()
         let width = shown ? fit.sidebar : 0
@@ -1557,6 +1623,7 @@ final class WorkspaceLayout {
     /// Opens or closes the project panel at its saved width.
     func showPanel(_ shown: Bool) {
         panelShown = shown
+        if !shown { panelExpanded = false }
         panelToggle.shown = shown
         panel?.isHidden = !shown
         refit()
@@ -1708,14 +1775,20 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
     ])
     WindowChrome.addDragArea(to: root)
     // Above the drag strip, so a click on them reaches them; the bar's height.
-    let tabs = layout.tabs, panelToggle = layout.panelToggle
-    [toggle, panelToggle, tabs].forEach { root.addSubview($0) }
+    let tabs = layout.tabs, panelToggle = layout.panelToggle, bottomToggle = layout.bottomToggle, sessionsToggle = layout.sessionsToggle
+    [toggle, sessionsToggle, bottomToggle, panelToggle, tabs].forEach { root.addSubview($0) }
+    layout.chatView = chat
     layout.chatToEnd = chat.trailingAnchor.constraint(equalTo: root.trailingAnchor)
     let tabsAtChat = tabs.leadingAnchor.constraint(equalTo: chat.leadingAnchor, constant: 8)
     // Wishes: the tabs follow the chat, never move it (the columns are `.column`).
     tabsAtChat.priority = .wish
     let tabsToEnd = tabs.trailingAnchor.constraint(equalTo: chat.trailingAnchor, constant: -8)
     tabsToEnd.priority = .wish
+    // Within the chat, except while the expanded panel leaves it no width (the tabs hide then).
+    let tabsInChat = [tabs.leadingAnchor.constraint(greaterThanOrEqualTo: chat.leadingAnchor, constant: 8),
+                      tabs.trailingAnchor.constraint(lessThanOrEqualTo: chat.trailingAnchor, constant: -8)]
+    // Below the columns' widths (`.column`), so they never squeeze a column; above the tabs' wishes.
+    tabsInChat.forEach { $0.priority = .giveWay }
     NSLayoutConstraint.activate([
         layout.toggleLeading,
         toggle.topAnchor.constraint(equalTo: root.topAnchor),
@@ -1725,15 +1798,22 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         panelToggle.topAnchor.constraint(equalTo: root.topAnchor),
         panelToggle.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
         panelToggle.widthAnchor.constraint(equalToConstant: 28),
+        bottomToggle.trailingAnchor.constraint(equalTo: panelToggle.leadingAnchor, constant: -4),
+        sessionsToggle.trailingAnchor.constraint(equalTo: bottomToggle.leadingAnchor, constant: -4),
         tabs.topAnchor.constraint(equalTo: root.topAnchor),
         tabs.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
         tabsAtChat,
-        tabs.leadingAnchor.constraint(greaterThanOrEqualTo: chat.leadingAnchor, constant: 8),
         tabs.leadingAnchor.constraint(greaterThanOrEqualTo: toggle.trailingAnchor, constant: 8),
         tabsToEnd,
-        tabs.trailingAnchor.constraint(lessThanOrEqualTo: chat.trailingAnchor, constant: -8),
-        tabs.trailingAnchor.constraint(lessThanOrEqualTo: panelToggle.leadingAnchor, constant: -8),
-    ])
+        tabs.trailingAnchor.constraint(lessThanOrEqualTo: sessionsToggle.leadingAnchor, constant: -8),
+    ] + tabsInChat)
+    for button in [bottomToggle, sessionsToggle] {
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: root.topAnchor),
+            button.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            button.widthAnchor.constraint(equalToConstant: 28),
+        ])
+    }
     layout.refit()
     return layout
 }

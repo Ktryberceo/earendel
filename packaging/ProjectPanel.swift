@@ -2,11 +2,11 @@ import Cocoa
 import Quartz
 import UniformTypeIdentifiers
 
-/// The project panel at the window's right edge (⌥⌘B, the button at the title bar's right end):
-/// the session's project folder as a read-only tree above, terminals below. The first terminal tab
-/// is «Comandi di Arc» (TerminalPage.swift embedded: what Arc did in this session, with Ferma); the others are the person's
-/// shell in the project folder (ShellTerminal.swift), as many as wanted, each with Stop (Ctrl-C).
-/// The edge between tree and terminals drags and is remembered.
+/// The side panel's Files section: the session's project folder as a read-only tree on the right,
+/// the selected file's preview on the left. The terminals (TerminalDockView) are made here and shown
+/// in the bottom section or the panel's Terminal tab: the first terminal tab is «Comandi di Arc»
+/// (TerminalPage.swift embedded: what Arc did in this session, with Ferma); the others are the
+/// person's shell in the project folder (ShellTerminal.swift), each with Stop (Ctrl-C).
 
 // MARK: - The tree
 
@@ -152,17 +152,32 @@ final class ProjectOutlineView: NSOutlineView, QLPreviewPanelDataSource, QLPrevi
 
 // MARK: - The panel
 
-final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate {
+/// The side panel's Files (founder, 2026-11-30): the project's tree in a column on the right with a
+/// filter above it, the selected file's preview filling the left at once; before a file is chosen
+/// the left says where opened files appear. The terminals (`terminals`) live in the bottom section
+/// or in the panel's Terminal tab, never here.
+final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate, NSSearchFieldDelegate {
     let title = NSTextField(labelWithString: "")
     let reveal = NSButton()
     let refresh = NSButton()
     let outline = ProjectOutlineView()
     let empty = NSTextField(wrappingLabelWithString: "")
+    let filter = NSSearchField()
+    /// Preview on the left, tree on the right.
     let split = NSSplitView()
+    /// Quick Look's view; nil only if the system cannot make one (the left then keeps its empty state).
+    let preview: QLPreviewView? = {
+        guard let view = QLPreviewView(frame: .zero, style: .normal) else { NSLog("Earendel: Quick Look preview view unavailable"); return nil }
+        return view
+    }()
+    let previewEmpty = NSTextField(wrappingLabelWithString: L("I file aperti compaiono qui"))
     let terminals = TerminalDockView(frame: .zero)
     private let treeBox = NSView()
+    private let previewBox = NSView()
     private(set) var folder: URL?
     private var root: ProjectNode?
+    /// While the filter has words: the matching files and folders, flat, at most `ProjectNode.limit`.
+    private(set) var matches: [ProjectNode]?
     private var positioned = false
 
     override init(frame: NSRect) {
@@ -171,8 +186,6 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let background = NSVisualEffectView()
         background.material = .sidebar
         background.blendingMode = .behindWindow
-        let edge = NSBox()
-        edge.boxType = .separator
         let ring = ParticleRing()
         title.font = .systemFont(ofSize: 11, weight: .semibold)
         title.textColor = EarendelPalette.accent
@@ -210,23 +223,33 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         empty.font = .systemFont(ofSize: 12)
         empty.textColor = .tertiaryLabelColor
         empty.alignment = .center
-        [scroll, empty].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; treeBox.addSubview($0) }
-        split.isVertical = false
+        filter.placeholderString = L("Filtra i file")
+        filter.controlSize = .small
+        filter.sendsSearchStringImmediately = true
+        filter.delegate = self
+        filter.target = self
+        filter.action = #selector(filterChanged(_:))
+        filter.setAccessibilityLabel(L("Filtra i file del progetto"))
+        filter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        [filter, scroll, empty].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; treeBox.addSubview($0) }
+        preview?.shouldCloseWithWindow = false
+        preview?.setAccessibilityLabel(L("Anteprima del file"))
+        previewEmpty.font = .systemFont(ofSize: 12)
+        previewEmpty.textColor = .tertiaryLabelColor
+        previewEmpty.alignment = .center
+        ([preview, previewEmpty] as [NSView?]).compactMap { $0 }.forEach { $0.translatesAutoresizingMaskIntoConstraints = false; previewBox.addSubview($0) }
+        split.isVertical = true
         split.dividerStyle = .thin
         split.delegate = self
+        split.addArrangedSubview(previewBox)
         split.addArrangedSubview(treeBox)
-        split.addArrangedSubview(terminals)
-        split.autosaveName = "EarendelPanelSplit"
-        [background, edge, ring, title, reveal, refresh, split].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        split.autosaveName = "EarendelFilesSplit"
+        [background, ring, title, reveal, refresh, split].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
             background.leadingAnchor.constraint(equalTo: leadingAnchor),
             background.trailingAnchor.constraint(equalTo: trailingAnchor),
-            edge.topAnchor.constraint(equalTo: topAnchor),
-            edge.bottomAnchor.constraint(equalTo: bottomAnchor),
-            edge.leadingAnchor.constraint(equalTo: leadingAnchor),
-            edge.widthAnchor.constraint(equalToConstant: 1),
             ring.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             ring.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             title.leadingAnchor.constraint(equalTo: ring.trailingAnchor, constant: 7),
@@ -237,47 +260,55 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             reveal.trailingAnchor.constraint(equalTo: refresh.leadingAnchor, constant: -8),
             reveal.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             split.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
-            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor),
             split.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.topAnchor.constraint(equalTo: treeBox.topAnchor),
+            filter.topAnchor.constraint(equalTo: treeBox.topAnchor, constant: 2),
+            filter.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor, constant: 8),
+            filter.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor, constant: -8),
+            scroll.topAnchor.constraint(equalTo: filter.bottomAnchor, constant: 6),
             scroll.bottomAnchor.constraint(equalTo: treeBox.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor),
             empty.centerYAnchor.constraint(equalTo: treeBox.centerYAnchor),
-            empty.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor, constant: 20),
-            empty.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor, constant: -20),
+            empty.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor, constant: 12),
+            empty.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor, constant: -12),
+            previewEmpty.centerYAnchor.constraint(equalTo: previewBox.centerYAnchor),
+            previewEmpty.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor, constant: 12),
+            previewEmpty.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor, constant: -12),
         ])
+        if let preview {
+            NSLayoutConstraint.activate([
+                preview.topAnchor.constraint(equalTo: previewBox.topAnchor), preview.bottomAnchor.constraint(equalTo: previewBox.bottomAnchor),
+                preview.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor), preview.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor),
+            ])
+        }
+        showPreview(nil)
         show(folder: nil, name: nil)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    /// The tree takes a little more than half of the height the first time; afterwards the
-    /// person's own split, which NSSplitView saves.
+    /// The tree takes about two fifths of the width the first time; afterwards the person's own
+    /// split, which NSSplitView saves.
     override func layout() {
         super.layout()
-        guard !positioned, split.bounds.height > 0 else { return }
+        guard !positioned, split.bounds.width > 0 else { return }
         positioned = true
-        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames EarendelPanelSplit") == nil {
-            split.setPosition((split.bounds.height * 0.55).rounded(), ofDividerAt: 0)
+        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames EarendelFilesSplit") == nil {
+            split.setPosition((split.bounds.width * 0.58).rounded(), ofDividerAt: 0)
         }
     }
 
-    /// The session's project folder, or nil while it has none. New shells start there.
-    /// The terminals at the window's bottom (true: in `deck`, layout Sviluppo) or under the files.
-    /// The same terminals move: their tabs, shells and Comandi di Arc stay as they were.
+    /// The terminals at the window's bottom (true: in `deck`) or out of it, for the window to place
+    /// in the panel's Terminal tab. The same terminals move: their tabs, shells and Comandi di Arc
+    /// stay as they were.
     func moveTerminals(toBottom bottom: Bool, deck: TerminalDeck) {
         if bottom {
             guard terminals.superview !== deck else { return }
-            split.removeArrangedSubview(terminals)
             deck.hold(terminals)
-        } else {
-            guard terminals.superview !== split else { return }
+        } else if terminals.superview === deck {
             terminals.removeFromSuperview()
-            terminals.translatesAutoresizingMaskIntoConstraints = true
-            split.addArrangedSubview(terminals)
-            split.adjustSubviews()
         }
         terminalsBelow = bottom
     }
@@ -297,7 +328,10 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         refresh.isEnabled = folder != nil
         guard !same else { return }
         root = folder.map(ProjectNode.init)
+        matches = nil
+        filter.stringValue = ""
         outline.reloadData()
+        showPreview(nil)
         describeEmpty()
     }
 
@@ -306,10 +340,80 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             empty.stringValue = L("Questa sessione non ha ancora una cartella di progetto. Quando Arc crea dei file, li vedi qui.")
         } else if root?.children.isEmpty == true {
             empty.stringValue = L("La cartella del progetto è vuota.")
+        } else if matches?.isEmpty == true {
+            empty.stringValue = L("Nessun file corrisponde al filtro.")
         } else {
             empty.stringValue = ""
         }
         empty.isHidden = empty.stringValue.isEmpty
+    }
+
+    /// The selected file on the left, at once; a folder, a link or nothing: the quiet empty state.
+    /// Only a regular file that is not a link is previewed (read, never run, as in Quick Look).
+    func showPreview(_ url: URL?) {
+        // The tree's 10-second refresh reselects the same row: the preview stays, no reload.
+        guard !reloading else { return }
+        let values = try? url?.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        let file = values?.isRegularFile == true && values?.isSymbolicLink != true ? url : nil
+        if file == previewedURL && previewEmpty.isHidden == (file != nil && preview != nil) { return }
+        preview?.previewItem = file.map { $0 as NSURL }
+        preview?.isHidden = file == nil
+        previewEmpty.isHidden = file != nil && preview != nil
+    }
+
+    /// The preview's file, if one shows.
+    var previewedURL: URL? { (preview?.previewItem as? NSURL).map { $0 as URL } }
+    private var reloading = false
+
+    @objc private func filterChanged(_ sender: Any?) { applyFilter() }
+    func controlTextDidChange(_ obj: Notification) { applyFilter() }
+
+    /// The filter's words narrow the tree to a flat list of the paths that hold them.
+    func applyFilter() {
+        let query = filter.stringValue.trimmingCharacters(in: .whitespaces).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        if query.isEmpty || root == nil {
+            matches = nil
+        } else if let root {
+            var found: [ProjectNode] = []
+            var queue = root.children
+            var seen = 0
+            while !queue.isEmpty, seen < ProjectNode.limit * 5, found.count < ProjectNode.limit {
+                let node = queue.removeFirst()
+                seen += 1
+                if relativePath(node).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(query) { found.append(node) }
+                if node.isFolder { queue.append(contentsOf: node.children) }
+            }
+            matches = found
+        }
+        outline.reloadData()
+        describeEmpty()
+    }
+
+    /// `node`'s path inside the project ("src/main.py").
+    func relativePath(_ node: ProjectNode) -> String {
+        guard let folder else { return node.name }
+        let base = folder.standardizedFileURL.path + "/"
+        let path = node.url.standardizedFileURL.path
+        return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : node.name
+    }
+
+    /// The Changes section's «open»: the file selected in the tree (its folders opened) and previewed.
+    func select(path: String) {
+        guard let root else { return }
+        if matches != nil { filter.stringValue = ""; applyFilter() }
+        var node: ProjectNode? = nil
+        var level = root
+        for part in path.split(separator: "/").map(String.init) {
+            guard let next = level.children.first(where: { $0.name == part }) else { node = nil; break }
+            node = next
+            if next.isFolder { outline.expandItem(next); level = next }
+        }
+        guard let node else { NSLog("Earendel: changed file %@ is not in the project tree", path); return }
+        let row = outline.row(forItem: node)
+        guard row >= 0 else { return }
+        outline.selectRowIndexes([row], byExtendingSelection: false)
+        outline.scrollRowToVisible(row)
+        showPreview(node.url)
     }
 
     /// Reads the disk again, keeping the open folders open.
@@ -320,8 +424,10 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             return node.url
         })
         let selected = outline.selectedURL
+        reloading = true
+        defer { reloading = false; showPreview(outline.selectedURL) }
         root.reload()
-        outline.reloadData()
+        if matches != nil { applyFilter() } else { outline.reloadData() }
         var row = 0
         while row < outline.numberOfRows {
             if let node = outline.item(atRow: row) as? ProjectNode {
@@ -350,16 +456,22 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     // MARK: Data source
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if item == nil, let matches { return matches.count }
         guard let node = (item as? ProjectNode) ?? root else { return 0 }
         return node.isFolder ? node.children.count : 0
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        ((item as? ProjectNode) ?? root)!.children[index]
+        if item == nil, let matches, matches.indices.contains(index) { return matches[index] }
+        guard let node = (item as? ProjectNode) ?? root, node.children.indices.contains(index) else {
+            NSLog("Earendel: project tree asked for a missing row %d", index)
+            return ProjectNode(url: folder ?? URL(fileURLWithPath: "/"))
+        }
+        return node.children[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        (item as? ProjectNode)?.isFolder == true
+        matches == nil && (item as? ProjectNode)?.isFolder == true
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -385,7 +497,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             ])
             return cell
         }()
-        cell.textField?.stringValue = node.name
+        cell.textField?.stringValue = matches == nil ? node.name : relativePath(node)
         cell.imageView?.image = NSImage(systemSymbolName: node.isFolder ? "folder" : "doc", accessibilityDescription: nil)
         cell.imageView?.contentTintColor = node.isFolder ? EarendelPalette.accent : SidebarPalette.quiet
         cell.toolTip = node.url.path
@@ -394,6 +506,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
+        showPreview(outline.selectedURL)
         // An open Quick Look follows the selection.
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
             QLPreviewPanel.shared().reloadData()
@@ -403,11 +516,11 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     // MARK: Split
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        max(proposedMinimumPosition, 80)
+        max(proposedMinimumPosition, 60)
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        min(proposedMaximumPosition, splitView.bounds.height - 140)
+        min(proposedMaximumPosition, splitView.bounds.width - 120)
     }
 }
 

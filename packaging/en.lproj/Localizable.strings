@@ -1239,7 +1239,7 @@
 "Vedere cosa fa Arc" = "Seeing what Arc does";
 "Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra i sotto-agenti di Arc al lavoro. Ferma interrompe un lavoro e chiede prima conferma." = "Arc Activity tells the jobs step by step, with the exact command on request. Agents shows the subagents at work. Stop interrupts a job and asks for confirmation first.";
 "File e terminale" = "Files and terminal";
-"Il pannello del progetto mostra i file della sessione e i terminali. Mostra il terminale (⌃⌘T) lo apre o lo chiude; i terminali si chiudono quando esci da Earendel." = "The project panel shows the session’s files and terminals. Show terminal (⌃⌘T) opens or closes it; terminals close when you quit Earendel.";
+"Il pannello laterale (⌥⌘B) tiene una scheda per sezione: Modifiche, Browser, File, Terminale e Attività in background (⌥⌘1…⌥⌘5, o dal «+»). Mostra il terminale (⌃⌘T) apre o chiude i terminali in basso; si chiudono quando esci da Earendel." = "The side panel (⌥⌘B) keeps one tab per section: Changes, Browser, Files, Terminal and Background activity (⌥⌘1…⌥⌘5, or from «+»). Show the terminal (⌃⌘T) opens or closes the terminals at the bottom; they close when you quit Earendel.";
 "Sessioni" = "Sessions";
 "Fai clic con il tasto destro su una sessione, nella barra laterale o nelle schede, per rinominarla o eliminarla. Elimina chiede sempre conferma." = "Right-click a session, in the sidebar or in the tabs, to rename or delete it. Delete always asks for confirmation.";
 "Impostazioni (⌘,) raccoglie modelli, aspetto, scorciatoie, sicurezza e voce. Cerca un'impostazione con ⌘F. Le scorciatoie si cambiano in Impostazioni › Scorciatoie." = "Settings (⌘,) gathers models, appearance, shortcuts, security and voice. Search for a setting with ⌘F. Shortcuts are changed in Settings › Shortcuts.";
@@ -1449,7 +1449,6 @@
 "Cambia cosa vedi, non cosa sa fare Arc" = "Changes what you see, not what Arc can do";
 "Semplice" = "Simple";
 "Avanzata" = "Advanced";
-"Mostra il terminale" = "Show the terminal";
 "Usa la barra laterale di Open WebUI" = "Use Open WebUI’s sidebar";
 "Zoom" = "Zoom";
 "Porta tutto in primo piano" = "Bring All to Front";
@@ -1495,7 +1494,6 @@
 "Eliminare «%@»?" = "Delete “%@”?";
 "La sessione e i suoi messaggi vengono cancellati. I progetti e i loro file restano sul Mac." = "The session and its messages are deleted. Projects and their files stay on the Mac.";
 "Sessione non eliminata" = "Session not deleted";
-"Nascondi il terminale" = "Hide the terminal";
 "La chat non è ancora pronta. Il testo è ancora qui: riprova tra poco." = "The chat is not ready yet. Your text is still here: try again shortly.";
 
 /* Plurals written out (SettingsArcPages.swift) and the weekend (RoutinesView.swift) */
@@ -1625,7 +1623,6 @@
 "Sviluppo" = "Develop";
 "Concentrato" = "Focus";
 "Sessioni e chat, per parlare con Arc." = "Sessions and chat, to talk with Arc.";
-"Sessioni, chat e strumenti del progetto nel pannello a destra." = "Sessions, chat and project tools in the right panel.";
 "Solo la chat; le sessioni si riaprono dalla barra." = "Only the chat; the sessions reopen from the bar.";
 "scelto" = "chosen";
 "Ciao, sono Arc. Lavoro su questo Mac, anche senza internet. Come ti chiami, e come vuoi che ti chiami?" = "Hi, I’m Arc. I work on this Mac, even without the internet. What’s your name, and what should I call you?";
@@ -2094,7 +2091,6 @@
 
 "Attività in background" = "Background activity";
 
-"Pannelli" = "Panels";
 
 "Nessuna modifica" = "No changes";
 
@@ -2102,3 +2098,45 @@
 
 "Nascondi il pannello laterale" = "Hide side panel";
 "Mostra il pannello laterale" = "Show side panel";
+
+"Mostra il file in File" = "Show the file in Files";
+"Mostra %@ in File" = "Show %@ in Files";
+"Prima dell’ultimo lavoro di Arc → ora" = "Before Arc’s last job → now";
+"Cerca un file" = "Search a file";
+"Cerca tra i file cambiati" = "Search the changed files";
+"Nessun file corrisponde alla ricerca." = "No file matches the search.";
+"File cancellato." = "File deleted.";
+"Nessuna differenza di testo da mostrare (file non di testo o troppo grande)." = "No text difference to show (not a text file, or too large).";
+"Altre %@ righe non mostrate." = "%@ more lines not shown.";
+"La differenza è tagliata: il file è cambiato molto." = "The difference is cut: the file changed a lot.";
+"Sezioni del pannello" = "Panel sections";
+"Apri una sezione" = "Open a section";
+"Pulisci il terminale" = "Clear the terminal";
+"Allarga il pannello" = "Expand the panel";
+"Riduci il pannello" = "Shrink the panel";
+"Chiudi la sezione" = "Close the section";
+"%@ in corso" = "%@ running";
+"Nascondi il pannello in basso" = "Hide the bottom panel";
+"Mostra il pannello in basso" = "Show the bottom panel";
+"Sessioni, chat, pannello a destra e terminale in basso a tutta larghezza." = "Sessions, chat, the right panel and a full-width terminal at the bottom.";
+"1 passo" = "1 step";
+"%@ passi" = "%@ steps";
+"1 non riuscito" = "1 failed";
+"%@ non riusciti" = "%@ failed";
+"In corso %@" = "Running %@";
+"Apri una chat: qui compaiono i suoi lavori." = "Open a chat: its jobs appear here.";
+"Arc non sta lavorando in questa chat." = "Arc is not working in this chat.";
+"Finiti %@" = "Finished %@";
+"Ferma questo lavoro" = "Stop this job";
+"I file aperti compaiono qui" = "Opened files appear here";
+"Filtra i file" = "Filter files";
+"Filtra i file del progetto" = "Filter the project’s files";
+"Anteprima del file" = "File preview";
+"Nessun file corrisponde al filtro." = "No file matches the filter.";
+"Pannello: Modifiche" = "Panel: Changes";
+"Pannello: Browser" = "Panel: Browser";
+"Pannello: File" = "Panel: Files";
+"Pannello: Terminale" = "Panel: Terminal";
+"Pannello: Attività in background" = "Panel: Background activity";
+"Mostra il terminale" = "Show the terminal";
+"Nascondi il terminale" = "Hide the terminal";

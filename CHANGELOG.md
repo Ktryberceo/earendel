@@ -32,6 +32,23 @@
 - The open-terminal note («some commands ran in the Mac's open terminal») is in the details, not with
   the result.
 
+### The side panel is one panel with tabs; the three toolbar toggles are back (2026-11-30)
+- The title bar's right end shows again the toggles for the sessions column (⌃⌘S), the bottom
+  section with the terminals (⌃⌘T) and the side panel (⌥⌘B), tinted while shown and remembered
+  across launches (c685963c had replaced them with a single «+» menu).
+- The side panel is one panel: each open section (Changes, Browser, Files, Terminal, Background
+  activity) is a tab with its icon, switched in place and remembered; «+» lists every section with
+  ⌥⌘1…⌥⌘5 (also in View, remappable), the changes' +added −removed and the open chat's running jobs;
+  at the bar's right end clear (Terminal), expand to the whole width and hide.
+- Changes: «before Arc's last job → now», one row per file with icon, name, folder, +N −M and an
+  arrow that shows it in Files; a click opens its diff in place with line numbers and green and red
+  bands, several at once, a search and «Collapse all».
+- Files: the tree in a column on the right with a filter, the selected file's preview on the left at
+  once, «Opened files appear here» before one is chosen.
+- Background activity in the panel is the open chat's only: «Running N», a card per running job with
+  its time and a square Stop, its steps folded in one line; «Finished N · K failed» opens the
+  finished jobs. Arc Activity in the sidebar keeps every chat's work, over the chat again.
+
 ### The terminal is the Mac's own; installing a package is `npm install` (2026-11-30)
 - Founder decision: no sandbox by default anywhere. The open level is the default for the app, the
   bench runner and every job test that names no level (the sandbox crate's own tests and the chat's

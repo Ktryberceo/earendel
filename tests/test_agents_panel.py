@@ -42,7 +42,8 @@ class AgentsPanelWiring(unittest.TestCase):
         self.assertNotIn('packaging/AgentsPanelCheck.swift', sources)  # its own @main
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('url?.path == "/earendel/open-agents"', window)
-        self.assertIn('agents: { [weak self] in self?.openPanel(.activity) }', window)
+        # Agenti opens Attività di Arc over the chat: every chat's work (the panel's tab is the open chat's).
+        self.assertIn('agents: { [weak self] in if let self, let chat = self.webView { self.terminal.show(over: chat, token: self.client.token) } }', window)
         self.assertIn('sidebar.onAgents = agents', (PACKAGING / 'WorkspacePages.swift').read_text())
         loader = (PACKAGING / 'loader.js').read_text()
         self.assertIn('agents.href = "/earendel/open-agents"', loader)

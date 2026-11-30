@@ -21,7 +21,7 @@ enum LayoutPreset: String, CaseIterable {
     var detail: String {
         switch self {
         case .simple: return L("Sessioni e chat, per parlare con Arc.")
-        case .develop: return L("Sessioni, chat e strumenti del progetto nel pannello a destra.")
+        case .develop: return L("Sessioni, chat, pannello a destra e terminale in basso a tutta larghezza.")
         case .focus: return L("Solo la chat; le sessioni si riaprono dalla barra.")
         }
     }
@@ -101,18 +101,27 @@ final class LayoutPreviewView: NSView {
         let ink = (dark ? EarendelPalette.ice : EarendelPalette.night).withAlphaComponent(0.35)
         var chat = body
         if preset.sessions {
-            let side = NSRect(x: body.minX, y: body.minY, width: 34, height: body.height)
+            let side = NSRect(x: body.minX, y: body.minY, width: 34, height: preset.terminalBottom ? body.height - 25 : body.height)
             zone.setFill(); NSBezierPath(roundedRect: side, xRadius: 4, yRadius: 4).fill()
             ink.setFill()
             for row in 0..<5 { NSBezierPath(roundedRect: NSRect(x: side.minX + 5, y: side.minY + 6 + CGFloat(row) * 9, width: row == 1 ? 16 : 22, height: 3), xRadius: 1.5, yRadius: 1.5).fill() }
             chat.origin.x += 38; chat.size.width -= 38
         }
         if preset.panel {
-            let panel = NSRect(x: body.maxX - 44, y: body.minY, width: 44, height: body.height)
+            let panel = NSRect(x: body.maxX - 44, y: body.minY, width: 44, height: preset.terminalBottom ? body.height - 25 : body.height)
             zone.setFill(); NSBezierPath(roundedRect: panel, xRadius: 4, yRadius: 4).fill()
             ink.setFill()
             for row in 0..<4 { NSBezierPath(roundedRect: NSRect(x: panel.minX + 5 + (row % 2 == 1 ? 4 : 0), y: panel.minY + 6 + CGFloat(row) * 7, width: 22, height: 3), xRadius: 1.5, yRadius: 1.5).fill() }
             chat.size.width -= 48
+        }
+        // Sviluppo: the terminal across the bottom, under sessions, chat and panel.
+        if preset.terminalBottom {
+            let terminal = NSRect(x: body.minX, y: body.maxY - 22, width: body.width, height: 22)
+            EarendelPalette.night.withAlphaComponent(dark ? 0.8 : 0.85).setFill()
+            NSBezierPath(roundedRect: terminal, xRadius: 3, yRadius: 3).fill()
+            EarendelPalette.ice.withAlphaComponent(0.6).setFill()
+            for row in 0..<2 { NSBezierPath(rect: NSRect(x: terminal.minX + 5, y: terminal.minY + 6 + CGFloat(row) * 6, width: row == 0 ? 34 : 18, height: 2)).fill() }
+            chat.size.height -= 25
         }
         // The chat: Arc's lines on the left, yours on the right, the composer at the bottom.
         let column = chat.insetBy(dx: 6, dy: 4)

@@ -22,7 +22,8 @@ class ProjectPanel(unittest.TestCase):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift', 'Avatars.swift',
                     'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift',
-                    'TerminalPage.swift', 'MemoryPage.swift', 'ArcSettings.swift', *NEW, 'L10n.swift', 'ProjectPanelCheck.swift')]
+                    'TerminalPage.swift', 'MemoryPage.swift', 'ArcSettings.swift', 'DeveloperWindow.swift', 'VerificationWindow.swift', 'UndoJob.swift',
+                    'EngineAddress.swift', 'ChatPanelHost.swift', *NEW, 'L10n.swift', 'ProjectPanelCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'project-panel-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary),
@@ -61,14 +62,26 @@ class Wiring(unittest.TestCase):
         toggle = self.window[self.window.index('@objc func toggleRightColumn'):]
         toggle = toggle[:toggle.index('\n    }\n')]
         self.assertNotIn('advanced', toggle)
-        self.assertIn('layout.panelToggle.action = #selector(showPanelMenu(_:))', self.window)
-        # The terminal and sidebar shortcuts remain available with one title-bar panel menu.
+        # The three toggles at the bar's right end, as before c685963c (founder, 2026-11-30).
+        self.assertIn('layout.panelToggle.action = #selector(toggleRightColumn(_:))', self.window)
+        self.assertIn('layout.bottomToggle.action = #selector(toggleTerminal(_:))', self.window)
+        self.assertIn('layout.sessionsToggle.action = #selector(toggleSessions(_:))', self.window)
         self.assertIn('action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "t"', self.window)
         self.assertIn('layout.toggle.action = #selector(toggleSessions(_:))', self.window)
+        # ⌃⌘T is the bottom section: the terminals across the window, taken out of the Terminal tab.
         terminal = self.window[self.window.index('@objc func toggleTerminal'):]
         terminal = terminal[:terminal.index('\n    }\n')]
         self.assertNotIn('toggleRightColumn', terminal)
-        self.assertIn('openPanel(.terminal)', terminal)
+        self.assertIn('prefs.terminalShown = true', terminal)
+        self.assertIn('panelTabs.close(.terminal)', terminal)
+        self.assertIn('rightColumn.moveTerminals(toBottom: true, deck: layout.deck)', self.window)
+        # The «+» of the panel's tabs, and View › ⌥⌘1…5, open a section beside the others.
+        self.assertIn('panelHost.onMenu = { [weak self] view in self?.showPanelMenu(view) }', self.window)
+        self.assertIn('#selector(ChatWindow.openPanelSection(_:))', self.window)
+        # Background activity in the panel is the open chat's; the sidebar's page keeps every chat's.
+        changed = self.window[self.window.index('private func chatChanged'):]
+        self.assertIn('panelActivity.view.chatFilter = chat', changed[:changed.index('\n    }\n')])
+        self.assertIn('.terminal: { [weak self] in if let self, let chat = self.webView { self.terminal.show(over: chat, token: self.client.token) } }', self.window)
         self.assertIn('workspaceLayout?.showPanel(prefs.rightColumnOpen)', self.window)
         # The panel's «Comandi di Arc» tab follows the session's project; the sidebar's «Attività di
         # Arc» page keeps every session's history and opens a job's chat.
