@@ -709,10 +709,46 @@ fn light_is_found_in_the_loaded_models() {
     assert!(!router_in_ps(b"not json"));
 }
 
+/// A fake engine answering `/api/tags` and `/api/ps` with the shapes of crates/engine/src/facade.rs
+/// (`tags()` carries `memory_mode`, `ps()` never does), for `connections` requests; the base URL.
+fn fake_engine(mode: &str, connections: usize) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let tags = format!(r#"{{"models":[{{"name":"qwen3.6:35b-coding","model":"qwen3.6:35b-coding","size":1}}],"memory_mode":"{mode}"}}"#);
+    let ps = r#"{"models":[{"name":"qwen3.6:35b-coding","model":"qwen3.6:35b-coding","expires_at":"2318-01-01T00:00:00.000000000Z"}]}"#.to_string();
+    std::thread::spawn(move || {
+        for _ in 0..connections {
+            let Ok((mut client, _)) = listener.accept() else { return };
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match client.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let head = String::from_utf8_lossy(&request).to_string();
+            let body = if head.starts_with("GET /api/tags ") { &tags } else if head.starts_with("GET /api/ps ") { &ps } else { "{}" };
+            let _ = client.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+/// Live test 2026-11-30 (job-speed TIMELINES, row 5): the engine says it keeps one model in memory in
+/// `/api/tags`, and the router read `/api/ps`, which never carries it; so with one model the classifier's
+/// quick choice was confirmed by a thinking call, and Light was primed (and waited for after a job) though
+/// it never loads beside the working model. The router reads the listing that carries it.
 #[test]
-fn a_shared_working_model_keeps_its_slot_after_a_job() {
-    let ps = br#"{"memory_mode":"one","models":[{"name":"qwen3.6:35b-coding","expires_at":"2318-01-01T00:00:00Z"}]}"#;
-    assert!(!router_may_prime(ps));
+fn the_router_reads_the_memory_mode_from_the_engine_listing() {
+    assert!(OllamaHttp::new(&fake_engine("one", 1)).one_model(), "one model in memory, said in /api/tags");
+    assert!(!OllamaHttp::new(&fake_engine("two", 1)).one_model());
+    // The working model kept forever would let Light be primed beside it; with one model in memory Light
+    // never loads beside it, so nothing is primed and nothing waits for it.
+    assert!(!router_may_prime_at(&fake_engine("one", 2)), "one model: no priming, no wait");
+    assert!(router_may_prime_at(&fake_engine("two", 2)), "two models: Light loads beside the kept model");
+    assert!(one_model_in_tags(br#"{"models": [], "memory_mode": "one"}"#));
+    assert!(!one_model_in_tags(br#"{"models": []}"#), "Ollama or an older engine: two");
 }
 
 /// Live final27d: after the job Light was out (11.5 GB available beside Heavy) and the engine loaded
@@ -1230,6 +1266,37 @@ fn an_epub_asked_for_is_the_file_path_with_its_format() {
     assert_eq!(asks_for_a_document("Make an EPUB of a three-chapter short story about a lighthouse."), Some("epub"));
     assert_eq!(asks_for_a_document("Crea un ebook in formato EPUB con tre capitoli"), Some("epub"));
     assert_eq!(asks_for_a_document("What is an EPUB file?"), None);
+}
+
+/// Live test 2026-11-30, item 32: «Make a Jupyter notebook that loads a small table of numbers and plots it.»
+/// went to the classifier, then to a page job (index.html, no .ipynb). A text file kind named in what is
+/// made is the file path by rule, with that kind, as a PDF or an EPUB is; code kinds stay with the project
+/// path and the classifier, and an interface named after the kind is a project.
+#[test]
+fn a_text_file_kind_asked_for_is_the_file_path_with_its_kind() {
+    let route_of = |text: &str| {
+        let mut routes = Routes::new();
+        let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+        let mut never = |_: Value, _: bool| -> Result<Value, AgentError> { Ok(json!({"route": "develop", "runtime": "python", "graphical": false, "desktop": false})) };
+        let mut idle = Script::new(vec![]);
+        route_request(&mut body, false, None, Some(&mut never), &mut routes, None, &mut idle).unwrap().unwrap()
+    };
+    for (text, kind) in [("Make a Jupyter notebook that loads a small table of numbers and plots it.", "ipynb"),
+                         ("Write an SRT subtitle file for a 30-second video with five lines.", "srt"),
+                         ("Create an .ics calendar file for a board game night every Friday", "ics"),
+                         ("Make a GeoJSON file of five parks in Rome", "geojson"),
+                         ("Scrivi un file SRT di sottotitoli per un video di 30 secondi", "srt")] {
+        let route = route_of(text);
+        assert_eq!((route["route"].clone(), route["file_format"].clone(), route["source"].clone()), (json!("file"), json!(kind), json!("rule")), "{text}: {route}");
+    }
+    assert_eq!(asks_for_a_document("Build a GPX viewer app that draws my runs"), None);
+    assert_eq!(asks_for_a_document("Make a .sh file that backs up my notes"), None, "code: the project path and the classifier");
+    assert_eq!(asks_for_a_document("How do I make a Jupyter notebook?"), None);
+    assert_eq!(asks_for_a_document("Make a .py file that plots a sine wave"), None, "code: the project path and the classifier");
+    assert_eq!(asks_for_a_document("Write a LaTeX formula for the area of a circle"), None);
+    // A picture kind asked for is the picture's job, whatever tool draws it.
+    let route = route_of("Make a Graphviz diagram of the login flow as a PNG");
+    assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("develop"), json!("media_file")), "{route}");
 }
 
 /// Live test 2026-11-30, item 19 (defect 17): «Create a SQLite database of a small library…» went to a

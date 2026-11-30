@@ -587,7 +587,10 @@ pub fn asks_for_media_file(request: &str) -> bool {
         let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
         format.search(head).is_some_and(|kind| !interface.is_search(&head[kind.end()..]))
     });
-    named || (make.is_search(&intent) && (format.is_search(&intent) || noun.is_search(&intent)) && !interface.is_search(&intent))
+    // A text file kind named as what is made is that file: a picture or video word is then its subject
+    // («an SRT subtitle file for a video»).
+    let noun = noun.is_search(&intent) && named_text_kind(request).is_none();
+    named || (make.is_search(&intent) && (format.is_search(&intent) || noun) && !interface.is_search(&intent))
 }
 
 /// A request to make a file only a program can produce: a database (SQLite), an archive (zip, tar), a
@@ -613,6 +616,53 @@ pub fn asks_for_data_file(request: &str) -> bool {
     make.is_search(&intent) && made.is_search(&intent) && !interface.is_search(&intent)
 }
 
+/// The text file kind a request names in what is made (live test 2026-11-30, item 32: «Make a Jupyter
+/// notebook that … plots it» became a page): its extension, or None. What is made is read as in
+/// [`asks_for_media_file`]: the words after the first make verb up to the first clause word, with no
+/// interface named after the kind («a GPX viewer app»). A kind counts by an extension written with its
+/// period («.dot»), next to «file» («an SRT file», «un file SRT»), by an extension that is no other word
+/// («ipynb», «GeoJSON»), or by its tool's name beside a word for a file («a Jupyter notebook», «a LaTeX
+/// document»). Such a file is text the chat writes, never a page.
+pub fn named_text_kind(request: &str) -> Option<&'static str> {
+    const KINDS: [(&str, &str); 24] = [
+        ("ipynb", "ipynb"), ("jupyter", "ipynb"), ("srt", "srt"), ("vtt", "vtt"), ("ics", "ics"), ("icalendar", "ics"), ("vcf", "vcf"),
+        ("vcard", "vcf"), ("geojson", "geojson"), ("gpx", "gpx"), ("kml", "kml"), ("graphviz", "dot"), ("dot", "dot"), ("gv", "dot"),
+        ("latex", "tex"), ("tex", "tex"), ("bibtex", "bib"), ("bib", "bib"), ("sql", "sql"), ("sh", "sh"), ("py", "py"), ("tsv", "tsv"),
+        ("toml", "toml"), ("ini", "ini"),
+    ];
+    // Words that are also other words, or code: only with their period or next to «file».
+    const PLAIN: [&str; 9] = ["dot", "gv", "tex", "bib", "sql", "sh", "py", "toml", "ini"];
+    // A tool's or a format's name says the file only beside a word for one («a Jupyter notebook», «a LaTeX
+    // document»), not «a LaTeX formula» or «a Jupyter kernel».
+    const NAMES: [&str; 6] = ["jupyter", "icalendar", "vcard", "graphviz", "latex", "bibtex"];
+    const FILE_NOUNS: [&str; 10] = ["file", "notebook", "document", "documento", "diagram", "diagramma", "graph", "grafo", "calendar", "card"];
+    let intent = selection_str(request);
+    if intent.trim_end().ends_with('?') {
+        return None;
+    }
+    let make = pyre!(concat!(
+        r"\b(?:make|create|generate|write|produce|build|give\s+me|i\s+(?:want|need)|",
+        r"fammi|fai|crea|creami|genera|generami|scrivi|scrivimi|prepara|preparami|realizza|realizzami|produci|voglio|vorrei)\b"), I);
+    let clause = pyre!(r"[,;:!?]|\.(?!\w)|\b(?:with|that|which|who|where|to|for|from|of|showing|using|in|on|con|che|per|di|da|dove|su)\b", I);
+    let interface = pyre!(concat!(r"\b(?:interactive|interattiv\w*|html|web|page|pagina|app|apps|dashboard|sito|website|",
+                                  r"script|programm\w*|program|tool|strumento|viewer|editor|player|converter|convertitore)\b"), I);
+    let verb = make.search(&intent)?;
+    let rest = &intent[verb.end()..];
+    let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
+    let words = pyre!(r"\.?[A-Za-z0-9]+", I).finditer(head);
+    words.iter().enumerate().find_map(|(i, word)| {
+        let text = word.as_str();
+        let (dotted, name) = match text.strip_prefix('.') { Some(n) => (true, n.to_ascii_lowercase()), None => (false, text.to_ascii_lowercase()) };
+        let (_, kind) = KINDS.iter().find(|(k, _)| *k == name)?;
+        let beside = |nouns: &[&str]| [i.checked_sub(1), Some(i + 1)].into_iter().flatten()
+            .any(|j| words.get(j).is_some_and(|w| nouns.iter().any(|n| w.as_str().eq_ignore_ascii_case(n))));
+        let counts = dotted || beside(&["file"])
+            || (NAMES.contains(&name.as_str()) && beside(&FILE_NOUNS))
+            || (!PLAIN.contains(&name.as_str()) && !NAMES.contains(&name.as_str()));
+        (counts && !interface.is_search(&head[word.end()..])).then_some(*kind)
+    })
+}
+
 /// [`asks_for_media_file`] or [`asks_for_data_file`]: a file the person wants back that a short script
 /// writes and runs once; the project job by rule, and its file handed to the chat.
 pub fn asks_for_program_made_file(request: &str) -> bool {
@@ -627,7 +677,8 @@ pub fn asks_for_program_made_file(request: &str) -> bool {
 /// clicked, drawn, played or charted; a program, tool, script or converter that names none of that,
 /// and anything that works on files, folders, a terminal, a server or a library, keeps a script.
 fn visual_without_technology(request: &str, route: &Value) -> bool {
-    if asks_for_program_made_file(request) {
+    // A file of a named kind is that file, whatever it draws or plots (live test 2026-11-30, item 32).
+    if asks_for_program_made_file(request) || named_text_kind(request).is_some() {
         return false;
     }
     let intent = selection_str(request);
@@ -1388,6 +1439,39 @@ mod tests {
                      "Write a PNG to JPEG converter script"] {
             assert!(!asks_for_media_file(text), "{text}");
         }
+    }
+
+    /// Live test 2026-11-30, item 32: «Make a Jupyter notebook that loads a small table of numbers and plots
+    /// it.» became a page job (index.html «Simple Notebook», no .ipynb): «plots» read as something drawn that
+    /// opens at once, and nothing said a notebook is a file. A text file kind named in what is made (by its
+    /// extension or its proper name) is that file, never a page, whatever visual word the request holds; an
+    /// interface named after the kind («a GPX viewer app») or a file a program writes stays a project.
+    #[test]
+    fn a_text_file_kind_named_in_what_is_made_is_that_file_not_a_page() {
+        for (text, kind) in [("Make a Jupyter notebook that loads a small table of numbers and plots it.", "ipynb"),
+                             ("Write an SRT subtitle file for a short animation of a sunset", "srt"),
+                             ("Create an .ics calendar file for a board game night every Friday", "ics"),
+                             ("Make a Graphviz .dot file that draws the login flow", "dot"),
+                             ("Make a GeoJSON file of five parks to draw on a map", "geojson"),
+                             ("Write a LaTeX document that plots a sine wave with pgfplots", "tex"),
+                             ("Make a GPX file of a 5 km running loop drawn around a park", "gpx"),
+                             ("Fammi un notebook Jupyter che disegna un grafico delle vendite", "ipynb"),
+                             ("Scrivi un file SRT di sottotitoli per un video animato", "srt")] {
+            assert_eq!(named_text_kind(text), Some(kind), "{text}");
+            let c = routed(text, develop(Value::Null, false));
+            assert_eq!(c["static_format"], Value::Null, "{text}: {c}");
+        }
+        for text in ["Build a GPX viewer app that draws my runs", "Make a notebook app for my notes", "Write a Python script that writes a .srt file",
+                     "Make a web page that shows a GeoJSON map", "How do I make a Jupyter notebook?", "Make a game with dots to connect",
+                     "Make an animated GIF of a bouncing ball.", "Write a tex-mex recipe page", "Write a LaTeX formula for the area of a circle",
+                     "I need a Jupyter kernel for Rust"] {
+            assert_eq!(named_text_kind(text), None, "{text}");
+        }
+        // A picture kind asked for stays the picture, whatever tool draws it.
+        for text in ["Make a Graphviz diagram of the login flow as a PNG", "Generate a Graphviz graph of my family tree as an SVG"] {
+            assert!(asks_for_media_file(text), "{text}");
+        }
+        assert!(!asks_for_media_file("Write an SRT subtitle file for a 30-second video with five lines."), "the video is its subject");
     }
 
     /// Live test 2026-11-30, item 19: a database, an archive or a binary file asked for is a short Python

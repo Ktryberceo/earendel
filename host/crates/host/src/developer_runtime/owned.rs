@@ -698,6 +698,9 @@ impl<'e> Rt<'e> {
                 Some(directions) => (directions, Vec::new()),
                 None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref())?,
             };
+            // A page job's answer opens its page again in the side panel's Browser tab.
+            let open = super::answer::page_link(&self.get(turn, "developer_receipt")?, &rows, &files, file_asked);
+            let what = super::answer::with_open(&what, open.as_deref());
             // The ZIP leaves the chips only when a file asked for, or the project's one file, stands for it.
             let chips = (!made.is_empty() && file_asked) || !single.is_empty();
             super::answer::parts(&super::answer::Delivered {

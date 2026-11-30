@@ -168,13 +168,51 @@ pub fn message(result: &[String], facts: &[String], details: &[String], title: &
     [text, closed].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
+/// The page a page job delivered: the one its finish check opened, else a page at the project's top
+/// (`index.html` first), as the window picks the page it opens by itself (ChatBrowser.swift).
+pub fn delivered_page(rows: &[Value], files: &Value) -> Option<String> {
+    let files: Vec<&str> = list(files).iter().filter_map(Value::as_str).collect();
+    let html = |name: &str| name.to_ascii_lowercase().ends_with(".html") || name.to_ascii_lowercase().ends_with(".htm");
+    let checked = rows.iter().rev().find(|row| row["phase"] == "check" && row["origin"] == "finish" && row["profile"] == "check_web" && row["ok"] == true)
+        .and_then(|row| row["path"].as_str())
+        .filter(|path| html(path) && files.contains(path));
+    if let Some(path) = checked {
+        return Some(path.to_string());
+    }
+    let top: Vec<&str> = files.iter().copied().filter(|f| html(f) && !f.contains('/')).collect();
+    top.iter().find(|f| f.eq_ignore_ascii_case("index.html")).or(top.iter().min()).map(|f| f.to_string())
+}
+
+/// The «Open» control of a page job's answer: a link the window answers by showing the page `relative`
+/// of the project `slug` in the side panel's Browser tab (EarendelWindow, `/earendel/open-page`).
+pub fn open_page(slug: &str, relative: &str) -> String {
+    let id = crate::task_loop::artifacts::artifact_id(slug, relative);
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    format!("[{}](/earendel/open-page?id={id}&name={})", pick("Apri", "Open"), crate::chat_commands::quote(name))
+}
+
+/// The «Open» of a delivery ([`open_page`]): its project from the job's receipt binding
+/// (`workspace_slug`), its page from [`delivered_page`]; none when the files asked for are the result.
+pub fn page_link(receipt: &Value, rows: &[Value], files: &Value, file_asked: bool) -> Option<String> {
+    let slug = receipt.get("workspace_slug").filter(|slug| py::slug_ok(slug))?.as_str()?;
+    (!file_asked).then(|| delivered_page(rows, files)).flatten().map(|page| open_page(slug, &page))
+}
+
+/// What a delivery is, with the page's «Open» after it when there is one.
+pub fn with_open(what: &str, open: Option<&str>) -> String {
+    match open {
+        Some(link) => format!("{} {link}", what.trim_end()),
+        None => what.to_string(),
+    }
+}
+
 /// The kinds of text document a request can name, and their content type.
-const DOCUMENTS: [(&str, &str); 20] = [
+const DOCUMENTS: [(&str, &str); 24] = [
     ("srt", "text/plain"), ("vtt", "text/vtt"), ("sql", "text/plain"), ("csv", "text/csv"), ("tsv", "text/tab-separated-values"),
     ("json", "application/json"), ("txt", "text/plain"), ("md", "text/markdown"), ("markdown", "text/markdown"), ("yaml", "text/plain"),
     ("yml", "text/plain"), ("xml", "application/xml"), ("ics", "text/calendar"), ("vcf", "text/vcard"), ("toml", "text/plain"),
     ("ini", "text/plain"), ("gpx", "application/gpx+xml"), ("kml", "application/vnd.google-earth.kml+xml"), ("geojson", "application/geo+json"),
-    ("pdf", "application/pdf"),
+    ("pdf", "application/pdf"), ("ipynb", "application/x-ipynb+json"), ("tex", "text/plain"), ("bib", "text/plain"), ("dot", "text/plain"),
 ];
 
 /// The document kinds a request asks to be made («Write an SRT subtitle file…», «a CSV of…»): a make verb
@@ -195,7 +233,9 @@ pub fn asked_documents(request: &str) -> Vec<&'static str> {
     if !make.is_search(&intent) || program.is_search(&intent) {
         return Vec::new();
     }
-    DOCUMENTS.iter().map(|(ext, _)| *ext).filter(|ext| pycompat::pyre!(r"[A-Za-z0-9]+", pycompat::re::I).finditer(&intent).iter().any(|w| w.as_str().eq_ignore_ascii_case(ext))).collect()
+    // A kind named by its proper name counts too («a Jupyter notebook» is an .ipynb).
+    let named = di::named_text_kind(request);
+    DOCUMENTS.iter().map(|(ext, _)| *ext).filter(|ext| named == Some(*ext) || pycompat::pyre!(r"[A-Za-z0-9]+", pycompat::re::I).finditer(&intent).iter().any(|w| w.as_str().eq_ignore_ascii_case(ext))).collect()
 }
 
 /// Whether the files a job handed over are what the request asked for: a picture, a sound, a video, a

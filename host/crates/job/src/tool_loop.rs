@@ -312,12 +312,38 @@ pub const MEDIA_NOTE: &str = "<deliverable>The person wants the file itself (for
 
 /// The opening's line, at the open level, naming the one Python environment kept for the chat's media
 /// requests (live test 2026-11-30, item 8 «redo»: each chart made its own .venv and installed matplotlib
-/// after three turns finding out it was missing). Ordinary commands only; what is installed stays.
+/// after three turns finding out it was missing). Ordinary commands only; what is installed stays. The
+/// path is only ever written quoted, as a command that runs as written (job-speed timelines, row 4: a
+/// bare `path` attribute was copied unquoted, exit 127 on «Application Support»), with the packages
+/// installed there now, so no turn is spent probing for them.
 pub fn media_env_note(kept: &std::path::Path) -> String {
-    let kept = kept.to_string_lossy();
+    let python = format!("\"{}/bin/python3\"", kept.to_string_lossy());
+    let has = if kept.join("bin/python3").exists() {
+        let packages = kept_packages(kept);
+        format!("Installed there: {}.", if packages.is_empty() { "nothing beyond pip".to_string() } else { packages.join(", ") })
+    } else {
+        format!("Create it first with python3 -m venv \"{}\".", kept.to_string_lossy())
+    };
     format!(
-        "<python_env path=\"{kept}\">A Python environment kept for pictures, sounds and videos. Run the script with \"{kept}/bin/python3\"; if it does not exist yet, create it with python3 -m venv \"{kept}\"; install what is missing with \"{kept}/bin/python3\" -m pip install NAME. What you install there stays for the next request: no .venv in the project.</python_env>"
+        "<python_env>Pictures, sounds and videos: run the script with {python} (with the quotes: the path has a space). {has} Install what is missing with {python} -m pip install NAME; it stays for the next request, no .venv in the project.</python_env>"
     )
+}
+
+/// The distributions installed in the kept environment (`lib/python*/site-packages/NAME-VERSION.dist-info`),
+/// sorted, pip and setuptools left out.
+fn kept_packages(kept: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(kept.join("lib")).into_iter().flatten().flatten()
+        .filter(|python| python.file_name().to_string_lossy().starts_with("python"))
+        .flat_map(|python| std::fs::read_dir(python.path().join("site-packages")).into_iter().flatten().flatten())
+        .filter_map(|entry| {
+            let file = entry.file_name().to_string_lossy().to_string();
+            let name = file.strip_suffix(".dist-info")?.rsplit_once('-')?.0.to_string();
+            (!matches!(name.to_ascii_lowercase().as_str(), "pip" | "setuptools" | "wheel")).then_some(name)
+        })
+        .collect();
+    names.sort_by_key(|n| n.to_ascii_lowercase());
+    names.dedup();
+    names
 }
 
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).

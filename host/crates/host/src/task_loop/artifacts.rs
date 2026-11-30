@@ -351,7 +351,8 @@ fn content_type(relative: &str) -> &'static str {
     }
 }
 
-fn artifact_id(slug: &str, relative: &str) -> String {
+/// The id the Artifacts page and its live preview know a delivered file by (also a page job's «Open»).
+pub fn artifact_id(slug: &str, relative: &str) -> String {
     pycompat::text::sha256_hex(format!("{slug}/{relative}").as_bytes())[..32].to_string()
 }
 

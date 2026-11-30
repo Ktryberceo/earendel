@@ -11,6 +11,14 @@ enum ChatPolicyCheck {
         assert(!isUndoLink(host: "evil.test", port: 47321, path: "/earendel/open-undo"))
         assert(!isUndoLink(host: "127.0.0.1", port: 47321, path: "/earendel/open-undo/x"))
         assert(!isUndoLink(host: "127.0.0.1", port: 47321, path: "/earendel/open-agents"))
+        // A page job's «Open» (host answer.rs open_page): the delivered page's artifact id, nothing else.
+        let page = "0123456789abcdef0123456789abcdef"
+        assert(openPageID(host: "127.0.0.1", port: 47321, path: "/earendel/open-page", query: "id=\(page)") == page)
+        assert(openPageID(host: "evil.test", port: 47321, path: "/earendel/open-page", query: "id=\(page)") == nil)
+        assert(openPageID(host: "127.0.0.1", port: 47321, path: "/earendel/open-undo", query: "id=\(page)") == nil)
+        assert(openPageID(host: "127.0.0.1", port: 47321, path: "/earendel/open-page", query: "id=../live") == nil)
+        assert(openPageID(host: "127.0.0.1", port: 47321, path: "/earendel/open-page", query: "id=0123456789ABCDEF0123456789abcdef") == nil)
+        assert(openPageID(host: "127.0.0.1", port: 47321, path: "/earendel/open-page", query: nil) == nil)
 
         assert(chatNavigationDecision(
             scheme: "http", host: "127.0.0.1", port: 47321,
