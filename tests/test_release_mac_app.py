@@ -151,6 +151,16 @@ esac''',
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((self.out / "RELEASE.md").exists())
 
+    def test_unregistered_payload_owner_blocks_release(self):
+        self.write("fixture/Earendel.app/Contents/Resources/vendor.js", "example")
+        with (self.catalog / "files.tsv").open("a") as stream:
+            stream.write("vendor.js\tunregistered owner\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "vendor")
+        result = self.release()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unregistered owner", result.stdout)
+
     def test_dirty_checkout_blocks_build(self):
         self.write("dirty.txt", "changed")
         result = self.release()

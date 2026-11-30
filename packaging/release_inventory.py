@@ -79,6 +79,9 @@ def regenerate(resources, dest):
     site = resources / "open-webui/site-packages"
     owners = wheel_owners(site, resources)
     previous = {row["path"]: row["distribution"] for row in licences.read_table(dest / "files.tsv")}
+    components = [row for row in licences.read_table(dest / "components.tsv") if row["kind"] != "optional-weights"]
+    catalog_owners = {" ".join((row["kind"], row["component"], row["version"])) for row in components}
+    catalog_owners.add(FIRST_PARTY)
     files, native = [], []
     for name in sorted(licences.file_inventory(resources)):
         reviewed = set(previous.get(name, "").split(" | ")) - {""}
@@ -90,6 +93,9 @@ def regenerate(resources, dest):
             labels.add(FIRST_PARTY)
         if not labels:
             raise ValueError(f"Review owner in files.tsv / Verificare il titolare in files.tsv: {name}")
+        unknown = labels - catalog_owners
+        if unknown:
+            raise ValueError(f"Unregistered owner / Titolare non registrato: {name}: {', '.join(sorted(unknown))}")
         files.append({"path": name, "distribution": " | ".join(sorted(labels))})
     write_table(dest / "files.tsv", ("path", "distribution"), files)
     for row in [*files, {"path": "../MacOS/Earendel", "distribution": FIRST_PARTY}]:
@@ -107,7 +113,6 @@ def regenerate(resources, dest):
     with (dest / "bundle-paths.txt.gz").open("wb") as out:
         with gzip.GzipFile(filename="", fileobj=out, mode="wb", mtime=0, compresslevel=6) as compressed:
             compressed.write(paths)
-    components = [row for row in licences.read_table(dest / "components.tsv") if row["kind"] != "optional-weights"]
     write_table(dest / "components.tsv", list(components[0]), components)
     required = {name for row in components for name in row["notices"].split()}
     notices = dest / "notices.zip"
