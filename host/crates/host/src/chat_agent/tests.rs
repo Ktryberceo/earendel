@@ -1266,3 +1266,14 @@ fn a_file_only_a_program_makes_is_the_project_job_by_rule() {
         assert!(!di::asks_for_program_made_file(text), "{text}");
     }
 }
+
+#[test]
+fn classifier_keeps_the_current_turn_when_multibyte_history_would_fill_light() {
+    let long = "\u{10ffff}".repeat(HISTORY_CHARS);
+    let current = format!("please explain {}", "\u{10ffff}".repeat(CURRENT_HEAD_CHARS + CURRENT_TAIL_CHARS));
+    let mut history = vec![json!({"role": "assistant", "content": long}); HISTORY_MESSAGES];
+    history.push(json!({"role": "user", "content": current}));
+    let body = payload(&json!(history), &json!(ROUTER_MODEL), false, &json!(false)).unwrap();
+    assert_eq!(body["messages"].as_array().unwrap().last().unwrap()["content"], current);
+    assert!(body.to_string().len() < 32768 - 4096, "serialized classifier request: {} bytes", body.to_string().len());
+}
