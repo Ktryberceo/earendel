@@ -206,6 +206,34 @@ enum ProjectPanelCheck {
         try! Data("y".utf8).write(to: project.appendingPathComponent("src/test_main.py"))
         panel.reloadTree(nil)
         expect(rows(panel.outline).contains("test_main.py") && panel.outline.selectedURL?.lastPathComponent == "main.py", "refresh keeps folders open: \(rows(panel.outline))")
+        // Files in the side panel (founder, 2026-11-30): the tree in a column on the right with its
+        // filter above, the selected file's preview filling the left at once.
+        panel.layoutSubtreeIfNeeded()
+        let tree = panel.outline.enclosingScrollView!.convert(panel.outline.enclosingScrollView!.bounds, to: nil)
+        let left = panel.preview.convert(panel.preview.bounds, to: nil)
+        let filter = panel.filter.convert(panel.filter.bounds, to: nil)
+        expect(panel.split.isVertical && left.maxX <= tree.minX + 1 && left.width > 0 && tree.maxX >= 359,
+               "preview left, tree right: \(left) \(tree)")
+        expect(filter.minY >= tree.maxY - 1 && abs(filter.midX - tree.midX) < 2, "the filter above the tree: \(filter) \(tree)")
+        panel.outline.selectRowIndexes([0], byExtendingSelection: false)
+        expect(panel.previewedURL == nil && !panel.previewEmpty.isHidden && panel.previewEmpty.stringValue == "I file aperti compaiono qui",
+               "a folder: the quiet empty state")
+        panel.outline.selectRowIndexes([2], byExtendingSelection: false)
+        expect(panel.previewedURL?.lastPathComponent == "main.py" && !panel.preview.isHidden && panel.previewEmpty.isHidden, "a file: previewed at once")
+        panel.filter.stringValue = "MAIN"
+        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        expect(rows(panel.outline) == ["main.py", "test_main.py"] && (0..<2).map { panel.relativePath(panel.outline.item(atRow: $0) as! ProjectNode) } == ["src/main.py", "src/test_main.py"],
+               "the filter narrows to the matching paths: \(rows(panel.outline))")
+        panel.filter.stringValue = "nessuno"
+        panel.applyFilter()
+        expect(rows(panel.outline).isEmpty && panel.empty.stringValue == "Nessun file corrisponde al filtro.", "nothing matches: it says so")
+        panel.select(path: "src/test_main.py")
+        expect(panel.filter.stringValue.isEmpty && panel.outline.selectedURL?.lastPathComponent == "test_main.py"
+               && panel.previewedURL?.lastPathComponent == "test_main.py", "Changes' open: the file selected and previewed")
+        panel.select(path: "non/esiste.py")
+        expect(panel.outline.selectedURL?.lastPathComponent == "test_main.py", "a path not in the tree changes nothing, no crash")
+        panel.showPreview(project.appendingPathComponent("collegamento"))
+        expect(panel.previewedURL == nil, "a link is never previewed")
         let menu = panel.outline.menu(for: NSEvent.mouseEvent(with: .rightMouseDown, location: panel.outline.convert(panel.outline.rect(ofRow: 2).origin, to: nil),
                                                               modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                               eventNumber: 0, clickCount: 1, pressure: 1)!)
@@ -307,6 +335,48 @@ enum ProjectPanelCheck {
         expect(activitySteps(journal).isEmpty, "the journal alone has no step yet")
         expect(runningNow(journal, trees: running.trees) == line, "the running job's card shows the host's step")
         expect(runningNow(journal, trees: []) == nil, "no live row, nothing invented")
+        // The side panel's Background activity is the open chat's only (founder, 2026-11-30): its
+        // running job on top, its finished jobs below; another chat's work is not there.
+        var mine = journal
+        mine.chatID = open
+        var finished = journal
+        finished.jobID = "20261129T100000000Z-aaaa"
+        finished.ended = true
+        finished.outcome = "failed"
+        finished.chatID = open
+        var elsewhere = finished
+        elsewhere.jobID = "20261129T090000000Z-bbbb"
+        elsewhere.outcome = "delivered"
+        elsewhere.chatID = "another"
+        let other = AgentsState.parse(["active": true, "jobs": [["id": "j-other", "status": "working", "chat_id": "another", "stoppable": true]], "chat": []])!
+        let both = terminalBackground(running) + terminalBackground(other)
+        let trees = running.trees + other.trees
+        let activity = chatActivity(background: both, trees: trees, jobs: [mine, finished, elsewhere], chat: open, now: Date())
+        expect(activity.running.map(\.id) == ["20261130T023920852Z-61e80b11"] && activity.finished.map(\.jobID) == [finished.jobID] && activity.failed == 1,
+               "only the open chat's: \(activity.running.map(\.id)) \(activity.finished.map(\.jobID))")
+        expect(chatActivity(background: both, trees: trees, jobs: [mine, finished, elsewhere], chat: "another", now: Date()).running.map(\.id) == ["j-other"],
+               "switching chat switches the list")
+        expect(chatActivity(background: both, trees: trees, jobs: [mine], chat: nil, now: Date()) == ChatActivity(), "no chat, nothing")
+        let compact = TerminalPageView()
+        compact.compactInPanel()
+        compact.chatFilter = open
+        compact.show(TerminalState(background: both, jobs: [mine, finished, elsewhere], agentsKnown: true), trees: trees)
+        expect(compact.compact && compact.chatShown.running.count == 1 && compact.chatShown.finished.count == 1, "the panel page shows the chat's")
+        func texts(_ view: NSView) -> [String] {
+            ((view as? NSTextField).map { [$0.stringValue] } ?? (view as? NSButton).map { [$0.title] } ?? []) + view.subviews.flatMap(texts)
+        }
+        let said = texts(compact)
+        expect(said.contains("In corso 1") && said.contains("Finiti 1 · 1 non riuscito") && !said.contains(where: { $0.contains("j-other") }),
+               "heading, card and the finished line: \(said)")
+        expect(compact.stopButtons["agent:20261130T023920852Z-61e80b11"] != nil, "the running card has its Stop")
+        expect(stepsSummary([ActivityStep(text: "a", ok: true, command: nil, times: 3), ActivityStep(text: "b", ok: false, command: nil)], helpersRunning: 2)
+               == "4 passi, 2 in corso, 1 non riuscito", "the steps folded in one line")
+        expect(stepsSummary([ActivityStep(text: "a", ok: true, command: nil)], helpersRunning: 0) == "1 passo", "zero parts left out")
+        compact.toggle("finished")
+        expect(compact.opened.contains("finished") && texts(compact).contains(where: { $0.hasPrefix("Make a simple") }), "the finished line opens the jobs")
+        compact.chatFilter = "another"
+        expect(!compact.opened.contains("finished") && compact.chatShown.running.map(\.id) == ["j-other"] && compact.chatShown.finished.map(\.jobID) == [elsewhere.jobID],
+               "another chat: its own list, folded again")
         // The session's project for the panel: chat-files says none until a delivery; the row names it.
         expect(statusProject(files: nil, row: "progetto-df92259e42a3") == "progetto-df92259e42a3", "the row's project")
         var started: [URL] = []
@@ -419,6 +489,18 @@ enum ProjectPanelCheck {
         let arc = TerminalPageView()
         arc.embed()
         expect(squeezed(arc) <= CGFloat(PaneWidths.panelRange.lowerBound), "Comandi di Arc fits the panel: \(squeezed(arc))")
+        // The side panel's tabs and sections fit its narrowest width too (2026-11-30).
+        let host = ChatPanelHost(frame: .zero)
+        var open = ChatPanelTabs()
+        ChatSidePanel.allCases.forEach { open.show($0) }
+        host.show(open)
+        host.clearable = true
+        let activity = TerminalPageView()
+        activity.compactInPanel()
+        for (name, view) in [("the tabbed panel", host), ("Modifiche", ChangesPanelView(frame: .zero)), ("Attività in background", activity),
+                             ("File", ProjectPanelView(frame: .zero))] as [(String, NSView)] {
+            expect(squeezed(view) <= CGFloat(PaneWidths.panelRange.lowerBound) + 0.5, "\(name) fits the panel: \(squeezed(view))")
+        }
         for (name, page) in [("Attività di Arc", TerminalPageView()), ("Capacità", CapabilitiesPresenter().view), ("Memoria", MemoryPresenter().view)] as [(String, NSView)] {
             expect(squeezed(page) <= CGFloat(PaneWidths.chatMin), "\(name) fits the narrowest chat: \(squeezed(page))")
         }

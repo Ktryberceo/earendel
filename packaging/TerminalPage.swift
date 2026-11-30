@@ -44,6 +44,37 @@ func runningNow(_ job: TerminalJob, trees: [AgentTree]) -> String? {
     return row.lastStep
 }
 
+/// The side panel's Background activity is the open chat's only (founder, 2026-11-30): its running
+/// rows (its job's own row and its chat answers; the job's helpers count in the job's steps), and
+/// its finished jobs, newest first. No chat: nothing. The «+» menu's «N in corso» is `running.count`.
+struct ChatActivity: Equatable {
+    var running: [AgentRowModel] = []
+    var finished: [TerminalJob] = []
+    var failed: Int { finished.filter { activityState($0, working: [], now: .distantFuture) == .failed }.count }
+}
+
+func chatActivity(background: [AgentRowModel], trees: [AgentTree], jobs: [TerminalJob], chat: String?, now: Date) -> ChatActivity {
+    guard let chat else { return ChatActivity() }
+    let running = background.filter { row in
+        row.chatID == chat && (terminalChatRow(row) || trees.contains { $0.job == row })
+    }
+    let working = Set(trees.filter { $0.job.status == "working" || $0.job.status == "queued" }.map(\.job.id))
+    let finished = jobs.filter { $0.chatID == chat && activityState($0, working: working, now: now) != .running }
+        .sorted { ($0.started ?? $0.lastSeen ?? .distantPast) > ($1.started ?? $1.lastSeen ?? .distantPast) }
+    return ChatActivity(running: running, finished: finished)
+}
+
+/// «37 passi, 4 in corso, 5 non riusciti»: a running job's steps folded in one line (zero parts left out).
+func stepsSummary(_ steps: [ActivityStep], helpersRunning: Int) -> String {
+    let count = steps.reduce(0) { $0 + $1.times }
+    let running = steps.filter { $0.ok == nil && $0.command?.running == true }.count + helpersRunning
+    let failed = steps.filter { $0.ok == false }.count
+    var parts = [count == 1 ? L("1 passo") : L("\(count) passi")]
+    if running > 0 { parts.append(L("\(running) in corso")) }
+    if failed > 0 { parts.append(failed == 1 ? L("1 non riuscito") : L("\(failed) non riusciti")) }
+    return parts.joined(separator: ", ")
+}
+
 /// The chat the «■ Stop» on Arc's tab stops: the open chat when Arc works in it (a job or a chat
 /// answer), else the one chat Arc works in; nil when nothing runs or the choice is not one chat.
 /// Build d3769b0d (2026-11-25): that Stop only interrupted a shell, so on Arc's tab it was disabled
@@ -235,6 +266,18 @@ final class TerminalPageView: NSView {
     }
 
     var transcriptDetail = "" { didSet { if oldValue != transcriptDetail { redraw() } } }
+    /// The side panel's Background activity: only this chat's jobs, running on top (`compact`).
+    var chatFilter: String? { didSet { if chatFilter != oldValue { opened = opened.filter { !$0.hasPrefix("steps:") && $0 != "finished" }; redraw() } } }
+    private(set) var compact = false
+    /// What the compact page shows now, for the «+» menu's count.
+    private(set) var chatShown = ChatActivity()
+
+    /// The side panel's Background activity: embedded, then drawn as the open chat's cards.
+    func compactInPanel() {
+        embed()
+        compact = true
+        redraw()
+    }
     /// The chat the window shows: in the panel its running job is listed before it has a project.
     var openChat: String? { didSet { if openChat != oldValue { redraw() } } }
     private var pendingFocus: (chat: String, job: String?)?
@@ -263,6 +306,7 @@ final class TerminalPageView: NSView {
         guard let state = shown else { return }
         clear()
         let working = Set(trees.filter { $0.job.status == "working" || $0.job.status == "queued" }.map(\.job.id))
+        if compact { return renderChat(state, working: working) }
         // In the panel a session without a project has no work of Arc's yet.
         let scoped = embedded && projectFilter == nil ? [] : state.jobs
         var jobs = scoped.filter { projectFilter == nil || $0.project == projectFilter }
@@ -308,6 +352,137 @@ final class TerminalPageView: NSView {
                 add(jobCard(job, state: activityState(job, working: working, now: now)))
             }
         }
+    }
+
+    /// The open chat's page: «In corso N», a card per running job (title, time, ■), its steps folded
+    /// in one line that opens them; then «Finiti N · K non riusciti», which opens the finished jobs.
+    private func renderChat(_ state: TerminalState, working: Set<String>) {
+        let activity = chatActivity(background: state.background, trees: trees, jobs: state.jobs, chat: chatFilter, now: now)
+        chatShown = activity
+        if !transcriptDetail.isEmpty { add(outputView(transcriptDetail)) }
+        let heading = NSTextField(labelWithString: L("In corso \(activity.running.count)"))
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        heading.textColor = CapabilitiesPalette.text
+        heading.setAccessibilityRole(.staticText)
+        add(heading)
+        if chatFilter == nil {
+            add(quiet(L("Apri una chat: qui compaiono i suoi lavori.")))
+            return
+        }
+        if !state.agentsKnown {
+            add(quiet(L("Il modulo locale non risponde: lavori in corso non disponibili.")))
+        } else if activity.running.isEmpty {
+            add(quiet(L("Arc non sta lavorando in questa chat.")))
+        }
+        for row in activity.running { add(runningCard(row, jobs: state.jobs)) }
+        guard !activity.finished.isEmpty else { return }
+        let failed = activity.failed
+        let line = L("Finiti \(activity.finished.count)") + (failed > 0 ? " · " + (failed == 1 ? L("1 non riuscito") : L("\(failed) non riusciti")) : "")
+        add(disclosure(line, key: "finished", size: 12.5))
+        if opened.contains("finished") {
+            for job in activity.finished { add(jobCard(job, state: activityState(job, working: working, now: now))) }
+        }
+    }
+
+    /// A line with a chevron that opens or closes what is under it (kept across the redraws).
+    private func disclosure(_ text: String, key: String, size: CGFloat) -> NSView {
+        let open = opened.contains(key)
+        let button = NSButton(title: text, target: nil, action: nil)
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        button.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
+        button.imagePosition = .imageLeading
+        button.alignment = .left
+        button.font = .systemFont(ofSize: size)
+        button.contentTintColor = CapabilitiesPalette.quiet
+        button.setAccessibilityLabel(text)
+        button.setAccessibilityExpanded(open)
+        button.lineBreakMode = .byTruncatingTail
+        button.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let holder = TerminalCard()
+        holder.onClick = { [weak self] in self?.toggle(key) }
+        button.target = holder
+        button.action = #selector(TerminalCard.clickPressed(_:))
+        objc_setAssociatedObject(button, &Self.holderKey, holder, .OBJC_ASSOCIATION_RETAIN)
+        return button
+    }
+
+    /// A running job of the open chat: its title, the time on the right and a square Stop; its steps
+    /// in one folded line.
+    private func runningCard(_ row: AgentRowModel, jobs: [TerminalJob]) -> NSView {
+        let card = TerminalCard()
+        card.key = "agent:" + row.id
+        let job = jobs.first { $0.jobID == row.id }
+        let request = job.flatMap { $0.request.split(separator: "\n").first.map { String($0).trimmingCharacters(in: .whitespaces) } } ?? ""
+        let text = !request.isEmpty ? request : !row.goal.isEmpty ? row.goal : row.roleText.isEmpty ? "Arc" : row.roleText
+        let title = NSTextField(labelWithString: text)
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = CapabilitiesPalette.text
+        title.lineBreakMode = .byTruncatingTail
+        title.toolTip = job?.request ?? row.goal
+        title.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let halting = row.chatID.map(stoppingChats.contains) ?? false
+        let time = NSTextField(labelWithString: halting ? L("Fermo in corso") : agentElapsedText(row.elapsedMS))
+        time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        time.textColor = CapabilitiesPalette.quiet
+        time.setContentHuggingPriority(.required, for: .horizontal)
+        time.setContentCompressionResistancePriority(.required, for: .horizontal)
+        var top: [NSView] = [title, time]
+        if row.stoppable && !halting {
+            let stop = NSButton(image: NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil) ?? NSImage(), target: card,
+                                action: #selector(TerminalCard.stopPressed(_:)))
+            stop.bezelStyle = .smallSquare
+            stop.symbolConfiguration = .init(pointSize: 9, weight: .regular)
+            stop.contentTintColor = CapabilitiesPalette.text
+            stop.toolTip = L("Ferma questo lavoro")
+            stop.setAccessibilityLabel(L("Ferma ") + text)
+            stop.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            card.onStop = { [weak self, weak stop] in
+                stop?.isEnabled = false
+                self?.onStop?(row.id)
+            }
+            stopButtons[card.key] = stop
+            top.append(stop)
+        }
+        let head = NSStackView(views: top)
+        head.spacing = 8
+        head.alignment = .centerY
+        var views: [NSView] = [head]
+        let tree = trees.first { $0.job.id == row.id }
+        let helpers = (tree?.agents ?? []).filter { $0.status == "working" || $0.status == "queued" }.count
+        if let job {
+            let steps = activitySteps(job, output: output)
+            let key = "steps:" + row.id
+            views.append(disclosure(stepsSummary(steps, helpersRunning: helpers), key: key, size: 12))
+            if opened.contains(key) {
+                for step in steps { views += stepViews(step) }
+                for agent in tree?.agents ?? [] {
+                    let line = AgentRowView(agent, child: true)
+                    line.onStop = { [weak self] id in self?.onStop?(id) }
+                    views.append(line)
+                }
+            }
+            if let now = runningNow(job, trees: trees) { views += stepViews(ActivityStep(text: now, ok: nil, command: nil)) }
+        } else if !row.lastStep.isEmpty {
+            views.append(quiet(row.lastStep, size: 12))
+        }
+        let column = NSStackView(views: views)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 4
+        column.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: card.topAnchor, constant: 9),
+            column.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -9),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            head.widthAnchor.constraint(equalTo: column.widthAnchor),
+        ])
+        card.setAccessibilityElement(true)
+        card.setAccessibilityRole(.group)
+        card.setAccessibilityLabel([text, time.stringValue].joined(separator: ", "))
+        return card
     }
 
     private func newestFirst(_ a: TerminalJob, _ b: TerminalJob) -> Bool {
@@ -705,6 +880,35 @@ final class TerminalPresenter {
         return view
     }
 
+    /// The side panel's Background activity: the open chat's jobs (TerminalPageView.compact). The
+    /// host's job list is read every second even while another tab shows, so the «+» menu's count
+    /// stays the chat's own.
+    func panel(token: String) -> NSView {
+        client.token = token
+        view.compactInPanel()
+        guard timer == nil else { return view }
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, self.view.window?.isVisible == true else { return }
+            if self.view.isHiddenOrHasHiddenAncestor || self.view.window == nil { self.refreshAgents() } else { self.refresh() }
+        }
+        return view
+    }
+
+    /// The open chat's running jobs as the host last listed them.
+    func running(in chat: String?) -> Int {
+        chatActivity(background: terminalBackground(agents), trees: agents?.trees ?? [], jobs: [], chat: chat, now: Date()).running.count
+    }
+
+    private func refreshAgents() {
+        client.request("GET", "/earendel/agents") { [weak self] code, value in
+            guard let self else { return }
+            self.agentsAnswered = code == 200
+            self.agents = code == 200 ? AgentsState.parse(value) : nil
+            self.noteRunning()
+        }
+    }
+
     private func refresh() {
         view.openChat = openChat()
         client.request("GET", "/earendel/agents") { [weak self] code, value in
@@ -730,7 +934,7 @@ final class TerminalPresenter {
             view.show(TerminalState(background: terminalBackground(agents), jobs: [], agentsKnown: agentsAnswered), trees: agents?.trees ?? [])
             return
         }
-        let limit = view.embedded ? 10 : 40
+        let limit = view.compact ? 60 : view.embedded ? 10 : 40
         disk.async { [weak self] in
             let jobs = WorkspaceLocal.journals(account: account, limit: limit, project: project).compactMap(JournalReader.job(at:))
             DispatchQueue.main.async {
