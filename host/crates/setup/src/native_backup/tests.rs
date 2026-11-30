@@ -773,11 +773,19 @@ signal.pause()
 fn a_legacy_docker_archive_never_replaces_native_data() {
     let temp = Temp::new();
     let (support, _writer) = support(&temp.0);
-    std::fs::write(support.join("backup.key"), "ab".repeat(32)).unwrap();
     let archive = temp.0.join("earendel-20261030T000000Z.tar.gpg");
     std::fs::write(&archive, include_bytes!("fixtures/0.3.0.tar.gpg")).unwrap();
-    let err = restore(&archive, &support, None, "legacy", || panic!("legacy archive stopped the chat")).unwrap_err();
-    assert_eq!(err, RestoreError::Failed(NOT_A_BACKUP.into()));
+    for key in [None, Some("ab".repeat(32))] {
+        if let Some(key) = key {
+            std::fs::write(support.join("backup.key"), key).unwrap();
+        }
+        let err = restore(&archive, &support, None, "legacy", || panic!("legacy archive stopped the chat")).unwrap_err();
+        assert!(matches!(err, RestoreError::Failed(ref message) if message.contains("0.3.0") && message.contains("restore.sh --yes") && message.contains("backup.key")), "{err:?}");
+    }
+    let renamed = temp.0.join("renamed.earendel-backup");
+    std::fs::rename(&archive, &renamed).unwrap();
+    let err = restore(&renamed, &support, None, "legacy", || panic!("renamed legacy archive stopped the chat")).unwrap_err();
+    assert!(matches!(err, RestoreError::Failed(ref message) if message.contains("restore.sh --yes")));
     assert_eq!(rows(&support.join("open-webui/webui.db")), [SECRET]);
     assert!(!support.join("backups/before-restore-legacy").exists());
 }
