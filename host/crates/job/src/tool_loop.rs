@@ -6494,7 +6494,7 @@ impl Job {
                             let assistant = json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": path, "content": placeholder}}}]});
                             let mut shown = refusal.clone();
                             py::set(&mut shown, "refused_before_content", json!(true));
-                            let text_value = py::dumps_utf8(&shown)?;
+                            let text_value = dt::model_tool_result("write_file", &shown)?;
                             self.add_exchange(vec![
                                 (assistant.clone(), Some(assistant)),
                                 (dict(vec![("role", s("tool")), ("tool_name", s("write_file")), ("content", s(&text_value))]), None),
@@ -6810,7 +6810,7 @@ impl Job {
                     }
                 }
                 self.history_push(row);
-                let text_value = dt::capped_tool_result(&py::dumps_utf8(&result)?);
+                let text_value = dt::model_tool_result(&name, &result)?;
                 let mut short = Map::new();
                 for key in ["ok", "reason", "path", "stage", "profile", "exit_code", "sha256"] {
                     if py::has(&result, key) {
