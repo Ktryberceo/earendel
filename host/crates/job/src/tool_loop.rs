@@ -5548,6 +5548,11 @@ impl Job {
         if host_made && final_.is_none() {
             self.tl(|t| t.finish_summary = Value::Null);
         }
+        // The answer says the host's sentence as what was made, not as Arc's own account.
+        let mut final_ = final_;
+        if let Some(acceptance) = final_.as_mut().filter(|_| host_made).and_then(|f| f.get_mut("acceptance")).filter(|a| a.is_object()) {
+            py::set(acceptance, "summary_by_host", json!(true));
+        }
         Ok(final_)
     }
 

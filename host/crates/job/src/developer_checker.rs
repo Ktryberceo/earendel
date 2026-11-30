@@ -260,7 +260,9 @@ pub fn headline(_verification: &str, concerns: &Value, acceptance: &Value) -> JR
     // No verdict, no label (founder decision 2026-11-25): the first sentence says what happened; what
     // ran follows as facts ([`facts_text`]) before the download line.
     // The job stopped at a limit and delivers its files as they are (collaudo-02b1e52a n1): said first.
-    if let Some(limit) = get(acceptance, "limit").as_str() {
+    // Checks that passed before turns that changed nothing are a delivery like any other: its answer
+    // says what was made first and keeps this reason in its details (live 2026-11-30, G3).
+    if let Some(limit) = get(acceptance, "limit").as_str().filter(|l| *l != "checks_passed_quiet") {
         return Ok(limit_headline(limit).to_string());
     }
     match get(acceptance, "state").as_str() {

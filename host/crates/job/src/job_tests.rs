@@ -5865,7 +5865,9 @@ fn checks_passed_and_turns_that_change_no_file_end_in_a_delivery() {
     assert!(told.contains("Every check you ran passed") && told.contains("call finish"), "told at the first quiet turn: {told}");
     assert_eq!(seen.iter().filter(|m| m.to_string().contains("Every check you ran passed")).count(), 3, "told once, kept in the later requests");
     let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
-    assert!(first.contains("checks passed") && first.contains("changed no file"), "{first}");
+    // A delivery like any other (live 2026-11-30, G3); why it stopped stays in its acceptance, for the details.
+    assert!(first.starts_with("Done."), "{first}");
+    assert_eq!(result["acceptance"]["limit"], json!("checks_passed_quiet"));
 }
 
 /// The same rule never ends a job that has not written its program (turns 1-17 of the board-games job
@@ -7903,6 +7905,7 @@ fn a_quiet_delivery_says_what_was_made() {
         let (wrote, passed) = if english { ("I wrote", "Checks that passed") } else { ("Ho scritto", "Controlli passati") };
         assert!(summary.starts_with(wrote) && summary.contains("main.js") && summary.contains("tests/games.spec.js"), "{summary}");
         assert!(summary.contains(passed) && summary.contains("node_check") && summary.contains("node_test"), "{summary}");
+        assert_eq!(result["acceptance"]["summary_by_host"], json!(true), "the answer says it as what was made, not as Arc's account");
     }
 }
 
