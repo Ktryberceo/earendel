@@ -595,17 +595,22 @@ pub fn asks_for_media_file(request: &str) -> bool {
     // video kind named there is the file, whatever interface it is for (live test 2026-11-30, item 27:
     // «Make a 512 by 512 app icon PNG…» became a page because of «app»); «an app that converts PNG…», «a PNG
     // viewer app» (the interface after the kind is what is made) and «a PNG to JPEG converter» are not.
-    let clause = pyre!(r"[.,;:!?]|\b(?:with|that|which|who|where|to|for|from|of|showing|using|in|on|con|che|per|di|da|dove|su)\b", I);
+    let clause = pyre!(r"[.,;:!?]|\b(?:with|that|which|who|where|to|for|from|of|about|showing|using|in|on|con|che|per|di|da|dove|su|sul|sulla)\b", I);
     let conversion = pyre!(r"\b(?:jpe?g|png|gif|webp|svg|bmp|tiff?|ico|mp4|mov|webm|avi|mkv|wav|mp3|ogg|flac|m4a|aiff)\s+(?:to|into)\s+\w", I);
-    let named = !conversion.is_search(&intent) && make.search(&intent).is_some_and(|verb| {
-        let rest = &intent[verb.end()..];
-        let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
-        format.search(head).is_some_and(|kind| !interface.is_search(&head[kind.end()..]))
-    });
-    // A text file kind named as what is made is that file: a picture or video word is then its subject
-    // («an SRT subtitle file for a video»).
-    let noun = noun.is_search(&intent) && named_text_kind(request).is_none();
-    named || (make.is_search(&intent) && (format.is_search(&intent) || noun) && !interface.is_search(&intent))
+    let Some(verb) = make.search(&intent) else { return false };
+    let rest = &intent[verb.end()..];
+    let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
+    if format.search(head).is_some_and(|kind| !interface.is_search(&head[kind.end()..])) {
+        return !conversion.is_search(rest);
+    }
+    if interface.is_search(head) {
+        return false;
+    }
+    // A media noun is the object of the request, not the subject of an invoice or report.
+    // The output may also be explicit after the subject: "a diagram of the site as a PNG".
+    let output = pyre!(r"\b(?:as|in|come)\s+(?:(?:a|an|un|una)\s+)?$", I);
+    ((verb.as_str().eq_ignore_ascii_case("plot") || noun.is_search(head)) && named_text_kind(request).is_none())
+        || [format, noun].iter().any(|pattern| pattern.finditer(rest).iter().any(|kind| output.is_search(&rest[..kind.start()])))
 }
 
 /// A request to make a file only a program can produce: a database (SQLite), an archive (zip, tar), a
@@ -628,7 +633,11 @@ pub fn asks_for_data_file(request: &str) -> bool {
         r"(?:a|an|un|uno)\s+(?:zip|tar|db)\b))"), I);
     let interface = pyre!(concat!(r"\b(?:interactive|interattiv\w*|html|web|page|pagina|app|apps|dashboard|sito|website|server|api|",
                                   r"script|programm\w*|program|tool|strumento|backend)\b"), I);
-    make.is_search(&intent) && made.is_search(&intent) && !interface.is_search(&intent)
+    let Some(verb) = make.search(&intent) else { return false };
+    let rest = &intent[verb.end()..];
+    let clause = pyre!(r"[,;:!?]|\.(?!\w)|\b(?:with|that|which|for|from|of|about|on|con|che|per|di|da|su|sul|sulla)\b", I);
+    let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
+    made.is_search(head) && !interface.is_search(head)
 }
 
 /// The text file kind a request names in what is made (live test 2026-11-30, item 32: «Make a Jupyter
@@ -658,13 +667,15 @@ pub fn named_text_kind(request: &str) -> Option<&'static str> {
         ("subtitles", "srt"), ("subtitle", "srt"), ("sottotitoli", "srt"), ("sottotitolo", "srt"),
     ];
     let intent = selection_str(request);
-    if intent.trim_end().ends_with('?') {
+    if intent.trim_end().ends_with('?')
+        && !pyre!(r"^\s*(?:(?:can|could|would)\s+you|puoi|potresti|mi\s+(?:prepari|fai|scrivi))\b", I).is_search(&intent)
+    {
         return None;
     }
     let make = pyre!(concat!(
-        r"\b(?:make|create|generate|write|produce|build|give\s+me|i\s+(?:want|need)|",
-        r"fammi|fai|crea|creami|genera|generami|scrivi|scrivimi|prepara|preparami|realizza|realizzami|produci|voglio|vorrei)\b"), I);
-    let clause = pyre!(r"[,;:!?]|\.(?!\w)|\b(?:with|that|which|who|where|to|for|from|of|showing|using|in|on|con|che|per|di|da|dove|su)\b", I);
+        r"\b(?:make|create|generate|write|prepare|produce|build|give\s+me|i\s+(?:want|need)|",
+        r"fammi|fai|crea|creami|genera|generami|scrivi|scrivimi|prepara|preparami|realizza|realizzami|produci|mi\s+serve|voglio|vorrei)\b"), I);
+    let clause = pyre!(r"[,;:!?]|\.(?!\w)|\b(?:with|that|which|who|where|to|for|from|of|about|showing|using|in|on|con|che|per|di|da|dove|su|sul|sulla)\b", I);
     let interface = pyre!(concat!(r"\b(?:interactive|interattiv\w*|html|web|page|pagina|app|apps|dashboard|sito|website|",
                                   r"script|programm\w*|program|tool|strumento|viewer|editor|player|converter|convertitore)\b"), I);
     let verb = make.search(&intent)?;
