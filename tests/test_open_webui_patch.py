@@ -107,6 +107,27 @@ class OpenWebUIPatch(unittest.TestCase):
         new = next(n for _, o, n in pw.PATCHES if o == old)
         return new
 
+    def test_first_tool_delta_stops_the_reasoning_clock_once(self):
+        import textwrap
+        from types import SimpleNamespace
+        old = next(old for _, old, _ in pw.PATCHES if 'if delta_tool_calls:' in old)
+        thought = {'type': 'reasoning', 'started_at': 13.5}
+        context = {'time': SimpleNamespace(time=lambda: 21.25), 'delta_tool_calls': [{}], 'output': [thought]}
+        update = textwrap.dedent(self.patched(old)) + '\n        pass'
+        exec(update, context)
+        self.assertEqual((thought['duration'], thought['status']), (7, 'completed'))
+        context['time'].time = lambda: 25.0
+        exec(update, context)
+        self.assertEqual(thought['ended_at'], 21.25)
+
+    def test_only_the_first_submit_sets_the_page_title(self):
+        import subprocess
+        code = pw.TITLE_NEW.removesuffix(pw.TITLE_OLD).rstrip(',')
+        script = ("const titles=[],na={set:title=>titles.push(title)};"
+                  "for(const Ee of [{parentId:null,content:' My question\\nsecond line'},{parentId:'first',content:'Follow-up'}]){"
+                  + code + "}console.log(JSON.stringify(titles));")
+        self.assertEqual(subprocess.check_output(['node', '-e', script], text=True).strip(), '["My question"]')
+
     def test_title_event_accepts_the_saved_string_and_keeps_other_events_structured(self):
         # Run the route's patched annotations without requiring the bundled Pydantic.
         from typing import get_args, get_origin, Literal
@@ -181,7 +202,7 @@ class OpenWebUIPatch(unittest.TestCase):
         chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}' + pw.QUEUE_OLD + 'x){}', encoding='utf-8')
         (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;', encoding='utf-8')
         markdown = site / pw.FRONTEND / 'chunks' / 'Md34Ef.js'
-        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};' + pw.GROUP_NAME_OLD, encoding='utf-8')
+        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};' + pw.GROUP_NAME_OLD + pw.DISPLAY_OLD + pw.TITLE_OLD, encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
         self.assertIn(pw.TILDE_NEW, markdown.read_text(encoding='utf-8'))
         self.assertIn('if(q||Q||g()){if(g())', chunk.read_text(encoding='utf-8'))

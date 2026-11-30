@@ -72,6 +72,16 @@ enum WorkspaceCheck {
         expect(statusRightText(status: status, mode: .advanced, chat: "a") == "Scarico Heavy · 42%  ·  In corso da 1:05", "Advanced: plus the timer")
         expect(statusRightText(status: ["activity": ""], mode: .advanced, chat: "a") == "", "quiet when nothing happens")
 
+        var turn = WindowTurn()
+        turn.receive(id: "m1", chat: nil, line: "Reading…", title: "Current question")
+        expect(turn.line(in: nil) == "Reading…" && turn.title(in: nil) == "Current question", "first send, before a saved chat exists")
+        turn.receive(id: "m1", chat: "saved", line: "Searching…", title: "")
+        expect(turn.line(in: "saved") == "Searching…" && turn.title(in: "saved") == "Current question", "same turn after admission")
+        expect(turn.line(in: "other") == nil && turn.title(in: "other") == nil, "switch to another chat")
+        turn.finish(id: "old")
+        expect(turn.line(in: "saved") != nil, "old completion cannot clear a new turn")
+        turn.finish(id: "m1")
+        expect(turn.line(in: "saved") == nil, "completion restores service status")
         let defaults = UserDefaults(suiteName: "earendel-workspace-check-\(UUID().uuidString)")!
         let prefs = WorkspacePrefs(defaults: defaults)
         expect(prefs.mode == .simple && prefs.appearance == .dark && !prefs.rightColumnOpen && !prefs.webSidebar, "defaults")

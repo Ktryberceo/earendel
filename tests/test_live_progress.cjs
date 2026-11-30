@@ -437,3 +437,46 @@ test('prose separates two reads; filenames come from view_file output; a later t
   assert.ok(rows.every(row => !row.open && row.querySelector('summary').textContent === 'Ha letto l’allegato budget.xlsx'));
   assert.equal(w.message.querySelector('.earendel-thought').children[0].textContent, 'Pensiero per 12 secondi');
 });
+
+for (const language of ['en', 'it']) {
+  test(language + ': structured chat reasoning interrupted by a search has a single folded timed disclosure', async () => {
+    const w = world(language);
+    const token = (text, duration, done) => ({text, attributes:{type:'reasoning', duration, done}});
+    const call = {attributes:{type:'tool_calls'}};
+    const items = [{type:'detail_group', id:'detail-group-0', tokens:[token('First thought.', '7', 'true'), call,
+      token('Check the result.', '', 'false')]}];
+    const render = items => {
+      const display = vm.runInNewContext(fs.readFileSync('scripts/chat_reasoning.js', 'utf8') + '\nearendelChatDisplay');
+      const shown = display(items);
+      w.content.textContent = '';
+      for (const item of shown) for (const detail of item.tokens || [item.token]) {
+        if (detail === call) { w.content.appendChild(new El('div', {id:'m1-detail-group-0-1-tool-call'}, [new El('div', {role:'button'})])); continue; }
+        const {duration, done} = detail.attributes;
+        const title = detail.attributes.type !== 'reasoning' ? detail.summary : done === 'false' ? 'Thinking...' : duration ? 'Thought for ' + duration + ' seconds' : 'Thought';
+        const block = collapsible(title, () => detail.text, {running:done === 'false'});
+        block.button.click();
+        w.content.appendChild(block.holder);
+      }
+      w.scan(); w.scan();
+      return w.content.querySelectorAll('.earendel-thought');
+    };
+    await w.poll({active:true, english:language === 'en', message_id:'m1', elapsed_ms:1000, plan:[]});
+    let heads = render(items);
+    assert.equal(heads.length, 1);
+    assert.equal(heads[0].children[0].textContent, 'Check the result.');
+    items[0].tokens[2] = token('Check the result.', '5', 'true');
+    await w.poll({active:false});
+    heads = render(items);
+    assert.equal(heads.length, 1);
+    assert.equal(heads[0].children[0].textContent, language === 'en' ? 'Thought for 12 seconds' : 'Pensiero per 12 secondi');
+    assert.equal(w.content.querySelector('blockquote'), null);
+    heads[0].click();
+    assert.match(w.content.querySelector('blockquote').textContent, /First thought.*Check the result/);
+    assert.equal(w.chat.querySelector('.earendel-history-link'), null);
+    // Reading an older saved chat: Open WebUI omitted pre-tool durations. Retain the measured lower bound.
+    items[0].tokens[0] = token('First thought.', '', 'true');
+    heads = render(items);
+    assert.equal(heads[0].children[0].textContent, language === 'en' ? 'Thought for at least 5 seconds' : 'Pensiero per almeno 5 secondi');
+
+  });
+}

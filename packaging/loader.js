@@ -1771,27 +1771,58 @@
     return Math.floor(seconds / 60) + ":" + ("0" + (seconds % 60)).slice(-2);
   }
 
-  function newSession(input, init) {
+  var nativeTurn = null;
+  function notifyTurn(event) {
+    var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.earendelTurn;
+    if (handler) handler.postMessage(event);
+  }
+  function finishTurn(id) {
+    if (!nativeTurn || nativeTurn.id !== id) return;
+    notifyTurn({id: id, done: true});
+    nativeTurn = null;
+  }
+  function sentTurn(input, init) {
     var url = typeof input === "string" ? input : (input && input.url) || "";
-    if (url.indexOf("/api/chat/completions") < 0 || !init || typeof init.body !== "string") return null;
+    if (!/\/api\/chat\/completions(?:$|\?)/.test(url) || !init || typeof init.body !== "string") return null;
     try {
       var body = JSON.parse(init.body);
-      var chat = body && body.chat_id;
-      if (!body || !body.id || (chat && String(chat).indexOf("local:") !== 0)) return null;
-      return String(body.id);
-    } catch (e) {
-      return null;
-    }
+      if (!body || !body.id) return null;
+      var messages = (body.messages || []).filter(function (m) { return m.role !== "system"; });
+      var first = messages.length === 1 && messages[0].role === "user" && messages[0].content;
+      if (Array.isArray(first)) first = first.filter(function (part) { return part.type === "text"; }).map(function (part) { return part.text; }).join(" ");
+      var chat = body.chat_id && !String(body.chat_id).startsWith("local:") ? body.chat_id : "";
+      return {id: String(body.id), chat: chat, title: typeof first === "string" ? first.trim().split(/\n/)[0].slice(0, 80) : "", line: ROUTING};
+    } catch (e) { return null; }
   }
+
+  var polledTurn = "";
+  window.__earendelNativeStack = function (chat, data, action) {
+    if (!data) return;
+    if (!data.active) {
+      if (nativeTurn && nativeTurn.chat === chat && nativeTurn.id === polledTurn) finishTurn(polledTurn);
+      return;
+    }
+    if (!data.message_id) return;
+    if (nativeTurn && nativeTurn.id !== data.message_id && (!nativeTurn.chat || nativeTurn.chat === chat)) return;
+    var line = action || data.step || t("Arc sta lavorando");
+    polledTurn = data.message_id;
+    if (nativeTurn && nativeTurn.id === polledTurn && nativeTurn.chat === chat && nativeTurn.line === line) return;
+    nativeTurn = {chat: chat, id: polledTurn, line: line, title: ""};
+    notifyTurn(nativeTurn);
+  };
 
   var original = window.fetch;
   window.fetch = function (input, init) {
-    var id = newSession(input, init);
-    if (id) pending[id] = { sent: Date.now(), line: null };
+    var turn = sentTurn(input, init);
+    if (turn) {
+      nativeTurn = turn;
+      notifyTurn(turn);
+      if (!turn.chat) pending[turn.id] = { sent: Date.now(), line: null };
+    }
     var answer = original.apply(this, arguments);
-    // A request that fails stops the line: it must not count on as if Arc were still reading.
-    if (id && answer && typeof answer.then === "function") {
-      answer.then(function (response) { if (response && response.ok === false) drop(id); }, function () { drop(id); });
+    if (turn && answer && typeof answer.then === "function") {
+      var failed = function () { drop(turn.id); finishTurn(turn.id); };
+      answer.then(function (response) { if (response && response.ok === false) failed(); }, failed);
     }
     return answer;
   };
@@ -1812,6 +1843,14 @@
   }
 
   function tick() {
+    if (nativeTurn) {
+      var shown = document.getElementById("message-" + nativeTurn.id);
+      if (shown && shown.querySelector(".copy-response-button")) finishTurn(nativeTurn.id);
+      else if (shown && !nativeTurn.chat && location.pathname.startsWith("/c/")) {
+        nativeTurn.chat = location.pathname.slice(3).split("/")[0];
+        notifyTurn(nativeTurn);
+      }
+    }
     Object.keys(pending).forEach(function (id) {
       var item = pending[id];
       var now = Date.now();
@@ -2069,6 +2108,7 @@
 
   function render(id, data) {
     failures = 0;
+    if (typeof window !== "undefined" && window.__earendelNativeStack && !(data && data.active && document.getElementById("message-" + data.message_id))) window.__earendelNativeStack(id, data);
     var composer = document.getElementById("message-input-container");
     if (!composer || !composer.parentElement || !data || !data.active) {
       current = null;
@@ -2659,7 +2699,7 @@
   var NAMES = {normal: t("Normale"), reasoning: t("Ragionamento"), detailed: t("Dettagliata")};
   var memory = {};
   var applied = {};
-  var REASONING = /^(?:Thought(?: for .+)?|Thinking\.\.\.|Pensiero(?: per .+)?|Sto pensando\.\.\.)$/;
+  var REASONING = /^(?:Reasoning|Thought(?: for .+)?|Thinking\.\.\.|Pensiero(?: per .+)?|Sto pensando\.\.\.)$/;
   // A tool call's block: MarkdownTokens draws it «…-tc», StructuredOutputRenderer (an answer with
   // `output` items) «…-tool-call» (live 2026-11-30: the latter escaped every rule and stayed open).
   var STEPS = "[id$='-tc'], [id$='-tool-call']";
@@ -3109,6 +3149,9 @@
   var DURATION = [["a few seconds", "pochi secondi"], ["seconds", "secondi"], ["a second", "un secondo"], ["second", "secondo"],
     ["a minute", "un minuto"], ["minutes", "minuti"], ["minute", "minuto"], ["an hour", "un\u2019ora"], ["hours", "ore"], ["hour", "ora"]];
   function thoughtTitle(lang, title) {
+    if (title === "Reasoning") return say(lang, t("Ragionamento"), "Ragionamento", "Reasoning");
+    var lower = title.match(/^Thought for at least (\d+) seconds$/);
+    if (lower) return say(lang, t("Pensiero per almeno {{n}} secondi", {n: lower[1]}), "Pensiero per almeno {{n}} secondi", "Thought for at least {{n}} seconds", {n: lower[1]});
     if (typeof lang !== "boolean") return title;
     var en = title.match(/^Thought(?: for (.+))?$/), it = title.match(/^Pensiero(?: per (.+))?$/);
     var swap = function (words, from, to) {
@@ -3184,6 +3227,7 @@
     if (!running) { if (line) line.remove(); return; }
     var live = window.__earendelLive;
     var actionWords = action || active.data.step || say(active.data.english, t("Sto pensando…"), "Sto pensando…", "Thinking…");
+    if (window.__earendelNativeStack) window.__earendelNativeStack(chat, active.data, actionWords);
     var clock = live ? live.elapsed(now - active.since) : Math.floor((now - active.since) / 1000) + " s";
     var text = actionWords + " · " + clock;
     var stack = document.getElementById("earendel-stack");
@@ -3369,6 +3413,14 @@
         return /^(?:Reads?|Changes?|Changed|Creates?|Created|Runs?|Ran|Makes?|Made|Tries|Tried|Legge|Modifica|Crea|Esegue|Fa|Prova|Ha (?:letto|modificato|creato|eseguito|fatto|provato)) \d+ (?:files?|comand[oi]|commands?|checks?|controll[oi]|pages?|pagin[ae]|web search|ricerc|time|volt)/i.test(line.textContent.trim()) &&
                !!(firstTool.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_PRECEDING);
       });
+      // Structured chat tools have their own disclosures. A legacy transcript can have
+      // only a tool count, still linking to its recorded activity.
+      var count = message.querySelectorAll("[id$='-tc'], [id$='-tool-call']").length;
+      var counted = count === 1 ? say(lang, t("1 passo"), "1 passo", "1 step") : say(lang, t("{{n}} passi", {n: count}), "{{n}} passi", "{{n}} steps", {n: count});
+      if (!job && !tally && !live && (!count || message.querySelector("[id$='-tool-call']"))) {
+        if (link) link.remove();
+        return;
+      }
       if (tally) tally.classList.add("earendel-activity-block");
       if (!link) {
         link = document.createElement("a");
@@ -3381,7 +3433,7 @@
       var path = "/earendel/open-agents?chat=" + encodeURIComponent(chat) + "&message=" + encodeURIComponent(message.id);
       if (link.getAttribute("href") !== path) link.href = path;
       if (link.target !== "_blank") { link.target = "_blank"; link.rel = "noopener"; }
-      var summary = job ? job.title : tally ? tally.textContent.trim() : t("Attività in background");
+      var summary = job ? job.title : tally ? tally.textContent.trim() : counted;
       if (link.textContent !== summary) link.textContent = summary;
       link.title = t("Attività in background");
       // While the answer runs, its tool blocks (a chat answer's; a job's steps are the host's grey lines)
@@ -3389,9 +3441,7 @@
       var running = !!live && rendered[rendered.length - 1] === message && !job;
       var hidden = false;
       if (running) {
-        var count = message.querySelectorAll("[id$='-tc'], [id$='-tool-call']").length;
         hidden = !count;
-        var counted = count === 1 ? say(lang, t("1 passo"), "1 passo", "1 step") : say(lang, t("{{n}} passi", {n: count}), "{{n}} passi", "{{n}} steps", {n: count});
         if (count && link.textContent !== counted) link.textContent = counted;
         var now = answer.querySelector(".earendel-live-line");
         if (count && now && link.nextElementSibling !== now) now.before(link);

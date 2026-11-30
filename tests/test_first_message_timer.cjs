@@ -230,3 +230,35 @@ test('the page still sees the failure: the wrapper does not swallow it', async (
   const p = page(() => Promise.reject(new TypeError('Load failed')));
   await assert.rejects(p.window.fetch('/api/chat/completions', {method: 'POST', body: JSON.stringify({id: 'm1', chat_id: ''})}));
 });
+
+test('sending immediately describes the displayed request to the native window', async () => {
+  const p = page();
+  const events = [];
+  p.window.webkit = {messageHandlers: {earendelTurn: {postMessage: event => events.push(event)}}};
+  const send = (id, chat, messages) => p.window.fetch('/api/chat/completions', {method:'POST', body:JSON.stringify({id, chat_id:chat, messages})});
+  await send('m1', '', [{role:'user', content:'Tour de France?'}]);
+  assert.equal(events[0]?.title, 'Tour de France?');
+  assert.equal(events[0]?.id, 'm1');
+  p.location.pathname = '/c/saved';
+  await send('m2', 'saved', [{role:'user',content:'One'}, {role:'assistant',content:'Two'}, {role:'user',content:'Three'}]);
+  assert.equal(events[1].chat, 'saved');
+  assert.equal(events[1].title, '');
+});
+
+test('the native status follows admission, tool activity and completion of the same turn', async () => {
+  const p = page();
+  const events = [];
+  p.window.webkit = {messageHandlers:{earendelTurn:{postMessage:event => events.push({...event})}}};
+  await p.window.fetch('/api/chat/completions', {body:JSON.stringify({id:'m1', messages:[{role:'user', content:'Cerca'}]})});
+  p.messages['message-m1'] = answerBox().box;
+  p.location.pathname = '/c/saved';
+  p.tick();
+  assert.equal(events.at(-1).chat, 'saved');
+  const stack = {active:true,message_id:'m1',step:'Penso…'};
+  p.window.__earendelNativeStack('saved', stack, 'Cerco sul web…');
+  assert.equal(events.at(-1).line, 'Cerco sul web…');
+  p.window.__earendelNativeStack('other', {active:false});
+  assert.equal(events.at(-1).done, undefined);
+  p.window.__earendelNativeStack('saved', {active:false});
+  assert.deepEqual(events.at(-1), {id:'m1',done:true});
+});

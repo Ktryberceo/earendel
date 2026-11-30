@@ -123,3 +123,5 @@
 "Attività in background" = "Background activity";
 "1 letto" = "1 read";
 "1 scritto" = "1 written";
+
+"Pensiero per almeno {{n}} secondi" = "Thought for at least {{n}} seconds";
