@@ -548,12 +548,16 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
 /// program with no window to start). «Mostra»/«show» alone is not one (0.2.8: a CLI that shows groups).
 pub fn asks_for_window(request: &str) -> bool {
     let intent = selection_str(request);
+    requests_window_ui(&intent) && !pyre!(r"\b(?:python|node(?:\.js)?|javascript|typescript|react)\b", I).is_search(&intent)
+}
+
+fn requests_window_ui(intent: &str) -> bool {
     pyre!(concat!(r"\bfinestr\w*|\b(?:a|an|one|its|own|the|with|separate)\s+(?:\w+\s+){0,2}window\b|\bwindowed\b|\bwindow\s+app|",
                   r"\b(?:desktop|native|nativ[ao])\s+(?:app\w*|applicazion\w*|program\w*|gui)\b|",
                   r"\b(?:app\w*|applicazion\w*|programm\w*)\s+(?:desktop|nativ[ao]|native)\b|\bmenu\s*bar\b|\bbarra\s+dei\s+menu\b|\bgui\b"), I)
-        .is_search(&intent)
+        .is_search(intent)
         && !pyre!(concat!(r"\b(?:html|pagina|page|browser|web|sito|website|webapp|terminale|terminal|riga\s+di\s+comando|",
-                          r"command[- ]line|cli|python|node(?:\.js)?|javascript|typescript|react)\b"), I).is_search(&intent)
+                          r"command[- ]line|cli)\b"), I).is_search(intent)
 }
 
 /// A request to make a picture, a chart, a GIF, an animation, a sound or a video as a file (live test
@@ -1075,7 +1079,14 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
             result.shift_remove("help");
         }
     }
-    let graphical = !web_page && truthy(get(route, "graphical")) && result["runtime"].as_str() == Some("rust");
+    let window = !web_page && (truthy(get(route, "graphical")) ||
+        (result["runtime"].as_str() == Some("python") && requests_window_ui(&selection_str(first))));
+    let graphical = window && result["runtime"].as_str() == Some("rust");
+    if window && !graphical {
+        // Only the Rust window kit supports the host's observation check. Other runtimes
+        // still keep the router's window intent for their opening and delivery.
+        result.insert("window_app".into(), Value::Bool(true));
+    }
     // The model's reading decides whether there is a window to watch, not keywords: "me li mostri
     // a gruppi" made a command-line duplicate finder a window app (0.2.8, 2026-10-23).
     result.insert("needs_launch".into(), Value::Bool(graphical));

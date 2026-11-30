@@ -2485,10 +2485,12 @@ fn files_are_written_while_a_background_command_runs() {
 /// Review 2026-11-29: every call but run_command was refused while a background command ran, check_web
 /// included, so the page of a server the job started could not be opened. check_web of a loopback address
 /// (its port) goes through beside it, to the workspace; a check_web of a project page still waits, and
-/// its refusal says how to open the served page.
+/// its refusal says how to open the served page. Leased ports exist only at a fenced level; at the open
+/// level the refusal says to reach the service with curl instead (integration 2026-11-30).
 #[test]
 fn check_web_opens_the_page_a_background_command_serves() {
     let ws = MemWs::with(&[("index.html", "<!DOCTYPE html><html><body>Hi</body></html>"), ("app.py", "print('ok')\n")]);
+    *ws.level.lock().unwrap() = "protected".into();
     *ws.web.lock().unwrap() = Some(json!({"ok": true, "text": "Clic: 1", "status": 200}));
     *ws.background.lock().unwrap() = Some(Arc::new(FakeRun { ports: vec![40001, 40002, 40003], ..FakeRun::default() }));
     let cancel = Flag::default();
@@ -2508,6 +2510,11 @@ fn check_web_opens_the_page_a_background_command_serves() {
     let page = call("check_web", json!({"path": "index.html", "steps": []}));
     assert_eq!(page["reason"], json!("background_running"), "{page}");
     assert!(page["detail"].as_str().unwrap().contains("http://127.0.0.1:PORT/"), "{page}");
+    *ws.level.lock().unwrap() = "open".into();
+    let page = call("check_web", json!({"path": "index.html", "steps": []}));
+    assert_eq!(page["reason"], json!("background_running"), "{page}");
+    let detail = page["detail"].as_str().unwrap();
+    assert!(detail.contains("curl") && !detail.contains("http://127.0.0.1:PORT/"), "{page}");
 }
 
 #[test]
@@ -3286,6 +3293,10 @@ fn delegate_experiment_runs_natively_and_restores_the_sources() {
     let opening = py::list(&seen[1]);
     assert_eq!(opening.len(), 2);
     assert!(opening[1]["content"].as_str().unwrap().contains("Does the build pass with x = 2?"));
+    let tables = chat.tools.lock().unwrap();
+    let helper_run = py::list(&tables[1]).iter().find(|t| t["function"]["name"] == "run_command").unwrap();
+    assert!(helper_run["function"]["description"].as_str().unwrap().contains("PATH"));
+    assert!(!helper_run.to_string().contains("build/app"));
     let report = tool_results(&seen[3]).into_iter().filter(|r| py::has(r, "kind")).last().unwrap();
     assert_eq!(report, json!({"ok": true, "result": "Yes, rust_build passes with x = 2.", "kind": "experiment", "turns": 2,
                               "restored": ["main.rs", "probe.rs"]}));
@@ -7416,6 +7427,12 @@ fn what_the_model_reads(level: &str) -> (String, String, Value, Vec<(String, Str
 }
 
 fn what_the_model_reads_for(level: &str, runtime: &str, request: &str) -> (String, String, Value, Vec<(String, String)>) {
+    let mut job_contract = contract(runtime);
+    job_contract["request"] = s(request);
+    what_the_model_reads_with_contract(level, job_contract)
+}
+
+fn what_the_model_reads_with_contract(level: &str, job_contract: Value) -> (String, String, Value, Vec<(String, String)>) {
     // One folder per call: two tests reading the same level at once removed each other's manifest
     // (the strict pin then lacked its <packages> line, now and then).
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -7426,14 +7443,13 @@ fn what_the_model_reads_for(level: &str, runtime: &str, request: &str) -> (Strin
     std::fs::write(&manifest, json!({"npm": [{"name": "express", "version": "5.3.0", "ok": true}, {"name": "jest", "version": "30.5.2", "ok": true}]}).to_string()).unwrap();
     let ws = MemWs::with(&[]);
     *ws.level.lock().unwrap() = level.to_string();
+    *ws.web.lock().unwrap() = Some(json!({"ok":true}));
     *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true, "python3": true, "cargo": true, "ffmpeg": false},
         "versions": {"node": "v26.13.1", "npm": "11.20.0", "python3": "Python 3.12.12", "cargo": "cargo 1.95.0"},
         "mirror_manifest": manifest.to_string_lossy()}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
-    let mut board_games = contract(runtime);
-    board_games["request"] = s(request);
-    let job = tool_job(board_games);
+    let job = tool_job(job_contract);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
     let opening = job.opening(&h).unwrap();
@@ -8086,4 +8102,58 @@ fn finish_says_how_to_use_it() {
             assert!(!notes.iter().any(|n| n.contains("an earlier draft")), "replaced: {notes:?}");
         });
     }
+}
+
+#[test]
+fn open_level_leftovers_full_job_texts() {
+    let mut defects = Vec::new();
+    for (kind, runtime, request) in [
+        ("script", "python", "Write a Python script that prints the current date."),
+        ("service", "node", BOARD_GAMES_REQUEST),
+        ("tool", "rust", RUST_CLI_REQUEST),
+        ("page", "python", "Make a single HTML page to display a timetable."),
+        ("window", "shell", "Make a Swift window app with a button."),
+        ("data", "python", "Write a Python script that reads sales.csv and prints monthly totals."),
+    ] {
+        let route = json!({"runtime":runtime, "graphical":kind == "window"});
+        let mut contract = earendel_core::developer_intent::routed_contract(request, &route);
+        if kind == "service" { contract["role"] = s("backend"); }
+        let (system, user, tools, guides) = what_the_model_reads_with_contract("open", contract);
+        let brief = crate::developer_brief::brief_messages_for(&json!(request), &json!(runtime), &Value::Null, None, true).unwrap();
+        if kind == "window" {
+            assert!(user.contains("window app in the requested language") && !user.contains("<shell>"), "{user}");
+            assert!(brief[1]["content"].as_str().unwrap().contains("Swift window app"), "{brief}");
+        }
+        let mut text = format!("{system}\n\n{user}\n\n{}\n\n{}", serde_json::to_string_pretty(&brief).unwrap(), serde_json::to_string_pretty(&tools).unwrap());
+        for (name, body) in guides {
+            text.push_str(&format!("\n\n## {name}\n{body}"));
+        }
+        if let Some(dir) = std::env::var_os("EARENDEL_OPEN_AUDIT_DIR") {
+            std::fs::write(Path::new(&dir).join(format!("{kind}.txt")), &text).unwrap();
+        }
+        for wrong in ["your built program build/app", "stale build/app", "cargo build` also writes", "Tests use node:test in", "Tests are unittest files in tests/",
+                      "files only under build/", "never write to `/tmp`", "in the strictest terminal", "The Mac's usual programs are there",
+                      "For a window app: run the built app (after rust_build)", "with an id and its ports", "on one of its ports"] {
+            if text.contains(wrong) { defects.push(format!("{kind}: {wrong}")); }
+        }
+    }
+    assert!(defects.is_empty(), "{}", defects.join("\n"));
+}
+
+#[test]
+fn open_level_leftovers_reports_actual_server_errors_and_browser_scope() {
+    let ws = MemWs::with(&[("index.html","<title>Clock</title>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"not_a_leased_port"}));
+    ws.results.lock().unwrap().insert("node_test".into(), json!({"ok":false,"exit_code":1,"stderr":"listen EPERM","stdout":""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("node");
+    c["role"] = json!("frontend");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(10);
+    let web = guarded(&job, &h, "check_web", json!({"path":"http://127.0.0.1:3000/","steps":[]}), 1);
+    assert!(web["detail"].as_str().unwrap_or("").contains("curl") && !web.to_string().contains("leased"), "{web}");
+    let result = guarded(&job, &h, "run_check", json!({"profile":"node_test","path":""}), 2);
+    assert!(result["sandbox"].is_null() && result.to_string().contains("EPERM"), "{result}");
 }
