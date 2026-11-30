@@ -284,6 +284,28 @@ for (const [language, words] of [
     assert.equal(other.button.getAttribute('aria-expanded'), 'false', 'every group starts closed');
   });
 
+  test(`${language}: a chat answer's tool calls drawn from structured output are steps too, closed`, async () => {
+    const w = world(language);
+    await w.poll({active: true, step: words.thinking, plan: [], elapsed_ms: 1000});
+    // Open WebUI 0.11.4 draws an answer with `output` items through StructuredOutputRenderer: a tool call
+    // is ToolCallDisplay with the id «…-tool-call», not «…-tc» (live 2026-11-30: the search JSON and the
+    // whole fetched page, 22,841 characters, stayed open above the answer).
+    const call = (id, open) => {
+      const head = new El('div', {role: 'button'});
+      const step = new El('div', {id}, [head]);
+      let box = open ? step.appendChild(new El('div', {class: 'border rounded-2xl my-1.5 p-2.5 space-y-2'}, [textEl('pre', '{"title": "Download Python"}')])) : null;
+      head.onclick = () => { if (box) { box.remove(); box = null; } else box = step.appendChild(new El('div', {class: 'border rounded-2xl my-1.5 p-2.5 space-y-2'})); };
+      return step;
+    };
+    const first = w.content.appendChild(call('chat-1-m1-fc_1-tool-call', true));
+    w.content.appendChild(call('chat-1-m1-fc_2-tool-call', false));
+    w.scan();
+    assert.equal(first.querySelector('.rounded-2xl'), null, 'no tool output is open by default');
+    const steps = w.chat.querySelector('.earendel-history-link');
+    assert.ok(steps && !steps.hidden, 'counted on the steps line');
+    assert.equal(steps.textContent, words.tools);
+  });
+
   test(`${language}: a long plain chat answer has the live line and its reasoning line too`, async () => {
     const w = world(language);
     await w.poll({active: true, step: words.thinking, plan: [], elapsed_ms: 1000});

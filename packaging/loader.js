@@ -2660,6 +2660,11 @@
   var memory = {};
   var applied = {};
   var REASONING = /^(?:Thought(?: for .+)?|Thinking\.\.\.|Pensiero(?: per .+)?|Sto pensando\.\.\.)$/;
+  // A tool call's block: MarkdownTokens draws it «…-tc», StructuredOutputRenderer (an answer with
+  // `output` items) «…-tool-call» (live 2026-11-30: the latter escaped every rule and stayed open).
+  var STEPS = "[id$='-tc'], [id$='-tool-call']";
+  // A group of them: «…-detail-group» there, «…-detail-group-N» here.
+  function isGroup(node) { return !!node && /-detail-group(?:-\d+)?$/.test(node.id || ""); }
 
   function chatId() {
     var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
@@ -2689,11 +2694,11 @@
     css.id = "earendel-transcript-style";
     css.textContent = [
       "html:not([data-earendel-panels=right])[data-earendel-transcript=normal] .earendel-reasoning:not(:has(.shimmer)){display:none!important}",
-      "[id$='-tc'] .rounded-2xl.space-y-2:not(:has(*)){display:none!important}",
-      "[id$='-tc'][data-earendel-empty] > [role=button]{pointer-events:none;cursor:default}",
-      "[id$='-tc'][data-earendel-empty] > [role=button] > div > div:last-child{display:none!important}",
-      "html[data-earendel-panels=right] #messages-container .chat-assistant :is([id$='-tc'],.earendel-activity-block,.earendel-diff,.earendel-live-status){display:none!important}",
-      "html[data-earendel-panels=right] #messages-container .chat-assistant [id$='-detail-group'] > div:first-child > button[aria-expanded][aria-label]{display:none!important}",
+      ":is([id$='-tc'],[id$='-tool-call']) .rounded-2xl.space-y-2:not(:has(*)){display:none!important}",
+      ":is([id$='-tc'],[id$='-tool-call'])[data-earendel-empty] > [role=button]{pointer-events:none;cursor:default}",
+      ":is([id$='-tc'],[id$='-tool-call'])[data-earendel-empty] > [role=button] > div > div:last-child{display:none!important}",
+      "html[data-earendel-panels=right] #messages-container .chat-assistant :is([id$='-tc'],[id$='-tool-call'],.earendel-activity-block,.earendel-diff,.earendel-live-status){display:none!important}",
+      "html[data-earendel-panels=right] #messages-container .chat-assistant [id*='-detail-group'] > div:first-child > button[aria-expanded][aria-label]{display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning > button{display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning:not(.earendel-reasoning-open) > :not(button){display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant:has(.earendel-live-line) :has(> .status-description){display:none!important}",
@@ -2745,12 +2750,12 @@
 
   function blocks(root) {
     var found = [];
-    var groups = root.querySelectorAll("[id$='-detail-group']");
+    var groups = Array.prototype.filter.call(root.querySelectorAll("[id]"), isGroup);
     for (var i = 0; i < groups.length; i++) {
       var head = groups[i].querySelector("button[aria-expanded]");
       if (head) found.push({key: groups[i].id, kind: "group", head: head, open: head.getAttribute("aria-expanded") === "true"});
     }
-    var steps = root.querySelectorAll("[id$='-tc']");
+    var steps = root.querySelectorAll(STEPS);
     for (var j = 0; j < steps.length; j++) {
       var line = header(steps[j]);
       if (!line) continue;
@@ -2787,10 +2792,11 @@
   var byPerson = {};
   var driving = false;
   function toolBlock(target) {
-    var step = target.closest("[id$='-tc']");
+    var step = target.closest(STEPS);
     var line = step && header(step);
     if (line && line.contains(target)) return {id: step.id, open: !!step.querySelector(".rounded-2xl.space-y-2")};
-    var group = target.closest("[id$='-detail-group']");
+    var group = target;
+    while (group && !isGroup(group)) group = group.parentElement;
     var head = group && group.querySelector("button[aria-expanded]");
     if (head && head.contains(target)) return {id: group.id, open: head.getAttribute("aria-expanded") === "true"};
     return null;
@@ -3180,11 +3186,11 @@
       liveLine(message, answer, chat, rendered[rendered.length - 1] === message);
       var job = jobBlock(message);
       if (job && job.holder) job.holder.classList.add("earendel-activity-block");
-      var activity = message.querySelectorAll("[id$='-tc'], .earendel-activity-block, .earendel-diff");
+      var activity = message.querySelectorAll("[id$='-tc'], [id$='-tool-call'], .earendel-activity-block, .earendel-diff");
       var link = message.querySelector(".earendel-history-link");
       if (!activity.length) { if (link) link.remove(); return; }
       // When the host wrote its tally before the tool group, use that summary as the link.
-      var firstTool = message.querySelector("[id$='-tc']");
+      var firstTool = message.querySelector("[id$='-tc'], [id$='-tool-call']");
       var tally = firstTool && Array.from(message.querySelectorAll("p")).find(function (line) {
         return /^(?:Reads?|Changes?|Changed|Creates?|Created|Runs?|Ran|Makes?|Made|Tries|Tried|Legge|Modifica|Crea|Esegue|Fa|Prova|Ha (?:letto|modificato|creato|eseguito|fatto|provato)) \d+ (?:files?|comand[oi]|commands?|checks?|controll[oi]|pages?|pagin[ae]|web search|ricerc|time|volt)/i.test(line.textContent.trim()) &&
                !!(firstTool.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_PRECEDING);
@@ -3209,7 +3215,7 @@
       var running = !!live && rendered[rendered.length - 1] === message && !job;
       var hidden = false;
       if (running) {
-        var count = message.querySelectorAll("[id$='-tc']").length;
+        var count = message.querySelectorAll("[id$='-tc'], [id$='-tool-call']").length;
         hidden = !count;
         var counted = count === 1 ? t("1 passo") : t("{{n}} passi", {n: count});
         if (count && link.textContent !== counted) link.textContent = counted;
@@ -3255,7 +3261,7 @@
     if (location.pathname !== "/c/" + chat) return "";
     var message = messageID && document.getElementById(messageID);
     if (message && message.closest("#messages-container")) {
-      var nodes = Array.from(message.querySelectorAll("[id$='-tc'], .earendel-activity-block, .earendel-diff"));
+      var nodes = Array.from(message.querySelectorAll("[id$='-tc'], [id$='-tool-call'], .earendel-activity-block, .earendel-diff"));
       // A diff inside the job's closed block is read with the block, once.
       nodes = nodes.filter(function (node) { return !nodes.some(function (other) { return other !== node && other.contains(node); }); });
       nodes.forEach(function (node) {
