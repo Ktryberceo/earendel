@@ -779,6 +779,13 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
                     }
                 }
                 let has_receipts = !fc::receipts(&message).is_empty();
+                // A format the tool does not write is said as the answer, with what it can make.
+                if let Some(refusal) = (!skill && !has_receipts).then(|| fc::format_refusal(&message)).flatten() {
+                    let decided = json!({"outcome": "fallita", "text": refusal, "accept": false, "wait": false, "replaced": true});
+                    apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                    line(step);
+                    return Ok(());
+                }
                 if has_receipts || step >= 2 || (skill && tool_result) {
                     if skill {
                         if let Some(trace) = turn.trace() {

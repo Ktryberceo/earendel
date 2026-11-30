@@ -44,7 +44,7 @@ fn literal_colon() -> &'static Re {
 }
 
 fn format_re() -> &'static Re {
-    pyre!(r"\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b", I)
+    pyre!(r"\b(pdf|csv|txt|md|json|html|docx|xlsx|pptx|epub|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b", I)
 }
 
 fn content_start() -> &'static Re {
@@ -286,6 +286,24 @@ fn output_value(value: &Value) -> Option<Value> {
     }
 }
 
+/// The answer of a write_file call that refused the file's format for good (`{"ok": false, "refused":
+/// "format", "message": …}`, scripts/write_file_tool.py): the person reads it as the answer, not a generic
+/// failure, and no retry is asked (live test 2026-11-30, item 17: «Make an EPUB…» ended «could not create a
+/// verified attachment» without saying what could be made).
+pub fn format_refusal(message: &Value) -> Option<String> {
+    list(get(message, "output")).iter().rev().find_map(|item| {
+        if !item.is_object() || get(item, "type").as_str() != Some("function_call_output") {
+            return None;
+        }
+        let value = output_value(get(item, "output"))?;
+        (get(&value, "ok") == &Value::Bool(false) && get(&value, "operation").as_str() == Some("write_file")
+            && get(&value, "refused").as_str() == Some("format"))
+            .then(|| get(&value, "message").as_str().map(str::to_string))
+            .flatten()
+            .filter(|m| !m.trim().is_empty())
+    })
+}
+
 /// Only fixed structured writer errors; never persist provider exception text.
 pub fn skill_tool_error(message: &Value) -> Option<String> {
     for item in list(get(message, "output")) {
@@ -341,9 +359,9 @@ pub const WEB_FILE_NOTE: &str = "La richiesta nomina una pagina, un sito o il we
 pub const WEB_FILE_NOTE_EN: &str = "The request names a page, a site or the web: read them first with fetch_url or search_web, then call write_file with the content.";
 
 /// Formats that look like a domain's ending in «nome.pdf»: a file name, not a site.
-const NOT_DOMAINS: [&str; 22] = [
+const NOT_DOMAINS: [&str; 23] = [
     "pdf", "csv", "txt", "md", "json", "html", "htm", "docx", "xlsx", "pptx", "doc", "xls", "py", "js", "ts", "css", "xml", "yaml",
-    "yml", "sh", "swift", "rs",
+    "yml", "sh", "swift", "rs", "epub",
 ];
 
 /// The request names a web page to read: a URL, a domain («earendel.io»), the web or a site. A file
@@ -604,6 +622,23 @@ mod tests {
         assert!(told.contains("formato chiesto") && told.contains("stesso nome"), "{told}");
         assert!(!FILE_FAILURE.contains("verificat") && !FILE_FAILURE.contains("Scrivania"), "{FILE_FAILURE}");
         assert!(FILE_INSTRUCTION_EN.contains("format asked for"));
+    }
+
+    #[test]
+    fn an_epub_request_names_its_suffix() {
+        let r = Routes::new();
+        assert_eq!(requested_file(&user("Make an EPUB of a three-chapter short story about a lighthouse."), &r).unwrap()["suffix"], ".epub");
+    }
+
+    #[test]
+    fn a_refused_format_is_the_answer() {
+        let refused = json!({"output": [
+            {"type": "function_call", "name": "write_file", "call_id": "c1"},
+            {"type": "function_call_output", "call_id": "c1", "status": "completed",
+             "output": "{\"ok\": false, \"operation\": \"write_file\", \"refused\": \"format\", \"message\": \"I did not create the file: .sqlite…\"}"}]});
+        assert_eq!(format_refusal(&refused).as_deref(), Some("I did not create the file: .sqlite…"));
+        let other = json!({"output": [{"type": "function_call_output", "output": "I did not create the file: the complete content is missing."}]});
+        assert_eq!(format_refusal(&other), None);
     }
 
     #[test]

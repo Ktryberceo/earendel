@@ -1554,6 +1554,7 @@ pub fn asks_for_a_document(text: &str) -> Option<&'static str> {
             "csv" => "csv",
             "pptx" | "powerpoint" | "slides" | "diapositive" | "presentation" => "pptx",
             "txt" => "txt",
+            "epub" | "ebook" => "epub",
             "markdown" => "md",
             "text" if next == "file" => "txt",
             "testo" if i >= 2 && words[i - 1] == "di" && words[i - 2] == "file" => "txt",

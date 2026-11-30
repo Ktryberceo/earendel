@@ -131,6 +131,89 @@ class FormatTests(unittest.TestCase):
                     writer.prepare(name, DECK)
                 self.assertIn('PDF', str(refused.exception))
 
+    def test_binary_formats_without_a_writer_are_never_text_under_their_name(self):
+        """Live test 2026-11-30, item 17 (defect 16): Markdown was saved as `the-lantern.epub`, which no
+        reader opens. A binary format the tool has no writer for is refused with what it can make and
+        that such a file is made by running a short program; text formats stay written as given."""
+        for name in ('a.mp3', 'a.mp4', 'a.gif', 'a.png', 'a.jpg', 'a.sqlite', 'a.db', 'a.zip', 'a.tar',
+                     'a.wav', 'a.webp', 'a.mobi', 'a.bin'):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError) as refused:
+                    writer.prepare(name, DECK)
+                said = str(refused.exception)
+                self.assertIn('PDF', said)
+                self.assertIn('EPUB', said)
+                self.assertIn('programma', said)
+        for name in ('a.tex', 'a.sql', 'a.yaml', 'a.xml', 'a.ini', 'a.toml', 'a.sh', 'a.html', 'a.css', 'a.js', 'a.json',
+                     'a.svg', 'a.srt', 'a.vtt', 'a.ics', 'a.vcf', 'a.bib', 'a.rs', 'a.go', 'a.Makefile', 'Dockerfile'):
+            with self.subTest(name=name):
+                self.assertEqual(writer.prepare(name, 'x = 1\n')[1], b'x = 1\n')
+
+
+STORY = """# The Lantern
+
+## Chapter 1: The Keeper's Hour
+Elias climbed the **hundred** steps at dusk.
+
+The lamp waited, *cold* & silent <as ever>.
+
+## Chapter 2: The Storm
+- Wind
+- Rain
+
+## Chapter 3: Morning
+The ship came home.
+"""
+
+
+class EpubTests(unittest.TestCase):
+    """Live test 2026-11-30, item 17: «Make an EPUB of a three-chapter short story about a lighthouse» gave
+    2,440 bytes of Markdown named `.epub` (`unzip`: not a zip). The tool writes a real EPUB 3, checked here by
+    reading the bytes back with zipfile and ElementTree, not with the writer's own code."""
+
+    def setUp(self):
+        self.name, self.payload = writer.prepare('the-lantern.epub', STORY)
+        self.archive = zipfile.ZipFile(io.BytesIO(self.payload))
+
+    def test_the_container_is_an_epub_zip_with_the_mimetype_first_and_stored(self):
+        first = self.archive.infolist()[0]
+        self.assertEqual(first.filename, 'mimetype')
+        self.assertEqual(first.compress_type, zipfile.ZIP_STORED)
+        self.assertEqual(self.archive.read('mimetype'), b'application/epub+zip')
+        self.assertEqual(self.payload[30:38], b'mimetype')
+        self.assertIsNone(self.archive.testzip())
+
+    def test_the_package_lists_every_chapter_in_order_and_each_is_xhtml_with_its_text(self):
+        import xml.etree.ElementTree as ET
+        container = ET.fromstring(self.archive.read('META-INF/container.xml'))
+        ns = {'c': 'urn:oasis:names:tc:opendocument:xmlns:container', 'o': 'http://www.idpf.org/2007/opf',
+              'x': 'http://www.w3.org/1999/xhtml', 'dc': 'http://purl.org/dc/elements/1.1/'}
+        opf_path = container.find('c:rootfiles/c:rootfile', ns).get('full-path')
+        opf = ET.fromstring(self.archive.read(opf_path))
+        base = opf_path.rsplit('/', 1)[0] + '/' if '/' in opf_path else ''
+        self.assertEqual(opf.get('version'), '3.0')
+        self.assertEqual(opf.find('o:metadata/dc:title', ns).text, 'The Lantern')
+        self.assertTrue(opf.find('o:metadata/dc:identifier', ns).text)
+        self.assertTrue(opf.find('o:metadata/dc:language', ns).text)
+        items = {i.get('id'): i for i in opf.findall('o:manifest/o:item', ns)}
+        self.assertTrue(any('nav' in (i.get('properties') or '') for i in items.values()))
+        spine = [items[r.get('idref')].get('href') for r in opf.findall('o:spine/o:itemref', ns)]
+        texts = []
+        for href in spine:
+            page = ET.fromstring(self.archive.read(base + href))
+            texts.append(''.join(page.find('x:body', ns).itertext()))
+        chapters = [t for t in texts if 'Chapter' in t]
+        self.assertEqual(len(chapters), 3)
+        self.assertIn("Chapter 1: The Keeper's Hour", chapters[0])
+        self.assertIn('Elias climbed the hundred steps at dusk.', chapters[0])
+        self.assertIn('cold & silent <as ever>', chapters[0])
+        self.assertNotIn('**', chapters[0])
+        self.assertIn('Wind', chapters[1])
+        self.assertIn('The ship came home.', chapters[2])
+        nav = next(i for i in items.values() if 'nav' in (i.get('properties') or ''))
+        links = ET.fromstring(self.archive.read(base + nav.get('href'))).findall('.//x:a', ns)
+        self.assertEqual([a.text for a in links][-3:], ["Chapter 1: The Keeper's Hour", 'Chapter 2: The Storm', 'Chapter 3: Morning'])
+
 
 # Live 2026-11-30 (output/prova-dal-vivo-2026-11-30, item 2): the model wrote «**Total due: EUR 292.80**»
 # and a Markdown table; the PDF had the total in the regular face and the table as words in one line.
@@ -418,6 +501,17 @@ class ResultTests(unittest.IsolatedAsyncioTestCase):
                                                      __metadata__={'message_id': 'reply'})
         self.assertIn('PDF', result)
         self.assertIn('PowerPoint', result)
+
+
+class FormatRefusalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_binary_format_is_a_final_refusal_the_host_can_show(self):
+        writer.WRITTEN.clear()
+        writer.IN_FLIGHT.clear()
+        result = json.loads(await writer.Tools().write_file('library.sqlite', 'CREATE TABLE books (id INTEGER);',
+                                                            __user__={'id': 'user'}, __metadata__={'message_id': 'reply'}))
+        self.assertEqual((result['ok'], result['operation'], result['refused']), (False, 'write_file', 'format'))
+        self.assertIn('.sqlite', result['message'])
+        self.assertIn('EPUB', result['message'])
 
 
 class ReplaceTests(unittest.IsolatedAsyncioTestCase):

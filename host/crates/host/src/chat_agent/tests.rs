@@ -1218,3 +1218,12 @@ fn a_picture_arc_made_is_not_an_image_the_person_attached() {
     let attached = json!([{"role": "user", "content": "What does this sign say?", "files": [{"type": "image", "url": "data:image/png;base64,AAAA"}]}]);
     assert!(carries_images(&body, Some(&attached)));
 }
+
+/// Live test 2026-11-30, item 17: «Make an EPUB…» waited on the classifier; the file tool now writes a real
+/// EPUB, so the request is the file path by rule, with its format.
+#[test]
+fn an_epub_asked_for_is_the_file_path_with_its_format() {
+    assert_eq!(asks_for_a_document("Make an EPUB of a three-chapter short story about a lighthouse."), Some("epub"));
+    assert_eq!(asks_for_a_document("Crea un ebook in formato EPUB con tre capitoli"), Some("epub"));
+    assert_eq!(asks_for_a_document("What is an EPUB file?"), None);
+}

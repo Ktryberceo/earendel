@@ -148,7 +148,7 @@ WEB_FILE_NOTE_EN = ('The request names a page, a site or the web: read them firs
                     'then call write_file with the content.')
 _WEB_WORDS = {'web', 'website', 'sito', 'online', 'internet', 'cercalo', 'cercala', 'cerca', 'search', 'url', 'link'}
 _NOT_DOMAINS = {'pdf', 'csv', 'txt', 'md', 'json', 'html', 'htm', 'docx', 'xlsx', 'pptx', 'doc', 'xls', 'py', 'js', 'ts',
-                'css', 'xml', 'yaml', 'yml', 'sh', 'swift', 'rs'}
+                'css', 'xml', 'yaml', 'yml', 'sh', 'swift', 'rs', 'epub'}
 
 
 def names_web_source(text):
@@ -191,7 +191,7 @@ def file_instruction(contract):
     if earendel_english():
         return SKILL_FILE_INSTRUCTION_EN if contract.get('skill_id') else FILE_INSTRUCTION_EN.format(**contract)
     return SKILL_FILE_INSTRUCTION if contract.get('skill_id') else FILE_INSTRUCTION.format(**contract)
-_FORMAT = re.compile(r'\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b', re.I)
+_FORMAT = re.compile(r'\b(pdf|csv|txt|md|json|html|docx|xlsx|pptx|epub|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b', re.I)
 _CONTENT_START = re.compile(
     r'\b(?:contenente|contenenti|containing|con\s+(?:(?:il|questo|seguente)\s+)?testo|'
     r'with\s+(?:(?:the|this|following)\s+)?text)\b', re.I)
