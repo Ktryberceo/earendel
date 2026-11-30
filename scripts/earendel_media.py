@@ -104,12 +104,19 @@ def ocr_pages(path, pages):
 def pdf_fields(page):
     """AcroForm values live in widget annotations, outside a page's text stream."""
     lines = []
-    for reference in page.get('/Annots') or []:
+    annotations = page.get('/Annots') or []
+    if hasattr(annotations, 'get_object'):
+        annotations = annotations.get_object()
+    if not isinstance(annotations, (tuple, list)):
+        return lines
+    for reference in annotations:
         widget = reference.get_object()
-        if widget.get('/Subtype') != '/Widget':
+        if not isinstance(widget, dict) or widget.get('/Subtype') != '/Widget':
             continue
         parent = widget.get('/Parent')
         parent = parent.get_object() if parent else {}
+        if not isinstance(parent, dict):
+            parent = {}
         name = widget.get('/T', parent.get('/T'))
         value = widget.get('/V', parent.get('/V'))
         if name is not None and value is not None:

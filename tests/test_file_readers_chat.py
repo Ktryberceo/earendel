@@ -149,6 +149,8 @@ class HostReads(unittest.TestCase):
         page = {'/Annots': [types.SimpleNamespace(get_object=lambda: {
             '/Subtype': '/Widget', '/T': 'Subscriber', '/V': 'FORM-716'})]}
         self.assertEqual(media.pdf_fields(page), ['Subscriber: FORM-716'])
+        indirect = {'/Annots': types.SimpleNamespace(get_object=lambda: page['/Annots'])}
+        self.assertEqual(media.pdf_fields(indirect), ['Subscriber: FORM-716'])
         with self.assertRaisesRegex(ValueError, 'binary'):
             media.checked_text('abc\0def')
         self.assertEqual(media.checked_text('Café'), 'Café')
