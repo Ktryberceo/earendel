@@ -93,7 +93,7 @@ class SessionRenameDelete(unittest.TestCase):
         delete = window[window.index('private func deleteSession'):]
         delete = delete[:delete.index('\n    }\n')]
         self.assertLess(delete.index('ConfirmAction.ask('), delete.index('"DELETE", "/api/v1/chats/'), 'asks before deleting')
-        self.assertIn('self.tabs.forget(chat)', delete)
+        self.assertIn('.forget(chat)', delete)  # the tab of the deleted session goes, through the one place that changes the shown chat
         rename = window[window.index('private func renameSession'):]
         rename = rename[:rename.index('\n    }\n')]
         self.assertIn('renamedTitle(field.stringValue, current: current)', rename)
