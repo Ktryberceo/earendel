@@ -433,6 +433,11 @@ pub struct Request<'a> {
     /// stopped, never one still printing or computing). None: no such stop. The result's reason is
     /// then [`IDLE_STOPPED`].
     pub idle_limit: Option<f64>,
+    /// Stop a test run that printed its final summary ([`final_test_summary`]) and has then printed
+    /// nothing and used no CPU for this many seconds: its work is done, and what keeps it alive is
+    /// something its tests left open. The result is the summary's verdict, with
+    /// [`AFTER_SUMMARY_NOTE`] after its stderr and the reason [`STOPPED_AFTER_SUMMARY`].
+    pub summary_stop: Option<f64>,
     /// The loopback port of the registry proxy ([`crate::registry_proxy`]) when this run's pip, npm
     /// and cargo download from the official registries; `None`: the offline mirror only. The
     /// policy must allow the same port ([`crate::registry_proxy::policy_lines`]).
@@ -441,6 +446,48 @@ pub struct Request<'a> {
 
 /// The reason of a run stopped by [`Request::idle_limit`].
 pub const IDLE_STOPPED: &str = "idle_stopped";
+
+/// The reason of a run stopped by [`Request::summary_stop`].
+pub const STOPPED_AFTER_SUMMARY: &str = "stopped_after_summary";
+
+/// What the model reads after a run stopped by [`Request::summary_stop`] (founder, 2026-11-30).
+pub const AFTER_SUMMARY_NOTE: &str = "earendel: the test run printed its summary and then did not exit by itself, so the host stopped it; this usually means a test left something open (a server not closed, a timer, a connection or a child process): close it in the test's teardown so the run ends on its own.";
+
+/// The verdict of the last test summary in `text`, as the runners print it at their end: `Some(true)`
+/// when it reports a failure, `Some(false)` when it reports only passes, `None` when there is none
+/// (jest «Tests: 2 passed, 2 total», vitest «Tests  2 passed (2)», node «ℹ fail 0», mocha
+/// «2 passing», pytest «2 passed in 0.1s», unittest «Ran 2 tests» then «OK», cargo «test result: ok.»).
+pub fn final_test_summary(text: &str) -> Option<bool> {
+    let mut verdict = None;
+    let mut ran_unittest = false;
+    for line in text.lines() {
+        let l = line.trim().trim_matches('=').trim();
+        let words: Vec<&str> = l.split_whitespace().collect();
+        let failed = l.contains("failed") || l.contains("FAILED");
+        if l.starts_with("Tests:") && l.ends_with("total") {
+            verdict = Some(failed);
+        } else if words.first() == Some(&"Tests") && l.ends_with(')') && (l.contains("passed") || l.contains("failed")) {
+            verdict = Some(failed);
+        } else if matches!(words.as_slice(), ["\u{2139}" | "#", "fail", n] if n.parse::<u64>().is_ok()) {
+            verdict = Some(words[2] != "0");
+        } else if words.len() >= 2 && words[0].parse::<u64>().is_ok() && words[1] == "passing" {
+            verdict = Some(false);
+        } else if words.len() >= 2 && words[0].parse::<u64>().is_ok() && words[1] == "failing" {
+            verdict = Some(true);
+        } else if words.len() >= 4 && words[0].parse::<u64>().is_ok() && (l.contains(" passed") || l.contains(" failed") || l.contains(" error")) && words.contains(&"in") {
+            verdict = Some(failed || l.contains(" error"));
+        } else if words.first() == Some(&"Ran") && words.get(2).is_some_and(|w| w.starts_with("test")) {
+            ran_unittest = true;
+        } else if ran_unittest && (l == "OK" || l.starts_with("OK (")) {
+            verdict = Some(false);
+        } else if ran_unittest && l.starts_with("FAILED (") {
+            verdict = Some(true);
+        } else if l.starts_with("test result: ") {
+            verdict = Some(!l.starts_with("test result: ok."));
+        }
+    }
+    verdict
+}
 
 impl<'a> Request<'a> {
     pub fn new(
@@ -472,6 +519,7 @@ impl<'a> Request<'a> {
             cargo_config: None,
             open: false,
             idle_limit: None,
+            summary_stop: None,
             registries: None,
         }
     }
@@ -815,6 +863,8 @@ impl Sandbox {
         let mut last_activity = sample();
         let mut active_at = Instant::now();
         let mut idle_stopped = false;
+        let summary_quiet = request.summary_stop.filter(|l| l.is_finite() && *l > 0.0).map(Duration::from_secs_f64);
+        let mut summary_stopped = None;
         let (exited, cancelled, aborted) = {
             let mut state = wake.state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
@@ -833,6 +883,12 @@ impl Sandbox {
                     } else if now.duration_since(active_at) >= limit {
                         idle_stopped = true;
                         break (false, false, false);
+                    } else if summary_quiet.is_some_and(|quiet| now.duration_since(active_at) >= quiet) {
+                        // A test run whose summary is out and which then sits still: its work is done.
+                        if let Some(failed) = final_test_summary(&drains.tail()) {
+                            summary_stopped = Some(failed);
+                            break (false, false, false);
+                        }
                     }
                 }
                 let remaining = match deadline {
@@ -902,6 +958,14 @@ impl Sandbox {
         if idle_stopped {
             result.reason = Some(IDLE_STOPPED);
         }
+        if summary_stopped.is_some() {
+            result.reason = Some(STOPPED_AFTER_SUMMARY);
+            if !result.stderr.is_empty() && !result.stderr.ends_with('\n') {
+                result.stderr.push('\n');
+            }
+            result.stderr.push_str(AFTER_SUMMARY_NOTE);
+            result.stderr.push('\n');
+        }
         if let Some(note) = (!request.open).then(|| limit_note(code, cpu_limit(request.timeout), request.file_limit, shell_line(&request.argv), &result.stderr)).flatten() {
             if !result.stderr.is_empty() && !result.stderr.ends_with('\n') {
                 result.stderr.push('\n');
@@ -914,6 +978,11 @@ impl Sandbox {
             && !result.cancelled
             && !result.timed_out
             && result.reason != Some("output_held_by_child");
+        // Stopped after its summary: the summary is the verdict, not the signal that ended it.
+        if let Some(failed) = summary_stopped {
+            result.ok = !failed && !result.cancelled;
+            result.timed_out = false;
+        }
         Ok(result)
     }
 }
@@ -1179,6 +1248,8 @@ struct Drains {
     wake: OwnedFd,
     /// Every byte read from stdout and stderr so far (the idle stop's output activity).
     seen: Arc<std::sync::atomic::AtomicUsize>,
+    /// The last bytes of output, both streams in the order read (the stop after a test summary).
+    recent: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Drains {
@@ -1193,10 +1264,12 @@ impl Drains {
         let (sender, done) = mpsc::channel();
         let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = seen.clone();
+        let recent = Arc::new(Mutex::new(Vec::new()));
+        let kept = recent.clone();
         let thread = std::thread::Builder::new()
             .name("earendel-exec-io".into())
             .spawn(move || {
-                let result = pump(out_r, err_r, input, wake_r, live, &counter);
+                let result = pump(out_r, err_r, input, wake_r, live, &counter, &kept);
                 let _ = sender.send(());
                 result
             })?;
@@ -1205,7 +1278,13 @@ impl Drains {
             done,
             wake: wake_w,
             seen,
+            recent,
         })
+    }
+
+    /// The last output read, as text.
+    fn tail(&self) -> String {
+        String::from_utf8_lossy(&self.recent.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
     }
 
     /// The bytes of output read so far.
@@ -1229,6 +1308,7 @@ fn pump(
     wake_r: OwnedFd,
     live: Option<LiveOutput>,
     seen: &std::sync::atomic::AtomicUsize,
+    recent: &Mutex<Vec<u8>>,
 ) -> (Option<String>, Option<String>) {
     let mut outputs = [
         (Some(out_r), Capture::default()),
@@ -1283,6 +1363,12 @@ fn pump(
                         Ok(n) => {
                             seen.fetch_add(n, Ordering::SeqCst);
                             capture.push(&buffer[..n]);
+                            {
+                                let mut kept = recent.lock().unwrap_or_else(|e| e.into_inner());
+                                kept.extend_from_slice(&buffer[..n]);
+                                let excess = kept.len().saturating_sub(16 * 1024);
+                                kept.drain(..excess);
+                            }
                             if let Some(live) = &live {
                                 live.lock().unwrap_or_else(|e| e.into_inner()).push(&buffer[..n]);
                             }

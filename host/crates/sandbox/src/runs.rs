@@ -1156,6 +1156,8 @@ except (SyntaxError, ValueError) as e:
             }
             let mut request = Request::new(command, policy, &step_private, remaining);
             request.idle_limit = Some(self.idle_stop_s);
+            // The open terminal's test runs end at their summary when something keeps them alive.
+            request.summary_stop = open.then_some(SUMMARY_QUIET_S);
             request.registries = registries;
             request.cancel = self.stop_events(cancel);
             request.sweep = if children && !open { Sweep::Homes } else { Sweep::No };
@@ -1691,6 +1693,7 @@ except (SyntaxError, ValueError) as e:
         request.open = open;
         request.leased_listen = !open;
         request.idle_limit = Some(self.idle_stop_s);
+        request.summary_stop = open.then_some(SUMMARY_QUIET_S);
         let outcome = self.execute(request)?;
         let mut result = Report {
             artifacts: Some(Vec::new()),
@@ -2077,6 +2080,10 @@ pub(crate) enum Slot {
 }
 
 /// Where cargo runs: the copy of the package, and its target folder (both under build/).
+/// How long a test run at the open level may sit silent and idle after its final summary before the
+/// host ends it ([`crate::exec::Request::summary_stop`]).
+pub const SUMMARY_QUIET_S: f64 = 10.0;
+
 pub const CARGO_DIR: &str = "cargo";
 pub const CARGO_TARGET: &str = "cargo-target";
 
