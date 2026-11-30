@@ -672,7 +672,13 @@ pub fn prime_router_in_background() {
     }
     std::thread::spawn(|| {
         let started = monotonic();
-        let outcome = prime_router(&mut OllamaHttp::new(&ollama_url()));
+        let base = ollama_url();
+        let request = crate::resident_model::io::HttpRequest::get(format!("{base}/api/ps"), 3.0);
+        let ready = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request);
+        if !ready.is_ok_and(|ps| router_may_prime(&ps)) {
+            return;
+        }
+        let outcome = prime_router(&mut OllamaHttp::new(&base));
         let said = outcome.map_or_else(|e| format!("not primed: {e:?}"), |()| "primed".to_string());
         eprintln!("[earendel-host] classifier prompt on {ROUTER_MODEL}: {said} in {:.1} s", monotonic() - started);
     });
@@ -720,6 +726,9 @@ fn kept_forever(expires_at: &Value) -> bool {
 /// smaller one). A chat model kept only for a while could be unloaded for it and loaded again for
 /// the answer.
 pub fn router_may_prime(reply: &[u8]) -> bool {
+    if one_model_in_ps(reply) {
+        return false;
+    }
     let Some(models) = serde_json::from_slice::<Value>(reply).ok().and_then(|v| v["models"].as_array().cloned()) else { return false };
     let name = |e: &Value| e["name"].as_str().or(e["model"].as_str()).unwrap_or("").to_string();
     router_in_ps(reply)
@@ -773,11 +782,18 @@ pub fn reprime_after_job_in_background(jobs_open: fn() -> usize) {
     std::thread::spawn(move || {
         let started = monotonic();
         let base = ollama_url();
+        // A classifier sharing the working model would displace its conversation from the
+        // only slot even when the engine reports that the working model is kept forever.
+        let mut http = OllamaHttp::new(&base);
+        if http.one_model() {
+            REPRIMING.store(false, Ordering::SeqCst);
+            return;
+        }
         let mut may_prime = || {
             let request = crate::resident_model::io::HttpRequest::get(format!("{base}/api/ps"), 3.0);
             crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| router_may_prime(&r))
         };
-        let mut prime = || prime_router(&mut OllamaHttp::new(&ollama_url()));
+        let mut prime = || prime_router(&mut http);
         let mut sleep = |s: f64| std::thread::sleep(std::time::Duration::from_secs_f64(s));
         let primed = reprime_after_job(&jobs_open, &mut may_prime, &mut prime, &mut sleep, REPRIME_WAIT_S, REPRIME_POLL_S);
         let said = if primed { "primed again" } else { "not primed (a job opened, or Light would have unloaded a chat model)" };
@@ -1092,7 +1108,7 @@ pub fn asks_to_make(text: &str) -> bool {
     // A document asked for (a PDF, a spreadsheet) is a file, not a program.
     let document = words.iter().any(|w| matches!(w.as_str(), "pdf" | "xlsx" | "excel" | "docx" | "word" | "pptx" | "csv" | "foglio"))
         && !words.iter().any(|w| matches!(w.as_str(), "script" | "programma" | "app" | "applicazione" | "program" | "tool" | "strumento"));
-    made && !answer_only && !document
+    !answer_only && ((made && !document) || di::single_source_request(text))
 }
 
 /// Prepositions that, between a make verb and a thing, tie the thing to something else («per la
@@ -1605,8 +1621,9 @@ pub fn route_request(
         // to copy, and a follow-up «non funziona…» changed a copy the person never saw).
         // With attachments the classifier still decides (a script on the person's file may be a command).
         if !carries_images(body, history) && crate::chat_commands::attachments(body)?.is_empty() {
-            let followup = if asks_to_make(&current) { None } else { project_followup(body, &current, history, routes)? };
-            if asks_to_make(&current) || followup.is_some() {
+            let make = asks_to_make(&current);
+            let followup = if make { None } else { project_followup(body, &current, history, routes)? };
+            if make || followup.is_some() {
                 let mut route = empty_action("develop");
                 // No classifier reads a rule-routed request: a native window it asks for is said here.
                 route.insert("graphical".into(), json!(di::asks_for_window(&current)));

@@ -300,11 +300,20 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
     model = body.get("model")
     found = {"reading": False, "partial": False}
     seen = {}
+    # Group references without retaining the extracted contents of every upload in memory.
+    attachments = {}
     for group in file_groups(body):
         for index, item in enumerate(group):
-            if not isinstance(item, dict) or item.get("type") != "file":
+            if isinstance(item, dict) and item.get("type") == "file":
+                file_id = item.get("id")
+                attachments.setdefault(file_id if isinstance(file_id, str) else None, []).append((group, index))
+    for file_id, positions in attachments.items():
+        record = await lookup(file_id) if file_id else None
+        cards = {}
+        for group, index in positions:
+            item = group[index]
+            if item.get("type") != "file":  # The body and metadata can share the same list.
                 continue
-            record = await lookup(item.get("id")) if item.get("id") else None
             content = record.get("content", "") if isinstance(record, dict) else None
             original = record.get("original") if isinstance(record, dict) else None
             name = item.get("name") or (record.get("name") if isinstance(record, dict) else "") or ""
@@ -315,12 +324,16 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
                 # query_table over every row (docs/design/big-tables.md); never its rows in the prompt.
                 # At most CARD_WAIT_S: past it the stored first lines go, and query_table finds the
                 # copy the host goes on preparing.
-                card = await asyncio.to_thread(HOST_TABLE or _card, record["path"], name)
+                first = name not in cards
+                if first:
+                    cards[name] = await asyncio.to_thread(HOST_TABLE or _card, record["path"], name)
+                card = cards[name]
                 if isinstance(card, dict) and card.get("ok") and card.get("card_text"):
                     group[index] = {"type": "text", "name": name, "content": card["card_text"], "context": "full",
                                     FILE_ID_KEY: item.get("id")}
-                    found["cards"] = found.get("cards", 0) + 1
-                    found.setdefault("card_texts", []).append(card["card_text"])
+                    if first:
+                        found["cards"] = found.get("cards", 0) + 1
+                        found.setdefault("card_texts", []).append(card["card_text"])
                     continue
                 if isinstance(card, dict) and card.get("ok") is False:
                     # The host could not prepare it: the person reads why, and no figure is given.
@@ -328,7 +341,8 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
                     print(f"[earendel] table not prepared: {card.get('reason')}: {reason}", file=sys.stderr, flush=True)
                     group[index] = {"type": "text", "name": name, "content": f"{say(UNPREPARED_LINE)}: {reason}", "context": "full",
                                     FILE_ID_KEY: item.get("id")}
-                    found.setdefault("unprepared", []).append(reason)
+                    if first:
+                        found.setdefault("unprepared", []).append(reason)
                     continue
             if earendel_tabular is not None and isinstance(original, str) and earendel_tabular.delimiter(original):
                 if item.get("id") not in seen:

@@ -510,6 +510,21 @@ fn unsupported() -> &'static Re {
                   r"(?:\b(?:golang|java|kotlin|swift|ruby|php)\b|\bc(?:\+\+|#))\s+(?:program\w*|app\w*|script|tool|cli|library|server|game|project)\b"), I)
 }
 
+/// An explicit request to create one script or source file. Match the object being created:
+/// reading one input file, or asking for a document file, says nothing about the project scope.
+pub fn single_source_request(request: &str) -> bool {
+    let pattern = pyre!(concat!(
+        r"^\s*(?:(?:please\s+)?(?:write|create|make|build|generate)\s+(?:me\s+)?(?:a\s+single|one)\s+",
+        r"((?:[\w.+#-]+\s+)?(?:script|file))(?:[.,:;!?]|$|\s+(?:that|which|to|named|called|for)\b)|",
+        r"(?:scrivi(?:mi)?|crea(?:mi)?|genera(?:mi)?)\s+un\s+(?:singolo|unico|solo)\s+",
+        r"((?:script|file)(?:\s+[\w.+#-]+)?)(?:[.,:;!?]|$|\s+(?:che|per|chiamato)\b))"), I);
+    let Some(found) = pattern.search(request) else { return false };
+    let object = found.group(1).or_else(|| found.group(2)).unwrap_or_default().to_lowercase();
+    object.split_whitespace().any(|word| matches!(word,
+        "script" | "source" | "sorgente" | "python" | "python3" | "rust" | "javascript" |
+        "typescript" | "node" | "node.js" | "shell" | "bash" | "zsh" | "sh"))
+}
+
 fn named_runtimes(intent: &str) -> Vec<&'static str> {
     [
         // A project named by its toolchain («a cargo project», «un pacchetto npm»), not a mention («svuota la cache di npm»).

@@ -32,6 +32,20 @@ class DocumentContext(unittest.TestCase):
     def choose(self, body, records, question="Chi firma la relazione?"):
         return asyncio.run(cb.choose_file_context(body, lookup_of(records), question))
 
+    def test_repeated_attachment_references_share_one_authorized_lookup_per_request(self):
+        calls = []
+
+        async def lookup(file_id):
+            calls.append(file_id)
+            return {"status": "completed", "content": "lease text"}
+
+        for _ in range(2):
+            body = body_with("lease", "lease.pdf")
+            body["metadata"] = {"files": [dict(body["files"][0])]}
+            asyncio.run(cb.choose_file_context(body, lookup))
+            self.assertTrue(all(group[0]["context"] == "full" for group in cb.file_groups(body)))
+        self.assertEqual(calls, ["lease", "lease"])
+
     def test_a_small_file_goes_whole_a_large_indexed_one_is_searched(self):
         small = body_with("s", "nota.txt")
         self.assertEqual(self.choose(small, {"s": {"status": "completed", "content": "x" * 1000}}), NOTHING)

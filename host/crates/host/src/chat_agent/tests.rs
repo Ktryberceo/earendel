@@ -709,6 +709,12 @@ fn light_is_found_in_the_loaded_models() {
     assert!(!router_in_ps(b"not json"));
 }
 
+#[test]
+fn a_shared_working_model_keeps_its_slot_after_a_job() {
+    let ps = br#"{"memory_mode":"one","models":[{"name":"qwen3.6:35b-coding","expires_at":"2318-01-01T00:00:00Z"}]}"#;
+    assert!(!router_may_prime(ps));
+}
+
 /// Live final27d: after the job Light was out (11.5 GB available beside Heavy) and the engine loaded
 /// it back only three minutes later; the first chat loaded it and took 14.1 s. Light out and Heavy
 /// kept forever: priming loads Light now, beside Heavy, which the engine never unloads for it.
@@ -804,6 +810,8 @@ fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_i
         "Build me a tool that renames photos by the date they were taken",
         "Scrivi uno script che conta le parole di un file di testo",
         "Scrivimi uno script per unire due CSV sulla colonna id",
+        "Write a single Python file that validates my photo archive.",
+        "Scrivi un unico file Rust che legga un CSV e ne mostri le intestazioni.",
     ] {
         let route = route_of(text);
         assert_eq!((route["route"].clone(), route["source"].clone(), route["rescued"].clone()), (json!("develop"), json!("rule"), json!("make_request")), "{text}: {route}");
@@ -818,6 +826,8 @@ fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_i
         "prepara un programma di allenamento",
         "come si scrive uno script?",
         "scrivi una pagina di diario",
+        "Write a single text file to summarize this meeting.",
+        "Write a single CSV file with the totals.",
     ] {
         let route = route_of(text);
         assert_ne!(route["route"], json!("develop"), "{text}: {route}");
