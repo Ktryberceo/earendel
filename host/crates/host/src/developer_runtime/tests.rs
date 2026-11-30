@@ -2111,6 +2111,29 @@ fn after_stop_or_an_error_why_and_what_next_are_above_the_line() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Tester 2026-11-30 (B3): «find_duplicates.py, tests/test_find_duplicates.py» was read «findduplicates.py,
+/// tests/testfind_duplicates.py»: Markdown took the underscores for emphasis. Every name, path and command the
+/// answer writes is literal, in the body, the facts, the review line and the closed line; code stays code.
+#[test]
+fn file_names_with_underscores_stay_literal_in_the_answer() {
+    let result = ["Done. How to use it: python3 find_duplicates.py FOLDER, tests in tests/test_find_duplicates.py".to_string()];
+    let facts = ["Look at __init__.py and my_module/_private.py before using it".to_string()];
+    let details = ["What ran:\n\n```\n$ python3 -m pytest tests/test_find_duplicates.py\n2 passed\n```\n\nRun `python3 find_duplicates.py .` from the folder.".to_string(),
+                   "Sources: [progetto_x.zip](/api/v1/files/a_b/content?attachment=true)".to_string()];
+    let undo = "2 files changed · +228 −0 · find_duplicates.py, tests/test_find_duplicates.py";
+    let text = answer::message(&result, &facts, &details, "What Arc did", "", "", undo);
+    for literal in ["find\\_duplicates.py", "tests/test\\_find\\_duplicates.py", "\\_\\_init\\_\\_.py", "my\\_module/\\_private.py", "[progetto\\_x.zip]"] {
+        assert!(text.contains(literal), "{literal} in {text}");
+    }
+    // Inside code, in a link's address and in the line's HTML, nothing changes.
+    for kept in ["$ python3 -m pytest tests/test_find_duplicates.py", "`python3 find_duplicates.py .`", "(/api/v1/files/a_b/content?attachment=true)", "<summary>What Arc did</summary>"] {
+        assert!(text.contains(kept), "{kept} in {text}");
+    }
+    // Only underscores: the rest of the Markdown (a list, bold) is untouched.
+    let bold = answer::message(&["**Done.** It is `ok`.".to_string()], &[], &[], "", "", "", "");
+    assert_eq!(bold, "**Done.** It is `ok`.");
+}
+
 /// Tester 2026-11-30 (B1): «Vai avanti e finiscilo.» after an English request was answered in English. A
 /// continued request speaks the newest message's language when its words show one, else the conversation's.
 #[test]

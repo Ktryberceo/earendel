@@ -226,14 +226,69 @@ fn inert(text: &str) -> String {
     text.replace("<details", "\u{2039}details").replace("</details", "\u{2039}/details")
 }
 
+/// File names, paths and commands as written: every underscore outside code, a link's address and the
+/// line's HTML is escaped, so Markdown never reads `find_duplicates.py, tests/test_find_duplicates.py` as
+/// emphasis (tester 2026-11-30: «findduplicates.py»). Fenced blocks and code spans stay as they are.
+fn literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fenced = false;
+    for (n, line) in text.split('\n').enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            out.push_str(line);
+            continue;
+        }
+        if fenced {
+            out.push_str(line);
+            continue;
+        }
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            // A code span: its run of backticks up to the same run again (no closing run: plain text).
+            if c == '`' {
+                let run = chars[i..].iter().take_while(|&&b| b == '`').count();
+                let close = (i + run..chars.len()).find(|&j| chars[j..].iter().take_while(|&&b| b == '`').count() == run
+                    && (j == 0 || chars[j - 1] != '`'));
+                if let Some(j) = close {
+                    out.extend(&chars[i..j + run]);
+                    i = j + run;
+                    continue;
+                }
+            }
+            // An HTML tag or a link's address: as written.
+            let end = match c {
+                '<' => chars[i..].iter().position(|&e| e == '>').map(|p| i + p),
+                '(' if i > 0 && chars[i - 1] == ']' => chars[i..].iter().position(|&e| e == ')').map(|p| i + p),
+                _ => None,
+            };
+            if let Some(end) = end {
+                out.extend(&chars[i..=end]);
+                i = end + 1;
+                continue;
+            }
+            if c == '_' && (i == 0 || chars[i - 1] != '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
 /// The answer as the chat stores it: the result, the facts as a list, then the closed line with the rest.
 pub fn compose(result: &[String], facts: &[String], title: &str, details: &[String]) -> String {
-    let mut out: Vec<String> = result.iter().filter_map(|r| kept(r)).collect();
-    let facts: Vec<String> = facts.iter().filter_map(|f| kept(f)).map(|f| format!("- {}", f.replace('\n', " "))).collect();
+    let mut out: Vec<String> = result.iter().filter_map(|r| kept(r)).map(|r| literal(&r)).collect();
+    let facts: Vec<String> = facts.iter().filter_map(|f| kept(f)).map(|f| format!("- {}", literal(&f.replace('\n', " ")))).collect();
     if !facts.is_empty() {
         out.push(facts.join("\n"));
     }
-    let inside: Vec<String> = details.iter().filter_map(|d| kept(d)).map(|d| inert(&d)).collect();
+    let inside: Vec<String> = details.iter().filter_map(|d| kept(d)).map(|d| literal(&inert(&d))).collect();
     if !inside.is_empty() {
         let title = title.replace(['<', '>'], "");
         out.push(format!("<details>\n<summary>{title}</summary>\n\n{}\n</details>", inside.join("\n\n")));
@@ -249,7 +304,7 @@ pub fn message(result: &[String], facts: &[String], details: &[String], title: &
     inside.push(blocks.to_string());
     inside.push(card.to_string());
     let mut text = compose(result, facts, "", &[]);
-    if let Some(undo) = kept(undo) {
+    if let Some(undo) = kept(undo).map(|u| literal(&u)) {
         text = if text.is_empty() { undo } else { format!("{text}\n\n{undo}") };
     }
     let closed = compose(&[], &[], title, &inside);
