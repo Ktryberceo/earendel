@@ -421,7 +421,7 @@ func arcJobNotice(_ result: String, italian: Bool) -> (title: String, body: Stri
     case "reserved":
         return italian
             ? (L("Consegnato con riserve"), L("Arc ha consegnato, ma qualcosa non è stato confermato. Apri la chat per i dettagli."))
-            : (L("Delivered with reservations"), "Arc delivered, but something was not confirmed. Open the chat for details.")
+            : ("Delivered with reservations", "Arc delivered, but something was not confirmed. Open the chat for details.") // i18n: keep (the English half of this pair)
     case "delivered":
         return italian
             ? (L("Progetto consegnato"), L("Arc ha finito. Apri la chat per vedere cosa ha eseguito e provarlo."))
@@ -429,7 +429,7 @@ func arcJobNotice(_ result: String, italian: Bool) -> (title: String, body: Stri
     case "failed":
         return italian
             ? (L("Lavoro non riuscito"), L("Arc si è fermato senza consegnare. Apri la chat per vedere perché."))
-            : (L("Job not completed"), "Arc stopped without delivering. Open the chat to see why.")
+            : ("Job not completed", "Arc stopped without delivering. Open the chat to see why.") // i18n: keep (the English half of this pair)
     case "answered":
         return italian
             ? (L("Arc ha risposto"), L("Apri la chat per leggere la risposta."))

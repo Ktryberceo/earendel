@@ -104,6 +104,7 @@ enum WorkspaceCheck {
     static func backupChecks() {
         let done = backupSummary(status: 0, output: "backup: /x/backups/earendel-20261129-120000.earendel-backup\nskipped: 0\n")
         expect(done.title == "Copia fatta: earendel-20261129-120000.earendel-backup" && done.detail.isEmpty, "a full copy: \(done)")
+        expect(backupSummary(status: 0, output: "skipped: 1").detail.hasPrefix("1 file non copiato:"), "one skipped file")
         let partial = backupSummary(status: 0, output: "backup: /x/b/earendel-1.earendel-backup\nskipped: 3\n")
         expect(partial.detail == "3 file non copiati: collegamenti, file speciali o file spariti durante la copia.", "skipped files are said: \(partial)")
         let failed = backupSummary(status: 1, output: "Una copia è già in corso.\n")

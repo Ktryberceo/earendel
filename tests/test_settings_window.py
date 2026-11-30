@@ -96,7 +96,7 @@ class Wiring(unittest.TestCase):
         shown = re.search(r'settings\.show\(\.(\w+), pane: (\d+)\)', block)
         self.assertIsNotNone(shown, block)
         sections = (PACKAGING / 'SettingsSections.swift').read_text()
-        entry = re.search(r'SettingsMenuEntry\(italian: L\("Modelli di Arc…"\)[^\n]*section: \.(\w+), pane: (\d+)\)', sections)
+        entry = re.search(r'SettingsMenuEntry\(title: L\("Modelli di Arc…"\)[^\n]*section: \.(\w+), pane: (\d+)\)', sections)
         self.assertEqual(shown.groups(), entry.groups(), "the link and the menu item open the same page")
         section, pane = shown.group(1), int(shown.group(2))
         # Since the t3code proposal (2026-11-23) Arc's models are Modelli › Sul Mac.

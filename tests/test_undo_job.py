@@ -4,6 +4,7 @@ anything changes, then restores (POST /earendel/projects/review/restore). UndoJo
 the texts for every host answer and the sheet's contents, in a window that is never shown. Live
 case: final17, a routine overwrote main.py of a project and nothing in the app could undo it.
 No app launch, no model, no network."""
+import os
 import re
 import shutil
 import subprocess
@@ -27,7 +28,8 @@ class UndoJob(unittest.TestCase):
                                     '-framework', 'Cocoa', '-framework', 'WebKit'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
-            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            env = dict(os.environ, EARENDEL_LANGUAGE='it', EARENDEL_L10N_DIR=str(PACKAGING / 'en.lproj'))
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(ran.stdout.strip(), 'PASS')
 

@@ -77,25 +77,24 @@ enum SettingsSection: String, CaseIterable {
 /// One entry of the app menu (Earendel › …). `section` is where it lands; `pane` is the
 /// subsection (SettingsSection.subsections).
 struct SettingsMenuEntry: Equatable {
-    var italian: String
-    var english: String
+    var title: String
     var section: SettingsSection
     var pane: Int = 0
 }
 
 /// The app menu below "Impostazioni…", in the order it had before the window existed.
 let settingsMenuEntries: [SettingsMenuEntry] = [
-    SettingsMenuEntry(italian: "Lingua", english: "Language", section: .general),
-    SettingsMenuEntry(italian: L("Copia di sicurezza"), english: "Backup", section: .memory, pane: 1),
-    SettingsMenuEntry(italian: L("Modelli di Arc…"), english: L("Arc's models…"), section: .models, pane: 0),
-    SettingsMenuEntry(italian: L("Esporta diagnostica runtime (24 ore)…"), english: L("Export runtime diagnostics (24 hours)…"), section: .diagnostics, pane: 1),
-    SettingsMenuEntry(italian: L("Verifica Earendel…"), english: L("Verify Earendel…"), section: .diagnostics),
-    SettingsMenuEntry(italian: L("Modelli cloud…"), english: L("Cloud models…"), section: .providers, pane: 0),
-    SettingsMenuEntry(italian: L("Progetti locali…"), english: L("Local projects…"), section: .projects),
-    SettingsMenuEntry(italian: L("App collegate…"), english: L("Connected apps…"), section: .connections, pane: 1),
-    SettingsMenuEntry(italian: L("Sviluppo con un piano per giro…"), english: L("One-plan-per-round development…"), section: .advanced),
-    SettingsMenuEntry(italian: L("Avvisa quando Arc finisce un lavoro…"), english: L("Notify when Arc finishes a job…"), section: .notifications),
-    SettingsMenuEntry(italian: L("Tieni sveglio il Mac mentre Arc lavora…"), english: L("Keep the Mac awake while Arc works…"), section: .general, pane: 1),
+    SettingsMenuEntry(title: L("Lingua"), section: .general),
+    SettingsMenuEntry(title: L("Copia di sicurezza"), section: .memory, pane: 1),
+    SettingsMenuEntry(title: L("Modelli di Arc…"), section: .models, pane: 0),
+    SettingsMenuEntry(title: L("Esporta diagnostica runtime (24 ore)…"), section: .diagnostics, pane: 1),
+    SettingsMenuEntry(title: L("Verifica Earendel…"), section: .diagnostics),
+    SettingsMenuEntry(title: L("Modelli cloud…"), section: .providers, pane: 0),
+    SettingsMenuEntry(title: L("Progetti locali…"), section: .projects),
+    SettingsMenuEntry(title: L("App collegate…"), section: .connections, pane: 1),
+    SettingsMenuEntry(title: L("Sviluppo con un piano per giro…"), section: .advanced),
+    SettingsMenuEntry(title: L("Avvisa quando Arc finisce un lavoro…"), section: .notifications),
+    SettingsMenuEntry(title: L("Tieni sveglio il Mac mentre Arc lavora…"), section: .general, pane: 1),
 ]
 
 /// App settings for Arc's work, both on unless the person turns them off in Impostazioni › Generale.

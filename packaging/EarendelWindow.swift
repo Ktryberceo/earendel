@@ -136,7 +136,6 @@ func relaunch() {
 }
 
 private func installMenus() {
-    let italian = !L10n.isEnglish
     let main = NSMenu()
     let appItem = NSMenuItem()
     main.addItem(appItem)
@@ -146,7 +145,7 @@ private func installMenus() {
     appMenu.addItem(NSMenuItem.separator())
     // Every entry opens its section of Impostazioni (SettingsSections.swift); the settings live there.
     for (index, entry) in settingsMenuEntries.enumerated() {
-        let item = NSMenuItem(title: italian ? entry.italian : entry.english, action: #selector(ChatWindow.showSettingsSection(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: entry.title, action: #selector(ChatWindow.showSettingsSection(_:)), keyEquivalent: "")
         item.tag = index
         item.target = ChatWindow.current
         appMenu.addItem(item)
@@ -197,9 +196,9 @@ private func installMenus() {
     let modes = NSMenuItem(title: L("Cambia cosa vedi, non cosa sa fare Arc"), action: nil, keyEquivalent: "")
     modes.isEnabled = false
     view.addItem(modes)
-    view.addItem(withTitle: L("Semplice"), action: #selector(ChatWindow.useSimpleView(_:)), keyEquivalent: "1").target = target
+    view.addItem(withTitle: L("Vista semplice"), action: #selector(ChatWindow.useSimpleView(_:)), keyEquivalent: "1").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("simpleView")
-    view.addItem(withTitle: L("Avanzata"), action: #selector(ChatWindow.useAdvancedView(_:)), keyEquivalent: "2").target = target
+    view.addItem(withTitle: L("Vista avanzata"), action: #selector(ChatWindow.useAdvancedView(_:)), keyEquivalent: "2").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("advancedView")
     view.addItem(NSMenuItem.separator())
     view.addItem(withTitle: SidebarToggleButton.title(shown: true), action: #selector(ChatWindow.toggleSessions(_:)), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
@@ -881,7 +880,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 let done = NSAlert()
                 switch answer {
                 case let .imported(count):
-                    done.messageText = L("Ho portato nella chat \(count) conversazioni della versione con Docker.")
+                    done.messageText = count == 1 ? L("Ho portato nella chat una conversazione della versione con Docker.")
+                        : L("Ho portato nella chat \(count) conversazioni della versione con Docker.")
                     done.informativeText = L("Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.")
                     self.refreshSessions()
                 case .nothing:
@@ -1360,9 +1360,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             panel.canCreateDirectories = true
             panel.nameFieldStringValue = name
             panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            panel.message = !L10n.isEnglish
-                ? L("Scegli dove salvare il file.")
-                : L("Choose where to save the file.")
+            panel.message = L("Scegli dove salvare il file.")
             guard panel.runModal() == .OK, let url = panel.url else {
                 state.intent = .userCancelled
                 state.destinationDecisionPending = false
@@ -1517,7 +1515,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 switch outcome {
                 case let .restored(files, aside, keyInstalled):
                     alert.messageText = L("Copia ripristinata.")
-                    var detail = L("\(files) file tornati come nella copia. Quello che c’era prima è in \(aside).")
+                    var detail = files == 1
+                        ? L("1 file tornato come nella copia. Quello che c’era prima è in \(aside).")
+                        : L("\(files) file tornati come nella copia. Quello che c’era prima è in \(aside).")
                     if keyInstalled { detail += L(" La chiave che hai scelto è ora la chiave delle copie di questo Mac.") }
                     alert.informativeText = detail + L("\n\nEarendel si riapre adesso.")
                     alert.addButton(withTitle: L("Riapri"))
@@ -2612,7 +2612,17 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// The sidebar's drawn keys: the shortcuts in use for Nuova sessione and Impostazioni.
     fileprivate func showShortcutKeys() {
-        sidebar.newRow.show(keys: AppShortcuts.keycaps("newSession"))
+        let newKeys = AppShortcuts.keycaps("newSession")
+        sidebar.newRow.show(keys: newKeys)
+        if let layout = workspaceLayout {
+            layout.tabs.newTab.toolTip = shortcutHelp(L("Nuova sessione"), newKeys.joined())
+            layout.tabs.closeShortcut = AppShortcuts.keycaps("closeTab").joined()
+            let sessions = AppShortcuts.keycaps("toggleSessions").joined()
+            layout.toggle.shortcut = sessions
+            layout.sessionsToggle.shortcut = sessions
+            layout.panelToggle.shortcut = AppShortcuts.keycaps("toggleRightColumn").joined()
+            layout.bottomToggle.shortcut = AppShortcuts.keycaps("toggleTerminal").joined()
+        }
         sidebar.settingsRow.show(keys: AppShortcuts.keycaps("settings"))
     }
 
@@ -2965,7 +2975,7 @@ extension ChatWindow: NSMenuItemValidation {
             menuItem.title = PanelToggleButton.title(shown: prefs.rightColumnOpen)
             return webView != nil
         case #selector(toggleTerminal(_:)):
-            menuItem.title = bottomShown ? L("Nascondi il terminale") : L("Mostra il terminale")
+            menuItem.title = PanelToggleButton.bottomTitle(shown: bottomShown)
             return webView != nil
         case #selector(openPanelSection(_:)):
             menuItem.state = prefs.rightColumnOpen && menuItem.identifier?.rawValue == selectedPanel.shortcutID ? .on : .off

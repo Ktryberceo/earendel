@@ -165,6 +165,18 @@ enum WindowChromeCheck {
         expect(!trafficLights(workWindow).contains { $0.intersects(inWindow(chat)) }, "work: the chat page is clear of the traffic lights")
         tabsAndEdges(layout, root: root, chat: chat, sidebar: sidebar, right: right, window: workWindow, defaults: defaults)
         sidePanelTabs()
+        layout.bottomToggle.shortcut = "⌥T"
+        layout.showTerminal(true)
+        expect(layout.bottomToggle.toolTip == "Nascondi il terminale (⌥T)", "a remapped terminal toggle")
+        layout.bottomToggle.shortcut = ""
+        expect(layout.bottomToggle.toolTip == "Nascondi il terminale", "a disabled shortcut has no key hint")
+        layout.showTerminal(false)
+        let previousLanguage = L10n.language
+        for language in ["it", "en"] {
+            L10n.language = language
+            narrowSectionTitles()
+        }
+        L10n.language = previousLanguage
         // The chat's project in the status bar, and from it Annulla questo lavoro (final22: never shown).
         status.update(status: ["line": "Arc pronto · Light", "tone": "ready"], mode: .simple, chat: "c1", project: "progetto-orto")
         root.layoutSubtreeIfNeeded()
@@ -246,12 +258,12 @@ extension WindowChromeCheck {
             expect(root.hitTest(root.convert(NSPoint(x: frame.midX, y: frame.midY), from: nil)) === button, "a click reaches \(button.kind), not the drag strip")
         }
         expect(layout.sessionsToggle.shown && layout.sessionsToggle.toolTip == "Nascondi barra laterale (⌃⌘S)"
-               && !layout.bottomToggle.shown && layout.bottomToggle.toolTip == "Mostra il pannello in basso (⌃⌘T)"
+               && !layout.bottomToggle.shown && layout.bottomToggle.toolTip == "Mostra il terminale (⌃⌘T)"
                && layout.panelToggle.shown && layout.panelToggle.contentTintColor == EarendelPalette.accent,
                "the state they show: \(trio.map { ($0.shown, $0.toolTip ?? "") })")
         layout.showTerminal(true)
         layout.showSidebar(false, sidebar, animated: false)
-        expect(layout.bottomToggle.shown && layout.bottomToggle.toolTip == "Nascondi il pannello in basso (⌃⌘T)"
+        expect(layout.bottomToggle.shown && layout.bottomToggle.toolTip == "Nascondi il terminale (⌃⌘T)"
                && !layout.sessionsToggle.shown && layout.sessionsToggle.toolTip == "Mostra barra laterale (⌃⌘S)"
                && layout.sessionsToggle.contentTintColor == SidebarPalette.quiet, "on and off follow the layout")
         layout.showTerminal(false)
@@ -427,6 +439,27 @@ final class ActionCounter: NSObject {
 }
 
 extension WindowChromeCheck {
+    static func narrowSectionTitles() {
+        let host = ChatPanelHost(frame: .zero)
+        let width = CGFloat(PaneWidths.panelRange.lowerBound)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        host.clearable = true
+        host.unsaved = [.files]
+        var tabs = ChatPanelTabs()
+        ChatSidePanel.allCases.forEach { tabs.show($0) }
+        for section in ChatSidePanel.allCases {
+            tabs.show(section)
+            host.show(tabs)
+            host.layoutSubtreeIfNeeded()
+            let selected = host.strip.tabViews[tabs.open.firstIndex(of: section)!]
+            expect(!selected.isHidden && selected.title.frame.width >= selected.title.intrinsicContentSize.width - 1,
+                   "\(L10n.language) \(section.title): label needs \(selected.title.intrinsicContentSize.width) pt, has \(selected.title.frame.width)")
+        }
+        withExtendedLifetime(window) {}
+    }
+
     /// The side panel (founder, 2026-11-30): one panel, each open section a tab with its icon, «+»
     /// lists every section with its keys and live counts, the tabs are remembered, the last one closed
     /// closes nothing by itself (the window decides), a malformed saved value is a safe default.

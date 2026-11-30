@@ -38,7 +38,7 @@ class ProjectPanel(unittest.TestCase):
             script = script.replace(r'\(L10n.loaderTableJSON())', '{}')
             script = re.sub(r'\\\((?:[^()]|\([^()]*\))*\)', 'test-label', script).replace('\\\\', '\\')
             (Path(directory) / 'chat-startup.js').write_text(script)
-            env = dict(os.environ, EARENDEL_CODE_EDITOR_DIR=str(PACKAGING / 'code-editor'))
+            env = dict(os.environ, EARENDEL_LANGUAGE='it', EARENDEL_L10N_DIR=str(PACKAGING / 'en.lproj'), EARENDEL_CODE_EDITOR_DIR=str(PACKAGING / 'code-editor'))
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=180, cwd=directory, env=env)
         self.assertEqual(ran.returncode, 0, ran.stderr[-4000:])
         self.assertEqual(ran.stdout.strip(), 'PASS')
