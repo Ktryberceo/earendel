@@ -1619,9 +1619,11 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         text.push_str(&trf!("Per usarlo: {} nella cartella del progetto.", format!("{ticks}{shown}{ticks}")));
     }
     let mut how = Vec::new();
-    let mut lines = vec![format!("cd {dir}")];
-    lines.extend(command.as_ref().map(|_| shown.clone()));
-    how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")).trim_start().to_string());
+    // The `cd` only before the command the answer shows; without one, nothing to type (live 2026-11-30:
+    // «Per usarlo, apri il Terminale e scrivi: cd …» over a lone `cd`).
+    if command.is_some() {
+        how.push(trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", format!("cd {dir}\n{shown}")).trim_start().to_string());
+    }
     if let Some(folder) = folder {
         how.push(trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
     }

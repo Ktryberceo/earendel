@@ -615,6 +615,17 @@ fn test_no_output_is_claimed_when_no_run_was_recorded() {
     assert!(text.ends_with("Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
 }
 
+/// Live 2026-11-30 (dist-alpha-f711d93c, re-check 4): a program that needs a file had no usable run, so the
+/// answer showed no command, but the details still said «Per usarlo, apri il Terminale e scrivi:» over a
+/// lone `cd`. Without a command to type there is nothing to say how to use: no Terminal block.
+#[test]
+fn test_no_terminal_block_without_a_command_to_type() {
+    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"no_run": true}), Some(DIR), &Value::Null).unwrap();
+    assert!(!text.contains("Per usarlo") && !text.contains(&format!("cd {DIR}")), "{text}");
+    let text = earendel_i18n::in_english(|| delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"no_run": true}), Some(DIR), &Value::Null).unwrap());
+    assert!(!text.contains("To use it") && !text.contains("open Terminal"), "{text}");
+}
+
 #[test]
 fn test_a_window_app_says_where_it_is() {
     let window = json!({"runtime": "rust", "needs_launch": true});
@@ -1438,7 +1449,8 @@ fn the_default_command_is_shown_only_when_its_file_is_there() {
     let shown = dir.to_string_lossy().to_string();
     let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
     assert!(!text.contains("main.py"), "{text}");
-    assert!(text.contains(&format!("cd {shown}")), "{text}");
+    // No command, so no lone `cd` either (live 2026-11-30, re-check 4).
+    assert!(!text.contains(&format!("cd {shown}")), "{text}");
     std::fs::write(dir.join("main.py"), "print(1)\n").unwrap();
     let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
     assert!(text.contains("python3 main.py"), "{text}");
