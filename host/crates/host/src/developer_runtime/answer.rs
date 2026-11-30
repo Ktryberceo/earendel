@@ -58,10 +58,12 @@ fn newest_message_language(request: &str) -> Option<bool> {
     if let Some(language) = earendel_job::developer_brief::request_language(&json!(newest)) {
         return Some(language != "Italian");
     }
-    const ITALIAN: [&str; 22] = ["e", "vai", "avanti", "continua", "prosegui", "finisci", "finiscilo", "fallo", "falla", "completa",
-                                 "completalo", "ancora", "poi", "adesso", "ora", "grazie", "per", "favore", "fai", "pure", "sì", "bene"];
-    const ENGLISH: [&str; 22] = ["go", "on", "and", "finish", "it", "please", "carry", "continue", "keep", "going", "complete",
-                                 "thanks", "thank", "you", "do", "now", "then", "again", "yes", "the", "rest", "ahead"];
+    // Only words that are not also words (or technical terms) of the other language: «per», «rest»,
+    // «e» (as in e.g.) or «complete» would turn «Add one test per function.» Italian.
+    const ITALIAN: [&str; 17] = ["vai", "avanti", "continua", "prosegui", "finisci", "finiscilo", "fallo", "falla", "completalo",
+                                 "ancora", "poi", "adesso", "grazie", "favore", "fai", "sì", "bene"];
+    const ENGLISH: [&str; 16] = ["go", "on", "and", "finish", "it", "please", "carry", "keep", "going", "thanks", "thank", "you",
+                                 "now", "then", "again", "ahead"];
     let lowered = newest.to_lowercase();
     let words: Vec<&str> = lowered.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
     let (italian, english) = (words.iter().filter(|w| ITALIAN.contains(w)).count(), words.iter().filter(|w| ENGLISH.contains(w)).count());

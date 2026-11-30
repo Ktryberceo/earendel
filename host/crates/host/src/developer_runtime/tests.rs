@@ -2150,6 +2150,11 @@ fn a_continuation_answers_in_its_own_language_or_the_conversations() {
             (english, "Ok!", "You stopped the work."),
             (italian, "Ok!", "Hai fermato il lavoro."),
             (english, "Please carry on and finish it.", "You stopped the work."),
+            // Unseen follow-ups whose words are shared or technical: the conversation's language.
+            (english, "Add one test per function.", "You stopped the work."),
+            (italian, "Aggiungi un endpoint REST.", "Hai fermato il lavoro."),
+            (english, "Use pure functions, e.g. a parser.", "You stopped the work."),
+            (italian, "Rendilo più veloce, grazie.", "Hai fermato il lavoro."),
         ] {
             for app_english in [false, true] {
                 let got = earendel_i18n::in_language(app_english, || said(&format!("{first}{label}{next}")));
