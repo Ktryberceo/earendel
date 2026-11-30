@@ -1342,6 +1342,13 @@ pub fn person_command(command: &str, root: &std::path::Path) -> (String, Vec<&'s
     (words.join(" "), notes)
 }
 
+/// Whether the job's history shows a passing cargo_build at the open level (the Mac's own cargo, in
+/// the project folder): then the person runs the program with `cargo run`. A fenced level's cargo
+/// build uses the job's own copy and crates, so its delivery keeps `./build/app`.
+pub fn cargo_run(rows: &[Value]) -> bool {
+    rows.iter().any(|row| row["phase"] == "check" && row["profile"] == "cargo_build" && row["ok"] == json!(true) && row["backend"] == "open")
+}
+
 /// `delivery_parts(contract, desktop_name, example, project_dir)`: what a delivered project is, in a
 /// sentence for the person (S4, 2026-10-28), and how to use it where it already is, in Earendel's project
 /// folder: the Terminal command, with the output of a run the job really made, never an invented one.
@@ -1402,6 +1409,9 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
             Vec::new(),
         ));
     }
+    // A Cargo package the open level built with cargo (`cargo_run`, from the job's checks): the person
+    // runs it with `cargo run`, as anyone does a Rust project; build/app is the same program.
+    let cargo = runtime.as_str() == Some("rust") && contract.get("cargo_run") == Some(&json!(true));
     let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
     let (recorded, printed) = (field("command")?, field("output")?);
     let (mut command, mut output) = (None, None);
@@ -1415,6 +1425,8 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         let joined = pycompat::text::split_ws(&py::str_of(&recorded)).join(" ");
         command = Some(pycompat::pyre!(r"^build/app\b").sub("./build/app", &joined, 1).replace('`', "'"));
         output = Some(pycompat::text::split_ws(&py::str_of(&printed)).join(" ").replace('`', "'"));
+    } else if cargo {
+        command = Some("cargo run".to_string());
     } else if let Some(entry) = runtime.as_str().and_then(entry_command) {
         // Without a recorded run the person still gets the command the brief fixes (rc1 row 36:
         // only `cd` was shown after a correction), but only when the project has that file
@@ -1429,9 +1441,15 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     let Some(dir) = project_dir else {
         return Ok((trf!("{} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.", text), Vec::new()));
     };
-    let (shown, notes) = match &command {
+    let (ran, notes) = match &command {
         Some(c) => person_command(c, &local_dir(dir, &std::env::var("HOME").unwrap_or_default())),
         None => (String::new(), Vec::new()),
+    };
+    // What the person types; the run quoted below stays the one the job made.
+    let shown = match ran.strip_prefix("./build/app").filter(|rest| cargo && (rest.is_empty() || rest.starts_with(' '))) {
+        Some("") => "cargo run".to_string(),
+        Some(args) => format!("cargo run --{args}"),
+        None => ran.clone(),
     };
     // The answer says the one command; the details say where to type it (the `cd` into Application
     // Support is never the headline: founder, 2026-11-30).
@@ -1459,7 +1477,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     // The command as the person runs it (live test 2026-11-29, J4: «`python3 main.py` printed …» beside
     // `build/venv/bin/python3 main.py`; outside the job's environment the first finds no numpy).
     if let (Some(_), Some(output)) = (command, output) {
-        how.push(trf!("\n\nDurante le prove `{}` ha stampato `{}`.", shown, output).trim_start().to_string());
+        how.push(trf!("\n\nDurante le prove `{}` ha stampato `{}`.", ran, output).trim_start().to_string());
     }
     Ok((text, how))
 }
@@ -2211,11 +2229,13 @@ impl<'e> Rt<'e> {
     }
 
     /// [`delivery_parts`] on the turn's contract (a live dict or its JSON).
-    pub fn delivery_parts(&self, contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<(String, Vec<String>)> {
+    /// `cargo_run`: the job built a Cargo package with cargo at the open level.
+    pub fn delivery_parts(&self, contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, cargo_run: bool) -> R<(String, Vec<String>)> {
         let mut plain = Map::new();
         for key in ["runtime", "needs_launch", "role"] {
             plain.insert(key.into(), self.get(contract, key)?);
         }
+        plain.insert("cargo_run".into(), json!(cargo_run));
         delivery_parts(&Value::Object(plain), desktop_name, example, project_dir)
     }
 

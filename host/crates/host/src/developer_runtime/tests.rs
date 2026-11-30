@@ -569,6 +569,21 @@ fn a_published_page_points_to_the_actual_browser_file() {
     assert!(super::checked_file_directions(&[data], &json!(["catalogo.csv"]), true).unwrap().contains("catalogo.csv"));
 }
 
+/// Live, 2026-11-30: at the open level a Rust program is a Cargo package, and the person runs it with
+/// `cargo run`; the run quoted stays the one the job made. A fenced level's cargo build keeps ./build/app.
+#[test]
+fn a_cargo_package_built_at_the_open_level_is_run_with_cargo_run() {
+    let cargo = json!({"runtime": "rust", "needs_launch": false, "cargo_run": true});
+    let text = delivery_text(&cargo, &json!("x"), &Value::Null, None, &json!({"command": "build/app words.txt", "output": "3"}), Some(DIR), &passed()).unwrap();
+    assert!(text.contains("Per usarlo: `cargo run -- words.txt` nella cartella del progetto."), "{text}");
+    assert!(text.contains(&format!("```\ncd {DIR}\ncargo run -- words.txt\n```")) && text.contains("Durante le prove `./build/app words.txt` ha stampato `3`."), "{text}");
+    let bare = delivery_text(&cargo, &json!("x"), &Value::Null, None, &Value::Null, Some(DIR), &passed()).unwrap();
+    assert!(bare.contains("Per usarlo: `cargo run` nella cartella del progetto."), "{bare}");
+    let built = |profile: &str, backend: &str| json!({"phase": "check", "profile": profile, "ok": true, "backend": backend});
+    assert!(super::cargo_run(&[built("cargo_test", "open"), built("cargo_build", "open")]));
+    assert!(!super::cargo_run(&[built("cargo_build", "protected")]) && !super::cargo_run(&[built("rust_build", "open")]));
+}
+
 #[test]
 fn test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted() {
     let cli = json!({"runtime": "rust", "needs_launch": false});

@@ -696,7 +696,7 @@ impl<'e> Rt<'e> {
             let headline = super::delivery_headline(&s(verification), &concerns, &acceptance)?;
             let (what, how) = match super::checked_file_directions(&rows, &files, project_dir.is_some()) {
                 Some(directions) => (directions, Vec::new()),
-                None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref())?,
+                None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref(), super::cargo_run(&rows))?,
             };
             // A page job's answer opens its page again in the side panel's Browser tab.
             let open = super::answer::page_link(&self.get(turn, "developer_receipt")?, &rows, &files, file_asked);
