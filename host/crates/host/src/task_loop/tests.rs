@@ -648,6 +648,30 @@ fn test_cancel_stops_the_wait() {
     assert!(monotonic() - started < 2.0);
 }
 
+/// Tester 2026-11-30 (B2): quitting mid-job left only «Request cancelled.» in the chat, over the job's own
+/// closing. The window's stop keeps a project job's closing once the job wrote it, and names the quit.
+#[test]
+fn quitting_keeps_a_project_jobs_own_closing() {
+    let turn = chat_turn("analysis", 120.0, monotonic());
+    assert!(!super::turns::closed_by_its_job(&turn), "a chat turn gets the bare notice");
+    turn.set("developer_contract", json!({"request": "x"}));
+    assert!(!super::turns::closed_by_its_job(&turn), "a job that could not write its closing gets the notice");
+    turn.set("developer_terminal_ack", json!(true));
+    assert!(super::turns::closed_by_its_job(&turn), "the job's closing stays");
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    let job = chat_turn("analysis", 120.0, monotonic());
+    job.set("window_id", json!("11111111-1111-1111-1111-111111111111"));
+    job.set("developer_contract", json!({"request": "x"}));
+    run(&host, async {
+        host.active_set("job", job.clone());
+        let _ = stop_window(&host, "11111111-1111-1111-1111-111111111111").await;
+    });
+    assert_eq!(job.get("developer_failure_reason"), json!("window_closed"));
+    assert_eq!(crate::task_loop::recall::project_ending("cancelled", "window_closed"),
+               Some(crate::language::pick("Earendel è stato chiuso mentre Arc lavorava, e il lavoro si è fermato.",
+                                          "Earendel was closed while Arc was working, so the work stopped.")));
+}
+
 #[test]
 fn test_progress_has_kind_and_limit_without_the_question() {
     let now = monotonic();

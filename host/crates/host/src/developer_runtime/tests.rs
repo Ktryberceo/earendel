@@ -2111,6 +2111,45 @@ fn after_stop_or_an_error_why_and_what_next_are_above_the_line() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Tester 2026-11-30 (B1, B2): a Stop before any file was written had no «what to do next», and quitting
+/// Earendel mid-job left only «Request cancelled.». Both close like a Stop, in both languages: why it ended
+/// (the quit named as such), what is in the project folder and what to do next above the closed line.
+#[test]
+fn a_stop_before_any_file_and_a_quit_say_why_what_exists_and_what_next() {
+    let dir = crate::task_loop::testing::scratch("closing-quit").canonicalize().unwrap();
+    std::fs::create_dir_all(dir.join("build")).unwrap();
+    for english in [false, true] {
+        let previous = crate::language::FORCED.with(|f| f.replace(Some(english)));
+        let notice = earendel_i18n::in_language(!english, || tr(earendel_core::reasoning::CANCELLED));
+        let detail = earendel_i18n::in_language(english, || {
+            format!("{notice}\n\n{}", owned::stop_facts_text(Some(&json!({"written": false, "facts": [], "notes": []}))))
+        });
+        for reason in ["", "window_closed"] {
+            let fields = json!({"chat_id": "c", "message_id": "a", "auth": {}, "cancelled": true,
+                                "developer_project_root": dir, "developer_failure_reason": reason});
+            let env = ChatFollowupEnv { turn: RefCell::new(fields.as_object().unwrap().clone()), ..Default::default() };
+            let rt = Rt::new(&env);
+            earendel_i18n::in_language(english, || rt.terminal_message(&obj_ref("loop"), &obj_ref("turn"), &json!(detail)).unwrap());
+            let text = env.turn.borrow()["declared"]["args"][3].as_str().unwrap().to_string();
+            let (head, _) = text.split_once("<details>").unwrap();
+            let why = match (reason, english) {
+                ("", false) => "Hai fermato il lavoro.",
+                ("", true) => "You stopped the work.",
+                (_, false) => "Earendel è stato chiuso mentre Arc lavorava, e il lavoro si è fermato.",
+                (_, true) => "Earendel was closed while Arc was working, so the work stopped.",
+            };
+            let next = if english { "Tell me what to do and I continue from the same project." } else { "Scrivimi cosa fare e continuo dallo stesso progetto." };
+            assert!(head.contains(why), "why it ended: {text}");
+            assert!(head.contains("build/"), "what is in the folder: {text}");
+            assert_eq!(head.matches(next).count(), 1, "what to do next, once: {text}");
+            assert!(!head.contains(&notice), "not the bare notice: {text}");
+            assert!(text.contains(if english { "What Arc did" } else { "Cosa ha fatto Arc" }), "{text}");
+        }
+        crate::language::FORCED.with(|f| f.set(previous));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn open_level_leftovers_delivers_window_apps_without_claiming_a_bundle() {
     for (runtime, language, request) in [("python", "Python", "Make a Python window app."), ("shell", "Swift", "Make a Swift window app.")] {

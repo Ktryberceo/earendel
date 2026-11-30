@@ -217,6 +217,10 @@ pub async fn stop_window(host: &Arc<Host>, window_id: &str) -> Res<Value> {
 pub async fn stop_window_of(host: &Arc<Host>, window_id: &str, user: Option<&str>) -> Res<Value> {
     let turns: Vec<TurnRef> = host.active_values().into_iter().filter(|t| t.get("window_id") == json!(window_id)).collect();
     for turn in &turns {
+        // The window's work ends because Earendel quits: a project job's closing says so.
+        if turn.truthy("developer_contract") && !turn.truthy("developer_failure_reason") {
+            turn.set("developer_failure_reason", json!("window_closed"));
+        }
         cancel_turn(host, turn);
     }
     // Which turns still wait for their provider's acknowledgement, as Stop found them. Python
@@ -251,7 +255,7 @@ pub async fn stop_window_of(host: &Arc<Host>, window_id: &str, user: Option<&str
                 return Ok(truthy(&turn.get("stop_ok")));
             }
             let stopped = stop_provider(&host, &turn).await?;
-            if turn.get("outcome").as_str() == Some("annullata") {
+            if turn.get("outcome").as_str() == Some("annullata") && !closed_by_its_job(&turn) {
                 let skill = turn.skill();
                 declare_message(
                     &host,
@@ -270,6 +274,13 @@ pub async fn stop_window_of(host: &Arc<Host>, window_id: &str, user: Option<&str
     let ok = results.iter().all(|r| *r);
     host.record(&step_line(0, if ok { "stop" } else { "stop-failed" }));
     Ok(json!({"stopped": ok, "turns": turns.len()}))
+}
+
+/// A project job wrote its own closing after the cancel (why it ended, the folder, what next: the developer
+/// runtime's terminal message, which stop_provider waits for); the bare «Request cancelled.» must not
+/// replace it (tester 2026-11-30: after quitting mid-job the chat showed only that).
+pub(crate) fn closed_by_its_job(turn: &TurnRef) -> bool {
+    turn.truthy("developer_contract") && turn.truthy("developer_terminal_ack")
 }
 
 pub fn cancel_turns(host: &Host, kind: &str, value: &str) -> Vec<String> {
