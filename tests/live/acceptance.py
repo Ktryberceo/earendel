@@ -126,7 +126,7 @@ class Client:
         self.web = f"http://127.0.0.1:{web}"
         self.token = None
         self.window = str(uuid.uuid4())
-        self.socket = socketio.Client(reconnection=True)
+        self.socket = socketio.Client(reconnection=True, websocket_extra_options={"origin": self.host})  # one Origin, the app's own window's: the chat refuses any other, and two
         self.watch = None
         self.first = None
         self.interval = interval
@@ -183,8 +183,7 @@ class Client:
         # transport», live 2026-11-30); the fixture server of the runner's own tests takes only polling.
         try:
             self.socket.connect(
-                self.web, auth={"token": self.token}, socketio_path="ws/socket.io", transports=["websocket"],
-                headers={"Origin": self.host},  # the origin the app's own window has; the chat refuses any other
+                self.web, auth={"token": self.token}, socketio_path="ws/socket.io", transports=["websocket"]
             )
         except Exception:
             self.socket.connect(
