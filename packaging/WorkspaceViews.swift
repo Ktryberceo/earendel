@@ -1124,7 +1124,7 @@ final class SessionTabView: NSView {
     /// The dot's or the icon's width, for the bar's title-fitted widths.
     let markWidth: CGFloat
 
-    init(title text: String, state: String, symbol: String? = nil, italic: Bool = false) {
+    init(title text: String, state: String, symbol: String? = nil) {
         markWidth = symbol == nil ? 6 : 14
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -1133,8 +1133,7 @@ final class SessionTabView: NSView {
         dot.hollow = style.hollow
         dot.pulsing = style.pulsing
         title.stringValue = oneLine(text)
-        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        title.font = italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+        title.font = .systemFont(ofSize: 12, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
         title.maximumNumberOfLines = 1
         title.usesSingleLineMode = true
@@ -1247,9 +1246,8 @@ final class SessionTabsBar: NSView, TitlebarControl {
         var state: String
         /// False for a tab that cannot close (the terminal's Comandi di Arc).
         var closable = true
-        /// An SF Symbol in place of the state dot (the side panel's sections); a preview's title in italics.
+        /// An SF Symbol in place of the state dot (the side panel's sections).
         var symbol: String? = nil
-        var italic = false
     }
 
     var onSelect: ((Int) -> Void)?
@@ -1294,7 +1292,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
         if tabs != shown.tabs {
             tabViews.forEach { $0.removeFromSuperview() }
             tabViews = tabs.enumerated().map { index, tab in
-                let view = SessionTabView(title: tab.title, state: tab.state, symbol: tab.symbol, italic: tab.italic)
+                let view = SessionTabView(title: tab.title, state: tab.state, symbol: tab.symbol)
                 view.closable = tab.closable
                 view.translatesAutoresizingMaskIntoConstraints = true
                 view.onSelect = { [weak self] in self?.onSelect?(index) }
@@ -1465,7 +1463,9 @@ final class WorkspaceLayout {
     let sessionsToggle = PanelToggleButton(.sessions)
     /// The side panel over the whole width beside the sessions (the panel's expand button); the
     /// chat steps aside until it is pressed again or the panel closes.
-    var panelExpanded = false { didSet { if panelExpanded != oldValue { refit() } } }
+    var panelExpanded = false { didSet { if panelExpanded != oldValue { refit(); onPanelExpanded?(panelExpanded) } } }
+    /// The panel's expand button follows (a drag of the edge ends the expanded panel).
+    var onPanelExpanded: ((Bool) -> Void)?
     weak var chatView: NSView?
     private var hidingChat = false
     /// The chat's trailing edge at the window's edge, active while the panel is closed: a hidden

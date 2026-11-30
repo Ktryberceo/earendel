@@ -210,7 +210,7 @@ enum ProjectPanelCheck {
         // filter above, the selected file's preview filling the left at once.
         panel.layoutSubtreeIfNeeded()
         let tree = panel.outline.enclosingScrollView!.convert(panel.outline.enclosingScrollView!.bounds, to: nil)
-        let left = panel.preview.convert(panel.preview.bounds, to: nil)
+        let left = panel.preview!.convert(panel.preview!.bounds, to: nil)
         let filter = panel.filter.convert(panel.filter.bounds, to: nil)
         expect(panel.split.isVertical && left.maxX <= tree.minX + 1 && left.width > 0 && tree.maxX >= 359,
                "preview left, tree right: \(left) \(tree)")
@@ -219,7 +219,7 @@ enum ProjectPanelCheck {
         expect(panel.previewedURL == nil && !panel.previewEmpty.isHidden && panel.previewEmpty.stringValue == "I file aperti compaiono qui",
                "a folder: the quiet empty state")
         panel.outline.selectRowIndexes([2], byExtendingSelection: false)
-        expect(panel.previewedURL?.lastPathComponent == "main.py" && !panel.preview.isHidden && panel.previewEmpty.isHidden, "a file: previewed at once")
+        expect(panel.previewedURL?.lastPathComponent == "main.py" && !panel.preview!.isHidden && panel.previewEmpty.isHidden, "a file: previewed at once")
         panel.filter.stringValue = "MAIN"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         expect(rows(panel.outline) == ["main.py", "test_main.py"] && (0..<2).map { panel.relativePath(panel.outline.item(atRow: $0) as! ProjectNode) } == ["src/main.py", "src/test_main.py"],

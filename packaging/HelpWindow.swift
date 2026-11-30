@@ -20,7 +20,7 @@ enum EarendelHelp {
         Section(title: L("Vedere cosa fa Arc"),
                 text: L("Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra i sotto-agenti di Arc al lavoro. Ferma interrompe un lavoro e chiede prima conferma.")),
         Section(title: L("File e terminale"),
-                text: L("Il pannello del progetto mostra i file della sessione e i terminali. Mostra il terminale (⌃⌘T) lo apre o lo chiude; i terminali si chiudono quando esci da Earendel.")),
+                text: L("Il pannello laterale (⌥⌘B) tiene una scheda per sezione: Modifiche, Browser, File, Terminale e Attività in background (⌥⌘1…⌥⌘5, o dal «+»). Mostra il terminale (⌃⌘T) apre o chiude i terminali in basso; si chiudono quando esci da Earendel.")),
         Section(title: L("Sessioni"),
                 text: L("Fai clic con il tasto destro su una sessione, nella barra laterale o nelle schede, per rinominarla o eliminarla. Elimina chiede sempre conferma.")),
         Section(title: L("Impostazioni"),

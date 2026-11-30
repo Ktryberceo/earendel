@@ -283,8 +283,11 @@ final class TerminalPageView: NSView {
     private var pendingFocus: (chat: String, job: String?)?
 
     func focus(chat: String, job: String?) {
-        stateFilter = nil
-        projectFilter = nil
+        // The panel's page keeps its scope (the chat's project): clearing it would empty its list.
+        if !compact {
+            stateFilter = nil
+            projectFilter = nil
+        }
         pendingFocus = (chat, job)
         revealFocusedJob()
     }
@@ -888,9 +891,14 @@ final class TerminalPresenter {
         view.compactInPanel()
         guard timer == nil else { return view }
         refresh()
+        var ticks = 0
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self, self.view.window?.isVisible == true else { return }
-            if self.view.isHiddenOrHasHiddenAncestor || self.view.window == nil { self.refreshAgents() } else { self.refresh() }
+            guard let self else { return }
+            ticks += 1
+            // Shown: the whole page each second. Another tab, or the panel closed: the host's job
+            // list every two seconds, so «+»'s «N in corso» stays the open chat's.
+            if self.view.window?.isVisible == true && !self.view.isHiddenOrHasHiddenAncestor { self.refresh() }
+            else if ticks % 2 == 0 { self.refreshAgents() }
         }
         return view
     }

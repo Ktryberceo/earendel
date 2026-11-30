@@ -165,7 +165,11 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     let filter = NSSearchField()
     /// Preview on the left, tree on the right.
     let split = NSSplitView()
-    let preview = QLPreviewView(frame: .zero, style: .normal)!
+    /// Quick Look's view; nil only if the system cannot make one (the left then keeps its empty state).
+    let preview: QLPreviewView? = {
+        guard let view = QLPreviewView(frame: .zero, style: .normal) else { NSLog("Earendel: Quick Look preview view unavailable"); return nil }
+        return view
+    }()
     let previewEmpty = NSTextField(wrappingLabelWithString: L("I file aperti compaiono qui"))
     let terminals = TerminalDockView(frame: .zero)
     private let treeBox = NSView()
@@ -228,12 +232,12 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         filter.setAccessibilityLabel(L("Filtra i file del progetto"))
         filter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         [filter, scroll, empty].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; treeBox.addSubview($0) }
-        preview.shouldCloseWithWindow = false
-        preview.setAccessibilityLabel(L("Anteprima del file"))
+        preview?.shouldCloseWithWindow = false
+        preview?.setAccessibilityLabel(L("Anteprima del file"))
         previewEmpty.font = .systemFont(ofSize: 12)
         previewEmpty.textColor = .tertiaryLabelColor
         previewEmpty.alignment = .center
-        [preview, previewEmpty].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; previewBox.addSubview($0) }
+        ([preview, previewEmpty] as [NSView?]).compactMap { $0 }.forEach { $0.translatesAutoresizingMaskIntoConstraints = false; previewBox.addSubview($0) }
         split.isVertical = true
         split.dividerStyle = .thin
         split.delegate = self
@@ -269,14 +273,16 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             empty.centerYAnchor.constraint(equalTo: treeBox.centerYAnchor),
             empty.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor, constant: 12),
             empty.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor, constant: -12),
-            preview.topAnchor.constraint(equalTo: previewBox.topAnchor),
-            preview.bottomAnchor.constraint(equalTo: previewBox.bottomAnchor),
-            preview.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor),
-            preview.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor),
             previewEmpty.centerYAnchor.constraint(equalTo: previewBox.centerYAnchor),
             previewEmpty.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor, constant: 12),
             previewEmpty.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor, constant: -12),
         ])
+        if let preview {
+            NSLayoutConstraint.activate([
+                preview.topAnchor.constraint(equalTo: previewBox.topAnchor), preview.bottomAnchor.constraint(equalTo: previewBox.bottomAnchor),
+                preview.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor), preview.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor),
+            ])
+        }
         showPreview(nil)
         show(folder: nil, name: nil)
     }
@@ -345,15 +351,19 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     /// The selected file on the left, at once; a folder, a link or nothing: the quiet empty state.
     /// Only a regular file that is not a link is previewed (read, never run, as in Quick Look).
     func showPreview(_ url: URL?) {
+        // The tree's 10-second refresh reselects the same row: the preview stays, no reload.
+        guard !reloading else { return }
         let values = try? url?.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         let file = values?.isRegularFile == true && values?.isSymbolicLink != true ? url : nil
-        preview.previewItem = file.map { $0 as NSURL }
-        preview.isHidden = file == nil
-        previewEmpty.isHidden = file != nil
+        if file == previewedURL && previewEmpty.isHidden == (file != nil && preview != nil) { return }
+        preview?.previewItem = file.map { $0 as NSURL }
+        preview?.isHidden = file == nil
+        previewEmpty.isHidden = file != nil && preview != nil
     }
 
     /// The preview's file, if one shows.
-    var previewedURL: URL? { (preview.previewItem as? NSURL).map { $0 as URL } }
+    var previewedURL: URL? { (preview?.previewItem as? NSURL).map { $0 as URL } }
+    private var reloading = false
 
     @objc private func filterChanged(_ sender: Any?) { applyFilter() }
     func controlTextDidChange(_ obj: Notification) { applyFilter() }
@@ -414,6 +424,8 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             return node.url
         })
         let selected = outline.selectedURL
+        reloading = true
+        defer { reloading = false; showPreview(outline.selectedURL) }
         root.reload()
         if matches != nil { applyFilter() } else { outline.reloadData() }
         var row = 0
