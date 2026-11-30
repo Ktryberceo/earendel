@@ -8,7 +8,7 @@ Use the repository's private vulnerability reporting option when available. Incl
 
 ## Expected boundaries
 
-- The default terminal level, Open, executes commands with the account's permissions. Protected restricts commands using the macOS sandbox and allows selected system resources and services required by tools. A project's action journal can account for changes inside that project. [Terminal implementation](host/crates/sandbox/src/terminal.rs)
+- The default terminal level, Open, executes commands with the account's permissions. It uses the Mac’s shell environment, PATH and network. A command can read personal folders or write outside the project. Project review and undo cover recorded changes within the project. In Settings › Security, choose Protected for a fenced terminal, or Ask to approve individual commands that need Open access. Protected allows selected resources, tool folders and package services. [Terminal implementation](host/crates/sandbox/src/terminal.rs)
 - Cloud inference requires an authorized Earendel request and an enabled provider. Metered providers have a daily budget. The ChatGPT subscription path uses the plan's own limits. [Engine gate](host/crates/engine/src/cloud/) · [Inference dispatch](host/crates/engine/src/facade.rs)
 - The bundled package mirror and embedded model catalog use pinned sources and integrity checks. Programs running in an open terminal can access other sources according to the account's permissions. [Mirror](host/crates/engine/src/mirror.rs) · [Model catalog](host/crates/engine/src/catalog.rs)
 - External clients require local pairing for access to the app's tools. The app can revoke an approved client. [External clients](docs/external-clients.md)
