@@ -2697,9 +2697,10 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// The «+» menu's counts for the open chat.
     private func panelCounts() -> ChatPanelCounts {
-        let totals = changesView.totals
-        return ChatPanelCounts(added: totals.added, removed: totals.removed, running: panelActivity.running(in: shownChat),
-                               project: changesView.review != nil)
+        // Only the review of the shown chat's project (another chat's may still be loaded).
+        let current = changesView.review != nil && changesProject != nil && changesProject == projectOfShownChat()
+        let totals = current ? changesView.totals : (added: 0, removed: 0)
+        return ChatPanelCounts(added: totals.added, removed: totals.removed, running: panelActivity.running(in: shownChat), project: current)
     }
 
     /// View › a section (⌥⌘1…⌥⌘5): its tab opens and shows.
