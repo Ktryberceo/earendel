@@ -2088,7 +2088,7 @@ fn tags(inner: &Inner) -> Response {
         }
     }
     // The host reads the memory mode here: with one model the classifier never thinks (chat_agent).
-    Response::json(200, &json!({"models": models, "memory_mode": if inner.cfg.one_model { "one" } else { "two" }}))
+    Response::json(200, &json!({"models": models, "compact_router": true, "memory_mode": if inner.cfg.one_model { "one" } else { "two" }}))
 }
 
 fn ps(inner: &Inner) -> Response {

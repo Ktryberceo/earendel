@@ -16,6 +16,7 @@ struct Script {
     read: usize,
     /// The engine's model routes better when it reasons first (`router_thinks`).
     thinks: bool,
+    compact: bool,
 }
 
 /// The engine's progress frames of a tool call being written (`earendel_call`, for the classifier's
@@ -134,7 +135,7 @@ fn a_busy_engine_does_not_turn_into_a_wrong_route() {
 
 impl Script {
     fn new(replies: Vec<Vec<Value>>) -> Script {
-        Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0, thinks: false }
+        Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0, thinks: false, compact: false }
     }
     fn thinking(replies: Vec<Vec<Value>>) -> Script {
         Script { thinks: true, ..Script::new(replies) }
@@ -142,6 +143,7 @@ impl Script {
 }
 
 impl ModelStream for Script {
+    fn compact_router(&mut self) -> bool { self.compact }
     fn router_thinks(&mut self) -> bool {
         self.thinks
     }
@@ -712,9 +714,13 @@ fn light_is_found_in_the_loaded_models() {
 /// A fake engine answering `/api/tags` and `/api/ps` with the shapes of crates/engine/src/facade.rs
 /// (`tags()` carries `memory_mode`, `ps()` never does), for `connections` requests; the base URL.
 fn fake_engine(mode: &str, connections: usize) -> String {
+    fake_engine_protocol(mode, connections, false)
+}
+
+fn fake_engine_protocol(mode: &str, connections: usize, compact: bool) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let tags = format!(r#"{{"models":[{{"name":"qwen3.6:35b-coding","model":"qwen3.6:35b-coding","size":1}}],"memory_mode":"{mode}"}}"#);
+    let tags = format!(r#"{{"models":[{{"name":"qwen3.6:35b-coding","model":"qwen3.6:35b-coding","size":1}}],"memory_mode":"{mode}","compact_router":{compact}}}"#);
     let ps = r#"{"models":[{"name":"qwen3.6:35b-coding","model":"qwen3.6:35b-coding","expires_at":"2318-01-01T00:00:00.000000000Z"}]}"#.to_string();
     std::thread::spawn(move || {
         for _ in 0..connections {
@@ -1379,4 +1385,87 @@ fn classifier_keeps_the_current_turn_when_multibyte_history_would_fill_light() {
     let body = payload(&json!(history), &json!(ROUTER_MODEL), false, &json!(false)).unwrap();
     assert_eq!(body["messages"].as_array().unwrap().last().unwrap()["content"], current);
     assert!(body.to_string().len() < 32768 - 4096, "serialized classifier request: {} bytes", body.to_string().len());
+}
+
+#[test]
+fn compact_router_uses_one_stable_prefix_and_constrained_decisions() {
+    let make = |q: &str| compact_payload(&json!([{"role":"user","content":q}]), &json!(ROUTER_MODEL), false).unwrap();
+    let ordinary = make("How tall is the mountain?");
+    let restricted = make("Niente codice, spiegami il teorema.");
+    assert_eq!(ordinary["messages"][0], restricted["messages"][0]);
+    assert!(ordinary.get("tools").is_none());
+    assert_eq!(ordinary["think"], false);
+    assert!(ordinary["format"]["properties"]["route"]["enum"].as_array().unwrap().contains(&json!("command")));
+    assert!(!restricted["format"]["properties"]["route"]["enum"].as_array().unwrap().contains(&json!("command")));
+    assert!(ordinary["messages"][0]["content"].as_str().unwrap().len() < 700);
+}
+
+#[test]
+fn project_followups_requesting_new_behavior_stay_with_the_project() {
+    for phrase in ["I'd like the names to include elapsed time.", "Vorrei che i nomi includessero il tempo trascorso."] {
+        let mut routes = Routes::new();
+        let mut stream = Script::new(vec![]);
+        let mut body = json!({"messages":[{"role":"user","content":"Build a timer app."}]});
+        let mut recorded = |_: Value, _: bool| Ok(Value::Object(empty_action("develop")));
+        route_request(&mut body, false, None, Some(&mut recorded), &mut routes, None, &mut stream).unwrap();
+        body["messages"].as_array_mut().unwrap().push(json!({"role":"user","content":phrase}));
+        let mut chat = |_: Value, _: bool| Ok(Value::Object(empty_action("chat")));
+        let actual = route_request(&mut body, false, None, Some(&mut chat), &mut routes, None, &mut stream).unwrap().unwrap();
+        assert_eq!(actual["rescued"], "project_followup", "{phrase}: {actual}");
+    }
+}
+
+#[test]
+fn compact_router_reads_fragmented_decisions_and_preserves_command_inputs() {
+    let messages = json!([{"role":"user","content":"Check this list"}]);
+    let mut stream = Script::new(vec![
+        vec![json!({"message":{"content":"{\"route\":"}}), json!({"message":{"content":"\"command\"}"},"done":true})],
+        call("run_command", json!({"command":"wc -l in/list.txt","inputs":[{"name":"list.txt","text":"a\nb\n"}]})),
+    ]);
+    let result = compact_action(&messages, &json!(ROUTER_MODEL), false, 90.0, &mut stream).unwrap();
+    assert_eq!(result["command"], "wc -l in/list.txt");
+    assert_eq!(result["inputs"][0]["name"], "list.txt");
+    assert_eq!(stream.sent[1]["tools"], json!([run_command_tool()]));
+    assert!(stream.sent.iter().all(|p| p["think"] == false));
+    let mut invalid = Script::new(vec![text_reply("there is no route here")]);
+    assert!(compact_action(&messages, &json!(ROUTER_MODEL), false, 90.0, &mut invalid).is_err());
+}
+
+#[test]
+fn column_edits_continue_a_tabular_file_only() {
+    for (prior, phrase, want) in [
+        ("Make a CSV file of trees.", "Add a column for height.", Some("csv")),
+        ("Crea un foglio Excel di alberi.", "Aggiungi una colonna per l'altezza.", Some("xlsx")),
+        ("Write a text file about trees.", "Add a column for height.", None),
+        ("Make a CSV file of trees.", "How do I add a column?", None),
+        ("Make a CSV file of trees.", "Add a column to my web page.", None),
+    ] {
+        let mut stream = Script::new(vec![]);
+        let mut routes = Routes::new();
+        let mut chat = |_: Value, _: bool| Ok(Value::Object(empty_action("chat")));
+        let mut body = json!({"messages":[{"role":"user","content":prior}]});
+        route_request(&mut body, false, None, Some(&mut chat), &mut routes, None, &mut stream).unwrap();
+        body["messages"].as_array_mut().unwrap().push(json!({"role":"user","content":phrase}));
+        let result = route_request(&mut body, false, None, Some(&mut chat), &mut routes, None, &mut stream).unwrap().unwrap();
+        assert_eq!(result["file_format"].as_str().filter(|s| !s.is_empty()), want, "{phrase}: {result}");
+    }
+}
+
+#[test]
+fn compact_primer_and_turn_share_the_prefix_and_request_no_thinking() {
+    let mut script = Script { compact: true, thinks: true, ..Script::new(vec![text_reply(""), text_reply(r#"{"route":"chat"}"#)]) };
+    prime_router(&mut script).unwrap();
+    let messages = json!([{"role":"user","content":"Tell me something about a museum."}]);
+    let route = compact_action(&messages, &json!(ROUTER_MODEL), false, 90.0, &mut script).unwrap();
+    assert_eq!(route["route"], "chat");
+    assert_eq!(script.sent.len(), 2);
+    assert_eq!(script.sent[0]["messages"][1]["content"], crate::task_loop::prewarm::MARK);
+    assert_eq!(script.sent[0]["messages"][0], script.sent[1]["messages"][0]);
+    assert_eq!(script.sent[0]["format"], script.sent[1]["format"]);
+    assert!(script.sent.iter().all(|p| p["think"] == false));
+}
+
+#[test]
+fn a_single_resident_can_read_the_compact_prefix_using_idle_prewarm() {
+    assert!(router_may_prime_at(&fake_engine_protocol("one", 2, true)));
 }
