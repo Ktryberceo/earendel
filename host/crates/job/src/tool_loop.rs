@@ -6351,11 +6351,13 @@ impl Job {
             let one_file = earendel_core::developer_intent::single_source_request(asked)
                 || earendel_core::developer_intent::asks_for_program_made_file(asked);
             let single = self.single_html() || one_file;
-            // So is a change to a one-file or picture project: Arc reads its files itself (live test
-            // 2026-11-30: briefs of 112-297 s before the first turn of four such changes, 295 s for «Make
-            // it a line chart instead»). A change to a page keeps its brief.
+            // So is a change to a one-file or picture project, and any change to a project of one file:
+            // Arc reads its files itself (live test 2026-11-30: briefs of 112-418 s before the first turn
+            // of nine changes, programs and pages, each restating the first request). A change to a
+            // project of several files keeps its brief.
             let continues = py::truthy(&self.contract_get("continues"));
-            if !((single && self.empty_project(h)) || (one_file && continues)) {
+            let one_file_project = h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(|r| r.len() == 1));
+            if !((single && self.empty_project(h)) || (continues && (one_file || one_file_project))) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);
                 }

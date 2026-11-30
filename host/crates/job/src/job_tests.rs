@@ -572,7 +572,10 @@ fn a_new_request_for_a_media_file_starts_without_a_brief() {
 /// Live test 2026-11-30, jobs 23c, 25c, 26c and c9c: a change to a project made from a one-file or a
 /// picture request spent 112-297 s on a brief before Arc's first turn (295 s for «Make it a line chart
 /// instead»), and Arc then read the same files itself. A continued request of that kind starts at once;
-/// a continued request for anything larger, or for a page, still gets its brief.
+/// so does any change to a project of one file (dist-alpha-f711d93c: «Aggiungi anche il conteggio delle
+/// righe vuote.» spent 418 s of its 26 minutes on a brief whose goal restated the first request; the page
+/// changes 15c, 27c and 34c spent 375, 182 and 240 s, and each first turn read index.html again). A
+/// change to a project of several files keeps its brief (no journal measured one).
 #[test]
 fn a_change_to_a_single_file_or_picture_project_starts_without_a_brief() {
     for (request, files, needs_brief) in [
@@ -581,9 +584,11 @@ fn a_change_to_a_single_file_or_picture_project_starts_without_a_brief() {
         ("Write a single Python file to rename the photos by date.\n\nThe person's next request:\nPut the time in the names too.",
          vec![("main.py", "# existing")], false),
         ("Build a web shop with a server, a database and an admin page.\n\nThe person's next request:\nAdd a login.",
-         vec![("server.py", "# existing")], true),
+         vec![("server.py", "# existing"), ("db.py", "# existing"), ("admin.html", "<html></html>")], true),
         ("Create a single self-contained HTML page for a chess clock.\n\nThe person's next request:\nAdd a pause button.",
-         vec![("clock.html", "<html></html>")], true),
+         vec![("clock.html", "<html></html>")], false),
+        ("Scrivimi uno script Python che conta le righe, le parole e i caratteri di un file di testo che gli indico.\n\nThe person's next request:\nAggiungi anche il conteggio delle righe vuote.",
+         vec![("main.py", "# existing")], false),
     ] {
         let ws = MemWs::with(&files);
         let cancel = Flag::default();
