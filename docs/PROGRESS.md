@@ -4,12 +4,12 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
-## 2026-11-29 — First public alpha candidate and native-app trial
+## 2026-11-29–30 — First alpha candidate and native-app trials
 
-- Merged the scoped audit fixes, clean-clone changes, retirement of the frozen Python host and former Docker backend, reasoning controls and revised model defaults. Main reached `35dcc957` after the 0.3.1-alpha version change.
-- On the 64 GB Mac, `7d24670d` delivered the maze in 20.6 min and the Rust JSON checker in 28 min. The window crashed during the weather job, the planet page failed in an ordinary browser and the npm job was stopped after 95 min.
-- On `e1b2eccf` Inkling 2 Mini loaded alone within 30 s at 256K and 38.8 GB. A new English fact question finished locally in 19.9 s. No new model-server crash appeared during 25 s in Settings › Models.
-- Next: finish the native trials, beginning with npm, and run the full checks against the final integrated source before notarization and publication. Per-build results: `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.
+- The first trial on the 64 GB M2 Max found a window crash, an unusable exported planet page and an npm job stopped at 95 minutes. The upgraded app loaded Inkling 2 Mini alone at 256K.
+- Later Inkling trials delivered a working Cargo word counter (eight tests) and a Node lending service (13 tests, then 19 after the history change). Both were exercised independently using the delivered files.
+- On `00f62257`, the repeated backup job used sample data. A calendar PDF still spilled onto a second sheet. A resident host process had survived the preceding quit.
+- Next: repeat outstanding defects on the final integrated build and qualify the archive. [Trial details by build](releases/0.3.1-alpha.md)
 
 ## 2026-11-28 (evening) — Defects 10-13 of the second guided test (Claude, ai/fix-prova-guidata-2026-11-27)
 - 12 a: the chat follows the job at the bottom until the person scrolls up; d: header with the title; b, c, e; 13: the voice conversation's microphone stayed closed after the first answer in a new chat (cause: the change from «/» to «/c/<id>» was taken for a change of chat).

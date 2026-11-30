@@ -14,6 +14,10 @@ Earendel ships Open WebUI inside the app. The Rust host starts it and proxies ch
 
 The host normally listens on loopback port 47321 and the chat child on 47322. With the embedded engine, the port used for inference follows the engine address selected at startup. The chat child is configured for offline operation, with telemetry and automatic version checks disabled. Its SQLite database, vector store and writable static files live outside the signed app. Stored WebUI settings can affect subsequent launches.
 
+## Reading a project result
+
+The chat shows the delivered files and a “What Arc did” line. In the native app, select that line to see the steps in the side panel. Background activity is scoped to the selected chat. Changes shows file diffs, and Files opens a preview. A newly delivered web page can include an Open link to the Browser tab. Opening the page and trying the requested interaction is how to check what it does. [Chat integration](../packaging/loader.js) · [Background activity](../packaging/TerminalPage.swift)
+
 ## The one-time upgrade from the chat in Docker
 
 Older installations can have conversations in a Docker-hosted Postgres database. The [migration](../host/crates/setup/src/docker_chats.rs) first handles an old chat container occupying the new service's port. It then reads conversations from the available database and imports them into the native chat. A local import record tracks completed conversations so preparation can resume.

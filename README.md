@@ -12,19 +12,11 @@
 
 Earendel is a workshop for your Mac. Its assistant, **Arc**, runs open-weight models on the Mac
 itself: it answers in the chat, reads your documents, and builds or changes programs in your
-projects. Once the models are downloaded, it keeps working without a network.
+projects. Local chat works offline after the model download.
 
-The name is the one given to the most distant single star ever seen. A small light, a long way
-from the data centres.
+## Alpha status
 
-
-## Status: alpha
-
-It works and it is rough. We write down what was tried by hand, what failed and why:
-[ROADMAP.md](ROADMAP.md) (section Now) holds the open defects, and
-[docs/LEARNINGS.md](docs/LEARNINGS.md) holds every cause we paid to find. Before making the
-repository public we took out our notes on other products, superseded process documents and raw
-run logs. The failures and their causes stayed.
+The native-app trial used one 64 GB M2 Max. Arc delivered a working Node service, a Rust word counter and editable files. Some changes produced the wrong output. The release notes identify the builds, how people used the results, and the remaining defects. [Alpha trial](docs/releases/0.3.1-alpha.md)
 
 ## How a job goes
 
@@ -36,35 +28,29 @@ You ask in plain words. Arc makes a project, writes the files, builds and runs t
 with the facts: which commands ran and what came out of them. Arc does not grade its own work.
 You look at the result, and if something is off you say so in the same chat and Arc changes it.
 
-<!-- screenshot: added with the alpha build -->
-
 ## What is inside
 
 | | |
 |---|---|
-| **Arc, three sizes** | Light for quick answers, Medium for everyday work, Heavy for larger Macs. Open-weight models at full Q8 quality, run by llama.cpp inside the app. You choose the size; the name of the model is always shown. |
-| **Projects** | A folder per job, with its files, a real terminal, and a journal of every step Arc took. |
-| **Documents** | Drop a PDF, a spreadsheet or a Word file on the chat and ask about it. |
-| **Voice** | Dictation, reading aloud and a spoken conversation, all on the Mac. |
-| **Web search** | Built in, for when the answer is out there. Building and running never need it. |
-| **Offline libraries** | Python, Node and Rust packages that projects use most, mirrored on the Mac at first start; when an install finds no network, Arc is told where the copy is. |
-| **Your own terminal** | In a project Arc's commands run in your Mac's own terminal: your programs and PATH (Homebrew, rustup, nvm), the network, your folders. Arc's commands can do what your own terminal can. When a tool a job needs is missing (Node.js, Rust, Apple's command line tools), Arc asks in the chat whether to download it. Installing a package is what you would type yourself (`npm install`, `pip install` in a venv, `cargo add`), and the checks run the project's own `npm test`, `pytest` or `cargo test`. A fenced level, closed outside the project, is an option in Settings › Security for whoever wants it. |
-| **Cloud models, if you want them** | Off until you turn them on, with a daily budget, and a per-project consent before anything leaves the Mac. |
+| **Arc** | Choose a local model in Settings › Models. The engine runs Q8_0 weights using llama.cpp. |
+| **Projects** | A project folder holds the files and action journal. Follow-up jobs can change the same project. |
+| **Documents** | Attach a PDF, spreadsheet or Word file and ask about its contents. |
+| **Voice** | Dictation, reading aloud and spoken conversation run on the Mac. |
+| **Web search** | Arc can query web providers when the Mac has network access. |
+| **Offline libraries** | The local package mirror contains selected packages for Python, Node and Rust. |
+| **Terminal** | Open is the default. Jobs run with your Mac account’s shell environment, tools, network and file permissions. Settings › Security offers Protected and Ask. |
+| **Cloud models** | Optional providers have separate authorization and budget settings. |
 
 ## Quick start
 
 You need a Mac with Apple Silicon and macOS 14 or later.
 
-1. Download `Earendel-<version>.zip` from the [releases](../../releases), a signed and notarized
-   build, and check its SHA-256.
-2. Open the zip and start `Earendel.app`.
-3. The first start downloads what Arc needs, in the background: the Light model first (the chat is
-   ready in two or three minutes), then the libraries projects use offline, the voice, and the
-   larger models. The bar at the bottom shows the progress.
-4. Write to Arc. Attach a file with + or by dragging it on the chat. Ask for a program, a page or
-   an analysis, and Arc makes a project for it.
+1. When a binary is available, download the ZIP and compare its SHA-256 with the checksum supplied for that release using `shasum -a 256`. [Releases](../../releases)
+2. Unzip the archive, copy `Earendel.app` to Applications and open it.
+3. On a fresh installation, setup checks the Mac's memory and starts the bundled services. The engine downloads Light first, followed by the working model and the document and image models that fit. Other model levels download on selection. Allow network access and disk space for the first download. The Light weights and prediction head alone total about 8.1 GB.
+4. When the chat is ready, send a question or attach a file. Ask Arc to build a program to start a project.
 
-Arc works on the most capable model that fits the Mac's memory, with at least a 64K window:
+The default catalog assigns Gemma 4 E4B to Light, Qwen3.8 27B to Medium and Inkling 2 Mini to Heavy. The automatic plan chooses these working models by Mac memory. All use Q8_0 weights.
 
 | Memory | Arc works on (Q8) | Beside it |
 |---|---|---|
@@ -74,19 +60,9 @@ Arc works on the most capable model that fits the Mac's memory, with at least a 
 | 64 GB | Inkling 2 Mini (Heavy) | nothing: one model at a time |
 | 96 GB and more | Inkling 2 Mini (Heavy) | Gemma 4 E4B |
 
-The three levels are Light Gemma 4 E4B, Medium Qwen3.8 27B and Heavy Inkling 2 Mini; Settings › Models
-lists every model the Mac can run, most capable first, and you can pick another. Qwen3.6 35B-A3B and
-Gemma 4 26B-A4B are the fast choices. Capability decides, not speed: Inkling 2 Mini solved the most
-one-shot coding tasks in our tests (3 of 3, and 7 of 8 in an earlier round) but writes about 24 tokens a
-second on an M2 Max, so a single task took 7 to 15 minutes and a full job can take longer; as the only
-model it also routes each request, in 3 to 12 seconds. Qwen3.8 27B writes 10 to 12 tokens a second and
-was not yet measured delivering a full job. Arc puts no time limit on a slow model's work: you can stop
-it. These defaults were measured model by model on one 64 GB Mac; the app has not yet run with them, and
-the other rows follow the engine's memory rule.
+Light serves a 32K context window. On the 64 GB test Mac, Inkling 2 Mini loaded alone with a 256K window and handled chat and jobs. The other memory sizes in the table are engine plans. A physical run on each size is still open. Settings › Models lists alternatives. [Model catalog](host/crates/engine/src/catalog.rs)
 
-Nothing else to install for the chat, Python projects and web pages, and no Docker: the model
-engine, the chat, a Python and web search are inside the app. Projects in Node, Rust or a compiled language need that
-language's tools on the Mac (Apple's Command Line Tools; Node; Rust).
+The chat and engine are bundled. A job uses the tools available to the Mac's terminal. A missing Node.js, Rust or Apple command-line toolchain can trigger a download prompt. Offline projects need their dependencies to be present locally. A job can take minutes and report completion with an incorrect file. Open and use the result before relying on it. [Known limits](docs/releases/0.3.1-alpha.md)
 
 ## Developing Earendel
 
