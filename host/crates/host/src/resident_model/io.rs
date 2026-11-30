@@ -713,6 +713,20 @@ fn not_found(name: &str) -> PyExc {
 /// (finished exit code or None on timeout, exit code, stdout, stderr).
 type ChildOutput = (Option<i32>, i32, Vec<u8>, Vec<u8>);
 
+/// Wait until the pipe is ready or the direct child has exited. Closing the write end of
+/// `ended` wakes every reader and writer, even if a descendant inherited a standard stream.
+fn pipe_ready(fd: &std::fs::File, ended: &std::os::fd::OwnedFd, events: rustix::event::PollFlags) -> bool {
+    use rustix::event::{poll, PollFd, PollFlags};
+    let mut fds = [PollFd::new(fd, events), PollFd::new(ended, PollFlags::IN)];
+    loop {
+        match poll(&mut fds, None) {
+            Ok(_) => return fds[1].revents().is_empty(),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => return false,
+        }
+    }
+}
+
 /// One child through `earendel_sandbox::ffi::spawn` (POSIX_SPAWN_CLOEXEC_DEFAULT): every host
 /// descriptor except the three standard ones is closed in the child, as Python's
 /// `close_fds=True` does. `std::process::Command` leaks descriptors other threads create
@@ -747,6 +761,11 @@ fn spawn_child(
         Ok((r, w))
     };
     let stdin_pipe = if input.is_some() { Some(pipe()?) } else { None };
+    if let Some((_, w)) = &stdin_pipe {
+        rustix::fs::fcntl_setfl(w, rustix::fs::OFlags::NONBLOCK).map_err(|e| PyExc::from_io(&e.into(), None))?;
+    }
+    let (ended, signal_end) = pipe()?;
+    let ended = std::sync::Arc::new(ended);
     let out_pipe = if capture_out { Some(pipe()?) } else { None };
     let err_pipe = if capture_err { Some(pipe()?) } else { None };
     // SAFETY-free borrows of the host's own standard descriptors for inherited streams.
@@ -768,18 +787,41 @@ fn spawn_child(
     let writer = stdin_pipe.map(|(r, w)| {
         drop(r);
         let data = input.unwrap_or_default().to_vec();
+        let ended = ended.clone();
         std::thread::spawn(move || {
             let mut file = std::fs::File::from(w);
-            let _ = file.write_all(&data);
+            let mut rest = data.as_slice();
+            while !rest.is_empty() && pipe_ready(&file, &ended, rustix::event::PollFlags::OUT) {
+                match file.write(rest) {
+                    Ok(0) => break,
+                    Ok(n) => rest = &rest[n..],
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => continue,
+                    Err(_) => break,
+                }
+            }
         })
     });
     let reader = |p: Option<(rustix::fd::OwnedFd, rustix::fd::OwnedFd)>| {
         p.map(|(r, w)| {
             drop(w);
+            let ended = ended.clone();
             std::thread::spawn(move || {
-                let mut v = Vec::new();
-                let _ = std::fs::File::from(r).read_to_end(&mut v);
-                v
+                let mut file = std::fs::File::from(r);
+                let mut bytes = Vec::new();
+                let mut buffer = [0; 16384];
+                while pipe_ready(&file, &ended, rustix::event::PollFlags::IN) {
+                    match file.read(&mut buffer) {
+                        Ok(0) => return bytes,
+                        Ok(n) => bytes.extend_from_slice(&buffer[..n]),
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => return bytes,
+                    }
+                }
+                // Capture every buffered byte the child left, without reading future
+                // output of unrelated, longer-lived descendants.
+                let left = rustix::io::ioctl_fionread(&file).unwrap_or(0);
+                let _ = file.take(left).read_to_end(&mut bytes);
+                bytes
             })
         })
     };
@@ -800,6 +842,7 @@ fn spawn_child(
         }
         std::thread::sleep(Duration::from_millis(5));
     };
+    drop(signal_end);
     if let Some(w) = writer {
         let _ = w.join();
     }
@@ -1202,6 +1245,30 @@ pub fn py_int_bytes(data: &[u8]) -> Option<i128> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_pipes_deliver_large_input_and_both_outputs() {
+        let input = vec![b'x'; 1 << 20];
+        let child = native_run(&["/bin/sh", "-c", "/bin/cat | /usr/bin/tee /dev/stderr"], Some(&input), true, Some(10.0)).unwrap();
+        assert_eq!(child.returncode, 0);
+        assert_eq!(child.stdout.len(), input.len());
+        assert_eq!(child.stderr.len(), input.len());
+        assert!(child.stdout == input && child.stderr == input);
+    }
+
+    #[test]
+    fn a_finished_helper_does_not_wait_for_its_descendants_standard_pipes() {
+        let input = vec![b'x'; 1 << 20];
+        let start = std::time::Instant::now();
+        let out = native_run(&["/bin/sh", "-c", "exec 3<&0; sleep 4 <&3 & printf final; printf reason >&2; exit 7"],
+            Some(&input), true, Some(2.0)).unwrap();
+        assert_eq!((out.returncode, out.stdout, out.stderr), (7, b"final".to_vec(), b"reason".to_vec()));
+        assert!(start.elapsed() < Duration::from_secs(2), "waited for the descendant");
+        let start = std::time::Instant::now();
+        let error = native_run(&["/bin/sh", "-c", "sleep 4 & wait"], None, true, Some(0.2)).unwrap_err();
+        assert!(error.is("TimeoutExpired"));
+        assert!(start.elapsed() < Duration::from_secs(2), "the timeout waited for the descendant");
+    }
 
     #[test]
     fn urls_split_like_urllib() {
