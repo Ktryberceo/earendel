@@ -164,6 +164,40 @@ fn a_page_job_answers_with_the_page() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Live test 2026-11-30 (item 32 and the page jobs): a page job's answer had no control to open the page
+/// again once the browser beside the chat showed something else. It has one «Open», in the result, that
+/// shows the delivered page in the side panel's Browser tab (EarendelWindow: /earendel/open-page, with the
+/// page's artifact id as the Artifacts page lists it).
+#[test]
+fn a_page_job_answer_has_one_open_control_for_its_page() {
+    let finish = json!({"phase": "check", "origin": "finish", "profile": "check_web", "ok": true, "path": "site/index.html"});
+    assert_eq!(answer::delivered_page(&[finish], &json!(["site/index.html", "notes.md"])), Some("site/index.html".to_string()));
+    assert_eq!(answer::delivered_page(&[], &json!(["main.py", "about.html", "index.html"])), Some("index.html".to_string()));
+    assert_eq!(answer::delivered_page(&[], &json!(["about.html", "main.py"])), Some("about.html".to_string()));
+    assert_eq!(answer::delivered_page(&[], &json!(["main.py", "build/web-check/page.html", "docs/help.html"])), None, "a page at the top only");
+    let id = crate::task_loop::artifacts::artifact_id("progetto-abc", "my page.html");
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let link = answer::open_page("progetto-abc", "my page.html");
+            let word = if english { "Open" } else { "Apri" };
+            assert_eq!(link, format!("[{word}](/earendel/open-page?id={id}&name=my%20page.html)"));
+            let check = json!({"phase": "check", "origin": "finish", "profile": "check_web", "ok": true, "path": "index.html"});
+            let what = checked_file_directions(&[check], &json!(["index.html"]), true).unwrap();
+            let accepted = acceptance(vec![], vec![]);
+            let d = Delivered {
+                headline: delivery_headline(&json!("x"), &Value::Null, &accepted).unwrap(),
+                what: answer::with_open(&what, Some(&answer::open_page("progetto-abc", "index.html"))), how: vec![], made: vec![],
+                file_asked: false, request: "Make a page with a memory card game", summary: &json!("A memory game."), acceptance: &accepted,
+                more_facts: vec![], more_details: vec![], sources: None,
+            };
+            let (text, head) = answer(&d, &story());
+            assert_eq!(head.matches("/earendel/open-page?id=").count(), 1, "one «{word}», in sight: {text}");
+            assert!(head.contains(&format!("[{word}](/earendel/open-page?id=")), "{head}");
+            assert_eq!(answer::with_open("Done.", None), "Done.");
+        });
+    }
+}
+
 /// Program: «Write a shell script that backs up my Documents folder…» (live 2026-11-30): the one command
 /// in the answer, its run that was stopped as a fact, the `cd` and every command in the details, and the
 /// project of several files as one ZIP chip.

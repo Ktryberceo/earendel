@@ -20,6 +20,18 @@ func isUndoLink(host: String?, port: Int?, path: String?) -> Bool {
     isLocalChat(host: host, port: port) && path == "/earendel/open-undo"
 }
 
+/// A page job's answer links «Open» here with the delivered page's artifact id (host answer.rs
+/// `open_page`): the chat window shows that page in the side panel's Browser tab and loads nothing.
+/// The id goes into a host path, so only 32 lowercase hex digits are one.
+func openPageID(host: String?, port: Int?, path: String?, query: String?) -> String? {
+    guard isLocalChat(host: host, port: port), path == "/earendel/open-page" else { return nil }
+    var parts = URLComponents()
+    parts.percentEncodedQuery = query
+    guard let id = parts.queryItems?.first(where: { $0.name == "id" })?.value, id.count == 32,
+          id.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else { return nil }
+    return id
+}
+
 func chatNavigationDecision(
     scheme: String?,
     host: String?,

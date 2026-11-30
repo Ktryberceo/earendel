@@ -1085,6 +1085,15 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             decisionHandler(.cancel, preferences)
             return
         }
+        // A page job's «Open» shows the delivered page in the side panel's Browser tab, only on a click.
+        if webView === self.webView, let page = openPageID(host: url?.host, port: url?.port, path: url?.path, query: url?.query) {
+            if navigationAction.navigationType == .linkActivated {
+                let name = url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }?.first(where: { $0.name == "name" })?.value
+                openInChatBrowser(id: page, name: name ?? "")
+            }
+            decisionHandler(.cancel, preferences)
+            return
+        }
         // The status stack's "Agenti" link (loader.js) opens the native panel.
         if webView === self.webView, url?.host == "127.0.0.1", url?.port == 47321, url?.path == "/earendel/open-agents" {
             if navigationAction.navigationType == .linkActivated {

@@ -168,6 +168,37 @@ pub fn message(result: &[String], facts: &[String], details: &[String], title: &
     [text, closed].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
+/// The page a page job delivered: the one its finish check opened, else a page at the project's top
+/// (`index.html` first), as the window picks the page it opens by itself (ChatBrowser.swift).
+pub fn delivered_page(rows: &[Value], files: &Value) -> Option<String> {
+    let files: Vec<&str> = list(files).iter().filter_map(Value::as_str).collect();
+    let html = |name: &str| name.to_ascii_lowercase().ends_with(".html") || name.to_ascii_lowercase().ends_with(".htm");
+    let checked = rows.iter().rev().find(|row| row["phase"] == "check" && row["origin"] == "finish" && row["profile"] == "check_web" && row["ok"] == true)
+        .and_then(|row| row["path"].as_str())
+        .filter(|path| html(path) && files.contains(path));
+    if let Some(path) = checked {
+        return Some(path.to_string());
+    }
+    let top: Vec<&str> = files.iter().copied().filter(|f| html(f) && !f.contains('/')).collect();
+    top.iter().find(|f| f.eq_ignore_ascii_case("index.html")).or(top.iter().min()).map(|f| f.to_string())
+}
+
+/// The «Open» control of a page job's answer: a link the window answers by showing the page `relative`
+/// of the project `slug` in the side panel's Browser tab (EarendelWindow, `/earendel/open-page`).
+pub fn open_page(slug: &str, relative: &str) -> String {
+    let id = crate::task_loop::artifacts::artifact_id(slug, relative);
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    format!("[{}](/earendel/open-page?id={id}&name={})", pick("Apri", "Open"), crate::chat_commands::quote(name))
+}
+
+/// What a delivery is, with the page's «Open» after it when there is one.
+pub fn with_open(what: &str, open: Option<&str>) -> String {
+    match open {
+        Some(link) => format!("{} {link}", what.trim_end()),
+        None => what.to_string(),
+    }
+}
+
 /// The kinds of text document a request can name, and their content type.
 const DOCUMENTS: [(&str, &str); 20] = [
     ("srt", "text/plain"), ("vtt", "text/vtt"), ("sql", "text/plain"), ("csv", "text/csv"), ("tsv", "text/tab-separated-values"),
