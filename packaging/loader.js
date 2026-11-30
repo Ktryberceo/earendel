@@ -83,6 +83,7 @@
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var cache = { id: "", files: [], at: 0, shape: "" };
   var previewRequest = 0;
+  var previewController = null;
 
   function chatId() {
     var match = location.pathname.match(/\/c\/([^/]+)/);
@@ -272,6 +273,7 @@
       close.style.cssText = "border:1px solid currentColor;background:transparent;color:inherit;border-radius:999px;padding:6px 12px;cursor:pointer;font:600 14px system-ui,sans-serif";
       close.addEventListener("click", function () {
         previewRequest += 1;
+        if (previewController) previewController.abort();
         pane.remove();
       });
       var body = document.createElement("div");
@@ -289,8 +291,17 @@
     function current() {
       return request === previewRequest && document.getElementById("earendel-file-body") === body;
     }
-    body.textContent = "";
-    fetch(url, { credentials: "include" })
+    if (previewController) previewController.abort();
+    var controller = new AbortController();
+    previewController = controller;
+    var timer;
+    function received() {
+      clearTimeout(timer);
+      timer = setTimeout(function () { controller.abort(); }, 30000);
+    }
+    body.textContent = t("Caricamento…");
+    received();
+    fetch(url, { credentials: "include", signal: controller.signal })
       .then(function (response) {
         if (!current()) return;
         if (!response.ok) {
@@ -299,6 +310,13 @@
           throw failure;
         }
         var type = response.headers.get("content-type") || "";
+        if (response.body) {
+          received();
+          var stream = response.body.pipeThrough(new TransformStream({
+            transform: function (bytes, output) { received(); output.enqueue(bytes); }
+          }));
+          response = new Response(stream, { headers: response.headers });
+        }
         if (type.indexOf("image/") === 0) {
           return response.blob().then(function (blob) {
             if (!current()) return;
@@ -306,6 +324,7 @@
             image.alt = name || "";
             image.src = URL.createObjectURL(blob);
             image.style.maxWidth = "100%";
+            body.textContent = "";
             body.appendChild(image);
           });
         }
@@ -333,6 +352,9 @@
         var status = error && error.status;
         if (typeof console !== "undefined" && console.warn) console.warn("earendel: file preview failed", url, status || error);
         body.textContent = status ? t("Non sono riuscito ad aprire il file (HTTP {{status}}).", {status: status}) : t("Non sono riuscito ad aprire il file.");
+      }).finally(function () {
+        clearTimeout(timer);
+        if (previewController === controller) previewController = null;
       });
   }
 
