@@ -5984,13 +5984,19 @@ impl Job {
         }
     }
 
-    fn fresh_single_html(&self, h: &Host<'_>) -> bool {
-        // Also a page the contract chose because the request named no technology («make me a
-        // game»): collaudo-f72833bb 2026-11-26, its brief was told «Python» and asked two questions.
-        (crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
-            || (self.contract_get("static_format").as_str() == Some("html") && self.contract_get("role").as_str() != Some("backend")))
-            && self.st().tl.inputs.is_empty()
+    fn empty_project(&self, h: &Host<'_>) -> bool {
+        self.st().tl.inputs.is_empty()
             && h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(Vec::is_empty))
+    }
+
+    fn single_html(&self) -> bool {
+        // Also a page the contract chose because the request named no technology.
+        crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
+            || (self.contract_get("static_format").as_str() == Some("html") && self.contract_get("role").as_str() != Some("backend"))
+    }
+
+    fn fresh_single_html(&self, h: &Host<'_>) -> bool {
+        self.single_html() && self.empty_project(h)
     }
 
     /// The window the engine serves this job's model at, when it is smaller than the measured one
@@ -6055,9 +6061,11 @@ impl Job {
         self.measure_existing_tests(h).await;
         let run_only = self.run_only();
         if self.a().brief_first && !run_only && self.st().tl.brief.is_null() {
-            // For a new standalone page the user's request already specifies the work. Existing
-            // projects and inputs still need a brief.
-            if !self.fresh_single_html(h) {
+            // An explicitly single-source deliverable has no modules to hand off. The actor
+            // starts from the person's request and retains its normal tools, including questions.
+            let request = self.contract_get("request");
+            let single = self.single_html() || earendel_core::developer_intent::single_source_request(request.as_str().unwrap_or_default());
+            if !(single && self.empty_project(h)) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);
                 }

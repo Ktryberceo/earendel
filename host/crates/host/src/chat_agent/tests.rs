@@ -802,6 +802,8 @@ fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_i
         "Build me a tool that renames photos by the date they were taken",
         "Scrivi uno script che conta le parole di un file di testo",
         "Scrivimi uno script per unire due CSV sulla colonna id",
+        "Write a single Python file that validates my photo archive.",
+        "Scrivi un unico file Rust che legga un CSV e ne mostri le intestazioni.",
     ] {
         let route = route_of(text);
         assert_eq!((route["route"].clone(), route["source"].clone(), route["rescued"].clone()), (json!("develop"), json!("rule"), json!("make_request")), "{text}: {route}");
@@ -816,6 +818,8 @@ fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_i
         "prepara un programma di allenamento",
         "come si scrive uno script?",
         "scrivi una pagina di diario",
+        "Write a single text file to summarize this meeting.",
+        "Write a single CSV file with the totals.",
     ] {
         let route = route_of(text);
         assert_ne!(route["route"], json!("develop"), "{text}: {route}");

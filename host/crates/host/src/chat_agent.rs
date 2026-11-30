@@ -1108,7 +1108,7 @@ pub fn asks_to_make(text: &str) -> bool {
     // A document asked for (a PDF, a spreadsheet) is a file, not a program.
     let document = words.iter().any(|w| matches!(w.as_str(), "pdf" | "xlsx" | "excel" | "docx" | "word" | "pptx" | "csv" | "foglio"))
         && !words.iter().any(|w| matches!(w.as_str(), "script" | "programma" | "app" | "applicazione" | "program" | "tool" | "strumento"));
-    made && !answer_only && !document
+    !answer_only && ((made && !document) || di::single_source_request(text))
 }
 
 /// Prepositions that, between a make verb and a thing, tie the thing to something else («per la
@@ -1621,8 +1621,9 @@ pub fn route_request(
         // to copy, and a follow-up «non funziona…» changed a copy the person never saw).
         // With attachments the classifier still decides (a script on the person's file may be a command).
         if !carries_images(body, history) && crate::chat_commands::attachments(body)?.is_empty() {
-            let followup = if asks_to_make(&current) { None } else { project_followup(body, &current, history, routes)? };
-            if asks_to_make(&current) || followup.is_some() {
+            let make = asks_to_make(&current);
+            let followup = if make { None } else { project_followup(body, &current, history, routes)? };
+            if make || followup.is_some() {
                 let mut route = empty_action("develop");
                 // No classifier reads a rule-routed request: a native window it asks for is said here.
                 route.insert("graphical".into(), json!(di::asks_for_window(&current)));

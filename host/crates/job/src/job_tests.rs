@@ -504,11 +504,17 @@ fn tool_results(messages: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// A new single page needs no brief; an existing page or a program does. No acceptance contract is
+/// A new standalone page or single source file needs no brief; existing work and inputs do. No acceptance contract is
 /// asked any more (founder decision 2026-11-25).
 #[test]
-fn a_new_single_html_page_starts_without_a_brief_or_a_contract() {
+fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
     for (request, files, needs_brief) in [
+        ("Write a single Python file to rename the photos by date.", vec![], false),
+        ("Scrivi un unico script Bash che organizzi le foto per data.", vec![], false),
+        ("Write a tool that reads a single Python file and reports errors.", vec![], true),
+        ("Build a single file manager to browse the archive.", vec![], true),
+        ("Create one script per input directory.", vec![], true),
+        ("Write a single Python file to adapt this project.", vec![("app.py", "# existing")], true),
         ("Create a single self-contained HTML page for a chess clock.", vec![], false),
         ("Crea una singola pagina HTML con un calendario.", vec![], false),
         ("Update a single HTML page for a chess clock.", vec![("clock.html", "<html></html>")], true),
