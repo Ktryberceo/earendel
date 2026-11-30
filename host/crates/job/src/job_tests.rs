@@ -569,6 +569,39 @@ fn a_new_request_for_a_media_file_starts_without_a_brief() {
     }
 }
 
+/// Live test 2026-11-30, jobs 23c, 25c, 26c and c9c: a change to a project made from a one-file or a
+/// picture request spent 112-297 s on a brief before Arc's first turn (295 s for «Make it a line chart
+/// instead»), and Arc then read the same files itself. A continued request of that kind starts at once;
+/// a continued request for anything larger, or for a page, still gets its brief.
+#[test]
+fn a_change_to_a_single_file_or_picture_project_starts_without_a_brief() {
+    for (request, files, needs_brief) in [
+        ("Make a PNG chart of monthly sales: Jan 120, Feb 135.\n\nThe person's next request:\nMake it a line chart instead.",
+         vec![("main.py", "# existing"), ("requirements.txt", "matplotlib\n")], false),
+        ("Write a single Python file to rename the photos by date.\n\nThe person's next request:\nPut the time in the names too.",
+         vec![("main.py", "# existing")], false),
+        ("Build a web shop with a server, a database and an admin page.\n\nThe person's next request:\nAdd a login.",
+         vec![("server.py", "# existing")], true),
+        ("Create a single self-contained HTML page for a chess clock.\n\nThe person's next request:\nAdd a pause button.",
+         vec![("clock.html", "<html></html>")], true),
+    ] {
+        let ws = MemWs::with(&files);
+        let cancel = Flag::default();
+        let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
+        let mut h = host(&ws, &cancel, None, None, None);
+        h.briefer = Some(&briefer);
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        c["continues"] = json!(true);
+        let attrs = ClassAttrs { brief_first: true, ..ClassAttrs::default() };
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _result = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
+    }
+}
+
 #[test]
 fn write_check_finish_reaches_review_and_export() {
     let ws = MemWs::with(&[]);

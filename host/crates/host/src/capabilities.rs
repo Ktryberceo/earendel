@@ -388,10 +388,19 @@ fn write_settings(path: &Path, settings: &Map<String, Value>) -> std::io::Result
 
 /// The models Ollama lists at `ollama` (`/api/tags`), or None when it does not answer.
 pub fn ollama_models(ollama: &str) -> Option<Vec<String>> {
+    ollama_tags(ollama).as_deref().and_then(models_in)
+}
+
+/// The `/api/tags` reply at `ollama`, or None when it does not answer.
+pub fn ollama_tags(ollama: &str) -> Option<Vec<u8>> {
     let request = crate::resident_model::io::HttpRequest::get(format!("{ollama}/api/tags"), 3.0);
-    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request)
+    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
+}
+
+/// The model names of an `/api/tags` reply.
+pub fn models_in(reply: &[u8]) -> Option<Vec<String>> {
+    serde_json::from_slice::<Value>(reply)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|v| v.get("models").and_then(Value::as_array).cloned())
         .map(|list| list.iter().filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string)).collect())
 }
@@ -411,17 +420,12 @@ pub fn vision_installed(models: Option<&[String]>) -> bool {
     models.is_some_and(|list| list.iter().any(|m| m == VISION_MODEL))
 }
 
-/// Whether a job may offer `view_image`: the vision model is installed (`tags`, `/api/tags`) and the
-/// engine keeps more than one model in memory (`ps`, `/api/ps`; memory «one» holds only the job's
-/// model, so the vision model never loads: job n2, 2026-11-26, 59 s lost).
-pub fn job_vision(tags: Option<&[String]>, ps: Option<&[u8]>) -> bool {
-    vision_installed(tags) && !ps.is_some_and(crate::chat_agent::one_model_in_ps)
-}
-
-/// `/api/ps` of the model engine, or None when it does not answer.
-pub fn ollama_ps(ollama: &str) -> Option<Vec<u8>> {
-    let request = crate::resident_model::io::HttpRequest::get(format!("{ollama}/api/ps"), 3.0);
-    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
+/// Whether a job may offer `view_image`, from the `/api/tags` reply: the vision model is installed and
+/// the engine keeps more than one model in memory (its `memory_mode`, said there and not in `/api/ps`;
+/// memory «one» holds only the job's model, so the vision model never loads: job n2, 2026-11-26, 59 s
+/// lost; live test 2026-11-30, offered again while `/api/ps` was read).
+pub fn job_vision(tags: Option<&[u8]>) -> bool {
+    vision_installed(tags.and_then(models_in).as_deref()) && !tags.is_some_and(crate::chat_agent::one_model_in_ps)
 }
 
 /// The probe of this Mac: programs where the sandbox looks, Ollama's list, the support folder.
@@ -481,17 +485,20 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     /// Job n2 (collaudo-02b1e52a, 2026-11-26): `view_image` was offered with memory «one», where the
-    /// vision model can never load beside the job's model; the call failed after 59 s.
+    /// vision model can never load beside the job's model; the call failed after 59 s. Live test
+    /// 2026-11-30 (jobs 23, 26, 26c, 23c, c9c): it was offered again, because the engine says its memory
+    /// mode in `/api/tags` and the job read `/api/ps`, which never carries it. The replies below have the
+    /// shape of the engine's `tags()` and `ps()` (crates/engine/src/facade.rs).
     #[test]
     fn a_job_is_offered_view_image_only_when_the_vision_model_can_load() {
-        let tags = vec![super::VISION_MODEL.to_string(), "qwen3.6:35b-coding".to_string()];
-        let one = br#"{"memory_mode":"one","models":[]}"#;
-        let two = br#"{"memory_mode":"two","models":[]}"#;
-        assert!(!super::job_vision(Some(&tags), Some(one)), "one model in memory: no view_image");
-        assert!(super::job_vision(Some(&tags), Some(two)));
-        assert!(super::job_vision(Some(&tags), None), "Ollama, or an engine that says nothing: two");
-        assert!(!super::job_vision(Some(&["qwen3.6:35b-coding".to_string()]), Some(two)), "not installed");
-        assert!(!super::job_vision(None, Some(two)));
+        let tags = |mode: &str| format!(r#"{{"models":[{{"name":"{}","model":"{}","size":1}},{{"name":"qwen3.6:35b-coding","model":"qwen3.6:35b-coding","size":1}}],"memory_mode":"{mode}"}}"#, super::VISION_MODEL, super::VISION_MODEL).into_bytes();
+        assert!(!super::job_vision(Some(&tags("one"))), "one model in memory: no view_image");
+        assert!(super::job_vision(Some(&tags("two"))));
+        let ollama = format!(r#"{{"models":[{{"name":"{}","model":"{}"}}]}}"#, super::VISION_MODEL, super::VISION_MODEL).into_bytes();
+        assert!(super::job_vision(Some(&ollama)), "Ollama, or an engine that says nothing: two");
+        assert!(!super::job_vision(Some(br#"{"models":[{"name":"qwen3.6:35b-coding"}],"memory_mode":"two"}"#)), "not installed");
+        assert!(!super::job_vision(None));
+        assert_eq!(super::models_in(&tags("one")), Some(vec![super::VISION_MODEL.to_string(), "qwen3.6:35b-coding".to_string()]));
     }
 
     #[test]
