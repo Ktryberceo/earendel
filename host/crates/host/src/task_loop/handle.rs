@@ -1247,7 +1247,17 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         headers.retain(|k, _| k != "if-none-match" && k != "if-modified-since");
     }
     let forwarded_path = web::replace_first(&path, &route, &asset);
-    let ex = host.exchange(&method, &forwarded_path, &headers, if body.is_empty() { None } else { Some(&body) }, super::CHAT_TIMEOUT).await?;
+    let mut ex = host.exchange(&method, &forwarded_path, &headers, if body.is_empty() { None } else { Some(&body) }, super::CHAT_TIMEOUT).await?;
+    if method == "GET" && ex.status == 200 {
+        if let Some(id) = route.strip_prefix("/api/v1/chats/").filter(|id| super::workspace::chat_id_ok(id)) {
+            let auth = auth_from(&headers);
+            match super::recall::recover_opened_chat(host, id, &auth, &ex.payload).await {
+                Ok(true) => ex = host.exchange("GET", &forwarded_path, &auth, None, super::CHAT_TIMEOUT).await?,
+                Ok(false) => {}
+                Err(error) => eprintln!("earendel: could not restore an interrupted project reply: {error:?}"),
+            }
+        }
+    }
     let (status, mut response_headers, mut payload) = (ex.status, ex.headers, ex.payload);
     // An attached document is read while the person types the question (prewarm.rs).
     if method == "POST" && matches!(route.as_str(), "/api/v1/files/" | "/api/v1/files") && status == 200 {

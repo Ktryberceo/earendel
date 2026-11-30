@@ -2113,6 +2113,8 @@ impl<'e> Rt<'e> {
         value.insert("identity".into(), identity.clone());
         value.insert("chat_id".into(), self.item(turn, "chat_id")?);
         value.insert("state".into(), s(state));
+        let live_sha = self.get(turn, "developer_last_live_sha256")?;
+        if live_sha.is_string() { value.insert("last_live_sha256".into(), live_sha); }
         for key in ["workspace_slug", "user_message_id", "assistant_message_id", "user_message_sha256", "user_parent_id"] {
             if py::contains(&binding, &s(key))? {
                 value.insert(key.into(), py::ditem(&binding, key)?);
@@ -2260,6 +2262,8 @@ impl<'e> Rt<'e> {
             py::quote(&self.item(turn, "message_id")?)?
         );
         let headers = self.headers_with(&self.item(turn, "auth")?, &[("content-type", "application/json")])?;
+        // Stop can flag this exact progress text as done before our closing notice arrives.
+        self.set(turn, "developer_last_live_sha256", py::sha_text(content)?.into())?;
         let body = py::dumps(&json!({"type": "chat:completion", "data": {"content": content, "done": false}}), &Dumps::default())?;
         self.exchange(lp, "POST", &route, &headers, Some(py::encode(&json!(body))?), Some(3.0)).map(|_| ())
     }
@@ -2467,16 +2471,30 @@ impl<'e> Rt<'e> {
         Ok(answer::message(result, facts, details, &title, &blocks, &diffs, &undo))
     }
 
+    /// A project job's closing message after Stop or an error, in the answer's shape ([`answer::message`]):
+    /// how it ended and what is in the project folder first, then the host's `detail` inside the one closed
+    /// line «What Arc did» with the job's steps. A turn with no project keeps `detail` as its result.
+    fn project_closing_text(&self, turn: &Value, detail: &str) -> R<String> {
+        let root = self.get(turn, "developer_project_root")?;
+        let Some(root) = root.as_str() else { return self.with_steps(turn, detail) };
+        let state = if py::truthy(&self.get(turn, "cancelled")?) { "cancelled" } else { "failed" };
+        let reason = self.get(turn, "developer_failure_reason")?;
+        let opening = crate::task_loop::recall::project_ending(state, reason.as_str().unwrap_or("")).unwrap();
+        let files = crate::task_loop::recall::project_entries(std::path::Path::new(root));
+        self.with_details(turn, &[format!("{opening} {files}")], &[], &[detail.to_string()])
+    }
+
     /// `terminal_message(loop, turn, text)`. Cleanup/error reporting needs a short independent
     /// allowance after expiry. It must not turn the failed publication into another unbounded task.
     pub fn terminal_message(&self, lp: &Value, turn: &Value, text: &Value) -> R<Value> {
         if let Some(f) = self.global("terminal_message") {
             return self.call_global(&f, vec![lp.clone(), turn.clone(), text.clone()], Map::new(), Mode::Await);
         }
+        let detail = self.str(text)?;
         let attempt = self.with_timeout(3.0, || {
-            let text = s(&self.with_steps(turn, &self.str(text)?)?);
+            let text = s(&self.project_closing_text(turn, &detail)?);
             let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, text];
-            let ack = self.declare(lp, args, vec![("files", json!([])), ("file_event", json!(true))])?;
+            let ack = self.declare(lp, args, vec![("files", json!([])), ("guard", turn.clone()), ("terminal", json!(true)), ("file_event", json!(true))])?;
             self.set(turn, "developer_terminal_ack", json!(py::truthy(&ack)))
         });
         match attempt {
@@ -2568,7 +2586,8 @@ impl<'e> Rt<'e> {
             cancelled()?;
             let partial = json!({"kind": "source_snapshot", "incomplete": true, "file": card,
                                  "sha256": py::dget(&snapshot, "sha256")?, "sources": sources});
-            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &self.incomplete_text(text)?)?)];
+            let closing = self.project_closing_text(turn, &self.incomplete_text(text)?)?;
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&closing)];
             let acknowledged = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
             remaining()?;
             cancelled()?;

@@ -1222,6 +1222,7 @@ impl<'e> Rt<'e> {
             None => return Err(RtErr::raise("TypeError", format!("unsupported operand type(s) for /: 'PosixPath' and '{}'", py::type_name(&slug)))),
         };
         let root = py::join(&owner, &slug_text);
+        if !rea { self.set(turn, "developer_project_root", s(&root))?; }
         let reopened = !rea
             && ((py::truthy(&previous) && py::eq(&py::ditem(&previous, "workspace_slug")?, &slug))
                 || (py::truthy(&self.get(&current, "project_slug")?) && !project_runtimes(&root).is_empty()));
@@ -1370,6 +1371,10 @@ impl<'e> Rt<'e> {
         self.set(turn, "provider_tasks", json!({"\u{0}py": "set", "items": [task_id]}))?;
         let receipt = self.job_receipt(turn, &identity, "running", vec![])?;
         let record_value = py::path_value(&record);
+        if !rea {
+            let pointer = py::join(&records, &format!("chat-{}.ref", py::sha_text(&chat_id)?));
+            self.private_write(&py::path_value(&pointer), message_id)?;
+        }
         self.private_write(&record_value, &receipt)?;
         let (runner, runner_kwargs) = if rea {
             let mut runner_kwargs = kw(vec![("presence_penalty", json!(0))]);

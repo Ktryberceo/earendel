@@ -79,3 +79,22 @@ class ProjectReplyRecoveryTests(unittest.TestCase):
         saved = copy.deepcopy(self.saved)
         saved['history']['messages']['a'] = {'id': 'a', 'content': 'concurrent answer'}
         self.assertIsNone(repaired_chat(saved, 'a', self.form))
+
+    def test_an_interrupted_bound_reply_is_closed_only_while_it_is_unfinished(self):
+        saved = copy.deepcopy(self.saved)
+        saved['history']['currentId'] = 'a'
+        pending = {'id': 'a', 'role': 'assistant', 'parentId': 'u', 'childrenIds': [],
+                   'content': 'Working', 'done': False}
+        saved['history']['messages']['a'] = pending
+        form = {**self.form, 'unfinished_content': 'Working', 'closing_project': True}
+        self.assertEqual(repaired_chat(saved, 'a', form)['history']['messages']['a'], form['reply'])
+        for changed in [{'done': True}, {'content': 'other'}, {'parentId': 'other'}, {'childrenIds': ['later']}]:
+            saved['history']['messages']['a'] = {**pending, **changed}
+            self.assertIsNone(repaired_chat(saved, 'a', form))
+
+    def test_a_stop_that_marked_only_the_admission_placeholder_done_can_still_be_closed(self):
+        saved = copy.deepcopy(self.saved)
+        saved['history']['currentId'] = 'a'
+        saved['history']['messages']['a'] = dict(self.form['reply'], done=True, files=[], content='Preparing')
+        form = {**self.form, 'closing_project': True, 'placeholder': 'Preparing', 'unfinished_content': 'Preparing'}
+        self.assertEqual(repaired_chat(saved, 'a', form)['history']['messages']['a'], form['reply'])

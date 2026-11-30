@@ -265,3 +265,107 @@ fn services_again() -> super::services::Services {
     services.runtime = Box::new(Taking::default());
     services
 }
+
+/// The same bound project can be continued after every interrupted ending, including when
+/// WebUI lost both history entries. The authenticated repair is exercised against a saved chat.
+fn interrupted_ending(state: &str, reason: &str, missing: bool, expected: &str) {
+    use super::recall::recover_project;
+    use crate::developer_runtime::{ancestor_project, py};
+    let account = scratch("interrupted-project").canonicalize().unwrap();
+    let records = account.join(".earendel-jobs");
+    let root = account.join("progetto-test");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.js"), "let x = 1").unwrap();
+    let sha = |s: &str| pycompat::text::sha256_hex(s.as_bytes());
+    let receipt = json!({"chat_id":"chat-a","assistant_message_id":"reply","user_message_id":"user",
+        "user_parent_id":null,"user_message_sha256":sha("make a program"),"workspace_slug":"progetto-test",
+        "state":state,"reason":reason,"last_live_sha256":sha("Working")});
+    let record = records.join(format!("{}.json", sha("reply")));
+    std::fs::write(&record, receipt.to_string()).unwrap();
+    if state != "running" || !missing {
+        std::fs::write(records.join(format!("chat-{}.ref", sha("chat-a"))), b"\"reply\"").unwrap();
+    } // The restarted host can also reopen an older job that predates the pointer.
+    let user = json!({"id":"user","role":"user","content":"make a program","parentId":null,"childrenIds":["reply"]});
+    let saved = Arc::new(Mutex::new(if missing {
+        json!({"history":{"currentId":null,"messages":{}}})
+    } else {
+        json!({"history":{"currentId":"reply","messages":{"user":user,"reply":{
+            "id":"reply","parentId":"user","role":"assistant","childrenIds":[],"content":"Working","done":true}}}})
+    }));
+    let history = saved.clone();
+    let (host, _) = host_with(
+        &account,
+        quiet_services(),
+        Box::new(move |c| {
+            let mut chat = history.lock().unwrap();
+            if c.method == "GET" {
+                return ok(200, &serde_json::to_vec(&json!({"id":"chat-a","chat":*chat})).unwrap());
+            }
+            if c.path.ends_with("/restore-project-reply") {
+                let form: Value = serde_json::from_slice(c.body.as_ref().unwrap()).unwrap();
+                assert_eq!(form["user_message_sha256"], sha("make a program"));
+                assert_eq!(form["closing_project"], true);
+                assert_eq!(form["reopening"], true);
+                assert_eq!(form["reply"]["parentId"], "user");
+                chat["history"]["messages"]["user"] = user.clone();
+                chat["history"]["messages"]["reply"] = form["reply"].clone();
+                chat["history"]["currentId"] = json!("reply");
+            }
+            ok(200, b"true")
+        }),
+    );
+    run(&host, async {
+        let snapshot = saved.lock().unwrap().clone();
+        host.active_set("reply", Turn::new(json!({"chat_id":"chat-a"}), false));
+        assert!(!recover_project(&host, &account, "chat-a", &Headers::new(), &snapshot).await.unwrap());
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&record).unwrap()).unwrap()["state"], state);
+        host.active_pop("reply");
+        assert!(recover_project(&host, &account, "chat-a", &Headers::new(), &snapshot).await.unwrap());
+        let snapshot = saved.lock().unwrap().clone();
+        assert!(!recover_project(&host, &account, "chat-a", &Headers::new(), &snapshot).await.unwrap());
+    });
+    let chat = saved.lock().unwrap();
+    let messages = &chat["history"]["messages"];
+    assert_eq!(messages.as_object().unwrap().len(), 2);
+    assert_eq!(chat["history"]["currentId"], "reply");
+    assert_eq!(messages["reply"]["done"], true);
+    let text = messages["reply"]["content"].as_str().unwrap();
+    assert!(text.contains(expected) && text.contains("main.js"), "{text}");
+    assert_ne!(serde_json::from_slice::<Value>(&std::fs::read(record).unwrap()).unwrap()["state"], "running");
+    let found = ancestor_project(
+        &py::path_value(&records.to_string_lossy()),
+        &json!("chat-a"),
+        messages,
+        &json!({"id":"next","parentId":"reply"}),
+        &host.routes(),
+        &|_| Ok(Value::Null),
+    )
+    .unwrap();
+    assert_eq!(found["workspace_slug"], "progetto-test");
+    assert_eq!(std::fs::read(root.join("main.js")).unwrap(), b"let x = 1");
+    std::fs::remove_dir_all(account).unwrap();
+}
+
+#[test]
+fn interrupted_job_error() {
+    interrupted_ending("failed", "developer_failed", true, "errore");
+}
+#[test]
+fn interrupted_stop() {
+    interrupted_ending("cancelled", "", true, "fermato");
+}
+#[test]
+fn interrupted_app_quit() {
+    interrupted_ending("running", "", false, "interrotto");
+}
+#[test]
+fn interrupted_engine_death() {
+    for reason in ["local_model_unreachable", "engine_silent", "[Errno 61] Connect call failed ('127.0.0.1', 1)"] {
+        interrupted_ending("failed", reason, true, "modello");
+    }
+}
+#[test]
+fn interrupted_host_restart() {
+    interrupted_ending("running", "", true, "interrotto");
+}

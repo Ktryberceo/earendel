@@ -50,6 +50,8 @@ pub struct Declare<'a> {
     pub preserve_output: bool,
     pub guard: Option<&'a TurnRef>,
     pub file_event: bool,
+    /// Persist the bound terminal notice even when the person cancelled this job.
+    pub terminal: bool,
 }
 
 fn quoted_event_path(chat_id: &str, message_id: &str) -> String {
@@ -64,14 +66,22 @@ fn cancelled(guard: Option<&TurnRef>) -> bool {
 fn missing_project_reply(turn: Option<&TurnRef>, chat_id: &str, message_id: &str) -> Option<Value> {
     let turn = turn?;
     let receipt = turn.get("developer_receipt");
-    if turn.truthy("cancelled") || turn.get("chat_id") != chat_id || turn.get("message_id") != message_id
+    if turn.get("chat_id") != chat_id || turn.get("message_id") != message_id
         || receipt["assistant_message_id"] != message_id {
         return None;
     }
     let parent = receipt["user_message_id"].as_str().filter(|id| !id.is_empty() && *id != message_id)?;
     let sha = receipt["user_message_sha256"].as_str()?;
-    Some(json!({"user_message_id":parent,"user_parent_id":receipt["user_parent_id"],"user_message_sha256":sha,
+    let live = turn.get("developer_last_live_sha256");
+    let live = live.as_str().or_else(|| receipt["last_live_sha256"].as_str());
+    Some(json!({"last_live_sha256":live,"user_message_id":parent,"user_parent_id":receipt["user_parent_id"],"user_message_sha256":sha,
                 "placeholder":tr("Preparo il progetto locale.")}))
+}
+
+fn still_project_status(message: &Value, live_sha: Option<&str>) -> bool {
+    message["content"].as_str().is_some_and(|text| {
+        text.is_empty() || text == tr("Preparo il progetto locale.") || live_sha == Some(&pycompat::text::sha256_hex(text.as_bytes()))
+    })
 }
 
 /// Write the outcome into the saved reply. A wrong or partial text does not stay.
@@ -99,12 +109,31 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
     let messages = dget(&history, "messages")?;
     let messages = if truthy(&messages) { messages } else { json!({}) };
     let message = dget(&messages, message_id)?;
+    let mut opts = opts;
+    if opts.terminal {
+        if let (Some(files), Some(saved)) = (opts.files.as_mut(), message["files"].as_array()) {
+            for file in saved {
+                if !files.contains(file) { files.push(file.clone()); }
+            }
+        }
+    }
+    let binding = missing_project_reply(opts.guard, chat_id, message_id);
+    if opts.terminal && opts.guard.is_some_and(|t| t.truthy("developer_receipt")) && binding.is_none() {
+        return Ok(false);
+    }
     let mut repair = None;
-    if !is_dict(&message) {
-        if !message.is_null() || !opts.file_event || opts.files.is_none() {
+    if opts.terminal && binding.is_some() && is_dict(&message) {
+        if message["done"] != false && !still_project_status(&message, binding.as_ref().and_then(|b| b["last_live_sha256"].as_str())) {
             return Ok(false);
         }
-        let Some(binding) = missing_project_reply(opts.guard, chat_id, message_id) else { return Ok(false) };
+        let mut form = binding.unwrap();
+        form["unfinished_content"] = message["content"].clone();
+        repair = Some(form);
+    } else if !is_dict(&message) {
+        if !message.is_null() || (!opts.file_event && !opts.terminal) || opts.files.is_none() {
+            return Ok(false);
+        }
+        let Some(binding) = binding else { return Ok(false) };
         let parent = binding["user_message_id"].as_str().unwrap();
         let model = chat["models"].get(0).cloned().unwrap_or(Value::Null);
         chat["history"]["messages"][message_id] = json!({"id":message_id,"parentId":parent,
@@ -150,11 +179,15 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
     let restoring = repair.is_some();
     let (save_path, body) = if let Some(mut binding) = repair {
         binding["reply"] = target.clone();
+        if opts.terminal {
+            binding["closing_project"] = json!(true);
+            binding["reopening"] = json!(!opts.file_event);
+        }
         (format!("{path}/messages/{}/restore-project-reply", web::quote(message_id)), dumps_utf8(&binding)?)
     } else {
         (path, dumps_utf8(&json!({"chat": parsed["chat"]}))?)
     };
-    if cancelled(opts.guard) {
+    if !opts.terminal && cancelled(opts.guard) {
         return Ok(false);
     }
     let mut json_headers = headers.clone();
@@ -163,9 +196,13 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
     if ex.status != 200 || (restoring && strip_ascii(&ex.payload) != b"true") {
         return Ok(false);
     }
+    // On reopen the caller fetches the committed chat for the page. No live event is needed.
+    if opts.terminal && !opts.file_event {
+        return Ok(true);
+    }
     if opts.file_event {
         if let Some(files) = &opts.files {
-            if cancelled(opts.guard) {
+            if !opts.terminal && cancelled(opts.guard) {
                 return Ok(false);
             }
             let event = dumps(&json!({"type": "chat:message:files", "data": {"files": files}}));
@@ -185,7 +222,7 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
         data.insert("files".into(), Value::Array(files.clone()));
     }
     let event = json!({"type": "chat:completion", "data": Value::Object(data)});
-    if cancelled(opts.guard) {
+    if !opts.terminal && cancelled(opts.guard) {
         return Ok(false);
     }
     let ex = host.exchange("POST", &quoted_event_path(chat_id, message_id), &json_headers, Some(&dumps_utf8(&event)?), CHAT_TIMEOUT).await?;
@@ -288,6 +325,7 @@ pub async fn apply_decision(host: &Arc<Host>, turn: &TurnRef, headers: &Headers,
                     files: if skill_failure { Some(Vec::new()) } else { None },
                     file_event: skill_failure,
                     guard: None,
+                    terminal: false,
                 },
             )
             .await?;
@@ -651,7 +689,7 @@ pub async fn finish_file(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, ch
             message_id,
             headers,
             &text,
-            Declare { files: Some(cards.clone()), guard: if skill { Some(turn) } else { None }, file_event: skill, preserve_output: false },
+            Declare { files: Some(cards.clone()), guard: if skill { Some(turn) } else { None }, file_event: skill, preserve_output: false, terminal: false },
         )
         .await?;
     if turn.truthy("cancelled") {
@@ -959,4 +997,140 @@ mod published_text_tests {
         assert_eq!(published_text(&prose, &shown, &prose), answer);
         assert_eq!(published_text(&prose, &shown, "Testo sostituito."), "Testo sostituito.");
     }
+}
+
+/// The project entries visible on disk now, including files too large to attach to the chat.
+pub(crate) fn project_entries(root: &std::path::Path) -> String {
+    use crate::language::pick;
+    let unknown = pick("Non ho potuto leggere la cartella del progetto.", "I could not read the project folder.");
+    let Ok(dir) = crate::at_references::open_dir(root) else { return unknown.into() };
+    let Ok(entries) = rustix::fs::Dir::read_from(&dir) else { return unknown.into() };
+    let mut names = std::collections::BTreeSet::new();
+    for entry in entries {
+        let Ok(entry) = entry else { return unknown.into() };
+        let name = entry.file_name().to_string_lossy();
+        if name.starts_with('.') {
+            continue;
+        }
+        names.insert(if entry.file_type() == rustix::fs::FileType::Directory { format!("{name}/") } else { name.into_owned() });
+    }
+    // Prefer the concrete relative file over a directory alone (for example src/main.rs).
+    if let Ok((files, _)) = crate::at_references::list_files(root) {
+        for name in files {
+            if let Some((dir, _)) = name.split_once('/') {
+                names.remove(&format!("{dir}/"));
+                names.insert(name);
+            }
+        }
+    }
+    if names.is_empty() {
+        return pick("La cartella del progetto non contiene file visibili.", "The project folder contains no visible files.").into();
+    }
+    let mut shown = names.iter().take(5).map(|n| crate::developer_runtime::live::plain(n)).collect::<Vec<_>>().join(", ");
+    if names.len() > 5 {
+        shown.push_str(pick(" e altri file", " and more"));
+    }
+    format!("{} {}.", pick("Nella cartella del progetto:", "In the project folder:"), shown)
+}
+
+pub(crate) fn project_ending(state: &str, reason: &str) -> Option<&'static str> {
+    use crate::language::pick;
+    Some(match (state, reason) {
+        ("running", _) | ("failed", "interrupted") => pick("Il lavoro si è interrotto prima della consegna.", "The work was interrupted before delivery."),
+        ("failed", "local_model_failed" | "model_failed") => pick("Il modello locale non ha completato la risposta.", "The local model could not finish its reply."),
+        ("failed", reason) if matches!(reason, "local_model_unreachable" | "local_model_incomplete" | "engine_silent")
+            || reason.contains("Connect call failed ('127.0.0.1',") || reason.contains("Remote end closed connection without response") =>
+            pick("Il modello locale ha smesso di rispondere.", "The local model stopped responding."),
+        ("failed", _) => pick("Il lavoro si è fermato per un errore.", "The work stopped because of an error."),
+        ("cancelled", _) => pick("Hai fermato il lavoro.", "You stopped the work."),
+        _ => return None,
+    })
+}
+
+/// A chat can lose both its user message and reply. The private pointer written at admission
+/// then identifies the receipt even though the cursor moved back to the previous turn.
+fn project_record(account: &std::path::Path, chat_id: &str, cursor: &Value) -> Option<(std::path::PathBuf, Value)> {
+    use crate::developer_runtime::py;
+    use std::path::Path;
+    let records = account.join(".earendel-jobs");
+    if records.ancestors().any(|p| p.is_symlink()) {
+        return None;
+    }
+    let read = |path: &Path| -> Option<Value> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+        let meta = f.metadata().ok()?;
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return None;
+        }
+        serde_json::from_reader(f).ok()
+    };
+    let path_for = |id: &str| records.join(format!("{}.json", pycompat::text::sha256_hex(id.as_bytes())));
+    let bound = |path: &Path| {
+        let receipt = read(path)?;
+        let id = receipt["assistant_message_id"].as_str()?;
+        if receipt["chat_id"] != chat_id || path_for(id) != path || !py::slug_ok(&receipt["workspace_slug"])
+            || receipt["capability"] == "rea.static.feature" || receipt["cleanup_unconfirmed"] == true {
+            return None;
+        }
+        if cursor.as_str() != Some(id) && cursor != &receipt["user_message_id"] && cursor != &receipt["user_parent_id"] {
+            return None;
+        }
+        Some(receipt)
+    };
+    let pointer = records.join(format!("chat-{}.ref", pycompat::text::sha256_hex(chat_id.as_bytes())));
+    if let Some(saved) = read(&pointer) {
+        let path = path_for(saved.as_str()?);
+        if let Some(receipt) = bound(&path) { return Some((path, receipt)); }
+    }
+    // Older versions wrote only the reply-keyed receipts. A different branch of a chat
+    // can also predate the latest pointer. Look for the newest receipt on the saved branch.
+    std::fs::read_dir(&records).ok()?.flatten().filter_map(|entry| {
+        let path = entry.path();
+        if path.extension()?.to_str()? != "json" || !py::hex64(&json!(path.file_stem()?.to_str()?)) { return None }
+        let receipt = bound(&path)?;
+        Some((entry.metadata().ok()?.modified().ok()?, path, receipt))
+    }).max_by_key(|(time, _, _)| *time).map(|(_, path, receipt)| (path, receipt))
+}
+
+/// On opening a native chat, the owning account's job receipt can settle an orphaned turn.
+pub(super) async fn recover_opened_chat(host: &Host, id: &str, headers: &Headers, raw: &[u8]) -> Res<bool> {
+    let Ok(saved) = loads_bytes(raw) else { return Ok(false) };
+    if saved["id"] != id || !saved["chat"]["history"].is_object() { return Ok(false) }
+    let Some(account) = super::workspace::account(host, headers, &super::services::projects_dir()).await? else { return Ok(false) };
+    recover_project(host, &account, id, headers, &saved["chat"]).await
+}
+
+pub(super) async fn recover_project(host: &Host, account: &std::path::Path, chat_id: &str, headers: &Headers, chat: &Value) -> Res<bool> {
+    use crate::developer_runtime::{private_write, py};
+    if host.active_values().iter().any(|turn| turn.get("chat_id") == chat_id) {
+        return Ok(false);
+    }
+    let cursor = &chat["history"]["currentId"];
+    let lookup = (account.to_owned(), chat_id.to_owned(), cursor.clone());
+    let record = tokio::task::spawn_blocking(move || project_record(&lookup.0, &lookup.1, &lookup.2)).await.map_err(|e| Fail::new("OSError", e.to_string()))?;
+    let Some((record, mut receipt)) = record else { return Ok(false) };
+    let id = receipt["assistant_message_id"].as_str().unwrap().to_owned();
+    if host.active_get(&id).is_some() {
+        return Ok(false);
+    }
+    let reply = &chat["history"]["messages"][&id];
+    let state = receipt["state"].as_str().unwrap_or("");
+    let reason = receipt["reason"].as_str().unwrap_or("");
+    let Some(opening) = project_ending(state, reason) else { return Ok(false) };
+    if state == "running" {
+        receipt["state"] = json!("failed");
+        receipt["reason"] = json!("interrupted");
+        private_write(&py::path_value(&record.to_string_lossy()), &receipt).map_err(|e| Fail::new("OSError", format!("{e:?}")))?;
+    }
+    if reply["done"] == true && !still_project_status(reply, receipt["last_live_sha256"].as_str()) {
+        return Ok(false);
+    }
+    let root = account.join(receipt["workspace_slug"].as_str().unwrap());
+    let entries = tokio::task::spawn_blocking(move || project_entries(&root)).await.map_err(|e| Fail::new("OSError", e.to_string()))?;
+    let text = format!("{opening} {entries}");
+    let files = receipt["partial_export"]["file"].as_object().map(|f| vec![Value::Object(f.clone())]).unwrap_or_default();
+    let turn = super::state::Turn::new(json!({"chat_id":chat_id,"message_id":id,"developer_receipt":receipt}), false);
+    let opts = Declare { guard: Some(&turn), terminal: true, files: Some(files), ..Default::default() };
+    declare_message(host, chat_id, &id, headers, &text, opts).await
 }

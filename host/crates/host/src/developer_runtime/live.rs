@@ -97,7 +97,7 @@ fn card_of(file: &Value) -> Option<Value> {
 }
 
 /// A step's text as Markdown shows it literally: one line, no HTML, no emphasis or links.
-fn plain(value: &str) -> String {
+pub(crate) fn plain(value: &str) -> String {
     let line = value.split_whitespace().collect::<Vec<_>>().join(" ").replace('<', "\u{2039}").replace('>', "\u{203a}");
     let mut out = String::with_capacity(line.len());
     for c in line.chars() {

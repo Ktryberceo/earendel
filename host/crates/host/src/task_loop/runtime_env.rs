@@ -521,6 +521,7 @@ impl NativeEnv {
                     files: if files.is_null() { None } else { py::items(&files) },
                     preserve_output: py::truthy(&get("preserve_output")),
                     guard: guard.as_ref(),
+                    terminal: py::truthy(&get("terminal")),
                     file_event: py::truthy(&get("file_event")),
                 };
                 let (chat, message, text) = (py::str_of(&arg(0)), py::str_of(&arg(1)), py::str_of(&arg(3)));
