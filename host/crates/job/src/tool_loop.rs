@@ -6246,7 +6246,10 @@ impl Job {
             let single = self.single_html()
                 || earendel_core::developer_intent::single_source_request(asked)
                 || earendel_core::developer_intent::asks_for_program_made_file(asked);
-            if !(single && self.empty_project(h)) {
+            // So is a change to such a project: Arc reads its files itself (live test 2026-11-30: briefs of
+            // 112-297 s before the first turn of five changes, 295 s for «Make it a line chart instead»).
+            let continues = py::truthy(&self.contract_get("continues"));
+            if !(single && (continues || self.empty_project(h))) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);
                 }
