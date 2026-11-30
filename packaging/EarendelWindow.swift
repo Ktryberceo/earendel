@@ -2131,8 +2131,10 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self, self.shownChat == chat else { return }
             let files = code == 200 ? (value?["files"] as? [String] ?? []) : []
             let project = value?["project"] as? String ?? ""
-            self.showPanelProject(code == 200 && !project.isEmpty ? project : nil)
             let known = code == 200 && !project.isEmpty ? project : nil
+            // chat-files names a project only once the chat holds a delivery; while the first job runs
+            // the session's row already names it (as the status bar shows): the panel follows that.
+            self.showPanelProject(statusProject(files: known, row: self.sidebar.rows.first(where: { $0.chatID == chat })?.project))
             if known != self.shownProject {
                 self.shownProject = known
                 if self.selectedPanel == .changes && self.prefs.rightColumnOpen { self.refreshChanges() }
@@ -2201,6 +2203,8 @@ extension ChatWindow: NSMenuItemValidation {
             self.sidebar.select(self.shownChat)
             self.renderTabs()
             self.terminal.view.sessions = self.sidebar.rows
+            // A job that started in the shown chat gives its row a project: the panel follows it.
+            if let project = self.projectOfShownChat(), project != self.panelArc.project { self.showPanelProject(project) }
             self.refreshProjectNames()
             self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
         }
