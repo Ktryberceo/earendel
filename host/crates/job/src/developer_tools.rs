@@ -300,6 +300,9 @@ pub fn open_tools() -> &'static Value {
             if let Some(finish) = list.iter_mut().find(|t| t["function"]["name"] == "finish") {
                 finish["function"]["parameters"]["properties"]["not_run"] = json!({"type": "string",
                     "description": "Optional: what you did not run and why (the person's real folders, a long or costly run), in one or two sentences (at most 300 characters)."});
+                // How the person uses it beyond one command: the host sees no route or import (live 2026-11-30, J7).
+                finish["function"]["parameters"]["properties"]["how_to_use"] = json!({"type": "string",
+                    "description": "Optional: how the person uses it beyond the command that starts it: a service's routes (METHOD /path), a library's import and one call (at most 300 characters)."});
             }
             for tool in list.iter_mut() {
                 let description = tool["function"]["description"].as_str().unwrap_or("").to_string();
@@ -463,7 +466,7 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 20] = [
     ("check_web", &[], &["steps", "path"]),
     ("update_plan", &["steps"], &[]),
     ("read_skill", &["name"], &[]),
-    ("finish", &["summary"], &["memory", "not_run"]),
+    ("finish", &["summary"], &["memory", "not_run", "how_to_use"]),
     ("delegate", crate::developer_subagent::ARGUMENTS.0, crate::developer_subagent::ARGUMENTS.1),
 ];
 

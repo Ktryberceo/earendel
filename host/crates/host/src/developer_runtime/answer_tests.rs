@@ -457,3 +457,224 @@ fn a_page_jobs_browser_observations_are_among_the_facts_and_in_the_details() {
         });
     }
 }
+
+/// The rows of the Node lending job (live 2026-11-30, J7; journal `R7-node.jsonl`) as the job's history
+/// keeps them: install, tests, `node main.js` started in the background, the curl runs against it, the
+/// checks. The answer was «Done. It is a service in Node.»: no start command, no address, no routes.
+fn lending_rows(backend: &str) -> Vec<Value> {
+    let curl = "sleep 1\necho \"--- add game ---\"\ncurl -s -X POST localhost:3000/games -H 'Content-Type: application/json' -d '{\"name\":\"Catan\"}'\necho; echo \"--- list final ---\"\ncurl -s localhost:3000/games";
+    vec![
+        json!({"step": 4, "phase": "command", "program": "sh", "command": "npm install 2>&1 | tail -5", "ok": true, "exit_code": 0, "backend": backend, "with_stdin": false, "stdout_head": "\n54 packages are looking for funding\n  run `npm fund` for details\n\nfound 0 vulnerabilities\n"}),
+        json!({"step": 5, "phase": "command", "program": "sh", "command": "npm test 2>&1 | tail -30", "ok": true, "exit_code": 0, "backend": backend, "with_stdin": false, "stdout_head": "\n> board-game-lending@1.0.0 test\n> jest\n\nPASS tests/games.test.js\n"}),
+        json!({"step": 6, "phase": "background", "id": 1, "command": "node main.js"}),
+        json!({"step": 7, "phase": "command", "program": "sh", "command": curl, "ok": true, "exit_code": 0, "backend": backend, "with_stdin": false, "stdout_head": "--- add game ---\n{\"id\":1,\"name\":\"Catan\",\"holder\":null}\n"}),
+        json!({"step": 9, "phase": "check", "origin": "actor", "profile": "node_check", "path": "main.js", "ok": true, "exit_code": 0, "backend": backend}),
+        json!({"step": 9, "phase": "check", "origin": "actor", "profile": "node_test", "path": "", "ok": true, "exit_code": 0, "backend": backend}),
+    ]
+}
+
+/// The lending project's own files (package.json as the job wrote it), in a new folder.
+fn lending_project(start: bool) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("earendel-answer-service-{}", uuid4_hex()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let scripts = if start { r#""start": "node main.js", "test": "jest""# } else { r#""test": "jest""# };
+    std::fs::write(root.join("package.json"), format!(r#"{{"name": "board-game-lending", "main": "main.js", "scripts": {{{scripts}}},
+        "dependencies": {{"express": "^4.21.2"}}, "devDependencies": {{"jest": "^29.7.0", "supertest": "^7.0.0"}}}}"#)).unwrap();
+    std::fs::write(root.join("main.js"), "const { createApp } = require('./src/app');\n").unwrap();
+    std::fs::write(root.join("src/app.js"), "module.exports = {};\n").unwrap();
+    root
+}
+
+/// A service: how to start it and where it answers, from the job's own runs and package.json; its routes,
+/// as finish states them, in the details. At a fenced level the run answered on a leased port, so no address.
+#[test]
+fn a_service_job_answers_with_how_to_start_it_and_where() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let root = lending_project(true);
+            let dir = root.to_str().unwrap();
+            let exists = |p: &str| root.join(p).exists();
+            let run = super::delivery_run(&lending_rows("open"), &exists);
+            let (what, how) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &run, Some(dir)).unwrap();
+            let routes = trf!("Come si usa: {}", "POST /games {name}, POST /games/:id/lend {friend}, POST /games/:id/return, GET /games");
+            let accepted = acceptance(vec![ran("npm test", true, 0, "PASS")], vec![tr(OPEN_NOTE).to_string(), routes.clone()]);
+            let d = Delivered {
+                headline: delivery_headline(&json!("x"), &Value::Null, &accepted).unwrap(), what, how, made: vec![], file_asked: false,
+                request: "Set up a small Node service with Express where friends can lend each other board games.",
+                summary: &json!("Built a small Express service."), acceptance: &accepted, more_facts: vec![], more_details: vec![], sources: None,
+            };
+            let (text, head) = answer(&d, &story());
+            let done = if english {
+                "Done. It is a service in Node. To start it: `npm start` in the project folder; it answers at http://localhost:3000.\n\n"
+            } else {
+                "Fatto. È un servizio in Node. Per avviarlo: `npm start` nella cartella del progetto; risponde su http://localhost:3000.\n\n"
+            };
+            assert_eq!(head, done, "{text}");
+            shaped(&text, &head, if english { "What Arc did · 2 steps" } else { "Cosa ha fatto Arc · 2 passi" });
+            assert!(text.contains(&format!("```\ncd {dir}\n")) && text.contains("npm start\n```"), "{text}");
+            assert!(text[head.len()..].contains(&routes), "the routes are in the details: {text}");
+            // Without a start script the run the job made is the command.
+            let bare = lending_project(false);
+            let run = super::delivery_run(&lending_rows("open"), &|p: &str| bare.join(p).exists());
+            let (what, _) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &run, Some(bare.to_str().unwrap())).unwrap();
+            assert!(what.contains("`node main.js`") && what.contains("http://localhost:3000"), "{what}");
+            // A fenced level served it on a leased port: the start, no address.
+            let run = super::delivery_run(&lending_rows("protected"), &exists);
+            let (what, _) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &run, Some(dir)).unwrap();
+            assert!(what.contains("`npm start`") && !what.contains("localhost"), "{what}");
+            let _ = std::fs::remove_dir_all(&root);
+            let _ = std::fs::remove_dir_all(&bare);
+        });
+    }
+}
+
+/// A library has no command to run: its import line and one call, as finish states them, are the
+/// answer's use line; a program's stated use stays in the details, after its command.
+#[test]
+fn a_library_job_answers_with_its_import_and_one_call() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let root = std::env::temp_dir().join(format!("earendel-answer-library-{}", uuid4_hex()));
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("durations.py"), "def parse(text):\n    return 0\n").unwrap();
+            std::fs::write(root.join("test_durations.py"), "from durations import parse\n").unwrap();
+            let rows = vec![json!({"phase": "command", "command": "python3 -m pytest -q", "ok": true, "exit_code": 0, "backend": "open", "with_stdin": false, "stdout_head": "4 passed in 0.01s"})];
+            let run = super::delivery_run(&rows, &|p: &str| root.join(p).exists());
+            let (what, how) = delivery_parts(&json!({"runtime": "python", "role": "development"}), None, &run, Some(root.to_str().unwrap())).unwrap();
+            let usage = trf!("Come si usa: {}", "`from durations import parse`, then `parse(\"1h30m\")` returns 5400.");
+            let accepted = acceptance(vec![ran("python3 -m pytest -q", true, 0, "4 passed")], vec![usage.clone()]);
+            let d = Delivered {
+                headline: delivery_headline(&json!("x"), &Value::Null, &accepted).unwrap(), what, how, made: vec![], file_asked: false,
+                request: "Write a small Python library that parses durations like 1h30m into seconds, with tests.",
+                summary: &json!("Wrote durations.py."), acceptance: &accepted, more_facts: vec![], more_details: vec![], sources: None,
+            };
+            let (text, head) = answer(&d, &story());
+            let done = if english { "Done. It is a project in Python." } else { "Fatto. È un progetto in Python." };
+            assert_eq!(head, format!("{done}\n\n{usage}\n\n"), "{text}");
+            shaped(&text, &head, if english { "What Arc did · 2 steps" } else { "Cosa ha fatto Arc · 2 passi" });
+            // A program with its command: the stated use is a detail.
+            let (what, how) = delivery_parts(&json!({"runtime": "shell"}), None, &Value::Null, Some(DIR)).unwrap();
+            let d = Delivered { what, how, ..d };
+            let (text, head) = answer(&d, &story());
+            assert!(head.contains("`bash main.sh`") && !head.contains(&usage) && text.contains(&usage), "{text}");
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+}
+
+/// A project with dependencies: the details say the one setup command first, in the same block, only
+/// when the project declares some (package.json, requirements.txt, Cargo.toml).
+#[test]
+fn the_setup_command_comes_first_when_the_project_has_dependencies() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let block = |how: &[String]| how.join("\n\n");
+            // The lending service: npm install, then npm start.
+            let root = lending_project(true);
+            let dir = root.to_str().unwrap().to_string();
+            let run = super::delivery_run(&lending_rows("open"), &|p: &str| root.join(p).exists());
+            let (_, how) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &run, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\nnpm install\nnpm start\n```")), "{how:?}");
+            // A package.json without dependencies: no setup line.
+            std::fs::write(root.join("package.json"), r#"{"scripts": {"start": "node main.js"}, "dependencies": {}}"#).unwrap();
+            let (_, how) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &run, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\nnpm start\n```")), "{how:?}");
+            // Python: pip install -r requirements.txt, only with a requirement in it.
+            std::fs::write(root.join("main.py"), "import requests\n").unwrap();
+            std::fs::write(root.join("requirements.txt"), "# none\n").unwrap();
+            let _ = std::fs::remove_file(root.join("package.json"));
+            let ran = json!({"command": "python3 main.py", "output": "ok"});
+            let (_, how) = delivery_parts(&json!({"runtime": "python"}), None, &ran, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\npython3 main.py\n```")), "{how:?}");
+            std::fs::write(root.join("requirements.txt"), "# what it needs\nrequests==2.32.3\n").unwrap();
+            let (_, how) = delivery_parts(&json!({"runtime": "python"}), None, &ran, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\npip install -r requirements.txt\npython3 main.py\n```")), "{how:?}");
+            // A library with no command: the setup alone, said as setting it up.
+            let (_, how) = delivery_parts(&json!({"runtime": "python"}), None, &json!({"no_run": true}), Some(&dir)).unwrap();
+            let intro = if english { "To set it up, open Terminal and type:" } else { "Per prepararlo, apri il Terminale e scrivi:" };
+            assert!(block(&how).contains(&format!("{intro}\n\n```\ncd {dir}\npip install -r requirements.txt\n```")), "{how:?}");
+            // Rust built with cargo: cargo build, then cargo run, only with a dependency.
+            let _ = std::fs::remove_file(root.join("requirements.txt"));
+            std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"words\"\n\n[dependencies]\n").unwrap();
+            let cargo = json!({"runtime": "rust", "needs_launch": false, "cargo_run": true});
+            let (_, how) = delivery_parts(&cargo, None, &Value::Null, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\ncargo run\n```")), "{how:?}");
+            std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"words\"\n\n[dependencies]\nclap = \"4\"\n").unwrap();
+            let (_, how) = delivery_parts(&cargo, None, &Value::Null, Some(&dir)).unwrap();
+            assert!(block(&how).contains(&format!("```\ncd {dir}\ncargo build\ncargo run\n```")), "{how:?}");
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+}
+
+/// A Python service the request did not call one (contract role «development»): the job started
+/// `python3 app.py` in the background and reached 127.0.0.1:5000, so it is said as a service, with that
+/// address; a long run the host moved to the background is a program's run, not a service.
+#[test]
+fn a_service_the_job_started_is_said_as_one() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let rows = vec![
+                json!({"phase": "background", "id": 1, "command": "python3 app.py"}),
+                json!({"phase": "command", "command": "curl -s http://127.0.0.1:5000/notes", "ok": true, "exit_code": 0, "backend": "open", "with_stdin": false, "stdout_head": "[]"}),
+            ];
+            let run = super::delivery_run(&rows, &|p: &str| p == "app.py");
+            let (what, _) = delivery_parts(&json!({"runtime": "python", "role": "development"}), None, &run, Some(DIR)).unwrap();
+            let said = if english {
+                "It is a service in Python. To start it: `python3 app.py` in the project folder; it answers at http://127.0.0.1:5000."
+            } else {
+                "È un servizio in Python. Per avviarlo: `python3 app.py` nella cartella del progetto; risponde su http://127.0.0.1:5000."
+            };
+            assert_eq!(what, said);
+            let moved = vec![json!({"phase": "background", "id": 1, "moved": true, "command": "python3 app.py big"}), rows[1].clone()];
+            assert_ne!(super::delivery_run(&moved, &|p: &str| p == "app.py")["service"], json!(true));
+        });
+    }
+}
+
+/// Review of the three fixes above: a library whose details carry its setup still answers with its use
+/// line (made one safe line); a background run nothing reached is not a service; a service started some
+/// other way (`uvicorn main:app`) is one once reached; a backend shown as `npm start` never claims what
+/// another run printed.
+#[test]
+fn the_use_line_and_the_service_hold_in_the_harder_cases() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let root = std::env::temp_dir().join(format!("earendel-answer-hard-{}", uuid4_hex()));
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("durations.py"), "def parse(text):\n    return 0\n").unwrap();
+            std::fs::write(root.join("requirements.txt"), "pytest==8.3.3\n").unwrap();
+            let dir = root.to_str().unwrap();
+            let (what, how) = delivery_parts(&json!({"runtime": "python", "role": "development"}), None, &json!({"no_run": true}), Some(dir)).unwrap();
+            assert!(how.join("\n").contains("pip install -r requirements.txt"), "{how:?}");
+            let usage = trf!("Come si usa: {}", "from durations import parse\n```\nparse(\"1h\")\n```\n</details>");
+            let accepted = acceptance(vec![], vec![usage]);
+            let d = Delivered {
+                headline: delivery_headline(&json!("x"), &Value::Null, &accepted).unwrap(), what, how, made: vec![], file_asked: false,
+                request: "Write a small Python library that parses durations.", summary: &json!("Wrote durations.py."), acceptance: &accepted,
+                more_facts: vec![], more_details: vec![], sources: None,
+            };
+            let (text, head) = answer(&d, &story());
+            assert!(head.contains("from durations import parse") && head.contains("parse(\"1h\")"), "the use line is in the result: {text}");
+            let prefix = if english { "How to use it: " } else { "Come si usa: " };
+            assert!(head.lines().any(|l| l.starts_with(prefix) && l.contains("parse(\"1h\")") && !l.contains("</details")), "one line of its own: {head}");
+            shaped(&text, &head, if english { "What Arc did · 2 steps" } else { "Cosa ha fatto Arc · 2 passi" });
+            // A run the model put in the background that nothing reached is not a service.
+            std::fs::write(root.join("main.py"), "").unwrap();
+            let unreached = vec![json!({"phase": "background", "id": 1, "command": "python3 main.py big.csv"})];
+            assert_ne!(super::delivery_run(&unreached, &|p: &str| root.join(p).exists())["service"], json!(true));
+            // uvicorn, reached: the run as it was made.
+            let rows = vec![
+                json!({"phase": "background", "id": 1, "command": "uvicorn main:app --port 8000"}),
+                json!({"phase": "command", "command": "curl -s localhost:8000/items", "ok": true, "exit_code": 0, "backend": "open", "with_stdin": false, "stdout_head": "[]"}),
+            ];
+            let run = super::delivery_run(&rows, &|p: &str| root.join(p).exists());
+            assert_eq!((run["command"].as_str(), run["address"].as_str()), (Some("uvicorn main:app --port 8000"), Some("http://localhost:8000")), "{run}");
+            // A backend whose start script is shown: never «`npm start` printed» what `node seed.js` printed.
+            std::fs::write(root.join("package.json"), r#"{"scripts": {"start": "node main.js"}}"#).unwrap();
+            let (what, how) = delivery_parts(&json!({"runtime": "node", "role": "backend"}), None, &json!({"command": "node seed.js", "output": "Seeded 3 games"}), Some(dir)).unwrap();
+            assert!(what.contains("`npm start`") && !how.join("\n").contains("Seeded"), "{what} {how:?}");
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+}

@@ -7996,3 +7996,40 @@ fn page_facts_already_observed_with_check_web_are_only_listed_at_delivery() {
     let text = crate::developer_checker::facts_text(&delivery["acceptance"]);
     assert_eq!(text.matches(observations[0].as_str().unwrap().trim_end_matches('.')).count(), 1, "{text}");
 }
+
+/// Live 2026-11-30 (J7, the Node lending service): the answer said «Done. It is a service in Node.» and
+/// nothing of its routes, which the host never sees. At the open level finish takes how the person uses
+/// what was made beyond the command (a service's routes, a library's import and one call), and the
+/// delivery carries it as a note; a second finish replaces it.
+#[test]
+fn finish_says_how_to_use_it() {
+    let field = |table: &Value| py::list(table).iter().find(|t| t["function"]["name"] == "finish").map(|t| t["function"]["parameters"]["properties"]["how_to_use"].is_object());
+    assert_eq!(field(crate::developer_tools::open_tools()), Some(true), "offered at the open level");
+    assert_eq!(field(crate::developer_tools::tools()), Some(false), "the fenced tables stay as pinned");
+    let ws = MemWs::with(&[("main.js", "require('./src/app').createApp().listen(process.env.PORT || 3000);\n")]);
+    *ws.level.lock().unwrap() = "open".into();
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "node_check", "path": "main.js"}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let job = tool_job(contract("node"));
+            block(job.init(&h, Value::Null)).unwrap();
+            job.init_tool_loop(8);
+            job.st().tl.start_state = Some("before".into());
+            let finish = |how: &str| {
+                let arguments = job.tool_arguments("finish", &json!({"summary": "A lending service.", "how_to_use": how})).unwrap();
+                block(job.call_tool(&h, "finish", &arguments, 1)).unwrap()
+            };
+            let _ = finish("an earlier draft");
+            let (_, done) = finish("POST /games, POST /games/:id/lend, POST /games/:id/return, GET /games");
+            let notes: Vec<String> = done.expect("delivered")["acceptance"]["notes"].as_array().unwrap().iter().map(py::str_of).collect();
+            let head = if english { "How to use it: " } else { "Come si usa: " };
+            assert!(notes.contains(&format!("{head}POST /games, POST /games/:id/lend, POST /games/:id/return, GET /games")), "{notes:?}");
+            assert!(!notes.iter().any(|n| n.contains("an earlier draft")), "replaced: {notes:?}");
+        });
+    }
+}
