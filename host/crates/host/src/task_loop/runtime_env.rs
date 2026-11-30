@@ -766,7 +766,8 @@ impl NativeEnv {
         let choice = &routed;
         let class = choice.class();
         let prepared = kwargs.get("prepared_support").cloned().unwrap_or(Value::Null);
-        let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request")}));
+        let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request"),
+            "assistant_message_id":contract["assistant_message_id"]}));
         let model_name = earendel_job::jobs_py::str_of(&model);
         let job = choice.construct(cfg, contract, model, prepared);
         job.st().tl.cfg = tools_cfg;

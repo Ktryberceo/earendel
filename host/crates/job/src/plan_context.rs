@@ -327,6 +327,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         }
         c.insert("prerequisites".into(), Value::Object(prerequisites));
         c.insert("request".into(), py::idx(&contract, "request")?.clone());
+        if let Some(context) = contract.get("resume_context") { c.insert("previous_job".into(), context.clone()); }
         c.insert("runtime".into(), runtime.clone());
         c.insert("role".into(), py::idx(&contract, "role")?.clone());
         c.insert("source".into(), Value::Object(snapshot.clone()));

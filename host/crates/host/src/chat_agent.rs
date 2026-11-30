@@ -1007,6 +1007,10 @@ fn classifier_text(current: &str) -> String {
 /// run_command until it ran out of tokens (0.2.13 native round, 2026-10-24). The native app sends
 /// only the current message: its earlier turns are the saved history.
 pub fn project_note(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<String, Raise> {
+    if body[DELIVERED_KEY]["unfinished"] == true {
+        return Ok(crate::language::pick("[Il lavoro sul progetto di questa chat si è interrotto.]",
+            "[Work on this chat's project was interrupted.]").into());
+    }
     let Some(route) = chat_project(body, current, history, routes)? else { return Ok(String::new()) };
     let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
     // Naming start_project here made Light deliberate past its output cap on plain questions.
@@ -1198,11 +1202,33 @@ fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes
         let lead = format!("{} ", lead.join(" "));
         HOW_TO_LEADS.iter().any(|p| lead.starts_with(&format!("{p} ")))
     };
+    let unfinished = &body[DELIVERED_KEY];
+    if unfinished["unfinished"] == true && resume_request(&words) {
+        return Ok(Some(unfinished.clone()));
+    }
     let asked = change || wish || (broken && !question);
     if !asked || how_to || praise_alone || (question && !change && !wish) || di::ends_project(current) {
         return Ok(None);
     }
+    if unfinished["unfinished"] == true { return Ok(Some(unfinished.clone())); }
     chat_project(body, current, history, routes)
+}
+
+/// A request to resume the interrupted work. Match the whole instruction so an unrelated
+/// question or an explicit different object ("continue the story") cannot reopen the job.
+fn resume_request(words: &[String]) -> bool {
+    let phrase = words.join(" ");
+    let mut text = phrase.as_str();
+    for prefix in ["can you ", "could you ", "puoi ", "please ", "per favore "] {
+        text = text.strip_prefix(prefix).unwrap_or(text);
+    }
+    for suffix in [" please", " per favore"] {
+        text = text.strip_suffix(suffix).unwrap_or(text);
+    }
+    text.split(" and ").flat_map(|part| part.split(" e ")).all(|part| matches!(part,
+        "go on" | "carry on" | "continue" | "continue it" | "finish it" | "try again" | "retry" |
+        "resume" | "finish the work" | "continue the project" | "vai avanti" | "continua" | "riprendi" |
+        "finiscilo" | "finiscila" | "riprova" | "completa il lavoro" | "continua il progetto"))
 }
 
 /// Openings of a question that asks how to do something.
@@ -2055,6 +2081,10 @@ fn carries(body: &Value, history: Option<&Value>, any_file: bool) -> bool {
 /// on which the keyword rules agree, is settled: as the chat.
 pub fn rule_route(body: &Value, history: Option<&Value>, routes: &Routes) -> Result<Option<&'static str>, Raise> {
     let current = di::current(body);
+    if body[DELIVERED_KEY]["unfinished"] == true && (small_talk(&current) || (clear_chat_text(&current) && !asks_for_work(&current)))
+        && !carries_media(body, history) && crate::chat_commands::attachments(body)?.is_empty() {
+        return Ok(Some("chat"));
+    }
     let reads = asks_table_figures(body, &current)? || asks_about_documents(body, &current, history)?;
     if !(clear_chat_text(&current) || reads) || shows_other_work(body, &current, history, routes, reads)? {
         return Ok(None);

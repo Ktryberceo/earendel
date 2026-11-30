@@ -3233,6 +3233,10 @@ pub fn ancestor_project(
                     for key in ["workspace_slug", "user_message_id", "assistant_message_id"] {
                         out.insert(key.into(), py::ditem(&receipt, key)?);
                     }
+                    if g("state") != "verified_build" {
+                        out.insert("unfinished".into(), json!({"state":g("state"), "reason":g("reason"), "request":content,
+                            "request_sha256":receipt["identity"]["request_sha256"]}));
+                    }
                     out.insert("host_support".into(), host_support);
                     return Ok(Value::Object(out));
                 }

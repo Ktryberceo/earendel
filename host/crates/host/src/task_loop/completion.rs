@@ -264,12 +264,18 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
     if !is_dict(direct) || !truthy(chat_id) || !truthy(get(direct, "parentId")) || !truthy(get(direct, "id")) {
         return Ok(None);
     }
-    let Some(root) = delivered_root(host, chat_id, Some(direct), headers).await? else { return Ok(None) };
-    let files = crate::chat_commands::delivered_sources(&root);
-    if files.is_empty() {
-        return Ok(None);
+    let Some((root, receipt)) = branch_project(host, chat_id, Some(direct), headers).await? else { return Ok(None) };
+    Ok(program_for_route(&root, &receipt))
+}
+
+pub(crate) fn program_for_route(root: &std::path::Path, receipt: &Value) -> Option<Value> {
+    let files = crate::chat_commands::delivered_sources(root);
+    if let Some(request) = receipt["unfinished"]["request"].as_str() {
+        let contract = di::contract(request);
+        return Some(json!({"root":root,"files":files,"unfinished":true,"runtime":contract["runtime"],
+            "graphical":di::asks_for_window(request),"desktop":contract["export_desktop"]}));
     }
-    Ok(Some(json!({"root": root.to_string_lossy(), "files": files})))
+    (!files.is_empty()).then(|| json!({"root":root,"files":files}))
 }
 
 /// The project folder of this chat's saved branch: the one the nearest host receipt before `direct`
@@ -277,6 +283,10 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
 /// follows the chat's current message (the composer's "@" picker, `/earendel/chat-files`). One rule
 /// for the turn and the picker, so the files offered are the files read (at_references).
 pub async fn delivered_root(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers) -> Res<Option<std::path::PathBuf>> {
+    Ok(branch_project(host, chat_id, direct, headers).await?.map(|(root, _)| root))
+}
+
+async fn branch_project(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers) -> Res<Option<(std::path::PathBuf, Value)>> {
     let attempt = async {
         let who = host.exchange("GET", "/api/v1/auths/", headers, None, 3.0).await?;
         let user = if who.status == 200 { loads_bytes(&who.payload)? } else { return Ok(None) };
@@ -312,7 +322,7 @@ pub async fn delivered_root(host: &Host, chat_id: &Value, direct: Option<&Value>
         return Ok(None);
     };
     let Some(slug) = get(&found, "workspace_slug").as_str() else { return Ok(None) };
-    Ok(Some(owner.join(slug)))
+    Ok(Some((owner.join(slug), found)))
 }
 
 /// `GET /earendel/chat-files?chat=<id>`: the files the composer's "@" picker offers for this chat,

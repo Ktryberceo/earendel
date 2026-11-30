@@ -242,6 +242,10 @@ pub fn delivered_note(body: &Value) -> Result<String, Raise> {
         return Ok(String::new());
     }
     let originals = if attachments(body)?.is_empty() { "" } else { tr(" Gli allegati in in/ sono le copie originali, prima delle modifiche.") };
+    if body[crate::chat_agent::DELIVERED_KEY]["unfinished"] == true {
+        let label = crate::language::pick("File del progetto interrotto", "Files in the interrupted project");
+        return Ok(format!("[{label}: {}.{}]", files.join(", "), originals));
+    }
     Ok(trf!("[Versione attuale del programma consegnato in questa chat: {}.{}]", files.join(", "), originals))
 }
 

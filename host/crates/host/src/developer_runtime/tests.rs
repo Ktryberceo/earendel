@@ -1867,12 +1867,6 @@ fn the_pictures_sounds_and_videos_a_job_made_are_handed_to_the_chat() {
 /// Everything between those two seams is the host's router, saved branch, admission and receipts.
 #[test]
 fn conversations_edit_only_the_delivered_project_in_english_and_italian() {
-    use crate::chat_agent::{self, ModelStream, StreamError};
-    struct Offline;
-    impl ModelStream for Offline {
-        fn start(&mut self, _: &Value, _: f64) -> Result<(), StreamError> { panic!("unexpected model call") }
-        fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> { unreachable!() }
-    }
     // Chat, first turn of the expected project (None means ordinary chat), English and Italian text.
     let steps = [
         ("a", Some(0), ["Create a Python app for inventory", "Crea una app Python per il magazzino"]),
@@ -1887,6 +1881,40 @@ fn conversations_edit_only_the_delivered_project_in_english_and_italian() {
         ("a", Some(9), ["Build a Python script to convert miles to kilometers", "Scrivi uno script Python per convertire miglia in chilometri"]),
         ("a", Some(9), ["Add a test for negative miles", "Aggiungi un test per le miglia negative"]),
     ];
+    run_conversation(&steps, None);
+}
+
+#[test]
+fn conversations_after_an_interrupted_job() {
+    let changes = [
+        (Some(0), ["Go on and finish it, please.", "Vai avanti e finiscilo, per favore."]),
+        (Some(0), ["Please carry on and finish it.", "Continua."]),
+        (Some(0), ["Continue", "Vai avanti"]),
+        (Some(0), ["Finish it", "Finiscilo"]),
+        (Some(0), ["Try again", "Riprova"]),
+        (Some(0), ["Add a test for empty input", "Aggiungi un test per input vuoto"]),
+        (None, ["Thanks!", "Grazie!"]),
+        (None, ["What is the capital of Peru?", "Qual è la capitale del Perù?"]),
+        (Some(1), ["Build a Python game about the moon", "Crea un gioco Python sulla Luna"]),
+    ];
+    for ending in [("cancelled", ""), ("failed", "developer_failed"), ("failed", "interrupted"), ("failed", "engine_silent")] {
+        for (project, words) in changes {
+            let steps = [("a", Some(0), ["Create a Python app for inventory", "Crea una app Python per il magazzino"]),
+                         ("a", project, words)];
+            run_conversation(&steps, Some(ending));
+        }
+    }
+}
+
+type ConversationStep = (&'static str, Option<usize>, [&'static str; 2]);
+
+fn run_conversation(steps: &[ConversationStep], ending: Option<(&str, &str)>) {
+    use crate::chat_agent::{self, ModelStream, StreamError};
+    struct Offline;
+    impl ModelStream for Offline {
+        fn start(&mut self, _: &Value, _: f64) -> Result<(), StreamError> { panic!("unexpected model call") }
+        fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> { unreachable!() }
+    }
     for language in 0..2 {
         let dir = scratch("conversation");
         let base = std::fs::canonicalize(&dir).unwrap();
@@ -1898,10 +1926,10 @@ fn conversations_edit_only_the_delivered_project_in_english_and_italian() {
         let headers = json!({"authorization":"Bearer t", "x-earendel-window":WINDOW});
         let owner = std::path::Path::new(&projects).join(&pycompat::text::sha256_hex(b"fixture-user")[..24]);
         let mut expected = std::collections::BTreeMap::<String,String>::new();
-        for (i, (chat, project, words)) in steps.into_iter().enumerate() {
+        for (i, (chat, project, words)) in steps.iter().copied().enumerate() {
             let text = words[language];
             // Visit B, restart the host, then return to A.
-            if i == 8 {
+            if i == 8 || (i == 1 && ending.is_some()) {
                 let saved = base.join("chats.json");
                 std::fs::write(&saved, serde_json::to_vec(&*env.chats.borrow()).unwrap()).unwrap();
                 env = ChatFollowupEnv { projects: Some(projects.clone()), ..Default::default() };
@@ -1922,10 +1950,26 @@ fn conversations_edit_only_the_delivered_project_in_english_and_italian() {
                 history.push(message);
             }
             history.reverse();
-            let mut decide = |_: Value, _: bool| Ok(json!({"route":"chat", "reply":"answer", "task":""}));
+            if i == 1 && ending.is_some() {
+                let records = owner.join(".earendel-jobs");
+                let messages = &env.chats.borrow()[chat]["history"]["messages"];
+                let found = ancestor_project(&py::path_value(&records.to_string_lossy()), &json!(chat), messages, &user,
+                    &env.routes.borrow(), &|v| Ok(support_receipt(v))).unwrap();
+                let root = owner.join(found["workspace_slug"].as_str().unwrap());
+                body[chat_agent::DELIVERED_KEY] = crate::task_loop::completion::program_for_route(&root, &found).unwrap();
+                // The host's text route cache is optional. The bound receipt survives a restart.
+                env.routes.borrow_mut().clear();
+            }
+            let mut decide = |_: Value, _: bool| {
+                assert!(ending.is_none(), "classifier asked after {ending:?}: {text}");
+                Ok(json!({"route":"chat", "reply":"answer", "task":""}))
+            };
             let route = chat_agent::route_request(&mut body, false, Some(&json!(history)), Some(&mut decide),
                 &mut env.routes.borrow_mut(), Some(&routes_file), &mut Offline).unwrap().unwrap();
             assert_eq!(route["route"], if project.is_some() { "develop" } else { "chat" }, "{text}");
+            if ending.is_some() && project == Some(0) && i == 1 {
+                assert_eq!(route["source"], "rule", "{text}");
+            }
             env.turn.borrow_mut().clear();
             let handled = Rt::new(&env).dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap();
             assert_eq!(handled, project.is_some(), "{text}");
@@ -1940,7 +1984,32 @@ fn conversations_edit_only_the_delivered_project_in_english_and_italian() {
                         assert!(!request.contains(words[language]), "foreign context in {contract}");
                     }
                 }
-                expected.entry(slug).or_default().push_str(&format!("# {text}\n"));
+                expected.entry(slug.clone()).or_default().push_str(&format!("# {text}\n"));
+                if let Some((state, reason)) = ending {
+                    if i == 0 {
+                        let path = owner.join(".earendel-jobs").join(format!("{}.json", pycompat::text::sha256_hex(assistant.as_bytes())));
+                        let mut receipt: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                        receipt["state"] = json!(state);
+                        receipt["reason"] = json!(reason);
+                        let root = owner.join(receipt["workspace_slug"].as_str().unwrap());
+                        if state == "cancelled" {
+                            std::fs::remove_file(root.join("main.py")).unwrap();
+                            std::fs::create_dir_all(root.join("build")).unwrap();
+                            expected.get_mut(&slug).unwrap().clear();
+                        }
+                        let journal = earendel_job::journal::Journal::start(&root, "original", json!({"request":request,"chat_id":chat}), &Default::default()).unwrap();
+                        let plan = json!([{"step":"Check inventory totals","status":"doing"}]);
+                        let call = journal.intent(1, "update_plan", &json!({"steps":plan}));
+                        journal.result(&call, &json!({"ok":true,"plan":plan}), None, None);
+                        std::fs::write(&path, receipt.to_string()).unwrap();
+                    } else if project == Some(0) {
+                        assert_eq!(contract["continues"], true);
+                        let context = &contract["resume_context"];
+                        assert_eq!(context["last_plan"][0]["step"], "Check inventory totals");
+                        assert!(context["files"].as_str().unwrap().contains(if state == "cancelled" { "build/" } else { "main.py" }));
+                        assert_eq!(context["ending"], crate::task_loop::recall::project_ending(state, reason).unwrap());
+                    }
+                }
                 if i == 2 {
                     // A retry of the completed edit serves the receipt without writing the file again.
                     env.turn.borrow_mut().clear();
@@ -1955,7 +2024,9 @@ fn conversations_edit_only_the_delivered_project_in_english_and_italian() {
             env.chats.borrow_mut()[chat]["history"]["currentId"] = json!(assistant);
             assert_eq!(std::fs::read_dir(&owner).unwrap().count(), expected.len() + 1, "{text}: projects and receipt directory");
             for (slug, contents) in &expected {
-                assert_eq!(std::fs::read_to_string(owner.join(slug).join("main.py")).unwrap(), *contents, "{text}");
+                let source = owner.join(slug).join("main.py");
+                if contents.is_empty() { assert!(!source.exists(), "{text}"); }
+                else { assert_eq!(std::fs::read_to_string(source).unwrap(), *contents, "{text}"); }
             }
         }
         std::fs::remove_dir_all(dir).unwrap();
