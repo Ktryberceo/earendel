@@ -525,6 +525,42 @@ impl fmt::Debug for Workspace {
 // Tool discovery
 
 /// `os.access(path, X_OK)`.
+/// The first line `path --version` prints (at most 60 characters), asked once per path and process,
+/// within two seconds; None when it prints nothing, fails or takes longer.
+pub fn tool_version(path: &str) -> Option<String> {
+    static SEEN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+    if let Some(known) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+        return known.clone();
+    }
+    let asked = (|| {
+        let mut child = std::process::Command::new(path)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .ok()?;
+        let started = std::time::Instant::now();
+        loop {
+            if child.try_wait().ok()?.is_some() {
+                break;
+            }
+            if started.elapsed() > Duration::from_secs(2) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().ok()?;
+        let text = if output.stdout.is_empty() { output.stderr } else { output.stdout };
+        let line = String::from_utf8_lossy(&text).lines().next()?.trim().chars().take(60).collect::<String>();
+        (!line.is_empty()).then_some(line)
+    })();
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_owned(), asked.clone());
+    asked
+}
+
 pub fn executable_file(path: &str) -> bool {
     Path::new(path).is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
@@ -1061,8 +1097,37 @@ impl Workspace {
             .into_iter()
             .map(|(k, v)| (k, Value::Bool(v)))
             .collect();
-        let install = if crate::toolchains::offline_packages().is_some() { "offline_mirror" } else { "unavailable_until_local_mirror" };
-        json!({"commands": commands, "package_install": install})
+        let mirror = crate::toolchains::offline_packages();
+        let install = if mirror.is_some() { "offline_mirror" } else { "unavailable_until_local_mirror" };
+        let mut out = json!({"commands": commands, "package_install": install, "versions": self.tool_versions()});
+        if let Some(dir) = mirror.map(|d| d.join("manifest.json")).filter(|m| m.is_file()) {
+            out["mirror_manifest"] = json!(dir.to_string_lossy());
+        }
+        out
+    }
+
+    /// The version of each installed tool a job starts by name (`node`, `npm`, `python3`, `rustc`,
+    /// `cargo`), as its own `--version` prints it; npm's from its package.json. Job 2026-11-29
+    /// (20261129T221332791Z-fab8adc4) spent its first turns asking node, npm and jest for theirs.
+    pub fn tool_versions(&self) -> Map<String, Value> {
+        let mut out = Map::new();
+        for (name, tool) in [("node", "node"), ("python3", "python"), ("rustc", "rustc"), ("cargo", "cargo")] {
+            if let Some(version) = self.tool_path(tool).and_then(|path| tool_version(&path)) {
+                out.insert(name.to_owned(), json!(version));
+            }
+        }
+        if let Some(node) = self.tool_path("node") {
+            let npm = crate::offline::npm_scripts(&node).into_iter().find(|(name, _)| *name == "npm");
+            let version = npm.and_then(|(_, script)| {
+                let package = Path::new(&script).parent()?.parent()?.join("package.json");
+                let parsed: Value = serde_json::from_slice(&std::fs::read(package).ok()?).ok()?;
+                parsed["version"].as_str().map(str::to_owned)
+            });
+            if let Some(version) = version {
+                out.insert("npm".to_owned(), json!(version));
+            }
+        }
+        out
     }
 
     /// `shell_programs()`: name -> path of every program run_shell's PATH offers: the run_command

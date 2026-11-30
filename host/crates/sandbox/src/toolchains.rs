@@ -92,6 +92,36 @@ pub fn bundled_offline_packages(exe: &Path) -> Option<PathBuf> {
     mirror(&resources.join("offline-packages"))
 }
 
+/// The offline mirror's packages of `ecosystem` («npm», «python», «crates», the keys of its
+/// `manifest.json`) whose name is a word of `text`, as «name version», in the manifest's order, at most
+/// `max`. Job 2026-11-29 (20261129T221332791Z-fab8adc4) spent five turns finding out that express and
+/// jest were in the mirror.
+pub fn mirror_packages_named(manifest: &Value, ecosystem: &str, text: &str, max: usize) -> Vec<String> {
+    let words: std::collections::BTreeSet<String> = text
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '/')))
+        .map(|w| w.trim_matches('.').to_lowercase())
+        .filter(|w| w.len() > 1)
+        .collect();
+    let rows: Vec<&Value> = match &manifest[ecosystem] {
+        Value::Array(rows) => rows.iter().collect(),
+        // python: one list per interpreter tag.
+        Value::Object(tags) => tags.values().filter_map(Value::as_array).flatten().collect(),
+        _ => Vec::new(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        let (Some(name), Some(version)) = (row["name"].as_str(), row["version"].as_str()) else { continue };
+        let entry = format!("{name} {version}");
+        if row["ok"] != Value::Bool(false) && words.contains(&name.to_lowercase()) && !out.contains(&entry) {
+            out.push(entry);
+            if out.len() >= max {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// The pack folder: `$EARENDEL_TOOLCHAINS`, else `$EARENDEL_SUPPORT_DIR/toolchains`, else the support
 /// folder's. The engine downloads Node into `<its support folder>/toolchains` (engine/src/mirror.rs),
 /// and its support folder follows `EARENDEL_SUPPORT_DIR`, as [`mirror_dir`] does.
@@ -282,5 +312,19 @@ mod tests {
         for name in ["sandbox-exec", "python3", "clang", "rustup"] {
             assert_eq!(pack_tool(&pack.0, name), None, "{name}");
         }
+    }
+
+    /// The board-games request named express and jest; the mirror's other packages stay out.
+    #[test]
+    fn the_mirror_packages_a_request_names() {
+        let manifest = serde_json::json!({
+            "npm": [{"name": "@jest/core", "version": "30.5.2", "ok": true}, {"name": "express", "version": "5.3.0", "ok": true},
+                    {"name": "jest", "version": "30.5.2", "ok": true}, {"name": "supertest", "version": "7.3.2", "ok": true}],
+            "python": {"cp312": [{"name": "Flask", "version": "3.1.3", "ok": true}], "cp315": [{"name": "Flask", "version": "3.1.3", "ok": true}]}
+        });
+        let request = "Set up a small Node service with Express where friends can lend each other board games. Write jest tests that call the real routes.";
+        assert_eq!(mirror_packages_named(&manifest, "npm", request, 12), vec!["express 5.3.0", "jest 30.5.2"]);
+        assert_eq!(mirror_packages_named(&manifest, "python", "A flask app.", 12), vec!["Flask 3.1.3"]);
+        assert!(mirror_packages_named(&manifest, "crates", request, 12).is_empty());
     }
 }

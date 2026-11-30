@@ -71,7 +71,7 @@ project: that limit is not a bug in your code, so work with it instead of retryi
 | `python_check` | compiles every `.py` file (syntax only) | no syntax error |
 | `python_test` | `pytest -q` on `tests/` when the project's `build/venv` has pytest (it runs `unittest` classes too), else `unittest` discovery in `tests/`; the project root is on `sys.path` | at least 1 test ran, none failed |
 | `node_check` | `node --check main.js` (or the given path) | no syntax error |
-| `node_test` | `node --test` on every `*.test.js`, `*.test.cjs`, `*.test.mjs` | at least 1 test ran, none failed |
+| `node_test` | jest (or vitest) from the project root when it is installed in `node_modules/` or `build/node_modules/` and the tests use it (`*.test.js`, `*.spec.js`, `tests/`); else `node --test` on every `*.test.js`, `*.test.cjs`, `*.test.mjs` | at least 1 test ran, none failed |
 | `cargo_build`, `cargo_test` | `cargo build` / `cargo test`, crates from the mirror (and crates.io where the terminal reaches the registries) | it builds; at least 1 test ran, none failed |
 | `shell_check` | `bash -n` (or `zsh -n` for a zsh script) on every `.sh`, `.bash`, `.zsh` file, then shellcheck at error severity when it is installed | no syntax error |
 | `shell_test` | each script in `tests/`, which runs your script on test data | every test script exits 0 |
