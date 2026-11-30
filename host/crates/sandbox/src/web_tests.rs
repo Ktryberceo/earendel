@@ -614,3 +614,31 @@ fn only_a_loopback_address_with_a_port_is_a_served_page() {
     assert_eq!(loopback_port("https://127.0.0.1:443/"), None);
     assert_eq!(loopback_port("http://127.0.0.1/"), None);
 }
+
+#[test]
+fn page_facts_measure_the_viewport_and_printed_tail() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    for (html, flat) in [
+        ("<style>body{background:#111}</style><canvas></canvas>", true),
+        ("<style>body{background:#111;color:white}</style>.", false),
+        ("<canvas id=c></canvas><script>c.getContext('2d').fillRect(2,2,4,4)</script>", false),
+    ] {
+        std::fs::write(temp.0.join("index.html"), html).unwrap();
+        let result = ws.check_web("", &json!([]), None).unwrap();
+        assert_eq!(result["flat_colour"], json!(flat), "{result}");
+    }
+    std::fs::write(temp.0.join("index.html"), "<style>@media print {footer{break-before:page}}</style><main>CV</main><footer>Page two</footer><script>console.error('fixture error');fetch('missing.json')</script>").unwrap();
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    assert_eq!(result["print"]["pages"], 2, "{result}");
+    assert_eq!(result["print"]["last_nearly_empty"], true, "{result}");
+    assert!(result["console"].to_string().contains("fixture error"), "{result}");
+    assert!(result["missing"].to_string().contains("missing.json"), "{result}");
+    assert!(result["console"].to_string().contains("404 missing.json"), "{result}");
+
+    // A print request also checks a page whose author omitted print CSS.
+    std::fs::write(temp.0.join("index.html"), "<div>Another line on the page.</div>".repeat(30)).unwrap();
+    let result = ws.check_web_with_print("", &json!([]), None, true).unwrap();
+    assert_eq!(result["print"]["pages"], 1, "{result}");
+    assert_eq!(result["print"]["last_nearly_empty"], false, "{result}");
+}
