@@ -275,20 +275,20 @@ impl Installer for MacInstaller {
         match kit {
             Kit::Node => {
                 let engine = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("earendel-engine");
-                let mut command = std::process::Command::new(engine);
+                let mut command = earendel_child::command(engine);
                 command.args(["fetch-tool", "node"]);
                 spawn(command, false)
             }
             Kit::Rust => {
                 // The official installer as rustup.rs gives it, in the person's own environment (their
                 // HOME, CARGO_HOME, RUSTUP_HOME), non-interactive.
-                let mut command = std::process::Command::new("/bin/sh");
+                let mut command = earendel_child::command("/bin/sh");
                 command.args(["-c", "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"]);
                 command.env_clear().envs(earendel_sandbox::terminal::open_environment());
                 spawn(command, false)
             }
             Kit::AppleTools => {
-                let mut command = std::process::Command::new("/usr/bin/xcode-select");
+                let mut command = earendel_child::command("/usr/bin/xcode-select");
                 command.arg("--install");
                 spawn(command, true)
             }
