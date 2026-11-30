@@ -31,6 +31,21 @@
 - A document the request names («an SRT subtitle file») is handed over as a file; it was only in the ZIP.
 - The open-terminal note («some commands ran in the Mac's open terminal») is in the details, not with
   the result.
+- The job line's time runs from the request to the delivery.
+- The one command the answer shows is a run that worked, with its arguments: never the bare file, a test run or a build/ sample; a long clean chain is quoted whole, also after a `&&`.
+- A command Arc ran stays in the details, and the answer counts the ones that failed; no lone `cd` when the answer shows no command.
+- finish says what Arc did not run, and the answer lists it among its facts.
+- A delivery Arc did not finish still says what was made; the host's sentence of a limit delivery is dropped when nothing was delivered.
+- A job that went quiet after its checks passed answers like any delivery.
+- After Stop or an error, why the job ended and what to do next are above the closed line.
+- Arc's account loses whole claim sentences, never the text after a file name's dot.
+- A service's answer says how to start it and where it answers, once the job reached it; the details put the one setup command first (`npm install`, `pip install -r requirements.txt`, `cargo build`) when the project declares dependencies.
+- A page job's answer has one «Open» that shows the page in the side panel's Browser tab.
+- The host's page check measures page colour and A4 pagination, reports what it saw once before finish, and the delivery keeps the final page facts.
+- A job's plan steps, summary and texts follow the language of the request.
+- The kept Python is named only as a quoted command, with the packages installed there.
+- «Review or undo» stays in sight for a change; a project that also made a picture keeps its ZIP; a picture a command wrote counts at finish.
+- An interrupted project turn closes in its saved chat; a correction sent again while the job runs reaches it once.
 
 ### The side panel is one panel with tabs; the three toolbar toggles are back (2026-11-30)
 - The title bar's right end shows again the toggles for the sessions column (⌃⌘S), the bottom
@@ -48,6 +63,9 @@
 - Background activity in the panel is the open chat's only: «Running N», a card per running job with
   its time and a square Stop, its steps folded in one line; «Finished N · K failed» opens the
   finished jobs. Arc Activity in the sidebar keeps every chat's work, over the chat again.
+- The open session tabs and the shown one come back after quit and reopen.
+- The «+» menu counts only the shown chat's changes and running jobs, read again each time it opens; previews stay put and the terminals have one home.
+- A job's steps read as plain lines, without the code block's toolbar and gutters.
 
 ### The terminal is the Mac's own; installing a package is `npm install` (2026-11-30)
 - Founder decision: no sandbox by default anywhere. The open level is the default for the app, the
@@ -68,6 +86,9 @@
   pytest or unittest with the project's own venv (.venv, venv or build/venv).
 - The fenced levels read byte for byte what they read before (pinned in
   host/crates/job/src/fixtures/fenced).
+- At the open level a new Rust program is a Cargo package: the brief, the guides and the example run say so, and the delivery says `cargo run`.
+- Nothing at the open level speaks of the fence any more: guides, tool descriptions, the builder's test notes and the brief's check name the project's own venv, `npm test`, `cargo run` and curl at a service's address, and the brief keeps steps that name npm or pip. The fenced levels read as before.
+- At the open level a Python or Swift window app is delivered as an app with a window, opened with the project's single app bundle when there is one; a Python project with requirements gets the lines that make its venv.
 
 ### Arc's terminal is the person's own by default (2026-11-29)
 - Founder decision: the open level is the default for a new install and for one that never chose a
@@ -102,6 +123,8 @@
   person to stop it by hand.
   Postgres, Qdrant and SearXNG containers and every volume are never touched. Without Docker the app
   says where the conversations are and offers to bring them over later.
+- Restoring a native backup keeps the project files and stops only the services it recorded (2026-11-30).
+- An archive made by 0.3.0 (GnuPG, `.tar.gpg`) is recognised before anything changes; the restore says in Italian and English how to recover it on a Mac with 0.3.0 and Docker, and that settings, attachments and document indexes stay in the 0.3.0 installation (2026-11-30).
 
 ### Tools download what they need from official sources (2026-11-29)
 - On a Mac without Node or Rust, Earendel downloads the pinned official builds after setup (nodejs.org
@@ -132,6 +155,10 @@
   beside its working model.
 - A routing call on a model that reasons even at its lowest level (Inkling 2 Mini at «none») gets room
   for that reasoning: as the only model it had lost 7 of 68 routes, cut at 320 tokens.
+- Jobs, chat pins and fallback clients use Light's shipped window; the router keeps UTF-8 history and file previews within it (2026-11-30).
+- The engine reserves the working Medium before the optional documents model, counts a large prompt against the window that serves it, and tokenizes custom templates and long message lists before generation (2026-11-30).
+- Dense attachment pages stay navigable on small Macs (2026-11-30).
+- The router and the job read the memory mode from the engine's /api/tags; a job offers view_image only when the vision model can load (2026-11-30).
 
 ### First alpha's guided test: voice and the new chat's level (2026-11-27)
 - Dictation works with what WebKit records since macOS 27 (Opus in WebM): the engine moves the Opus packets
@@ -286,6 +313,8 @@
 - Final review shares a time limit and an output-token budget across its steps. When the budget runs out, the project keeps its sources and reports an incomplete review.
 
 - Explicit HTML pages skip the native desktop observation step. CLI jobs that request JSON output accept equivalent object key orders. The chat model picker now finishes updating its keyboard shortcuts after a selection.
+- The job's model reads file text, command output, search matches and web results as raw text with their metadata beside them, no longer as JSON strings with escapes (2026-11-30).
+- A change to a project of one file or to a picture starts without the host's brief; a continued page keeps it (2026-11-30).
 ### Model engine: two fixes from the first live «one»
 - A short chat question about what a line of code prints or returns reasons at the deepest level: code is
   known by its shape too (a call, brackets beside an assignment), and predicting output counts as steps.
@@ -521,6 +550,12 @@
   archive never opened, a 64 MB inflate budget) in jobs (`read_file`) and in chat.
 - `query_table` answers from JSON, JSON Lines, Parquet and SQLite files too, read-only, with the same
   card and exact totals as a CSV (docs/design/file-readers.md §6).
+- A file named by what it is (a calendar, contacts or subtitles file) or by its kind (a text file, a picture, a sound, a video, an ICO icon) is that file, never a page or an interface (2026-11-30).
+- A PDF the chat makes has its headings as its outline, a contents heading with the real contents and page numbers, tables that fill the page they are the content of, and a short note after such a table on the same page (2026-11-30).
+- Attached documents keep page fields, footnotes and slide order; PDF form fields and adjacent table cells read as printed; an unreadable scan page is recovered with the Vision recognizer without replacing readable text (2026-11-30).
+- Jobs read encoded tables and attached images, with errors that say what to do; several attachments share one document context counted in UTF-8 bytes; sheets without a heading are named from the workbook's title or content (2026-11-30).
+- A routed file turn keeps write_file after the language reminder; an English calendar correction needs a whole day; the delivered project is kept across edits and a new build is told apart from a change (2026-11-30).
+- The chat shows the latest attachment chip of a revision, the saved title, the pending tool in the compact status line and each tool name decoded once; its instructions and counts read in both languages (2026-11-30).
 
 ### Memory: llama-server no longer keeps a second copy of chats in RAM
 - Live suites final28b–28l grew swap by 3–5 GB each with nothing failing. Heavy's llama-server held
@@ -863,6 +898,8 @@
 - Checks: FirstRunCheck.swift (tests/test_first_run.py) runs every first-start scenario in Italian
   and English; OnboardingCheck runs in English too; PNGs with EARENDEL_FIRST_RUN_RENDER and
   EARENDEL_ONBOARDING_RENDER.
+- Earendel starts beside other model servers and names who holds an occupied port, also when macOS hides the listener; a busy host port gets one direct instruction; memory pressure is attributed to the largest resident process (2026-11-30).
+- Every helper follows its own app bundle, and a start ends stale helpers of another build (2026-11-30).
 
 ### The host speaks English
 - With Impostazioni › Generale › Lingua on English, the texts the host writes are in English: chat
@@ -888,6 +925,8 @@
 - docs/releases/0.3.1.md (English and Italian): what changed for a person, requirements, known
   limits with the live test's numbers. docs/guide/en.md and docs/guide/it.md: install to uninstall.
   README's intro and quick start describe the app as it is now; docs/user-guide.md is kept as history.
+- README, SECURITY, CONTRIBUTING, architecture, the chat guide, ROADMAP «Now» and docs/releases/0.3.1-alpha.md say what the 30 November trials showed and what was not tried (2026-11-30).
+- The third-party inventory matches the signed alpha's payload (fpdf2 2.9.0, fonttools 4.68.0 with six native extensions, the renamed web checker); the voice weights downloaded later are no longer listed as shipped; a test checks that every shipped wheel and payload file has an entry (2026-11-30).
 
 ### A question about the project's code reads the project, changes nothing
 - In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
