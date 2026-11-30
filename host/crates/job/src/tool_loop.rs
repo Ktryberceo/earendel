@@ -1470,7 +1470,7 @@ impl Job {
         self.tl(|t| {
             t.documents.insert(sha.clone(), doc.clone());
         });
-        Some(document_reply(path, &sha, &doc, start))
+        Some(document_reply(path, &sha, &doc, start, self.tcfg().num_ctx_for(&py::str_of(&self.st().model))))
     }
 
     pub fn person_files_block(&self) -> String {
@@ -3498,7 +3498,7 @@ impl Job {
                 }
             }
         };
-        Ok(document_reply(path, "", &doc, start))
+        Ok(document_reply(path, "", &doc, start, self.tcfg().num_ctx_for(&py::str_of(&self.st().model))))
     }
 
     /// A recording's transcript as read_media keeps it after a first read (tests: no speech model).
@@ -6873,8 +6873,17 @@ fn unframed(preview: &str) -> String {
 /// An attached document's summary for the opening (M1.13 rows): its kind and size in pages,
 /// whether it has text, and the first lines of its first page. Returns the text, for read_file.
 /// What read_file shows of a document from `start`: at most READ_CHARS characters of its pages.
-fn document_reply(path: &str, sha: &str, doc: &earendel_documents::Document, start: usize) -> Value {
-    let excerpt = match doc.excerpt(start, earendel_documents::READ_CHARS) {
+fn document_reply(path: &str, sha: &str, doc: &earendel_documents::Document, start: usize, ctx: i64) -> Value {
+    let read = doc.excerpt(start, earendel_documents::READ_CHARS).and_then(|excerpt| {
+        if excerpt.first < excerpt.last && excerpt.text.len() > (ctx.max(0) as usize) / 2 {
+            // Extracted pages are at most PAGE_CHARS Unicode scalars. A dense page stays
+            // navigable even on Light; a later call reads the next one by its original number.
+            doc.excerpt(start, earendel_documents::PAGE_CHARS)
+        } else {
+            Ok(excerpt)
+        }
+    });
+    let excerpt = match read {
         Ok(excerpt) => excerpt,
         Err(reason) => return dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s(&reason)), ("pages", json!(doc.pages.len()))]),
     };
@@ -7173,3 +7182,20 @@ mod delivered_tests {
     }
 }
 
+
+#[cfg(test)]
+mod document_window_tests {
+    use super::*;
+
+    #[test]
+    fn dense_document_pages_stay_navigable_in_the_light_window() {
+        let dense = earendel_documents::Document::from_text(earendel_documents::Kind::Recording, &"🦔".repeat(12000));
+        let first = document_reply("a", "", &dense, 1, 32768);
+        assert_eq!(first["next_page"], 2);
+        assert!(first["content"].as_str().unwrap().len() <= 16384);
+        assert_eq!(document_reply("a", "", &dense, 3, 32768)["last_page"], 3);
+        assert_eq!(document_reply("a", "", &dense, 1, 131072)["last_page"], 3);
+        let ascii = earendel_documents::Document::from_text(earendel_documents::Kind::Recording, &"a".repeat(12000));
+        assert_eq!(document_reply("a", "", &ascii, 1, 32768)["last_page"], 3);
+    }
+}
