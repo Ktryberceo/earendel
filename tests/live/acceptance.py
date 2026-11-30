@@ -551,13 +551,19 @@ def report(folder, rows, chats):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--first-run", action="store_true", help="Observe first setup, then run a question, a file and a project")
     parser.add_argument("--only", help="Comma-separated case IDs")
     parser.add_argument("--from-case")
-    parser.add_argument("--language", choices=["en", "it", "both"], default="both")
-    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--language", choices=["en", "it", "both"])
+    parser.add_argument("--model")
     args = parser.parse_args(argv)
     try:
-        selection = choose_cases(CASES, args.only, args.language, args.from_case)
+        inventory = CASES
+        if args.first_run:
+            from acceptance_first_run import first_cases, observe
+            require(not (args.only or args.from_case), "--first-run runs its three fixed cases")
+            inventory = first_cases()
+        selection = choose_cases(inventory, args.only, args.language or ("it" if args.first_run else "both"), args.from_case)
         require(selection, "No cases selected")
     except ValueError as exc:
         parser.error(str(exc))
@@ -568,7 +574,12 @@ def main(argv=None):
     rows = []
     try:
         token_file = os.environ.get("EARENDEL_TEST_TOKEN_FILE")
-        if token_file:
+        model = args.model or MODEL
+        if args.first_run:
+            working_model = observe(client, folder)
+            model = args.model or working_model or MODEL
+            client.connect()
+        elif token_file:
             client.use_session(pathlib.Path(token_file).read_text())
         else:
             email = os.environ.get("EARENDEL_TEST_EMAIL") or input("Local test account email: ")
@@ -577,7 +588,7 @@ def main(argv=None):
             )
             client.signin(email, password)
         for case, lang in selection:
-            row = run_case(client, case, lang, folder / (case["id"] + "-" + lang), prefix, args.model)
+            row = run_case(client, case, lang, folder / (case["id"] + "-" + lang), prefix, model)
             rows.append(row)
             print(case["id"], lang, row["status"], row.get("error", ""), flush=True)
             report(folder, rows, client.chats)
