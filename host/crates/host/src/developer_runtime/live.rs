@@ -323,6 +323,90 @@ fn step_text(row: &Value) -> String {
     format!("{name}\n\n{fence}\n{body}\n{fence}")
 }
 
+/// The kind of a step for its grey line in the live message: the summary's kinds, a question to the
+/// person, anything else.
+fn group_of(row: &Value) -> &'static str {
+    match row.get("tool").and_then(Value::as_str) {
+        Some("ask_person") => "ask",
+        Some(tool) => kind_of(tool).unwrap_or("other"),
+        None => "other",
+    }
+}
+
+/// Text that stays text in a `<summary>`: no markup.
+fn summary_text(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ").replace('<', "\u{2039}").replace('>', "\u{203a}")
+}
+
+/// One grey line for consecutive steps of one kind, as the person reads them in a desktop coding
+/// assistant (founder, 2026-11-30): «Ran 5 commands», «Created main.py +122», «Read 3 files», with how
+/// many failed. Past tense: each step is done when it is listed.
+fn group_line(kind: &str, rows: &[&Value], tally: &Tally) -> String {
+    let n = rows.len();
+    let one = n == 1;
+    let paths: Vec<String> = {
+        let mut seen: Vec<String> = Vec::new();
+        for row in rows {
+            if let Some(path) = row.get("arguments").and_then(|a| a.get("path")).and_then(Value::as_str).filter(|p| !p.is_empty()) {
+                if !seen.iter().any(|p| p == path) {
+                    seen.push(path.to_string());
+                }
+            }
+        }
+        seen
+    };
+    let files = |count: usize| if count == 1 { "file".to_string() } else { pick("file", "files").to_string() };
+    let line = match kind {
+        "read" => match paths.as_slice() {
+            [path] => format!("{} {}", pick("Ha letto", "Read"), summary_text(path)),
+            _ => format!("{} {} {}", pick("Ha letto", "Read"), paths.len().max(n), files(paths.len().max(n))),
+        },
+        "change" => {
+            let sum = |key: &str| rows.iter().filter_map(|r| r.get(key).and_then(Value::as_u64)).sum::<u64>();
+            let counted = rows.iter().any(|r| r.get("plus").is_some());
+            let counts = if counted { format!(" +{} \u{2212}{}", sum("plus"), sum("minus")) } else { String::new() };
+            match paths.as_slice() {
+                [path] if tally.was_created(path) => format!("{} {}{counts}", pick("Ha creato", "Created"), summary_text(path)),
+                [path] => format!("{} {}{counts}", pick("Ha modificato", "Edited"), summary_text(path)),
+                _ => format!("{} {} {}{counts}", pick("Ha modificato", "Changed"), paths.len().max(n), files(paths.len().max(n))),
+            }
+        }
+        "command" => format!("{} {n} {}", pick("Ha eseguito", "Ran"), if one { pick("comando", "command") } else { pick("comandi", "commands") }),
+        "check" => format!("{} {n} {}", pick("Ha fatto", "Ran"), if one { pick("controllo", "check") } else { pick("controlli", "checks") }),
+        "search" => format!("{} {n} {}", pick("Ha cercato sul web", "Searched the web"), if one { pick("volta", "time") } else { pick("volte", "times") }),
+        "page" => format!("{} {n} {}", pick("Ha letto", "Read"), if one { pick("pagina web", "web page") } else { pick("pagine web", "web pages") }),
+        "app" => format!("{} {n} {}", pick("Ha provato l\u{2019}app", "Tried the app"), if one { pick("volta", "time") } else { pick("volte", "times") }),
+        "ask" => format!("{} {n} {}", pick("Ti ha fatto", "Asked you"), if one { pick("domanda", "question") } else { pick("domande", "questions") }),
+        _ => format!("{n} {}", if one { pick("passo", "step") } else { pick("passi", "steps") }),
+    };
+    let failed = rows.iter().filter(|r| r.get("ok") == Some(&json!(false))).count();
+    if failed == 0 {
+        line
+    } else {
+        format!("{line} ({failed} {})", if failed == 1 { pick("non riuscito", "failed") } else { pick("non riusciti", "failed") })
+    }
+}
+
+/// Steps as grey lines: consecutive steps of one kind fold into one closed line that opens on each
+/// step's line, command and output as text (never a tool card: founder, 2026-11-30). Plain Markdown in
+/// each, never a nested `<details>` (Open WebUI 0.11.4 ends a block at the first inner close).
+fn group_blocks(rows: &[Value], tally: &Tally) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let kind = group_of(&rows[i]);
+        let mut j = i + 1;
+        while j < rows.len() && group_of(&rows[j]) == kind {
+            j += 1;
+        }
+        let group: Vec<&Value> = rows[i..j].iter().collect();
+        let body = group.iter().map(|row| step_text(row)).collect::<Vec<_>>().join("\n\n");
+        out.push(format!("<details>\n<summary>{}</summary>\n\n{body}\n</details>", group_line(kind, &group, tally)));
+        i = j;
+    }
+    out.join("\n\n")
+}
+
 impl LiveState {
     pub fn new() -> LiveState {
         LiveState {
@@ -456,6 +540,8 @@ impl LiveState {
         let Some(map) = row.as_object_mut() else { return };
         if !counted.is_empty() {
             let (plus, minus) = counted.iter().fold((0, 0), |(p, m), (a, b)| (p + a, m + b));
+            map.insert("plus".into(), json!(plus));
+            map.insert("minus".into(), json!(minus));
             let name = py::str_of(map.get("name").unwrap_or(&Value::Null));
             let counts = format!("+{plus} \u{2212}{minus}");
             let named = match name.rsplit_once(" \u{b7} ") {
@@ -595,11 +681,17 @@ impl LiveState {
         let mut segment: Vec<Value> = Vec::new();
         let mut next_id = 1;
         let mut dropped = self.dropped;
+        let tally = &self.tally;
         let flush = |segment: &mut Vec<Value>, dropped: &mut usize, parts: &mut Vec<String>, next_id: &mut usize| {
             if segment.is_empty() && *dropped == 0 {
                 return;
             }
-            parts.push(step_blocks_from(segment, *dropped, *next_id));
+            if *dropped > 0 {
+                parts.push(format!("*{} {}*", *dropped, pick("passaggi precedenti", "earlier steps")));
+            }
+            if !segment.is_empty() {
+                parts.push(group_blocks(segment, tally));
+            }
             *next_id += segment.len() + usize::from(*dropped > 0);
             *dropped = 0;
             segment.clear();
@@ -688,7 +780,8 @@ impl LiveState {
     /// `render()` with the turn's current live line.
     pub fn render(&self, line: &str) -> R<String> {
         let mut parts = Vec::new();
-        for part in [self.plan_block(false), self.summary_line(false), self.stream(false)] {
+        // The grey lines say what the steps did: no tally line over them (founder, 2026-11-30).
+        for part in [self.plan_block(false), self.stream(false)] {
             if !part.is_empty() {
                 parts.push(part);
             }
