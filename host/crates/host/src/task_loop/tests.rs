@@ -1231,7 +1231,7 @@ fn with(mut value: Value, extra: Value) -> Value {
 fn test_job_progress_is_truthful_and_a_silent_wait_says_so() {
     use super::handle::status_line;
     let line = status_line(&job_live(base_progress(), 65000));
-    assert!(line.starts_with("Progetto: genero le modifiche · tentativo 2 di 12 · Tempo trascorso 1:05"), "{line}");
+    assert!(line.starts_with("Progetto: genero le modifiche · passo 2 di 12 · Tempo trascorso 1:05"), "{line}");
     assert!(line.contains("Fase 0:03 · Attendo i primi dati dal modello") && !line.contains("correggo") && !line.contains("Dati ricevuti"));
     let line = status_line(&job_live(with(base_progress(), json!({"output_bytes": 64, "thinking_bytes": 192, "last_fragment_age_ms": 21000, "thinking": "SECRET"})), 65000));
     assert!(line.contains("Dati ricevuti 256 B · Ultimo dato dal modello 21 s fa") && !line.contains("SECRET"), "{line}");
@@ -1243,9 +1243,9 @@ fn test_job_progress_is_truthful_and_a_silent_wait_says_so() {
 fn test_the_tool_loop_counter_shows_its_real_limit_past_round_12() {
     use super::handle::status_line;
     let at = |round: i64| status_line(&job_live(with(base_progress(), json!({"round": round, "round_limit": 80})), 65000));
-    assert!(at(13).contains("tentativo 13 di 80"), "{}", at(13));
-    assert!(at(80).contains("tentativo 80 di 80"), "{}", at(80));
-    assert!(!at(81).contains("tentativo"), "{}", at(81));
+    assert!(at(13).contains("passo 13 di 80"), "{}", at(13));
+    assert!(at(80).contains("passo 80 di 80"), "{}", at(80));
+    assert!(!at(81).contains("passo 81"), "{}", at(81));
 }
 
 #[test]
@@ -1254,7 +1254,7 @@ fn test_check_outcomes_appear_only_when_consistent() {
         with(base_progress(), json!({"phase": "check", "checks_started": 3, "checks_completed": 2, "checks_passed": 1, "checks_failed": 1})),
         65000,
     ));
-    assert!(line.contains("build e test · tentativo 2 di 12 · verifiche totali concluse 2/3 (1 riuscite, 1 fallite)") && !line.contains("Attendo"), "{line}");
+    assert!(line.contains("build e test · passo 2 di 12 · verifiche totali concluse 2/3 (1 riuscite, 1 fallite)") && !line.contains("Attendo"), "{line}");
 }
 
 #[test]
@@ -1266,7 +1266,7 @@ fn test_invalid_metadata_invents_no_count_check_or_phase() {
                                      "checks_passed": 2, "checks_failed": 0})),
         65000,
     ));
-    for word in ["tentativo", "verifiche", "SECRET", "img", "Dati ricevuti", "Fase"] {
+    for word in [" · passo ", "verifiche", "SECRET", "img", "Dati ricevuti", "Fase"] {
         assert!(!line.contains(word), "{word} in {line}");
     }
     assert!(status_line(&job_live(with(base_progress(), json!({"phase": "__proto__"})), 65000)).starts_with("Progetto: correggo e verifico."));

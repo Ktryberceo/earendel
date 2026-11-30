@@ -160,7 +160,8 @@ pub fn status_line(live: &Value) -> String {
         let (round, limit) = (count(get(progress, "round"), 1000), count(get(progress, "round_limit"), 1000));
         if let (Some(round), Some(limit)) = (round, limit) {
             if round != 0 && limit != 0 && round <= limit {
-                parts.push(if en { format!("attempt {round} of {limit}") } else { format!("tentativo {round} di {limit}") });
+                // A turn of the job, not a retry: «attempt 29 of 80» read as 29 failures (coordinator, 2026-11-30).
+                parts.push(if en { format!("step {round} of {limit}") } else { format!("passo {round} di {limit}") });
             }
         }
         let checks = |key: &str| count(get(progress, key), 1000000);
