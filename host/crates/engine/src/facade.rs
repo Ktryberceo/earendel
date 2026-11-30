@@ -2648,6 +2648,23 @@ impl PageLimit {
     }
 }
 
+/// The final request, after stand-in selection, tool results and document injection. Small text
+/// requests fit at one token per UTF-8 byte plus template overhead. Near the boundary use the
+/// pinned server's own template and tokenizer. Media has no byte-to-token estimate.
+fn prompt_room(ctx: u32, text_bytes: Option<usize>, reply: u32, count: impl FnOnce() -> Result<u64, Response>) -> Result<(), Response> {
+    let available = ctx.saturating_sub(reply.clamp(1, 4096));
+    if ctx == 0 || text_bytes.is_some_and(|bytes| bytes.saturating_add(1024) <= available as usize) {
+        return Ok(());
+    }
+    if count()? <= u64::from(available) {
+        return Ok(());
+    }
+    Err(Response::error(413, earendel_i18n::pick(
+        "Questa richiesta supera il contesto disponibile per rispondere. Apri una nuova chat con i passaggi necessari o chiedi una parte alla volta.",
+        "This request exceeds the context available for an answer. Start a new chat with the necessary steps or ask about one part at a time.",
+    )))
+}
+
 /// The local engine's answer; `extra` is Earendel's own line put before it.
 fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, extra: Option<String>) -> Response {
     let mut body = body;
@@ -2929,6 +2946,23 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     }
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
     let payload = request.to_string();
+    let reply = request["max_tokens"].as_u64().unwrap_or(4096).min(4096) as u32;
+    let has_media = request["messages"].as_array().is_some_and(|list| list.iter().any(|m| m["content"].is_array()));
+    if let Err(error) = prompt_room(r.entry.ctx, (!has_media).then_some(payload.len()), reply, || {
+        let fail = |e: std::io::Error| Response::error(500, &format!("llama-server: {e}"));
+        let sent = router_send(inner, "POST", "/v1/chat/completions/input_tokens", Some(payload.as_bytes())).map_err(fail)?;
+        let _watch = http::Watch::start(peer.clone(), sent.socket().map_err(fail)?, Some(silence(inner, &id)));
+        let up = sent.response().map_err(fail)?;
+        let status = up.status;
+        let bytes = up.read_all().map_err(fail)?;
+        if status != 200 {
+            return Err(upstream_error(status, &bytes));
+        }
+        serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v["input_tokens"].as_u64())
+            .ok_or_else(|| Response::error(502, "llama-server: missing input_tokens"))
+    }) {
+        return error;
+    }
     let mut revived = false;
     let (watch, mut up) = loop {
         let asked = Instant::now();
@@ -4959,5 +4993,21 @@ mod message_shape_tests {
         assert_eq!(shapes, "system:str(8) user:list[text,image_url] assistant:none+tool_calls tool:str(9)");
         assert!(!shapes.contains("segreto") && !shapes.contains("risultato"));
         assert_eq!(message_shapes(&json!({})), "none");
+    }
+}
+
+#[cfg(test)]
+mod prompt_window_tests {
+    use super::*;
+
+    #[test]
+    fn a_dense_request_keeps_answer_room_in_the_window_that_will_actually_serve_it() {
+        let ctx = 32768;
+        assert!(prompt_room(ctx, Some(60_000), 4096, || Ok(26_000)).is_ok());
+        assert_eq!(prompt_room(ctx, Some(60_000), 4096, || Ok(30_000)).err().unwrap().status, 413);
+        assert!(prompt_room(ctx, Some(60_000), 16, || Ok(32_752)).is_ok());
+        assert_eq!(prompt_room(ctx, Some(60_000), 16, || Ok(32_753)).err().unwrap().status, 413);
+        assert_eq!(prompt_room(ctx, None, 4096, || Ok(30_000)).err().unwrap().status, 413);
+        assert!(prompt_room(ctx, Some(1000), 4096, || panic!("a short request needs no second tokenization")).is_ok());
     }
 }

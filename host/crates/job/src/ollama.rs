@@ -102,7 +102,8 @@ fn raise_for(stop: Stop, metrics: Map<String, Value>, cancel_metrics: bool) -> R
             let mut metrics = metrics;
             metrics.insert("upstream_status".into(), json!(status));
             metrics.insert("upstream_error".into(), if error.is_empty() { Value::Null } else { Value::String(error) });
-            with_metrics(raised("ValueError", vec![json!(stream::MODEL_FAILED)]), Some(metrics))
+            let reason = if status == 413 { "project_context_too_large" } else { stream::MODEL_FAILED };
+            with_metrics(raised("ValueError", vec![json!(reason)]), Some(metrics))
         }
     }
 }
@@ -1086,6 +1087,13 @@ mod tests {
         t.model = "qwen3.5:9b".into();
         let req: Value = serde_json::from_slice(&t.request()).unwrap();
         assert_eq!(req["options"]["num_ctx"], 32768);
+    }
+
+    #[test]
+    fn a_request_too_large_for_the_serving_model_ends_as_a_context_error() {
+        let Raised(error) = raise_for(Stop::Refused { status: 413, error: "The prompt has no room for an answer".into() }, Map::new(), false);
+        assert_eq!(error["args"][0], "project_context_too_large");
+        assert_eq!(error["metrics"]["upstream_status"], 413);
     }
 
     fn chunked(body: &[u8]) -> Vec<u8> {
