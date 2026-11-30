@@ -121,6 +121,52 @@ All prices include VAT. 10% discount for orders placed via the app.
 **Phone:** +1 (555) 123-4567
 **Email:** hello@cornerstonecoffee.com
 """
+# What the model passed to write_file in acceptance run 392c9174e1ad, case 13 (2026-11-30), trimmed: one # per
+# slide, a ## (and a ###) under it; each heading became a slide, eight in all.
+HEADED_DECK = """# Brew & Bloom
+## A New Coffee Shop
+### Your neighborhood spot for coffee, pastry and slow mornings
+
+Notes: Welcoming first slide — warm, inviting tone.
+
+---
+
+# Our Menu
+## Small plates and big-coffee favorites
+
+- Espresso, cappuccino and flat white
+- Pour-over and drip coffee
+- Breakfast: croissant, toast, yogurt bowl
+
+Notes: Simple, welcoming menu list.
+
+---
+
+# Prices
+| Item | Price (€) |
+| --- | --- |
+| Espresso | 2.50 |
+| Cappuccino / Flat White | 4.50 |
+| Croissant | 3.20 |
+
+---
+
+# Opening Hours
+| Day | Hours |
+| --- | --- |
+| Monday – Friday | 7:30 – 19:00 |
+| Sunday | 9:00 – 18:00 |
+
+---
+
+# Contact
+## Come find us
+
+- Address: 12 Caffè Lane, City Center
+- Phone: +39 000 000 0000
+
+Notes: Invitation to visit and try the coffee.
+"""
 
 
 def sample(name, source):
@@ -221,6 +267,64 @@ class LayoutTests(unittest.TestCase):
         for item in ('Espresso Macchiato', 'Seasonal cake of the day', 'Hot chocolate',
                      'Seasonal Cake of the Day', '€4.50', 'All prices include VAT'):
             self.assertIn(item, shown)
+
+    def slide_texts(self, deck):
+        return [' '.join(shape.text_frame.text for shape in slide.shapes if shape.has_text_frame and shape != slide.shapes.title)
+                for slide in deck.slides]
+
+    def bold_body_lines(self, slide):
+        return [p.text for p in slide.placeholders[1].text_frame.paragraphs if p.font.bold]
+
+    @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
+    def test_sub_headings_under_each_slide_heading_stay_on_their_slide(self):
+        """Acceptance run 392c9174e1ad, case 13: «five slides» gave eight, one per # and ## heading."""
+        from pptx import Presentation
+        deck = Presentation(sample('new-coffee-shop.pptx', HEADED_DECK))
+        self.assertEqual([s.shapes.title.text for s in deck.slides],
+                         ['Brew & Bloom', 'Our Menu', 'Prices', 'Opening Hours', 'Contact'])
+        self.assert_text_fits(deck)
+        texts = self.slide_texts(deck)
+        self.assertIn('A New Coffee Shop', texts[0])
+        self.assertIn('slow mornings', texts[0])
+        self.assertIn('Small plates and big-coffee favorites', texts[1])
+        self.assertIn('Croissant', texts[2])
+        self.assertIn('Come find us', texts[4])
+        self.assertIn('Small plates and big-coffee favorites', self.bold_body_lines(deck.slides[1]))
+        self.assertIn('try the coffee', deck.slides[4].notes_slide.notes_text_frame.text)
+
+    @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
+    def test_a_lone_top_heading_is_the_title_slide_with_its_subtitle(self):
+        from pptx import Presentation
+        source = ('# Corner Café\nA new place in town\n\n## Menu\n- Espresso\n## Prices\n- Espresso €2.50\n'
+                  '## Opening Hours\nEvery day 8–18\n## Contact\nhello@example.com\n')
+        deck = Presentation(sample('corner.pptx', source))
+        self.assertEqual([s.shapes.title.text for s in deck.slides],
+                         ['Corner Café', 'Menu', 'Prices', 'Opening Hours', 'Contact'])
+        self.assertEqual(deck.slides[0].slide_layout.name, 'Title Slide')
+        self.assertEqual(deck.slides[0].placeholders[1].text, 'A new place in town')
+        self.assert_text_fits(deck)
+
+    @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
+    def test_sub_headings_below_the_slide_level_are_bold_lines_however_many(self):
+        from pptx import Presentation
+        source = ('# Menu Deck\n## Menu\n### Coffee\n- Espresso\n### Food\n- Toast\n'
+                  '## Prices\n### Drinks\n- Espresso €2.50\n### Food\n- Toast €5\n### Extras\n- Oat milk €0.50\n')
+        deck = Presentation(sample('menu-deck.pptx', source))
+        self.assertEqual([s.shapes.title.text for s in deck.slides], ['Menu Deck', 'Menu', 'Prices'])
+        self.assertEqual(self.bold_body_lines(deck.slides[1]), ['Coffee', 'Food'])
+        self.assertEqual(self.bold_body_lines(deck.slides[2]), ['Drinks', 'Food', 'Extras'])
+        self.assert_text_fits(deck)
+
+    @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
+    def test_one_heading_level_bold_and_short_lines_never_start_a_slide(self):
+        from pptx import Presentation
+        for mark in ('#', '##'):
+            source = (f'{mark} Welcome\nA new café\n{mark} Menu\n**Coffee**\nEspresso\nShort line\n'
+                      f'{mark} Contact\n**Phone:** 000\n[pagebreak]\nMore contact lines\n')
+            deck = Presentation(sample('one-level.pptx', source))
+            self.assertEqual([s.shapes.title.text for s in deck.slides], ['Welcome', 'Menu', 'Contact', ''], mark)
+            self.assertIn('Short line', self.slide_texts(deck)[1])
+            self.assert_text_fits(deck)
 
     @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
     def test_a_section_too_long_at_the_minimum_size_continues_on_a_numbered_slide(self):
