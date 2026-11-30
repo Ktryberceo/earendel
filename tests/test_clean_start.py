@@ -96,7 +96,8 @@ class CleanStart(unittest.TestCase):
         self.assertTrue(link.is_symlink())
 
     def test_invalid_argument(self):
-        self.assertNotEqual(self.invoke("--all").returncode, 0)
+        for flag in ("--all", "--move", "--include-test"):
+            self.assertNotEqual(self.invoke(flag).returncode, 0)
         self.assertFalse((self.home / ".Trash").exists())
 
     def test_symlink_parents(self):

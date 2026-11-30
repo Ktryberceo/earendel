@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-parser = argparse.ArgumentParser(prog="clean-start.sh", description="List Earendel data / Elenca i dati di Earendel.")
+parser = argparse.ArgumentParser(allow_abbrev=False, prog="clean-start.sh", description="List Earendel data / Elenca i dati di Earendel.")
 parser.add_argument("--move-to-trash", action="store_true", help="Move the listed paths to Trash / Sposta nel Cestino")
 parser.add_argument("--include-test-domains", action="store_true", help="Include known UI test preferences")
 options = parser.parse_args(sys.argv[2:])
