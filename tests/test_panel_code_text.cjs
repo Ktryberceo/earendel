@@ -79,3 +79,11 @@ test('a diff card reads as its diff once, not as its drawing and its hidden code
   const text = textOf(el('div', '', [el('p', '', ['✓ delivers the work · 0 s']), card, hidden]));
   assert.equal(text, '✓ delivers the work · 0 s\n\n' + diff);
 });
+
+test('a block whose editor is not drawn yet keeps every other line: only the toolbar is left out', () => {
+  const block = codeBlock(['x']);
+  const languageBox = block.childNodes[1];
+  languageBox.childNodes = languageBox.childNodes.filter((c) => !c.classList.contains('cm-editor'));
+  const text = textOf(el('div', '', [el('p', '', ['✓ runs: ls · 0 s']), block, el('p', '', ['✓ delivers the work · 0 s'])]));
+  assert.equal(text, '✓ runs: ls · 0 s\n\n✓ delivers the work · 0 s');
+});

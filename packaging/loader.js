@@ -3048,7 +3048,7 @@
         out += "\n" + Array.prototype.map.call(n.children || [], function (line) { return line.textContent; }).join("\n") + "\n";
         return;
       }
-      if (n.querySelector && n.querySelector(".copy-code-button") && !n.querySelector(".cm-editor, pre, .diff-block")) return;
+      if (classes && classes.contains("sticky") && n.querySelector && n.querySelector(".copy-code-button")) return;
       var block = /^(p|div|li|pre|h[1-6]|blockquote|ul|ol|table|tr|button|summary)$/i.test(n.tagName || "");
       if (block) out += "\n";
       for (var i = 0; i < n.childNodes.length; i++) walk(n.childNodes[i]);
