@@ -7881,3 +7881,21 @@ fn a_run_is_recorded_whole_where_the_delivery_reads_it() {
     let recorded: Vec<String> = job.history().iter().filter(|r| r["phase"] == "command").map(|r| py::str_of(&r["command"])).collect();
     assert_eq!(recorded, vec![long.clone(), two_lines.to_string()]);
 }
+
+/// Live 2026-11-30 (E1, the backup script): the job ended on checks_passed_quiet without calling finish,
+/// so the answer had no «What I did» at all. The host says in one sentence what it knows was made: the
+/// files Arc wrote and the checks that ran, in the job's language.
+#[test]
+fn a_quiet_delivery_says_what_was_made() {
+    for english in [false, true] {
+        let ws = MemWs::with(&[]);
+        ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+        ws.results.lock().unwrap().insert("node_test".into(), jest_passed());
+        let (result, _, history) = earendel_i18n::in_language(english, || board_games_job(&ws, board_games_replay()));
+        assert!(history.iter().any(|r| r["phase"] == "checks_passed_quiet"));
+        let summary = py::str_of(&result["finish_summary"]);
+        let (wrote, passed) = if english { ("I wrote", "Checks that passed") } else { ("Ho scritto", "Controlli passati") };
+        assert!(summary.starts_with(wrote) && summary.contains("main.js") && summary.contains("tests/games.spec.js"), "{summary}");
+        assert!(summary.contains(passed) && summary.contains("node_check") && summary.contains("node_test"), "{summary}");
+    }
+}

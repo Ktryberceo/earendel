@@ -5485,6 +5485,14 @@ impl Job {
             return Ok(None);
         }
         self.tl(|t| t.limit_reached = Some(limit.to_string()));
+        // Arc did not call finish: the answer still says what was made, from what the host knows (live
+        // 2026-11-30, E1: a quiet delivery had no «What I did» at all).
+        if !py::truthy(&self.st().tl.finish_summary) {
+            let made = self.made_sentence();
+            if !made.is_empty() {
+                self.tl(|t| t.finish_summary = s(&made));
+            }
+        }
         let (result, final_) = match self.finish(h, &s("The turns ran out; the host verifies the current source."), turn).await {
             Ok(pair) => pair,
             Err(error) if error.is("ValueError") || error.is("TimeoutError") => {
@@ -5505,6 +5513,48 @@ impl Job {
         }
         self.history_push(row);
         Ok(final_)
+    }
+
+    /// The files Arc wrote and the checks that ran, in one sentence ("" when there is neither): what a
+    /// delivery says Arc did when Arc did not say it in finish.
+    fn made_sentence(&self) -> String {
+        let st = self.st();
+        let mut written: Vec<String> = Vec::new();
+        for row in &st.history {
+            let wrote = row["phase"] == "tool" && row["ok"] == json!(true)
+                && matches!(row["tool"].as_str(), Some("write_file" | "apply_edit" | crate::notebook_edit::NAME));
+            if let Some(path) = row["path"].as_str().filter(|p| wrote && !p.is_empty()) {
+                if !written.iter().any(|w| w == path) {
+                    written.push(path.to_string());
+                }
+            }
+        }
+        // Each check at its last run.
+        let mut last: Vec<(String, bool)> = Vec::new();
+        for row in st.history.iter().filter(|r| r["phase"] == "check") {
+            let profile = py::str_or_empty(get(row, "profile"));
+            if profile.is_empty() {
+                continue;
+            }
+            let ok = py::truthy(get(row, "ok"));
+            match last.iter_mut().find(|(p, _)| *p == profile) {
+                Some(entry) => entry.1 = ok,
+                None => last.push((profile, ok)),
+            }
+        }
+        let names = |ok: bool| last.iter().filter(|(_, o)| *o == ok).map(|(p, _)| p.clone()).collect::<Vec<_>>().join(", ");
+        let mut parts = Vec::new();
+        if !written.is_empty() {
+            parts.push(trf!("Ho scritto {}.", written.join(", ")));
+        }
+        let (passed, failed) = (names(true), names(false));
+        if !passed.is_empty() {
+            parts.push(trf!("Controlli passati: {}.", passed));
+        }
+        if !failed.is_empty() {
+            parts.push(trf!("Controlli non passati: {}.", failed));
+        }
+        parts.join(" ")
     }
 
     // Loop ---------------------------------------------------------------
