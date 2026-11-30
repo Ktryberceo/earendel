@@ -1407,7 +1407,9 @@ fn script_of(words: &[&str], cwd: &[String], exists: &dyn Fn(&str) -> bool) -> O
         return None;
     }
     let path = joined(cwd, file)?;
-    exists(&path).then(|| (program.to_string(), path))
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    let test = name.starts_with("test") || name.contains("_test.") || name.contains(".test.") || name.contains(".spec.");
+    (exists(&path) && !test).then(|| (program.to_string(), path))
 }
 
 /// `path` read from `cwd`, both inside the project; None when it leaves it.
@@ -1457,7 +1459,9 @@ fn script_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
             if arguments.is_empty() || earendel_job::developer_tools::asks_help(part) {
                 continue;
             }
-            let gone = |w: &str| !w.starts_with('-') && !w.starts_with('/') && path_word.is_match(w) && joined(&cwd, w).is_none_or(|p| !exists(&p));
+            // A sample: a path the project no longer has, or one under build/ (the job's own scratch).
+            let gone = |w: &str| !w.starts_with('-') && !w.starts_with('/') && path_word.is_match(w)
+                && joined(&cwd, w).is_none_or(|p| !exists(&p) || p == "build" || p.starts_with("build/"));
             let placeholder = |w: &str| {
                 let file = w.rsplit('/').next().unwrap_or(w).contains('.');
                 if file { crate::language::pick("FILE", "FILE").to_string() } else { crate::language::pick("CARTELLA", "FOLDER").to_string() }
@@ -1483,7 +1487,8 @@ fn usage_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
         if row.get("phase").and_then(Value::as_str) != Some("command") || row.get("exit_code") != Some(&json!(0)) {
             continue;
         }
-        let Some(usage) = out.lines().map(str::trim).find(|l| !l.is_empty()) else { continue };
+        // The usage up to its first blank line: a long one wraps its arguments onto the next lines.
+        let usage = out.trim_start().lines().map(str::trim).take_while(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
         let Some(rest) = usage.strip_prefix("usage:").or_else(|| usage.strip_prefix("Usage:")) else { continue };
         let mut words = rest.split_whitespace();
         let Some(name) = words.next() else { continue };

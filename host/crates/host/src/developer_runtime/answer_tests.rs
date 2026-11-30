@@ -357,6 +357,14 @@ fn the_one_command_is_a_run_that_works() {
     // A bare run that exited 0 and printed is the command, as before.
     let bare = vec![command("python3 main.py", 0, "No files found in .")];
     assert_eq!(super::delivery_run(&bare, &exists)["command"], "python3 main.py");
+    // A sample left under build/ is still a sample; a test file is not the program; a usage that wraps
+    // keeps its arguments on the next line.
+    std::fs::create_dir_all(root.join("build/sample")).unwrap();
+    std::fs::write(root.join("test_main.py"), "").unwrap();
+    let kept = vec![command("python3 main.py build/sample", 0, "x"), command("python3 test_main.py build/sample", 0, "ok")];
+    assert_eq!(earendel_i18n::in_english(|| super::script_run(&kept, &exists)).unwrap()["command"], "python3 main.py FOLDER");
+    let wrapped = vec![command("python3 main.py -h", 0, "usage: main.py [-h] [--top N] [--human-readable]\n               folder\n\noptions:")];
+    assert_eq!(super::delivery_run(&wrapped, &exists)["command"], "python3 main.py FOLDER");
     let _ = std::fs::remove_dir_all(&root);
 }
 
