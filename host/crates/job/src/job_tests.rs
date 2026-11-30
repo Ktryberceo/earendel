@@ -613,6 +613,9 @@ fn write_check_finish_reaches_review_and_export() {
         turn(vec![call("finish", json!({"summary": "Counter with ordered history and tests."}))]),
     ]);
     let reviewer = Script::new(vec![verdict(true, "Traced two ordered sequences.")]);
+    // A loose main.rs is the fenced levels' Rust program; the open level's is a Cargo package
+    // (finish_checks_a_new_rust_program_with_cargo).
+    *ws.level.lock().unwrap() = "protected".into();
     let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
     let job = tool_job(contract("rust"));
     block(job.init(&h, Value::Null)).unwrap();
@@ -7480,6 +7483,115 @@ fn the_default_terminal_is_the_open_one() {
     assert_eq!(earendel_sandbox::terminal::Terminal::of_setting(""), earendel_sandbox::terminal::Terminal::Open);
     assert_eq!(MemWs::with(&[]).terminal(), "open");
     assert_eq!(crate::job_runner::bench_level(None), "open");
+}
+
+/// Live, 2026-11-30: this request was delivered as one loose main.rs with no Cargo.toml, so the person
+/// could not `cargo run` or `cargo test` it.
+const RUST_CLI_REQUEST: &str = "Write a small command-line tool in Rust that counts words in a text file.";
+
+fn checks_named(user: &str) -> &str {
+    user.split("<mandatory_checks>").nth(1).and_then(|rest| rest.split("</mandatory_checks>").next()).unwrap_or("")
+}
+
+/// At the open level a Rust program is a Cargo package, and every part of the opening says so: the
+/// checks, the instruction, the brief's environment and the Rust guides. Node already says package.json
+/// and `npm test` there.
+#[test]
+fn a_rust_program_at_the_open_level_is_a_cargo_project() {
+    let (system, user, _, guides) = what_the_model_reads_for("open", "rust", RUST_CLI_REQUEST);
+    assert_eq!(checks_named(&user), "cargo_build (default), cargo_test (default)", "{user}");
+    assert!(user.contains("cargo_test runs cargo test") && !user.contains("rust_test") && !user.contains("in one main.rs"), "{user}");
+    assert!(system.contains("src/main.rs") && system.contains("cargo run") && !system.contains("the application is main.rs"), "{system}");
+    let guide = |name: &str| guides.iter().find(|(n, _)| n == name).map(|(_, body)| body.clone()).unwrap_or_else(|| panic!("no guide {name}"));
+    let cli = guide("rust-cli");
+    assert!(cli.contains("Cargo package") && cli.contains("cargo run") && !cli.contains("The project is a single `main.rs`"), "{cli}");
+    let tests = guide("rust-tests");
+    assert!(tests.contains("`cargo test` runs them") && !tests.contains("in the same file"), "{tests}");
+    let brief = crate::developer_brief::brief_messages_for(&json!(RUST_CLI_REQUEST), &json!("rust"), &Value::Null, None, true).unwrap();
+    let environment = brief[1]["content"].as_str().unwrap();
+    assert!(environment.contains("Cargo package") && environment.contains("cargo run") && !environment.contains("by default one main.rs"), "{environment}");
+    // Node at the open level: unchanged, it already names package.json and npm test.
+    let node = crate::developer_brief::brief_messages_for(&json!("A Node CLI that counts words."), &json!("node"), &Value::Null, None, true).unwrap();
+    assert!(node[1]["content"].as_str().unwrap().contains("package.json") && system.contains("npm test"), "{node}");
+}
+
+/// The fenced levels keep the single main.rs compiled by rustc, for the same request.
+#[test]
+fn a_rust_program_at_a_fenced_level_stays_one_main_rs() {
+    for level in ["protected", "ask"] {
+        let (system, user, _, _) = what_the_model_reads_for(level, "rust", RUST_CLI_REQUEST);
+        assert_eq!(checks_named(&user), "rust_build main.rs, rust_test main.rs", "{level}: {user}");
+        assert!(system.contains("the application is main.rs") && !system.contains("cargo run"), "{level}: {system}");
+    }
+}
+
+/// A request for one main.rs keeps it at every level: the bench's Rust tasks say so, and their verifiers
+/// compile main.rs with rustc. So does a window app on the host's macOS module.
+#[test]
+fn a_request_for_one_main_rs_keeps_it_at_the_open_level() {
+    use crate::developer_job::rust_single_file;
+    let one = "Write a command-line Rust program (main.rs, no external crates) that counts words in a text file.";
+    for level in ["open", "protected"] {
+        let (_, user, _, _) = what_the_model_reads_for(level, "rust", one);
+        assert_eq!(checks_named(&user), "rust_build main.rs, rust_test main.rs", "{level}: {user}");
+    }
+    assert!(!rust_single_file(RUST_CLI_REQUEST) && !rust_single_file("Put the program in src/main.rs.") && !rust_single_file("Reads the domain.rs file."));
+    assert!(rust_single_file("Un singolo file Rust") && rust_single_file("A single-file Rust tool"));
+    // Every Rust task of the bench that names main.rs (requests only: never bench/gate/).
+    let tasks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/tasks");
+    let mut named = Vec::new();
+    for entry in std::fs::read_dir(&tasks).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(request) = std::fs::read_to_string(entry.path().join("request.txt")) else { continue };
+        if name.contains("rust") && request.contains("main.rs") {
+            assert!(rust_single_file(&request), "{name}");
+            named.push(name);
+        }
+    }
+    for task in ["sys-hexdump-rust", "hw-cobs-rust", "sw-line-diff-rust", "ml-logreg-rust"] {
+        assert!(named.iter().any(|n| n == task), "{task}: {named:?}");
+    }
+    // A window app: one main.rs beside the host's module.
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut window = contract("rust");
+    window["request"] = s("A small Rust app with a window that counts the colours on the screen.");
+    window["needs_launch"] = json!(true);
+    let job = tool_job(window);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.prepare_support(&h, false).unwrap();
+    let profiles: Vec<String> = job.mandatory_checks(&h).unwrap().iter().map(|c| py::str_of(&c["profile"])).collect();
+    assert_eq!(profiles, ["rust_build", "rust_test"], "{:?}", ws.files.lock().unwrap().keys());
+}
+
+/// Finish on a Cargo package at the open level runs cargo's build and tests; a loose main.rs written
+/// against an opening that said Cargo is still checked with cargo, so it does not pass as before.
+#[test]
+fn finish_checks_a_new_rust_program_with_cargo() {
+    let finish_with = |files: &[(&str, &str)]| {
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        let job = level_job(&ws, "open", "rust");
+        let h = host(&ws, &cancel, None, None, None);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(12);
+        job.note_start_files(&h).unwrap();
+        for (path, text) in files {
+            ws.files.lock().unwrap().insert(path.to_string(), text.to_string());
+        }
+        let stage = finish_stage(&job, &h, 1);
+        let runs: Vec<String> = ws.runs.lock().unwrap().iter().map(|(profile, _)| profile.clone()).collect();
+        (stage, runs)
+    };
+    let (stage, runs) = finish_with(&[
+        ("Cargo.toml", "[package]\nname = \"wc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/main.rs", "fn count(t: &str) -> usize { t.split_whitespace().count() }\nfn main() { println!(\"{}\", count(\"a b\")); }\n#[cfg(test)]\nmod tests { use super::*; #[test] fn two() { assert_eq!(count(\"a b\"), 2); } }\n"),
+    ]);
+    assert_eq!(stage, json!("delivered"), "{runs:?}");
+    assert!(runs.contains(&"cargo_build".to_string()) && runs.contains(&"cargo_test".to_string()) && !runs.iter().any(|r| r.starts_with("rust_")), "{runs:?}");
+    let (_, runs) = finish_with(&[("main.rs", "fn main() {}\n")]);
+    assert!(runs.contains(&"cargo_build".to_string()) && !runs.iter().any(|r| r.starts_with("rust_")), "{runs:?}");
 }
 
 /// At the open level an install that finds no network is told of the local copy, with its real path

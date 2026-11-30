@@ -66,7 +66,7 @@ pub const ENVIRONMENT: [(&str, &str); 4] = [
 
 /// What the brief reads at the open level for these runtimes (the shell's text is the same at every level).
 pub const OPEN_ENVIRONMENT: [(&str, &str); 3] = [
-    ("rust", "Rust: by default one main.rs with the standard library, compiled directly by rustc into build/app, which is how the user runs it (build/app ARGS); unit tests run with rustc --test. When the request names a crate or needs one, a Cargo package (src/main.rs) with cargo add NAME. A window app on the Mac uses the host's built-in macOS module (window, drawing, keys and the features it documents), or a GUI crate (eframe, egui, macroquad) when the request names one."),
+    ("rust", "Rust: a Cargo package (Cargo.toml, the program in src/main.rs, the standard library first, crates with cargo add NAME), tested with cargo test; the user runs it as cargo run -- ARGS. When the request asks for one main.rs, that one file compiled by rustc into build/app (build/app ARGS). A window app on the Mac is one main.rs using the host's built-in macOS module (window, drawing, keys and the features it documents), or a Cargo package with a GUI crate (eframe, egui, macroquad) when the request names one."),
     ("python", "Python 3 standard library first; libraries (numpy, pandas, requests, flask…) with pip install in the project's venv (python3 -m venv .venv), named in requirements.txt. The user runs it as python3 main.py ARGS."),
     ("node", "Node.js built-in modules first; packages (express, ws, commander, jest, vitest…) with npm install when the request names them or needs them, in package.json. The user runs it as node main.js ARGS."),
 ];

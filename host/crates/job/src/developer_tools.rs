@@ -176,11 +176,16 @@ pub const TERMINAL_PASSAGE: &str = "- Paths are relative to the project workspac
 /// passage, Rust's and Python's libraries, and two of the no-shell instruction (the bench's).
 pub const OPEN_PASSAGES: [(&str, &str); 5] = [
     (TERMINAL_PASSAGE, TERMINAL_OPEN),
-    ("A Cargo.toml works too, with dependencies from where the\n  libraries sentence above says (run_check cargo_build and cargo_test).", "A Cargo.toml works too, with the program in\n  src/main.rs (cargo add NAME; run_check cargo_build and cargo_test)."),
+    // A Rust program is a Cargo package at the open level (live 2026-11-30: a loose main.rs had no
+    // `cargo run`); one main.rs only for a window app on host_support or a request for one main.rs.
+    (OPEN_RUST_FENCED, OPEN_RUST),
     ("- Python: standard library, or libraries installed in build/venv.", "- Python: standard library, or libraries in the project's venv."),
     ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
     ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
 ];
+/// The Rust passage of [`TOOL_INSTRUCTION`] the fenced levels read, and what the open level reads.
+pub const OPEN_RUST_FENCED: &str = "- Rust: the application is main.rs (plus the host_support module when present),\n  compiled directly by rustc. A Cargo.toml works too, with dependencies from where the\n  libraries sentence above says (run_check cargo_build and cargo_test). Unit tests go in main.rs under #[cfg(test)] mod tests { use super::*; },\n  and rust_test compiles main.rs as a test crate, so keep";
+pub const OPEN_RUST: &str = "- Rust: a Cargo package, Cargo.toml and src/main.rs (cargo add NAME); the person runs it\n  with cargo run. A window app with host_support, or a request for one main.rs, is one\n  main.rs compiled by rustc. <mandatory_checks> names the checks. Unit tests go under\n  #[cfg(test)] mod tests { use super::*; } in the file they test, so keep";
 /// The sentence of [`TOOL_INSTRUCTION`] that says where libraries come from (the protected and the
 /// open terminal: the registries, the mirror without network).
 pub const TERMINAL_LIBRARIES: &str = "Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).";
@@ -322,7 +327,11 @@ pub const OPEN_SKILL_PASSAGES: &[(&str, &str, &str)] = &[
     ("debugging", "not in `EARENDEL_TEST_PORTS`, a child server", "already in use, a child server"),
     ("debugging", "an environment limit (the terminal is closed outside the project: no network beyond the leased loopback ports, no /tmp, only the libraries of the offline mirror);", "an environment limit (a program that is not installed, a port already in use, no network);"),
     ("python-cli", "pandas, click, requests work from `build/venv` (skill offline-packages).", "for pandas, click or requests make a venv (`python3 -m venv .venv`, then `.venv/bin/pip install pandas`)."),
-    ("rust-cli", "use a Cargo.toml with crates from the offline mirror instead (skill offline-packages).", "use a Cargo.toml instead (`cargo add clap`)."),
+    // A Rust program is a Cargo package at the open level; one main.rs only when the request asks for it.
+    ("rust-cli", "Rust command-line program in one main.rs with the standard library:", "Rust command-line program with the standard library:"),
+    ("rust-cli", "The project is a single `main.rs` compiled by `rustc --edition=2021` (profile `rust_build`,\nbinary `build/app`). Everything below is std; when the request names a crate (clap, regex, serde,\nrand), use a Cargo.toml with crates from the offline mirror instead (skill offline-packages).", "The project is a Cargo package: `Cargo.toml` and `src/main.rs` (`cargo build` also writes\n`build/app`; the person runs `cargo run -- ARGS`). A request for one `main.rs` is that one file,\ncompiled by rustc (profile `rust_build`). Everything below is std; for a crate the request names\n(clap, regex, serde, rand), `cargo add clap`."),
+    ("rust-tests", "Rust unit tests in main.rs under #[cfg(test)]:", "Rust unit tests under #[cfg(test)]:"),
+    ("rust-tests", "`rust_test` compiles main.rs with `rustc --test` into `build/tests` and runs it. The tests live\nin the same file,", "`cargo test` runs them (`rust_test` compiles a single main.rs with `rustc --test`). The tests live\nin the file they test,"),
     ("rust-tests", "# Rust unit tests that pass in the sandbox", "# Rust unit tests that pass"),
     ("verify-like-the-user", "on a port from `EARENDEL_TEST_PORTS`\n  and sends it the request's example requests (sandbox-rules, \"Testing a server\").", "on a free port\n  and sends it the request's example requests."),
 ];

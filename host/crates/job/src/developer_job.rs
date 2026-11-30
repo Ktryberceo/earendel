@@ -1115,6 +1115,26 @@ impl Job {
         Ok(finish)
     }
 
+    /// Whether a Rust program without a Cargo.toml must still be a Cargo package: at the open level, in
+    /// a job with the terminal, unless it is a window app on the host's module (one main.rs), the
+    /// request asks for one main.rs ([`rust_single_file`]: the bench's Rust tasks), or the project
+    /// already was a loose main.rs when the job started. Decided from the start, not from the files of
+    /// the moment, so a main.rs written against the opening is still checked with cargo at finish; a
+    /// job stopped before its start was noted is read from its files.
+    pub fn cargo_form(&self, h: &Host<'_>) -> bool {
+        let st = self.st();
+        let loose = match st.tl.start_state {
+            Some(_) => st.tl.start_files.contains("main.rs"),
+            None => h.workspace.read_file(&s("main.rs")).is_ok(),
+        };
+        h.workspace.terminal() == "open"
+            && self.kind.tool_loop
+            && self.a().shell
+            && !loose
+            && !py::truthy(&st.support)
+            && !rust_single_file(st.contract["request"].as_str().unwrap_or(""))
+    }
+
     pub fn mandatory_checks(&self, h: &Host<'_>) -> JR<Vec<Value>> {
         if let Some(f) = h.overrides.get("mandatory_checks") {
             return Ok(py::list(&f.call_sync(vec![], Map::new())?).to_vec());
@@ -1148,8 +1168,10 @@ impl Job {
                 .map(|x| if py::is_dict(&x) { get(&x, "path").clone() } else { x })
                 .collect();
             let has = |p: &str| paths.iter().any(|x| x.as_str() == Some(p));
-            // A Cargo.toml decides: cargo builds it (with a root main.rs as its binary).
-            if !has("Cargo.toml") {
+            // A Cargo.toml decides: cargo builds it (with a root main.rs as its binary). Without one, at
+            // the open level a new program is a Cargo package too (live 2026-11-30: a word counter came
+            // as one loose main.rs, with no `cargo run` and no `cargo test`): see [`Job::cargo_form`].
+            if !has("Cargo.toml") && !self.cargo_form(h) {
                 checks.push(json!({"profile": "rust_build", "path": "main.rs"}));
                 checks.push(json!({"profile": "rust_test", "path": "main.rs"}));
             } else {
@@ -1316,6 +1338,13 @@ impl Job {
 
 /// The check profile of an imported project's recipe step (`path` is the step: build or test).
 pub const RECIPE_PROFILE: &str = "recipe";
+
+/// A Rust request that asks for one file: it names a root `main.rs` (not `src/main.rs`) or a single
+/// file («Un solo file main.rs, senza crate esterni», «main.rs, no external crates»: every Rust task of
+/// the bench says so, and its verifiers compile main.rs with rustc).
+pub fn rust_single_file(request: &str) -> bool {
+    pyre!(r"(?i)(?:^|[^/\w.])main\.rs\b|\bsingle[\s-]+(?:source\s+)?file\b|\bun\s+(?:solo|unico|singolo)\s+file\b|\bfile\s+(?:unico|singolo)\b").is_search(request)
+}
 
 /// `re.fullmatch(r'edits\[\d+\]\.path', field)`.
 pub fn edit_path_field(field: &str) -> bool {

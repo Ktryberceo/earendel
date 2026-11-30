@@ -2441,7 +2441,8 @@ impl Job {
             result = py::merge(&result, &dict(vec![("host_note", s(&note))]));
         }
         let row = py::merge(&dict(vec![("profile", get(check, "profile").clone()), ("path", get(check, "path").clone())]), &result);
-        if get(check, "profile").as_str() == Some("rust_build") && py::truthy(get(&result, "ok")) && origin != "previous" {
+        // cargo_build writes build/app too: a Cargo package is not rebuilt before every run of it.
+        if matches!(get(check, "profile").as_str(), Some("rust_build" | "cargo_build")) && py::truthy(get(&result, "ok")) && origin != "previous" {
             let state = self.source_state(h)?;
             self.tl(|t| t.app_state = Some(state));
         }
