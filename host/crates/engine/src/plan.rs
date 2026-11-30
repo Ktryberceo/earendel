@@ -233,7 +233,14 @@ impl Plan {
         let level = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).is_some_and(|e| entry_memory_gb(e, 1) + AVAILABLE_MARGIN_GB <= budget_gb + 1e-9);
         let working = [Role::Heavy, Role::Medium, Role::Light].into_iter().find(|r| level(*r)).unwrap_or(Role::Light);
         let one = [working, Role::Embedding];
-        let roles: &[Role] = if one_model { &one } else { &[Role::Light, Role::Heavy, Role::Embedding, Role::Medium] };
+        let roles: &[Role] = if one_model {
+            &one
+        } else if working == Role::Medium {
+            // At 36 GiB, reserving documents first displaces the working 12B model.
+            &[Role::Light, Role::Medium, Role::Embedding]
+        } else {
+            &[Role::Light, Role::Heavy, Role::Embedding, Role::Medium]
+        };
         for &role in roles {
             let Some(e) = entries.iter().find(|e| e.role == role) else { continue };
             let room = budget_gb - plan.resident_gb();
