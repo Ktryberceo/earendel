@@ -225,9 +225,13 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             let file = body["filename"].as_str().unwrap().to_string();
             let dir = slots.lock().unwrap().clone().unwrap();
             if path.contains("action=save") {
-                std::fs::write(dir.join(&file), b"slot").unwrap();
+                let contents = std::fs::read(dir.join("running-prompt")).unwrap_or_else(|_| b"slot".to_vec());
+                std::fs::write(dir.join(&file), contents).unwrap();
                 json_reply(&mut stream, "200 OK", json!({"id_slot": 0, "filename": file, "n_saved": 11}))
             } else if dir.join(&file).is_file() {
+                if dir.join("running-prompt").is_file() {
+                    std::fs::copy(dir.join(&file), dir.join("running-prompt")).unwrap();
+                }
                 json_reply(&mut stream, "200 OK", json!({"id_slot": 0, "filename": file, "n_restored": 11}))
             } else {
                 json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "failed to restore slot"}}))
@@ -249,6 +253,18 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
                 std::thread::sleep(std::time::Duration::from_secs(4));
             }
             json_reply(&mut stream, "200 OK", json!({"data": [{"index": 0, "embedding": [0.5, 0.25]}], "usage": {"prompt_tokens": 2}}))
+        }
+        ("POST", "/v1/chat/completions") if body["messages"][0]["content"].as_str().is_some_and(|s| s.starts_with("KV fixture")) => {
+            let file = slots.lock().unwrap().as_ref().unwrap().join("running-prompt");
+            let previous = std::fs::read_to_string(&file).unwrap_or_default();
+            let prompt = body["messages"].to_string();
+            let cached = prompt.bytes().zip(previous.bytes()).take_while(|(a,b)| a == b).count();
+            std::fs::write(file, &prompt).unwrap();
+            whole_reply(&mut stream, json!({
+                "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+                "timings":{"prompt_n":prompt.len()-cached,"cache_n":cached},
+                "usage":{"prompt_tokens":prompt.len(),"prompt_tokens_details":{"cached_tokens":cached}}
+            }));
         }
         ("POST", "/v1/chat/completions") if body["model"] == "missing-upstream" => {
             json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "model not found", "type": "invalid_request_error"}}))
@@ -4103,4 +4119,72 @@ fn show_reports_the_window_the_next_load_gets_before_the_model_is_loaded() {
     };
     assert_eq!(served(40.0), Some(json!(131_072)));
     assert_eq!(served(40.9), Some(json!(262_144)));
+}
+
+#[test]
+fn a_chat_routing_request_goes_before_the_next_job_step_and_reports_its_wait() {
+    for path in ["/api/chat", "/api/generate"] {
+        use earendel_engine::slots::SlotCache;
+        let cache = Arc::new(SlotCache::new(scratch("turn-order"), 1 << 30, 0));
+        let model = "qwen3.5:9b";
+        let id = "qwen3.5-9b";
+        let w = world_with(vec![id], |cfg| cfg.slots = Some(cache.clone()));
+        let send = |path: &'static str, body: Value| {
+            let port = w.port;
+            std::thread::spawn(move || request(port, "POST", path, Some(body)).0)
+        };
+        let job = |question: &str| json!({"model":model, "messages":[{"role":"user","content":question}], "earendel_job":true,"earendel_job_chat":"chat-X"});
+        let first = send("/api/chat", job("risposta lenta"));
+        let sent = || w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions")
+            .map(|(_, _, b)| b["messages"][0]["content"].clone()).collect::<Vec<_>>();
+        assert!(wait_for(|| sent().len() == 1));
+        let next = send("/api/chat", job("next step"));
+        assert!(wait_for(|| cache.queued(id) == 1));
+        let mut body = json!({"model":model,"options":{"earendel_wait_turn":"turn-Y","earendel_internal":true}});
+        if path == "/api/chat" {
+            body["messages"] = json!([{"role":"user","content":"classify this question"}]);
+        } else {
+            body["prompt"] = json!("classify this question");
+        }
+        let question = send(path, body);
+        let reading = || serde_json::from_slice::<Value>(&request(w.port, "GET", "/earendel/reading", None).1).unwrap();
+        assert!(wait_for(|| reading()["waiting"].as_array().is_some_and(|rows| rows.iter().any(|r|
+            r["turn"] == "turn-Y" && r["reason"] == "job_step" && r["chat"] == "chat-X"))));
+        assert_eq!(sent(), vec![json!("risposta lenta")]);
+        for response in [first, question, next] {
+            assert_eq!(response.join().unwrap(), 200);
+        }
+        assert_eq!(sent(), vec![json!("risposta lenta"),json!("classify this question"),json!("next step")]);
+        assert!(reading()["waiting"].is_null());
+    }
+}
+
+#[test]
+fn an_openai_question_and_an_ollama_job_can_return_to_their_saved_prompts() {
+    use earendel_engine::slots::SlotCache;
+    let dir = scratch("openai-turn-order");
+    let model = "qwen3.5:9b";
+    let w = world_with(vec!["qwen3.5-9b"], |cfg| cfg.slots = Some(Arc::new(SlotCache::new(dir.clone(), 1 << 30, 1))));
+    for (path, who, stream) in [("/api/chat", "job", true), ("/v1/chat/completions", "person", true),
+        ("/api/chat", "job", false), ("/v1/chat/completions", "person", false)] {
+        let mut messages = vec![json!({"role":"user","content":format!("KV fixture {who}")})];
+        if !stream {
+            messages.push(json!({"role":"user","content":"continue"}));
+        }
+        let body = json!({"model":model,"messages":messages,"stream":stream});
+        let (status, reply) = request(w.port, "POST", path, Some(body));
+        assert_eq!(status, 200);
+        if !stream {
+            let result: Value = serde_json::from_slice(&reply).unwrap();
+            let reused = if path == "/api/chat" { &result["prompt_cached_count"] } else { &result["usage"]["prompt_tokens_details"]["cached_tokens"] };
+            assert_eq!(reused.as_u64(), Some(json!([messages[0]]).to_string().len() as u64 - 1), "{result}");
+        }
+    }
+    let actions = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p.starts_with("/slots/0?"))
+        .map(|(_, p, b)| (p.contains("action=save"), b["filename"].clone())).collect::<Vec<_>>();
+    assert_eq!(actions.len(), 4, "{actions:?}");
+    assert_eq!(actions.iter().map(|a| a.0).collect::<Vec<_>>(), [true,true,false,false]);
+    assert_ne!(actions[0].1, actions[1].1);
+    assert_eq!(actions[0].1, actions[2].1);
+    assert_eq!(actions[1].1, actions[3].1);
 }

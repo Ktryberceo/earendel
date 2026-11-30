@@ -256,7 +256,9 @@ pub fn turn_of(body: &Value) -> Option<&str> {
     if is_prewarm(body) {
         return None;
     }
-    body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80)
+    // A classifier belongs to the same pending message, but has its own marker so its
+    // reasoning level is never recorded as the level of the eventual answer.
+    body["options"]["earendel_turn"].as_str().or_else(|| body["options"]["earendel_wait_turn"].as_str()).filter(|t| !t.is_empty() && t.len() <= 80)
 }
 
 /// Where a request starting with `marks` parts from a prewarm's `start`, for the log: mark 0 is the
