@@ -1196,6 +1196,20 @@ const PRAISE_WORDS: [&str; 18] = [
     "thanks", "thank", "perfect", "works", "worked", "great", "awesome", "excellent", "nice",
 ];
 
+/// Words of a message that is only small talk: greetings, thanks, praise, agreement.
+const SMALL_TALK_WORDS: [&str; 40] = [
+    "ciao", "salve", "buongiorno", "buonasera", "grazie", "mille", "tante", "perfetto", "perfetta", "ottimo", "benissimo", "bene",
+    "bravo", "va", "ok", "okay", "si", "sì", "funziona", "hi", "hello", "hey", "thanks", "thank", "you", "very", "much", "great",
+    "perfect", "nice", "cool", "works", "worked", "good", "fine", "yes", "awesome", "excellent", "it", "lot",
+];
+
+/// The message is plainly small talk («Thanks, works great!», «ok», «grazie mille»): every word is one
+/// of [`SMALL_TALK_WORDS`] and there are at most eight.
+fn small_talk(text: &str) -> bool {
+    let words = plain_words(text);
+    !words.is_empty() && words.len() <= 8 && words.iter().all(|w| SMALL_TALK_WORDS.contains(&w.as_str()) || PRAISE_WORDS.contains(&w.as_str()))
+}
+
 /// The project route of the latest earlier request this host remembers as a project, past chat
 /// turns and requests it does not remember, up to a message that ends the project (the walk of
 /// `di::continued_project`). Audit 2026-11-29: the nearest route of any kind was taken, so one question
@@ -1737,9 +1751,23 @@ pub fn route_request(
         Ok(action) => (action, if project_mode { "project" } else { "model" }),
         Err(AgentError::Unavailable(why)) => {
             reason = why;
-            // The model gave no action in time. Project mode still means a project; anything
-            // else continues as chat, where the person sees the answer or the failure.
-            (Value::Object(empty_action(if project_mode { "develop" } else { "chat" })), if project_mode { "project_unavailable" } else { "unavailable" })
+            // The model gave no action. Project mode still means a project, and so does a chat that
+            // has one, unless the message is plainly small talk (live test 2026-11-30, item 7: a change
+            // to the delivered script went to the chat, which promised to make it in the project and
+            // could not). Anything else continues as chat, where the person sees the answer or the failure.
+            let prior = if project_mode || small_talk(&current) { None } else { chat_project(body, &current, history, routes)? };
+            match prior {
+                Some(prior) => {
+                    let mut route = empty_action("develop");
+                    for key in ["runtime", "graphical", "desktop"] {
+                        route.insert(key.into(), get(&prior, key).clone());
+                    }
+                    route.insert("task".into(), json!(text::head(&current, 300)));
+                    route.insert("rescued".into(), json!("project_unavailable"));
+                    (Value::Object(route), "unavailable")
+                }
+                None => (Value::Object(empty_action(if project_mode { "develop" } else { "chat" })), if project_mode { "project_unavailable" } else { "unavailable" }),
+            }
         }
         Err(AgentError::Raise(r)) => return Err(r),
     };
@@ -1760,7 +1788,10 @@ pub fn route_request(
     route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
     let elapsed_ms = ((monotonic() - started) * 1000.0) as i64;
     route.insert("elapsed_ms".into(), json!(elapsed_ms));
-    eprintln!("[earendel-host] route {} by {model} ({source}) in {elapsed_ms} ms", route.get("route").and_then(Value::as_str).unwrap_or(""));
+    // Why the classifier gave no action is logged with it (live test 2026-11-30: the log said only
+    // «(unavailable)», and the cause could not be read afterwards).
+    let why = if reason.is_empty() { String::new() } else { format!(": {reason}") };
+    eprintln!("[earendel-host] route {} by {model} ({source}{why}) in {elapsed_ms} ms", route.get("route").and_then(Value::as_str).unwrap_or(""));
     route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
     if !reason.is_empty() {
         route.insert("unavailable_reason".into(), json!(reason));

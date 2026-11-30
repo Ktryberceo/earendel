@@ -943,6 +943,47 @@ fn a_correction_in_a_chat_with_a_project_reopens_that_project() {
     assert_ne!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"], json!("project_followup"));
 }
 
+/// Live test 2026-11-30, item 7: «Put the time in the name too, like 2024-07-14_09-30-05.jpg.» in the
+/// chat whose script had just been delivered. The classifier gave no action («route chat by qwen3.5:9b
+/// (unavailable) in 11421 ms»), the message went to the chat, and the chat answered «I'll make that
+/// change in the project» while nothing changed. In a chat that has a project, a message the classifier
+/// could not route is the project's, unless it is plainly small talk; a chat without a project, and
+/// thanks in one with a project, stay the chat.
+#[test]
+fn a_message_the_classifier_cannot_route_in_a_chat_with_a_project_goes_to_the_project() {
+    let first = "Write a Python script that renames every .jpg in a folder to its date taken, and save it as a file.";
+    let routed = |next: &str, with_project: bool| {
+        let mut routes = Routes::new();
+        let mut idle = Script::new(vec![]);
+        if with_project {
+            let mut made = |_: Value, _: bool| Ok(Value::Object(empty_action("chat")));
+            let mut body = json!({"user_message": first, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": first}]});
+            assert_eq!(route_request(&mut body, false, None, Some(&mut made), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "develop");
+        }
+        let mut gone = |_: Value, _: bool| Err(AgentError::Unavailable("empty".into()));
+        let messages = if with_project {
+            json!([{"role": "user", "content": first}, {"role": "assistant", "content": "Done."}, {"role": "user", "content": next}])
+        } else {
+            json!([{"role": "user", "content": next}])
+        };
+        let mut body = json!({"user_message": next, "model": "qwen3.6:35b-coding", "messages": messages});
+        route_request(&mut body, false, None, Some(&mut gone), &mut routes, None, &mut idle).unwrap().unwrap()
+    };
+    for text in [
+        "Put the time in the name too, like 2024-07-14_09-30-05.jpg.",
+        "Also skip files that already have a date in the name",
+        "What happens with two photos taken in the same second?",
+    ] {
+        let route = routed(text, true);
+        assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("develop"), json!("project_unavailable")), "{text}: {route}");
+        assert_eq!(route["unavailable_reason"], json!("empty"), "{route}");
+    }
+    for text in ["Thanks, works great!", "ok", "Grazie mille, perfetto"] {
+        assert_eq!(routed(text, true)["route"], json!("chat"), "{text}");
+    }
+    assert_eq!(routed("Put the time in the name too, like 2024-07-14_09-30-05.jpg.", false)["route"], json!("chat"));
+}
+
 /// Audit 2026-11-29: one question in a project chat made the host forget the project: the nearest
 /// remembered route was the question's chat route, so the next correction lost the follow-up rule and
 /// the project note. The project is the latest project route on the branch, past any chat turn, up to

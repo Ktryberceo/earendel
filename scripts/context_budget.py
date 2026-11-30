@@ -452,7 +452,8 @@ JOB_VIEW = re.compile(
     re.S | re.M)
 NO_TOOLS_NOTE = ("[In questa chat non hai strumenti che modificano o eseguono file. Non scrivere passi, piani, "
                  "diff o risultati di comandi, e non dire di aver modificato, creato o eseguito qualcosa. Se la persona "
-                 "chiede di cambiare il programma, dille che lo faccio nel progetto.]")
+                 "chiede di cambiare il programma, dille in una frase che non è stato cambiato e che può chiederlo di "
+                 "nuovo; non promettere di farlo.]")
 
 
 def drop_job_views(body):
@@ -648,7 +649,8 @@ ENGLISH = {
     UNPREPARED_NOTE: UNPREPARED_NOTE.replace("<motivo>", "<reason>"),
     NO_TOOLS_NOTE: "[In this chat you have no tools that change or run files. Do not write steps, plans, diffs or "
                    "command results, and do not say you changed, created or ran something. If the person asks to "
-                   "change the program, tell them I do it in the project.]",
+                   "change the program, say in one sentence that it was not changed and that they can ask again; "
+                   "do not promise to do it.]",
     "Crea il file TXT esatto già acquisito da questo turno. Chiama write_file senza argomenti; nome e contenuto sono già validati.":
         "Create the exact TXT file already acquired in this turn. Call write_file with no arguments; name and content are already validated.",
 }

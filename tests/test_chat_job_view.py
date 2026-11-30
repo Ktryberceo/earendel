@@ -26,6 +26,17 @@ class JobViewInTheChat(unittest.TestCase):
         cb.add_system_note(body, cb.NO_TOOLS_NOTE)
         self.assertIn('non dire di aver modificato', body['messages'][0]['content'])
 
+    def test_the_chat_never_promises_to_change_the_project(self):
+        # Live test 2026-11-30, item 7: told «If the person asks to change the program, tell them I do it in
+        # the project», the chat answered «I'll make that change in the project» and nothing changed.
+        italian = cb.NO_TOOLS_NOTE
+        english = cb.ENGLISH[cb.NO_TOOLS_NOTE]
+        for note in (italian, english):
+            self.assertNotIn('lo faccio nel progetto', note)
+            self.assertNotIn('I do it in the project', note)
+        self.assertIn('non è stato cambiato', italian)
+        self.assertIn('was not changed', english)
+
     def test_a_chat_without_a_job_view_is_left_as_it_is(self):
         text = 'Ho letto la tabella: hai speso 42 € · in tutto.\n\n<details>\n<summary>Fonti</summary>\n- spese.csv\n</details>'
         body = {'messages': [{'role': 'user', 'content': 'quanto ho speso?'}, {'role': 'assistant', 'content': text}]}
