@@ -3,7 +3,10 @@
 // app's Resources by CodeEditor.swift. No network: everything is in this file.
 //
 // Swift → page: EarendelEditor.open / replace / text / setReadOnly / setWrap / theme / markSaved /
-// find / gotoLine, called with callAsyncJavaScript arguments (never text pasted into a script).
+// find / findNext / findPrevious / gotoLine, called with callAsyncJavaScript arguments (never text
+// pasted into a script). The app's Edit and View menus call these too (CodeEditor.swift); wrap has
+// no key here: on macOS CodeMirror never runs an ⌥-letter binding (⌥ types a character), so View ›
+// «A capo automatico» (⌥⌘Z) toggles it from Swift.
 // Page → Swift: window.webkit.messageHandlers.earendelEditor.postMessage({type, ...}) with only
 // {type: "ready"}, {type: "edit", text: String, documentID: String} and {type: "save", text: String}.
 //
@@ -15,7 +18,10 @@ import {
   drawSelection, highlightSpecialChars, rectangularSelection,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { searchKeymap, highlightSelectionMatches, openSearchPanel, gotoLine as openGotoLine } from '@codemirror/search';
+import {
+  searchKeymap, highlightSelectionMatches, openSearchPanel, gotoLine as openGotoLine,
+  findNext as searchNext, findPrevious as searchPrevious,
+} from '@codemirror/search';
 import {
   syntaxHighlighting, foldGutter, foldKeymap, bracketMatching, indentOnInput,
   StreamLanguage, ensureSyntaxTree, indentUnit,
@@ -175,7 +181,6 @@ function baseExtensions() {
     keymap.of([
       { key: 'Mod-s', run: () => { post({ type: 'save', documentID, text: view.state.sliceDoc() }); return true; } },
       { key: 'Mod-l', run: openGotoLine },
-      { key: 'Alt-z', run: () => { setWrap(!wrapped); post({ type: 'wrap', wrap: wrapped }); return true; } },
       ...searchKeymap, ...foldKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab,
     ]),
     language.of([]), readOnly.of([]), wrapping.of([]), phrases.of([]),
@@ -243,6 +248,9 @@ export function setWrap(value) {
 }
 
 export function find() { if (view) { view.focus(); openSearchPanel(view); } }
+/** Edit › Trova successivo / precedente: the next match of the find bar's text (the bar opens if closed). */
+export function findNext() { if (view) { view.focus(); searchNext(view); } }
+export function findPrevious() { if (view) { view.focus(); searchPrevious(view); } }
 export function gotoLine() { if (view) { view.focus(); openGotoLine(view); } }
 export function focus() { if (view) view.focus(); }
 

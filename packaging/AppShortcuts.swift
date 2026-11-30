@@ -45,6 +45,11 @@ enum AppShortcuts {
         AppShortcut("copy", L("Copia"), L("Modifica"), kVK_ANSI_C),
         AppShortcut("paste", L("Incolla"), L("Modifica"), kVK_ANSI_V),
         AppShortcut("selectAll", L("Seleziona tutto"), L("Modifica"), kVK_ANSI_A),
+        // The Files editor's (CodeEditor.swift EditorCommands): off while the editor has no focus.
+        AppShortcut("find", L("Trova…"), L("Modifica"), kVK_ANSI_F),
+        AppShortcut("findNext", L("Trova successivo"), L("Modifica"), kVK_ANSI_G),
+        AppShortcut("findPrevious", L("Trova precedente"), L("Modifica"), kVK_ANSI_G, [.command, .shift]),
+        AppShortcut("goToLine", L("Vai alla riga…"), L("Modifica"), kVK_ANSI_L),
         AppShortcut("newSession", L("Nuova sessione"), L("Vista"), kVK_ANSI_N),
         AppShortcut("closeTab", L("Chiudi tab"), L("Vista"), kVK_ANSI_W),
         AppShortcut("nextTab", L("Tab successiva"), L("Vista"), kVK_Tab, [.control]),
@@ -65,6 +70,8 @@ enum AppShortcuts {
         AppShortcut("zoomIn", L("Ingrandisci"), L("Vista"), kVK_ANSI_Equal),
         AppShortcut("zoomOut", L("Rimpicciolisci"), L("Vista"), kVK_ANSI_Minus),
         AppShortcut("zoomReset", L("Dimensione reale"), L("Vista"), kVK_ANSI_0),
+        // ⌥ alone types a character on macOS (⌥Z is «Ω»): the Files editor's wrap takes ⌥⌘Z.
+        AppShortcut("toggleWrap", L("A capo automatico"), L("Vista"), kVK_ANSI_Z, [.command, .option]),
         AppShortcut("minimize", L("Riduci a icona"), L("Finestra"), kVK_ANSI_M),
         AppShortcut("help", L("Aiuto di Earendel"), L("Aiuto"), kVK_ANSI_Slash, [.command, .shift]),
         AppShortcut("dictation", L("Detta in Quick Entry"), "Quick Entry", kVK_ANSI_D),

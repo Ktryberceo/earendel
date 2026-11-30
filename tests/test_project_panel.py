@@ -24,11 +24,11 @@ class ProjectPanel(unittest.TestCase):
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift', 'Avatars.swift',
                     'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift',
                     'TerminalPage.swift', 'MemoryPage.swift', 'ArcSettings.swift', 'DeveloperWindow.swift', 'VerificationWindow.swift', 'UndoJob.swift',
-                    'EngineAddress.swift', 'ChatPanelHost.swift', *NEW, 'L10n.swift', 'ProjectPanelCheck.swift')]
+                    'EngineAddress.swift', 'ChatPanelHost.swift', *NEW, 'QuickEntry.swift', 'AppShortcuts.swift', 'L10n.swift', 'ProjectPanelCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'project-panel-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary),
-                                    *sources, '-framework', 'Cocoa', '-framework', 'WebKit'],
+                                    *sources, '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'Carbon'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
             # Run the released page action and its window-header wrapper in the panel's fake chat.
@@ -96,7 +96,7 @@ class Wiring(unittest.TestCase):
         # Arc» page keeps every session's history and opens a job's chat.
         self.assertIn('rightColumn.terminals.arcView = panelArc.embed(token: client.token)', self.window)
         self.assertIn('panelArc.project = project', self.window)
-        self.assertIn('terminal.view.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }', self.window)
+        self.assertIn('terminal.view.onOpenChat = { [weak self] chat in self?.switchChat(to: "/c/" + chat) }', self.window)
         # No shell starts by itself in Arc's folder: only "+" opens one (security review 2026-11-01).
         self.assertNotIn('openShell()', self.window)
         # The page's address decides the shown tab; ⌘W closes it, ⌘N opens one.
@@ -109,6 +109,31 @@ class Wiring(unittest.TestCase):
         self.assertIn('"/api/v1/chats/\\(chat)/archive"', self.window)
         self.assertIn('"/api/v1/chats/archived?page=1"', self.window)
         self.assertIn('"/earendel/sessions/\\(chat)/seen"', self.window)
+
+    def test_every_chat_switch_asks_first_about_an_unsaved_file(self):
+        # Tester 2026-11-30 (C4): switching chat with an unsaved file asked nothing visible (an app-modal
+        # alert from the panel, after the header already said «Nessun progetto»); tabs, chat and Files
+        # then disagreed. Every path that changes the shown chat goes through leaveShownChat, whose
+        # question is a sheet on the window, before tabs or page change.
+        body = lambda name: self.window[self.window.index(name):][:self.window[self.window.index(name):].index('\n    }\n')]
+        self.assertEqual(self.window.count('navigate(to:'), 2)  # switchChat, and chatChanged's way back
+        self.assertIn('self.navigate(to: path)', body('private func switchChat('))
+        self.assertIn('fileEditor.confirmSwitch(stay: stay, go)', body('private func leaveShownChat('))
+        self.assertIn('ConfirmAction.present(FileEditor.leaveAlert(name, cancellable: true), on: self.window)', self.window)
+        for wired in ('sidebar.onOpen = { [weak self] chat in self?.switchChat(to: "/c/" + chat) }',
+                      'sidebar.onNew = { [weak self] in self?.switchChat(to: "/") }',
+                      'artifactsPage?.onOpenChat = { [weak self] chat in self?.switchChat(to: "/c/" + chat) }'):
+            self.assertIn(wired, self.window)
+        self.assertIn('leaveShownChat(open)', body('private func openChat('))
+        # The tabs change only once the person goes: no `tabs.` mutation outside switchChat's `go`.
+        self.assertEqual(re.findall(r'\btabs\.(?:select|openNew|close|cycle|forget)\(', self.window), [])
+        changed = body('private func chatChanged(')
+        self.assertLess(changed.index('if fileEditor.dirty {'), changed.index('shownChat = chat'))
+        self.assertIn('self?.navigate(to: back)', changed)
+        # The header, tree and editor keep the edited file's project while the panel asks.
+        show = (PACKAGING / 'ProjectPanel.swift').read_text()
+        show = show[show.index('    func show(folder: URL?, name: String?)'):]
+        self.assertLess(show.index('confirmLeave(cancellable: false)'), show.index('self.folder = folder'))
 
     def test_the_panel_never_leaves_the_account_folder(self):
         panel = self.window[self.window.index('private func showPanelProject'):]

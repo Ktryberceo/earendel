@@ -891,12 +891,13 @@ d059 = _notice("background", "Lavoro in background finito")
 
 SHORTCUTS = [("Impostazioni", "⌘,"), ("Nascondi Earendel", "⌘H"), ("Esci da Earendel", "⌘Q"), ("Annulla", "⌘Z"),
              ("Ripristina", "⇧⌘Z"), ("Taglia", "⌘X"), ("Copia", "⌘C"), ("Incolla", "⌘V"), ("Seleziona tutto", "⌘A"),
+             ("Trova…", "⌘F"), ("Trova successivo", "⌘G"), ("Trova precedente", "⇧⌘G"), ("Vai alla riga…", "⌘L"),
              ("Nuova sessione", "⌘N"), ("Chiudi tab", "⌘W"), ("Tab successiva", "⌃Tab"), ("Tab precedente", "⌃⇧Tab"),
              ("Vista semplice", "⌘1"), ("Vista avanzata", "⌘2"), ("Mostra o nascondi le sessioni", "⌃⌘S"),
              ("Mostra o nascondi il pannello", "⌥⌘B"), ("Mostra o nascondi il terminale", "⌃⌘T"), ("Pannello: Modifiche", "⌥⌘1"),
              ("Pannello: Browser", "⌥⌘2"), ("Pannello: File", "⌥⌘3"), ("Pannello: Terminale", "⌥⌘4"), ("Pannello: Attività in background", "⌥⌘5"), ("Ingrandisci", "⌘="),
-             ("Rimpicciolisci", "⌘-"), ("Dimensione reale", "⌘0"), ("Riduci a icona", "⌘M"), ("Aiuto di Earendel", "⇧⌘/"),
-             ("Detta in Quick Entry", "⌘D")]  # AppShortcuts.swift:37-64
+             ("Rimpicciolisci", "⌘-"), ("Dimensione reale", "⌘0"), ("A capo automatico", "⌥⌘Z"), ("Riduci a icona", "⌘M"), ("Aiuto di Earendel", "⇧⌘/"),
+             ("Detta in Quick Entry", "⌘D")]  # AppShortcuts.swift: AppShortcuts.all, in order
 
 
 def _shortcut_search(ctx, text):

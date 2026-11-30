@@ -1578,7 +1578,8 @@ pub fn stop_facts_text(facts: Option<&Value>) -> String {
         return tr("Sui file scritti finora i controlli non sono finiti in tempo: provali tu, o scrivimi cosa fare e continuo dallo stesso progetto.").to_string();
     };
     if facts["written"] == json!(false) {
-        return tr("Prima dello Stop non avevo ancora scritto nessun file.").to_string();
+        // With what to do next, as after the runs (tester 2026-11-30: none after an early Stop).
+        return tr("Prima dello Stop non avevo ancora scritto nessun file.\n\nScrivimi cosa fare e continuo dallo stesso progetto.").to_string();
     }
     let lines = earendel_job::developer_checker::facts_lines(py::items(&facts["facts"]).as_deref().unwrap_or(&[]));
     let mut text = if lines.is_empty() {

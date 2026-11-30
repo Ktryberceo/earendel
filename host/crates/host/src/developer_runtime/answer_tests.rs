@@ -80,7 +80,8 @@ fn a_picture_job_answers_with_the_picture_and_one_line() {
             assert_eq!(head, format!("{done}\n\n"), "the picture's sentence, no fact to know (the open terminal is how it ran): {text}");
             shaped(&text, &head, line);
             let inside = &text[head.len()..];
-            for detail in [&format!("cd {DIR}"), "python3 make_qr.py", "make_qr.py.", "Inkling 2 Mini", "[progetto.zip](/api/v1/files/z1/content?attachment=true)",
+            // Underscores outside code are escaped (file names stay literal in Markdown, tester 2026-11-30 B3).
+            for detail in [&format!("cd {DIR}"), "python3 make\\_qr.py", "make\\_qr.py.", "Inkling 2 Mini", "[progetto.zip](/api/v1/files/z1/content?attachment=true)",
                            tr(OPEN_NOTE), "I need a QR code", "$ \"/Users/p/Library/Application Support/Earendel/media/python/bin/python3\" -m pip install qrcode pillow",
                            "Successfully installed qrcode"] {
                 assert!(inside.contains(detail), "«{detail}» is kept in the details: {inside}");
@@ -118,7 +119,7 @@ fn a_document_job_answers_with_the_document() {
                 summary: &json!("Five cues of six seconds."), acceptance: &accepted, more_facts: vec![], more_details: vec![], sources: Some(&zip),
             };
             let (text, head) = answer(&d, &story());
-            let done = if english { "Done. I made video_subtitles.srt (SRT, 332 B).\n\n" } else { "Fatto. Ho creato video_subtitles.srt (SRT, 332 B).\n\n" };
+            let done = if english { "Done. I made video\\_subtitles.srt (SRT, 332 B).\n\n" } else { "Fatto. Ho creato video\\_subtitles.srt (SRT, 332 B).\n\n" };
             assert_eq!(head, done, "{text}");
             shaped(&text, &head, if english { "What Arc did" } else { "Cosa ha fatto Arc" });
 
@@ -701,7 +702,7 @@ fn a_job_that_went_quiet_after_its_checks_answers_like_any_delivery() {
             let (text, head) = answer(&d, &story());
             let (done, line) = if english { ("Done. ", "What Arc did") } else { ("Fatto. ", "Cosa ha fatto Arc") };
             assert!(head.starts_with(done), "what was made comes first: {head}");
-            assert!(head.contains(summary.as_str().unwrap()), "the host's sentence is the body: {head}");
+            assert!(head.contains(&summary.as_str().unwrap().replace('_', "\\_")), "the host's sentence is the body: {head}");
             let reason = earendel_job::developer_checker::limit_headline("checks_passed_quiet");
             assert!(!head.contains(reason) && text[head.len()..].contains(reason), "why it stopped is inside the line: {text}");
             let what_i_did = if english { "What I did" } else { "Cosa ho fatto" };

@@ -2131,7 +2131,10 @@
 "Questo file non si può salvare da qui: è fuori dal progetto o è un collegamento." = "This file can’t be saved from here: it is outside the project or it is a link.";
 "Salvataggio non riuscito: %@" = "Couldn’t save: %@";
 "A capo automatico" = "Wrap lines";
-"A capo automatico (⌥Z)" = "Wrap lines (⌥Z)";
+"Trova…" = "Find…";
+"Trova successivo" = "Find Next";
+"Trova precedente" = "Find Previous";
+"Vai alla riga…" = "Go to Line…";
 "Salva il file (⌘S)" = "Save the file (⌘S)";
 "Editor del file" = "File editor";
 "Modifiche non salvate" = "Unsaved changes";
@@ -2183,3 +2186,4 @@
 "1 modello per la tua chiave. Puoi accenderlo nel selettore della chat." = "1 model is available for your key. You can turn it on in the chat’s model picker.";
 "Ho portato nella chat una conversazione della versione con Docker." = "I imported one conversation from the Docker version into the chat.";
 "Ho portato nella chat una conversazione della versione precedente." = "I imported one conversation from the previous version into the chat.";
+"Sei rimasto nella sessione aperta per il file non salvato: il testo è ancora qui." = "You stayed in the open session because of the unsaved file: the text is still here.";

@@ -34,16 +34,44 @@ pub fn how_to_use(note: &str) -> bool {
 /// `f` in the language of the person's request for this turn (the brief's `request_language`, which
 /// names it to the model too); a request that shows neither keeps the app's (live 2026-11-30: an Italian
 /// request was answered in English because only the app's language was read).
+/// A continued request (the conversation's requests joined by the follow label) speaks its newest
+/// message's language when that message's words show one, else the conversation's (tester 2026-11-30:
+/// «Vai avanti e finiscilo.» after an English request was answered in English).
 pub fn request_english(request: &str) -> Option<bool> {
-    earendel_job::developer_brief::request_language(&json!(request)).map(|language| language != "Italian")
+    let english = |text: &str| earendel_job::developer_brief::request_language(&json!(text)).map(|language| language != "Italian");
+    newest_message_language(request).or_else(|| english(request))
 }
 
 /// `f` in [`request_english`]'s language, else the app's.
 pub fn in_request_language<T>(request: &str, f: impl FnOnce() -> T) -> T {
-    match earendel_job::developer_brief::request_language(&json!(request)) {
-        Some("Italian") => earendel_i18n::in_language(false, f),
-        Some(_) => earendel_i18n::in_language(true, f),
+    match request_english(request) {
+        Some(english) => earendel_i18n::in_language(english, f),
         None => f(),
+    }
+}
+
+/// The newest message of a continued request, if its own words show its language (true: English).
+/// A short message is read by the words people use to say «go on», «finish it», «thanks»: one of a
+/// language and none of the other is enough.
+fn newest_message_language(request: &str) -> Option<bool> {
+    use earendel_core::developer_intent::{FOLLOW_LABEL, FOLLOW_LABEL_EN};
+    let newest = [FOLLOW_LABEL, FOLLOW_LABEL_EN].iter().filter_map(|label| request.rsplit_once(label).map(|(_, m)| m)).min_by_key(|m| m.len())?;
+    if let Some(language) = earendel_job::developer_brief::request_language(&json!(newest)) {
+        return Some(language != "Italian");
+    }
+    // Only words that are not also words (or technical terms) of the other language: «per», «rest»,
+    // «e» (as in e.g.) or «complete» would turn «Add one test per function.» Italian.
+    const ITALIAN: [&str; 17] = ["vai", "avanti", "continua", "prosegui", "finisci", "finiscilo", "fallo", "falla", "completalo",
+                                 "ancora", "poi", "adesso", "grazie", "favore", "fai", "sì", "bene"];
+    const ENGLISH: [&str; 16] = ["go", "on", "and", "finish", "it", "please", "carry", "keep", "going", "thanks", "thank", "you",
+                                 "now", "then", "again", "ahead"];
+    let lowered = newest.to_lowercase();
+    let words: Vec<&str> = lowered.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+    let (italian, english) = (words.iter().filter(|w| ITALIAN.contains(w)).count(), words.iter().filter(|w| ENGLISH.contains(w)).count());
+    match (italian, english) {
+        (i, 0) if i > 0 => Some(false),
+        (0, e) if e > 0 => Some(true),
+        _ => None,
     }
 }
 
@@ -201,14 +229,107 @@ fn inert(text: &str) -> String {
     text.replace("<details", "\u{2039}details").replace("</details", "\u{2039}/details")
 }
 
+/// File names, paths and commands as written: every underscore outside code (fenced, indented or a
+/// span), a link's address, a web address and the line's HTML is escaped, so Markdown never reads `find_duplicates.py, tests/test_find_duplicates.py` as
+/// emphasis (tester 2026-11-30: «findduplicates.py»).
+fn literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fenced = false;
+    // Inside raw HTML code (`<code>`, `<pre>`): its closing tag.
+    let mut raw: Option<&str> = None;
+    for (n, line) in text.split('\n').enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        let mut line = line;
+        if let Some(close) = raw {
+            match line.find(close) {
+                Some(at) => {
+                    out.push_str(&line[..at + close.len()]);
+                    line = &line[at + close.len()..];
+                    raw = None;
+                }
+                None => {
+                    out.push_str(line);
+                    continue;
+                }
+            }
+        }
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            out.push_str(line);
+            continue;
+        }
+        // A fenced block, or a line indented as code: as written.
+        if fenced || line.starts_with("    ") || line.starts_with('\t') {
+            out.push_str(line);
+            continue;
+        }
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            // A code span: its run of backticks up to the same run again (no closing run: plain text).
+            if c == '`' {
+                let run = chars[i..].iter().take_while(|&&b| b == '`').count();
+                let close = (i + run..chars.len()).find(|&j| chars[j..].iter().take_while(|&&b| b == '`').count() == run
+                    && (j == 0 || chars[j - 1] != '`'));
+                if let Some(j) = close {
+                    out.extend(&chars[i..j + run]);
+                    i = j + run;
+                    continue;
+                }
+            }
+            // Raw HTML code: up to its closing tag, on this line or a later one.
+            if c == '<' {
+                let rest: String = chars[i..].iter().collect::<String>().to_lowercase();
+                if let Some(close) = [("<code", "</code>"), ("<pre", "</pre>")].iter().find(|(open, _)| rest.starts_with(open)).map(|(_, close)| *close) {
+                    match rest.find(close) {
+                        Some(at) => {
+                            let end = i + rest[..at + close.len()].chars().count();
+                            out.extend(&chars[i..end]);
+                            i = end;
+                        }
+                        None => {
+                            out.extend(&chars[i..]);
+                            i = chars.len();
+                            raw = Some(close);
+                        }
+                    }
+                    continue;
+                }
+            }
+            // An HTML tag, a link's address or a bare web address: as written.
+            let web = chars[i..].starts_with(&['h', 't', 't', 'p', ':', '/', '/']) || chars[i..].starts_with(&['h', 't', 't', 'p', 's', ':', '/', '/']);
+            let end = match c {
+                '<' => chars[i..].iter().position(|&e| e == '>').map(|p| i + p),
+                '(' if i > 0 && chars[i - 1] == ']' => chars[i..].iter().position(|&e| e == ')').map(|p| i + p),
+                'h' if web => Some(chars[i..].iter().position(|e| e.is_whitespace()).map_or(chars.len(), |p| i + p) - 1),
+                _ => None,
+            };
+            if let Some(end) = end {
+                out.extend(&chars[i..=end]);
+                i = end + 1;
+                continue;
+            }
+            if c == '_' && (i == 0 || chars[i - 1] != '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
 /// The answer as the chat stores it: the result, the facts as a list, then the closed line with the rest.
 pub fn compose(result: &[String], facts: &[String], title: &str, details: &[String]) -> String {
-    let mut out: Vec<String> = result.iter().filter_map(|r| kept(r)).collect();
-    let facts: Vec<String> = facts.iter().filter_map(|f| kept(f)).map(|f| format!("- {}", f.replace('\n', " "))).collect();
+    let mut out: Vec<String> = result.iter().filter_map(|r| kept(r)).map(|r| literal(&r)).collect();
+    let facts: Vec<String> = facts.iter().filter_map(|f| kept(f)).map(|f| format!("- {}", literal(&f.replace('\n', " ")))).collect();
     if !facts.is_empty() {
         out.push(facts.join("\n"));
     }
-    let inside: Vec<String> = details.iter().filter_map(|d| kept(d)).map(|d| inert(&d)).collect();
+    let inside: Vec<String> = details.iter().filter_map(|d| kept(d)).map(|d| literal(&inert(&d))).collect();
     if !inside.is_empty() {
         let title = title.replace(['<', '>'], "");
         out.push(format!("<details>\n<summary>{title}</summary>\n\n{}\n</details>", inside.join("\n\n")));
@@ -224,7 +345,7 @@ pub fn message(result: &[String], facts: &[String], details: &[String], title: &
     inside.push(blocks.to_string());
     inside.push(card.to_string());
     let mut text = compose(result, facts, "", &[]);
-    if let Some(undo) = kept(undo) {
+    if let Some(undo) = kept(undo).map(|u| literal(&u)) {
         text = if text.is_empty() { undo } else { format!("{text}\n\n{undo}") };
     }
     let closed = compose(&[], &[], title, &inside);

@@ -1044,6 +1044,9 @@ pub(crate) fn project_ending(state: &str, reason: &str) -> Option<&'static str> 
             || reason.contains("Connect call failed ('127.0.0.1',") || reason.contains("Remote end closed connection without response") =>
             pick("Il modello locale ha smesso di rispondere.", "The local model stopped responding."),
         ("failed", _) => pick("Il lavoro si è fermato per un errore.", "The work stopped because of an error."),
+        // Quitting (or restarting) Earendel stops the window's work (`/earendel/stop`, turns::stop_window_of).
+        ("cancelled", "window_closed") => pick("Earendel è stato chiuso mentre Arc lavorava, e il lavoro si è fermato.",
+                                                "Earendel was closed while Arc was working, so the work stopped."),
         ("cancelled", _) => pick("Hai fermato il lavoro.", "You stopped the work."),
         _ => return None,
     })

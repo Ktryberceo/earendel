@@ -2120,6 +2120,106 @@ fn after_stop_or_an_error_why_and_what_next_are_above_the_line() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Tester 2026-11-30 (B3): «find_duplicates.py, tests/test_find_duplicates.py» was read «findduplicates.py,
+/// tests/testfind_duplicates.py»: Markdown took the underscores for emphasis. Every name, path and command the
+/// answer writes is literal, in the body, the facts, the review line and the closed line; code stays code.
+#[test]
+fn file_names_with_underscores_stay_literal_in_the_answer() {
+    let result = ["Done. How to use it: python3 find_duplicates.py FOLDER, tests in tests/test_find_duplicates.py".to_string()];
+    let facts = ["Look at __init__.py and my_module/_private.py before using it".to_string()];
+    let details = ["What ran:\n\n```\n$ python3 -m pytest tests/test_find_duplicates.py\n2 passed\n```\n\nRun `python3 find_duplicates.py .` from the folder.".to_string(),
+                   "Sources: [progetto_x.zip](/api/v1/files/a_b/content?attachment=true)".to_string()];
+    let undo = "2 files changed · +228 −0 · find_duplicates.py, tests/test_find_duplicates.py";
+    let text = answer::message(&result, &facts, &details, "What Arc did", "", "", undo);
+    for literal in ["find\\_duplicates.py", "tests/test\\_find\\_duplicates.py", "\\_\\_init\\_\\_.py", "my\\_module/\\_private.py", "[progetto\\_x.zip]"] {
+        assert!(text.contains(literal), "{literal} in {text}");
+    }
+    // Inside code, in a link's address and in the line's HTML, nothing changes.
+    for kept in ["$ python3 -m pytest tests/test_find_duplicates.py", "`python3 find_duplicates.py .`", "(/api/v1/files/a_b/content?attachment=true)", "<summary>What Arc did</summary>"] {
+        assert!(text.contains(kept), "{kept} in {text}");
+    }
+    // Indented code, a bare web address and raw HTML stay as written.
+    let raw = answer::message(&["See https://example.org/a_b and <code>my_file.py</code>.".to_string()], &[],
+                              &["Output:\n\n    total_size = 3\n    done_ok".to_string()], "x", "", "", "");
+    for kept in ["https://example.org/a_b", "<code>my_file.py</code>", "    total_size = 3", "    done_ok"] {
+        assert!(raw.contains(kept), "{kept} in {raw}");
+    }
+    // Only underscores: the rest of the Markdown (a list, bold) is untouched.
+    let bold = answer::message(&["**Done.** It is `ok`.".to_string()], &[], &[], "", "", "", "");
+    assert_eq!(bold, "**Done.** It is `ok`.");
+}
+
+/// Tester 2026-11-30 (B1): «Vai avanti e finiscilo.» after an English request was answered in English. A
+/// continued request speaks the newest message's language when its words show one, else the conversation's.
+#[test]
+fn a_continuation_answers_in_its_own_language_or_the_conversations() {
+    use earendel_core::developer_intent::{FOLLOW_LABEL, FOLLOW_LABEL_EN};
+    let english = "Write a small Python command-line tool that renames photos by the date they were taken, with pytest tests.";
+    let italian = "Scrivimi un piccolo programma Python da riga di comando che unisce più file PDF in uno solo, con i test pytest.";
+    let said = |request: &str| answer::in_request_language(request, || earendel_i18n::pick("Hai fermato il lavoro.", "You stopped the work.").to_string());
+    for label in [FOLLOW_LABEL, FOLLOW_LABEL_EN] {
+        for (first, next, expected) in [
+            (english, "Vai avanti e finiscilo.", "Hai fermato il lavoro."),
+            (english, "Continua pure, grazie.", "Hai fermato il lavoro."),
+            (italian, "Go on and finish it, please.", "You stopped the work."),
+            (english, "Ok!", "You stopped the work."),
+            (italian, "Ok!", "Hai fermato il lavoro."),
+            (english, "Please carry on and finish it.", "You stopped the work."),
+            // Unseen follow-ups whose words are shared or technical: the conversation's language.
+            (english, "Add one test per function.", "You stopped the work."),
+            (italian, "Aggiungi un endpoint REST.", "Hai fermato il lavoro."),
+            (english, "Use pure functions, e.g. a parser.", "You stopped the work."),
+            (italian, "Rendilo più veloce, grazie.", "Hai fermato il lavoro."),
+        ] {
+            for app_english in [false, true] {
+                let got = earendel_i18n::in_language(app_english, || said(&format!("{first}{label}{next}")));
+                assert_eq!(got, expected, "«{next}» after «{first}» (app English: {app_english})");
+            }
+        }
+    }
+    // A request with no continuation keeps its own reading.
+    assert_eq!(earendel_i18n::in_language(true, || said(italian)), "Hai fermato il lavoro.");
+}
+
+/// Tester 2026-11-30 (B1, B2): a Stop before any file was written had no «what to do next», and quitting
+/// Earendel mid-job left only «Request cancelled.». Both close like a Stop, in both languages: why it ended
+/// (the quit named as such), what is in the project folder and what to do next above the closed line.
+#[test]
+fn a_stop_before_any_file_and_a_quit_say_why_what_exists_and_what_next() {
+    let dir = crate::task_loop::testing::scratch("closing-quit").canonicalize().unwrap();
+    std::fs::create_dir_all(dir.join("build")).unwrap();
+    for english in [false, true] {
+        let previous = crate::language::FORCED.with(|f| f.replace(Some(english)));
+        let notice = earendel_i18n::in_language(!english, || tr(earendel_core::reasoning::CANCELLED));
+        let detail = earendel_i18n::in_language(english, || {
+            format!("{notice}\n\n{}", owned::stop_facts_text(Some(&json!({"written": false, "facts": [], "notes": []}))))
+        });
+        for reason in ["", "window_closed"] {
+            let fields = json!({"chat_id": "c", "message_id": "a", "auth": {}, "cancelled": true,
+                                "developer_project_root": dir, "developer_failure_reason": reason});
+            let env = ChatFollowupEnv { turn: RefCell::new(fields.as_object().unwrap().clone()), ..Default::default() };
+            let rt = Rt::new(&env);
+            earendel_i18n::in_language(english, || rt.terminal_message(&obj_ref("loop"), &obj_ref("turn"), &json!(detail)).unwrap());
+            let text = env.turn.borrow()["declared"]["args"][3].as_str().unwrap().to_string();
+            let (head, _) = text.split_once("<details>").unwrap();
+            let why = match (reason, english) {
+                ("", false) => "Hai fermato il lavoro.",
+                ("", true) => "You stopped the work.",
+                (_, false) => "Earendel è stato chiuso mentre Arc lavorava, e il lavoro si è fermato.",
+                (_, true) => "Earendel was closed while Arc was working, so the work stopped.",
+            };
+            let next = if english { "Tell me what to do and I continue from the same project." } else { "Scrivimi cosa fare e continuo dallo stesso progetto." };
+            assert!(head.contains(why), "why it ended: {text}");
+            assert!(head.contains("build/"), "what is in the folder: {text}");
+            assert_eq!(head.matches(next).count(), 1, "what to do next, once: {text}");
+            assert!(!head.contains(&notice), "not the bare notice: {text}");
+            assert!(text.contains(if english { "What Arc did" } else { "Cosa ha fatto Arc" }), "{text}");
+        }
+        crate::language::FORCED.with(|f| f.set(previous));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn open_level_leftovers_delivers_window_apps_without_claiming_a_bundle() {
     for (runtime, language, request) in [("python", "Python", "Make a Python window app."), ("shell", "Swift", "Make a Swift window app.")] {
