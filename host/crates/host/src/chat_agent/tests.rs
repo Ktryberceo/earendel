@@ -1191,6 +1191,8 @@ fn a_request_to_make_a_media_file_is_the_project_job_by_rule() {
         "Crea una GIF animata di una palla che rimbalza",
         "Generami un file audio con un la a 440 Hz",
         "Disegnami un'immagine JPEG di un tramonto stilizzato",
+        // Live test 2026-11-30, item 27: «app» named what the icon is for, not what is made.
+        "Make a 512 by 512 app icon PNG with a gradient and the letter E.",
     ] {
         let route = route_of(text);
         assert_eq!((route["route"].clone(), route["source"].clone()), (json!("develop"), json!("rule")), "{text}: {route}");

@@ -7560,6 +7560,57 @@ fn a_write_under_build_is_explained_before_and_after_at_the_open_level() {
     assert!(detail.contains("tests/data/") && detail.contains("run_command") && !detail.contains(".env"), "{detail}");
 }
 
+/// Live test 2026-11-30, item 25 (defect 20): «Point it to https://example.org/menu instead.» delivered a new
+/// qr.png and the earlier qr-code.png byte for byte as before, and nothing said so. The host does not judge
+/// the picture; it says the fact: once to the model before it finishes (after the file check had already
+/// used the job's one rework), then in the delivery when it finishes anyway. A first job is told nothing.
+#[test]
+fn a_change_that_leaves_a_delivered_picture_byte_identical_is_told_so() {
+    let asked = "Make a QR code PNG that opens https://example.org.\n\nThe person's next request:\nPoint it to https://example.org/menu instead.";
+    let ws = MemWs::with(&[("make_qr.py", "print(1)\n"), ("qr-code.png", "\u{89}PNG old")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!(asked);
+    c["continues"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    // What run_turns records when the job starts.
+    let rows = ws.list_files().unwrap();
+    job.st().tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect();
+    let (refused, _) = block(job.finish(&h, &s("Done."), 1)).unwrap();
+    assert_eq!(refused.expect("no new picture yet")["reason"], json!("media_file_required"));
+    ws.files.lock().unwrap().insert("qr.png".into(), "\u{89}PNG new".into());
+    let (told, _) = block(job.finish(&h, &s("Done: qr.png."), 2)).unwrap();
+    let told = told.expect("told once that qr-code.png is as delivered before");
+    assert_eq!(told["reason"], json!("media_unchanged"), "{told}");
+    assert!(py::str_of(&told["detail"]).contains("qr-code.png") && !py::str_of(&told["detail"]).contains("qr.png,"), "{told}");
+    let (again, _) = block(job.finish(&h, &s("Done: qr.png."), 3)).unwrap();
+    assert!(again.as_ref().is_none_or(|r| r["reason"] != json!("media_unchanged")), "once: {again:?}");
+    let notes = earendel_i18n::in_english(|| job.delivered_facts(&h)).unwrap()["notes"].clone();
+    assert!(py::list(&notes).iter().any(|n| py::str_of(n) == "qr-code.png is unchanged since the last delivery (byte-identical)"), "{notes}");
+    // Rewritten with new bytes, it is not named.
+    ws.files.lock().unwrap().insert("qr-code.png".into(), "\u{89}PNG menu".into());
+    let notes = earendel_i18n::in_english(|| job.delivered_facts(&h)).unwrap()["notes"].clone();
+    assert!(!py::list(&notes).iter().any(|n| py::str_of(n).contains("qr-code.png")), "{notes}");
+
+    // A first job over files already there is not a change: nothing is said.
+    let ws = MemWs::with(&[("make_qr.py", "print(1)\n"), ("logo.png", "\u{89}PNG logo")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!("Make a QR code PNG that opens https://example.org.");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    // What run_turns records when the job starts.
+    let rows = ws.list_files().unwrap();
+    job.st().tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect();
+    ws.files.lock().unwrap().insert("qr.png".into(), "\u{89}PNG new".into());
+    let (first, _) = block(job.finish(&h, &s("Done: qr.png."), 1)).unwrap();
+    assert!(first.as_ref().is_none_or(|r| r["reason"] != json!("media_unchanged")), "{first:?}");
+}
+
 /// Live test 2026-11-30, item 19: a database, an archive or a binary file asked for is the delivery as a
 /// picture is: the opening says so and asks the answer to keep what else the request asks (how to open
 /// it), and finish waits for the file (a .db made during the job counts).
