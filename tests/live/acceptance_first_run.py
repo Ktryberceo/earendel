@@ -37,13 +37,11 @@ def local_token(executable):
 
 
 def engine_port(support):
-    port = os.environ.get("EARENDEL_ENGINE_PORT")
-    if not port:
-        try:
-            port = (support / "engine-port").read_text().strip()
-        except FileNotFoundError:
-            return 11434
-    return int(port) if port.isascii() and port.isdigit() and 0 < int(port) <= 65535 else 11434
+    # The one place the engine's address is read in Python (scripts/engine_address.py).
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import engine_address
+    return engine_address.port(os.environ, support)
 
 
 def setup_steps(directory, offsets):
