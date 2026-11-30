@@ -2293,3 +2293,60 @@ fn at_the_open_level_the_checks_run_the_projects_own_commands() {
     let python = workspace.commands_for("python_test", "").unwrap().0[0][0].clone();
     assert!(!python.ends_with("/.venv/bin/python"), "a fenced level keeps its own: {python}");
 }
+
+/// Founder decision 2026-11-30: in the person's own terminal hidden and secret-looking names are
+/// ordinary project files: written, listed, edited, deleted and rolled back by the job's tools. Only
+/// a path outside the project or in the host's and tools' folders is refused, at every level; the
+/// fenced levels keep refusing the names.
+#[test]
+fn at_the_open_level_hidden_names_are_ordinary_project_files() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("open-names"));
+    workspace.set_terminal(crate::terminal::Terminal::Open);
+    for path in [".gitignore", ".env", ".env.example", ".eslintrc", ".github/workflows/ci.yml", ".vscode/settings.json", "credentials.json"] {
+        workspace.write_file(path, "x\n").unwrap_or_else(|e| panic!("{path}: {e:?}"));
+        assert_eq!(workspace.read_file(path).unwrap(), "x\n", "{path}");
+    }
+    let listed: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    assert!(listed.contains(&".vscode/settings.json".to_string()) && listed.contains(&".env".to_string()), "{listed:?}");
+    workspace.write_file(".env", "y\n").unwrap();
+    workspace.rollback_file(".env").unwrap();
+    assert_eq!(workspace.read_file(".env").unwrap(), "x\n");
+    workspace.delete_file(".vscode/settings.json").unwrap();
+    for path in ["../outside", ".earendel/history/x", "build/app", "node_modules/a.js"] {
+        assert!(workspace.write_file(path, "x\n").is_err(), "{path}");
+    }
+    workspace.set_terminal(crate::terminal::Terminal::Protected);
+    assert!(workspace.write_file(".env.local", "x\n").is_err(), "a fenced level keeps refusing the name");
+}
+
+/// Founder, 2026-11-30: at the open level a test run whose summary is out and which then sits silent
+/// and idle (a server or timer its tests left open) is ended after a short while: the summary is the
+/// result, and the model is told in one sentence why the run did not exit by itself.
+#[test]
+fn a_test_run_that_does_not_exit_after_its_summary_is_ended_with_its_verdict() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("after-summary"));
+    workspace.set_terminal(crate::terminal::Terminal::Open);
+    for (summary, ok) in [("Tests:       2 passed, 2 total", true), ("Tests:       1 failed, 1 passed, 2 total", false)] {
+        let started = std::time::Instant::now();
+        let ran = workspace.run_shell(Some(&format!("echo '{summary}'; sleep 120")), None, 300.0, &crate::runs::Input::None).unwrap();
+        assert!(started.elapsed().as_secs() < 60, "ended after its summary, not at the idle stop: {:?}", started.elapsed());
+        assert_eq!(ran.reason.as_deref(), Some(crate::exec::STOPPED_AFTER_SUMMARY), "{ran:?}");
+        assert_eq!(ran.ok, ok, "the summary is the verdict: {ran:?}");
+        assert!(ran.stderr.contains("did not exit by itself") && ran.stderr.contains("server"), "{}", ran.stderr);
+    }
+}
+
+#[test]
+fn the_runners_final_summaries_are_recognised() {
+    use crate::exec::final_test_summary as v;
+    assert_eq!(v("PASS a.test.js\nTests:       3 passed, 3 total\nTime: 1 s"), Some(false));
+    assert_eq!(v("      Tests  1 failed | 2 passed (3)"), Some(true));
+    assert_eq!(v("\u{2139} tests 2\n\u{2139} pass 2\n\u{2139} fail 0"), Some(false));
+    assert_eq!(v("  2 passing (5ms)\n  1 failing"), Some(true));
+    assert_eq!(v("===== 3 passed in 0.02s ====="), Some(false));
+    assert_eq!(v("Ran 2 tests in 0.001s\n\nOK"), Some(false));
+    assert_eq!(v("test result: FAILED. 1 passed; 1 failed;"), Some(true));
+    assert_eq!(v("listening on 3000"), None);
+}

@@ -113,12 +113,41 @@ pub fn parts(relative: &str, internal: bool) -> Result<Vec<&str>, WorkspaceError
     Ok(pieces)
 }
 
+/// The project paths of the open level, the person's own terminal (founder decision 2026-11-30):
+/// any name a developer gives a project file (`.env`, `.vscode/settings.json`, `credentials.json`,
+/// `cert.pem`), refused only when unsafe (outside the project, ambiguous) or in a folder the host or
+/// the tools own ([`INTERNAL`]: the host's bookkeeping, build/, dependencies, caches).
+pub fn open_parts(relative: &str) -> Result<Vec<&str>, WorkspaceError> {
+    let pieces = parts(relative, true)?;
+    if pieces.iter().any(|piece| INTERNAL.contains(&piece.to_lowercase().as_str())) {
+        return Err(WorkspaceError::RestrictedFile);
+    }
+    Ok(pieces)
+}
+
+/// Hidden folders the tools of a project generate (a repository, a venv, caches): an open level's
+/// listing does not walk them, as it does not walk [`INTERNAL`].
+pub const GENERATED_HIDDEN: &[&str] = &[
+    ".git", ".hg", ".svn", ".venv", ".cache", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", ".idea", ".vercel", ".expo", ".yarn", ".pnpm-store",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// tests/test_developer_workspace.py::FileSafety::test_paths_secrets_and_internal_names_fail_without_touching_outside
     /// (the path half; the "outside unchanged" half is in fsops tests).
+    #[test]
+    fn at_the_open_level_any_project_name_is_written_but_never_outside_or_in_the_hosts_folders() {
+        for path in [".gitignore", ".env", ".env.local", ".env.example", ".eslintrc", ".github/workflows/ci.yml", ".vscode/settings.json", "credentials.json", "cert.pem", "src/.prettierrc.cjs"] {
+            assert!(open_parts(path).is_ok(), "{path}");
+        }
+        for path in ["../outside", "/tmp/x", "a/../../b", ".earendel/history/a", ".earendel-tmp/x", "build/app", "node_modules/a", "target/a", "a:b"] {
+            assert!(open_parts(path).is_err(), "{path}");
+        }
+    }
+
     #[test]
     fn paths_secrets_and_internal_names_fail() {
         for path in [
