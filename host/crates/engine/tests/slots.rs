@@ -727,3 +727,58 @@ fn after_a_request_without_a_slot_the_slots_hold_nothing_known() {
     let next = cache.acquire(port, "heavy", "job");
     assert!(next.note.as_deref().is_some_and(|n| n.contains("restore heavy-job.bin")), "{:?} {:?}", next.note, calls.lock().unwrap());
 }
+
+#[test]
+fn fast_switches_restore_both_conversations_without_rewriting_their_snapshots() {
+    let dir = scratch("slot-switch-writes");
+    let (port, calls) = fake_slots(dir.clone(), 10_000);
+    let cache = SlotCache::new(dir, 1 << 30, 4096);
+    let mut keys = vec![];
+    for (who, tokens) in [("A",10_000),("B",10_000),("A",18_000),("B",19_000),("A",20_000)] {
+        let request = chat("System", &[who]);
+        let lease = cache.acquire_request(port, "model", &request).unwrap();
+        if keys.len() < 2 {
+            keys.push(SlotCache::file_name("model", &lease.key));
+        } else {
+            let held = lease.held.as_ref().unwrap();
+            assert_eq!(held.tokens, 10_000);
+            assert_eq!(held.marks, lease.shape.marks);
+        }
+        cache.release(port, "model", &lease, tokens);
+    }
+    assert_eq!(*calls.lock().unwrap(), [
+        format!("save {}",keys[0]),format!("save {}",keys[1]),format!("restore {}",keys[0]),
+        format!("restore {}",keys[1]),format!("restore {}",keys[0]),
+    ]);
+}
+
+#[test]
+fn forgetting_cache_contents_during_a_turn_does_not_give_away_its_slot() {
+    let cache = SlotCache::new(scratch("slot-load-inflight"), 1 << 30, 1);
+    let held = cache.acquire(1, "heavy", "first");
+    cache.forget("heavy");
+    assert_eq!(cache.acquire(1, "heavy", "second").slot, None);
+    cache.release(1, "heavy", &held, 6000);
+    let second = cache.acquire(1, "heavy", "second");
+    assert_eq!(second.slot, Some(0));
+    assert!(second.held.is_none(), "the previous load's cache was invalidated");
+    assert!(second.note.is_none(), "nothing from the previous load is saved");
+}
+
+#[test]
+fn saving_the_outgoing_chat_does_not_evict_the_incoming_prompt() {
+    let dir = scratch("slot-return-eviction");
+    let (port, _) = fake_slots(dir.clone(), 10_000);
+    let cache = SlotCache::new(dir.clone(), 20, 4096);
+    for who in ["returning", "unrelated", "outgoing"] {
+        let lease = cache.acquire(port, "heavy", who);
+        cache.release(port, "heavy", &lease, 10_000);
+    }
+    let returning = SlotCache::file_name("heavy", "returning");
+    let oldest = std::fs::File::open(dir.join(&returning)).unwrap();
+    oldest.set_modified(SystemTime::now() - Duration::from_secs(100)).unwrap();
+    let lease = cache.acquire(port, "heavy", "returning");
+    assert!(lease.note.unwrap().contains(&format!("restore {returning}")));
+    assert!(dir.join(returning).is_file());
+    assert!(!dir.join(SlotCache::file_name("heavy", "unrelated")).exists());
+}

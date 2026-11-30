@@ -1954,7 +1954,7 @@ fn reasoning_table(inner: &Inner) -> Value {
     json!({"models": models})
 }
 
-/// How long a request waits for a slot, a model to step down, or an embedding: 15 minutes, as the
+/// How long a request waits for a model to step down or an embedding: 15 minutes, as the
 /// answer limit was before 2026-11-29 (a wait, not the length of an answer).
 pub const WAIT_LIMIT: Duration = Duration::from_secs(900);
 
@@ -1983,7 +1983,8 @@ fn silence(inner: &Arc<Inner>, id: &str) -> http::Silence {
         first: inner.cfg.load_timeout + inner.cfg.silence_between,
         between: inner.cfg.silence_between,
         queued: Some(Box::new(move || {
-            inner2.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id2).is_some_and(|k| k.inflight > 1)
+            (!inner2.cfg.slots.as_ref().is_some_and(|c| c.slots(&id2) == 1)
+                && inner2.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id2).is_some_and(|k| k.inflight > 1))
                 || loading_now(&inner2).contains(&id2)
         })),
     }
@@ -2861,8 +2862,13 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     // Every slot busy (a job's turn writing): it waits here for one, while the caller stays, so the
     // chat in that slot is saved before this one replaces it (collaudo 2026-11-25, `slots`).
     let caller_here = || !peer.as_deref().is_some_and(http::gone);
-    let chat = match (&inner.cfg.slots, mode) {
-        (Some(c), Mode::Chat) => c.acquire_request_waiting(inner.cfg.router_port, &id, &request, &caller_here, WAIT_LIMIT).map(|lease| {
+    let turn = slots::Turn {
+        job: job_request(&body),
+        chat: body["earendel_job_chat"].as_str().and_then(earendel_host::session_search::id_of).map(str::to_owned),
+        message: crate::prewarm::turn_of(&body).map(str::to_owned),
+    };
+    let chat = match &inner.cfg.slots {
+        Some(c) => c.acquire_turn(inner.cfg.router_port, &id, &request, &caller_here, Duration::MAX, turn).map(|lease| {
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
@@ -2881,13 +2887,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             request["id_slot"] = json!(slot);
         }
     }
-    // A request that ends before an answer leaves its slot free (the guard runs on every return).
-    let mut slot_guard = SlotGuard(chat.clone(), id.clone());
+    if chat.as_ref().is_some_and(|(_, lease)| lease.slot.is_none()) {
+        // The caller left the queue. No slot was changed and no request went upstream.
+        return Response::error(499, "the caller went away");
+    }
+    let mut slot_guard = SlotGuard(chat, id.clone());
     if !caller_here() {
-        if chat.as_ref().is_some_and(|(_, lease)| lease.slot.is_none()) {
-            // Never sent: no slot was changed.
-            slot_guard.disarm();
-        }
         return Response::error(499, "the caller went away");
     }
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
@@ -2996,8 +3001,8 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 s.push(&v);
             }
             drop(watch);
-            drop(guard);
             if silent {
+                drop(guard);
                 restart_stuck(inner, &id);
                 // What arrived stays, with what happened and what to do; the slot is not saved as read.
                 let mut answer = s.response();
@@ -3022,7 +3027,6 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 Ok(b) => b,
                 Err(e) => return Response::error(500, &e.to_string()),
             };
-            drop(guard);
             let v: Value = match serde_json::from_slice(&b) {
                 Ok(v) => v,
                 Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
@@ -3034,8 +3038,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             s.push(&v);
             usage = slots::Usage::of(&v);
         }
-        save_slot(&inner.cfg, &id, &chat, usage);
-        slot_guard.disarm();
+        slot_guard.finish(&inner.cfg, usage);
         let cut = s.cut();
         let mut answer = s.response();
         if cut && say_cut {
@@ -3185,8 +3188,9 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             out.send(format!("{}\n", s.finish()).as_bytes())?;
             // After the last frame: the caller has the answer while the slot is written.
-            save_slot(&inner.cfg, &id, &chat, usage);
-            slot_guard.disarm();
+            if !stalled {
+                slot_guard.finish(&inner.cfg, usage);
+            }
             Ok(())
         }),
     )
@@ -3348,7 +3352,10 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
             request["id_slot"] = json!(slot);
         }
     }
-    let mut slot_guard = SlotGuard(chat.clone(), id.to_string());
+    if chat.as_ref().is_some_and(|(_, lease)| lease.slot.is_none()) {
+        return done("the slot was taken by another request");
+    }
+    let mut slot_guard = SlotGuard(chat, id.to_string());
     let _reading = ReadingEnd(inner, id);
     let started = Instant::now();
     let sent = match router_send(inner, "POST", "/v1/chat/completions", Some(request.to_string().as_bytes())) {
@@ -3414,8 +3421,7 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         started.elapsed().as_secs_f64(),
         crate::prewarm::tool_names(&request)
     );
-    save_slot(&inner.cfg, id, &chat, usage);
-    slot_guard.disarm();
+    slot_guard.finish(&inner.cfg, usage);
     drop(guard);
     text_answer(name, Mode::Chat, body, "")
 }
@@ -3447,27 +3453,19 @@ fn text_answer(name: &str, mode: Mode, body: &Value, text: &str) -> Response {
     Response::raw(200, "application/x-ndjson", frames.into_bytes())
 }
 
-/// After an answer: the slot is free again; a reply that read its prompt again says why (`slots::miss_line`),
-/// one that continued a prewarm says how much it reused (`slots::reuse_line`).
-fn save_slot(cfg: &FacadeConfig, id: &str, chat: &Option<(Arc<SlotCache>, slots::Lease)>, usage: slots::Usage) {
-    if let Some((c, lease)) = chat {
-        if let Some(what) = slots::reuse_line(id, lease, usage) {
-            eprintln!("[earendel-engine] {what}");
-        }
-        if let Some(what) = c.release_with(cfg.router_port, id, lease, usage) {
-            eprintln!("[earendel-engine] {what}");
-        }
-    }
-}
-
-/// Frees a request's slot when it ends without an answer (an error, the caller leaving). After
-/// `save_slot` the slot is already free; freeing it again changes nothing but what it is known to
-/// hold, so the guard is disarmed there.
+/// A request owns the upstream slot through its final frame. Dropping an unfinished
+/// request abandons its slot, including when its caller disconnects.
 struct SlotGuard(Option<(Arc<SlotCache>, slots::Lease)>, String);
 
 impl SlotGuard {
-    fn disarm(&mut self) {
-        self.0 = None;
+    fn finish(&mut self, cfg: &FacadeConfig, usage: slots::Usage) {
+        let Some((cache, lease)) = self.0.take() else { return };
+        if let Some(line) = slots::reuse_line(&self.1, &lease, usage) {
+            eprintln!("[earendel-engine] {line}");
+        }
+        if let Some(line) = cache.release_with(cfg.router_port, &self.1, &lease, usage) {
+            eprintln!("[earendel-engine] {line}");
+        }
     }
 }
 
@@ -4313,6 +4311,7 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
     }
     let mut body = req.body.clone();
     let mut id = None;
+    let mut generation = None;
     if let Ok(mut v) = serde_json::from_slice::<Value>(&req.body) {
         if let Some(name) = v["model"].as_str().map(str::to_string) {
             match model(inner, &name) {
@@ -4330,6 +4329,9 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
                         }
                     }
                     body = v.to_string().into_bytes();
+                    if generates {
+                        generation = Some(v);
+                    }
                 }
                 Err(resp) => return resp,
             }
@@ -4339,6 +4341,27 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
         Ok(g) => g,
         Err(why) => return Response::error(503, &why),
     };
+    // OpenAI callers share the same single slot as Ollama chats. Reserve it before the
+    // upstream POST, and release it only after its final frame (including for a streamed reply).
+    let mut slot_guard = SlotGuard(None, id.clone().unwrap_or_default());
+    if let (Some(request), Some(model), Some(cache)) = (generation, &id, &inner.cfg.slots) {
+        if cache.slots(model) == 1 {
+            let shape = if req.path() == "/v1/completions" {
+                json!({"messages":[{"role":"user","content":request["prompt"]}],"tools":"raw_completion"})
+            } else {
+                request
+            };
+            let connected = || !req.peer.as_deref().is_some_and(http::gone);
+            let lease = cache.acquire_turn(inner.cfg.router_port, model, &shape, &connected, Duration::MAX, slots::Turn::default());
+            if let Some(lease) = lease {
+                if lease.slot.is_none() {
+                    return Response::error(499, "the caller went away");
+                }
+                slot_guard.0 = Some((cache.clone(), lease));
+            }
+        }
+    }
+    let mut usage = slots::Usage::default();
     let sent = match router_send(inner, &req.method, &req.target, (!body.is_empty()).then_some(&body[..])) {
         Ok(s) => s,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
@@ -4360,6 +4383,11 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
     let status = up.status;
     if !ctype.contains("event-stream") {
         let b = up.read_all().unwrap_or_default();
+        if status == 200 {
+            if let Ok(value) = serde_json::from_slice::<Value>(&b) {
+                slot_guard.finish(&inner.cfg, slots::Usage::of(&value));
+            }
+        }
         drop(watch);
         drop(guard);
         return Response::raw(status, &ctype, b);
@@ -4396,17 +4424,19 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
                 let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
                 return Response::error(500, &msg);
             }
+            usage = usage.merge(slots::Usage::of(&v));
             gathered.push(&v);
         }
         drop(watch);
-        drop(guard);
         if !gathered.answered() {
             return Response::error(500, "llama-server answered with no answer in it (no choices)");
         }
+        slot_guard.finish(&inner.cfg, usage);
         return Response::json(status, &gathered.response());
     }
     // Held while the answer streams (audit 2026-11-29: let go here, the model counted idle).
     let guard = guard.map(|g| g.hold(inner.clone()));
+    let inner = inner.clone();
     let mut resp = Response::stream(
         &ctype,
         Box::new(move |out| {
@@ -4427,10 +4457,15 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
                     http::Ended::Running => {}
                 }
                 let Some(line) = read? else { return Ok(()) };
-                let progress = line
-                    .strip_prefix("data:")
-                    .and_then(|d| serde_json::from_str::<Value>(d.trim()).ok())
-                    .is_some_and(|v| crate::prewarm::progress_of(&v).is_some());
+                let data = line.strip_prefix("data:").map(str::trim);
+                if data == Some("[DONE]") && status == 200 {
+                    slot_guard.finish(&inner.cfg, usage);
+                }
+                let frame = data.and_then(|d| serde_json::from_str::<Value>(d).ok());
+                if let Some(frame) = &frame {
+                    usage = usage.merge(slots::Usage::of(frame));
+                }
+                let progress = frame.as_ref().is_some_and(|v| crate::prewarm::progress_of(v).is_some());
                 if progress {
                     after_progress = true;
                     continue;
@@ -4596,6 +4631,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/earendel/reading") => {
             // With the requests waiting for a busy slot: the host says so under a waiting answer.
             let mut v = inner.reading.value();
+            let waiting = inner.cfg.slots.as_ref().map(|c| c.waiting()).unwrap_or_default();
+            if !waiting.is_empty() {
+                v["waiting"] = json!(waiting);
+            }
             let queued = inner.cfg.slots.as_ref().map(|c| c.queued_ms()).unwrap_or_default();
             if !queued.is_empty() {
                 v["queued_ms"] = json!(queued);

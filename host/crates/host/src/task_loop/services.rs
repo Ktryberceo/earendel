@@ -324,7 +324,8 @@ impl RouteModel for NativeRouteModel {
         // which answers in turn or with the model it holds (founder, 2026-11-29: routed by its words
         // alone while a job ran, a request to make a PDF went down the chat path in 1 ms, «the model
         // did not choose in time»). A busy engine is waited for (chat_agent::first_action_busy).
-        let mut stream = crate::chat_agent::OllamaHttp::new(&url).probing_router();
+        let turn = body["assistant_message_id"].as_str().filter(|id| !id.is_empty()).or_else(|| body["id"].as_str());
+        let mut stream = crate::chat_agent::OllamaHttp::new(&url).probing_router().for_turn(turn);
         let file = super::state::lock(&host.routes_file).clone();
         let mut routes = host.routes();
         let result = crate::chat_agent::route_request(body, project_mode, history, None, &mut routes, file.as_deref(), &mut stream);

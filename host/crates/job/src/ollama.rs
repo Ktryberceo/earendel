@@ -469,10 +469,10 @@ pub const ENGINE_SILENCE_S: f64 = 600.0;
 impl ChatTurn {
     /// The request body, byte for byte `json.dumps(body, ensure_ascii=False).encode()`.
     pub fn request(&self) -> Vec<u8> {
-        self.request_with_budget(None)
+        self.request_with_budget(None, None)
     }
 
-    fn request_with_budget(&self, budget: Option<u32>) -> Vec<u8> {
+    fn request_with_budget(&self, budget: Option<u32>, chat: Option<&str>) -> Vec<u8> {
         let mut options = Map::new();
         options.insert("num_ctx".into(), if py::truthy(&self.num_ctx) { self.num_ctx.clone() } else { self.actor_num_ctx.clone() });
         options.insert("num_predict".into(), self.num_predict.clone());
@@ -484,6 +484,9 @@ impl ChatTurn {
         body.insert("messages".into(), self.messages.clone());
         body.insert("tools".into(), self.tools.clone());
         body.insert(JOB_MARK.into(), json!(true));
+        if let Some(chat) = chat.filter(|id| !id.is_empty()) {
+            body.insert("earendel_job_chat".into(), json!(chat));
+        }
         body.insert("stream".into(), json!(true));
         body.insert("think".into(), self.think.clone());
         if let Some(tokens) = budget {
@@ -503,13 +506,13 @@ impl ChatTurn {
 /// One streamed `/api/chat` turn; only a complete `done:true` stream counts.
 /// Returns `(reply, metrics)` or the exception chat_turn raises.
 pub async fn chat_turn(t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>) -> Result<(Value, Map<String, Value>), Raised> {
-    chat_turn_with_budget(t, sink, cancel, None).await
+    chat_turn_with_budget(t, sink, cancel, None, None).await
 }
 
 pub(crate) async fn chat_turn_with_budget(
-    t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>, budget: Option<u32>,
+    t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>, budget: Option<u32>, chat: Option<&str>,
 ) -> Result<(Value, Map<String, Value>), Raised> {
-    let request = t.request_with_budget(budget);
+    let request = t.request_with_budget(budget, chat);
     let started = Instant::now();
     let mut lines = ChatStream::new(&t.model, t.think_budget, t.max_plan_bytes);
     // A turn offered no tool writes its delivery as text (a direct page, a brief's JSON): only its
@@ -1265,6 +1268,15 @@ mod tests {
 
     fn never() -> impl Future<Output = ()> {
         std::future::pending()
+    }
+
+    #[test]
+    fn a_job_turn_identifies_its_chat_to_the_engine() {
+        let turn = turn(1, 1.0);
+        let tagged: Value = serde_json::from_slice(&turn.request_with_budget(None, Some("chat-X"))).unwrap();
+        assert_eq!(tagged["earendel_job_chat"], "chat-X");
+        let unbound: Value = serde_json::from_slice(&turn.request()).unwrap();
+        assert!(unbound.get("earendel_job_chat").is_none());
     }
 
     #[test]

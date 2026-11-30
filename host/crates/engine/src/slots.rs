@@ -350,11 +350,35 @@ struct Saved {
     load: Option<String>,
 }
 
+/// Attribution kept inside the engine while it arbitrates a slot.
+#[derive(Default, Clone)]
+pub(crate) struct Turn {
+    pub job: bool,
+    pub chat: Option<String>,
+    pub message: Option<String>,
+}
+
+struct Active {
+    turn: Turn,
+    invalidated: bool,
+}
+
+struct Waiter {
+    ticket: u64,
+    since: std::time::Instant,
+    turn: Turn,
+}
+
+struct Wait<'a> {
+    connected: &'a dyn Fn() -> bool,
+    cap: Duration,
+    turn: Turn,
+}
+
 #[derive(Default)]
 struct State {
     /// What each model's slots hold now, as far as this process knows.
     holds: HashMap<String, HashMap<usize, String>>,
-    busy: HashMap<String, Vec<usize>>,
     slots: HashMap<String, usize>,
     /// Slots holding a long chat (or an anchor) not saved since its last answer.
     unsaved: HashMap<String, HashMap<usize, Unsaved>>,
@@ -369,8 +393,9 @@ struct State {
     /// ([`variables_change_start`]), probed once per load.
     early_variables: HashMap<String, bool>,
     /// Requests waiting for a slot of each model ([`SlotCache::acquire_request_waiting`]), by
-    /// ticket, first come first.
-    queue: HashMap<String, std::collections::VecDeque<(u64, std::time::Instant)>>,
+    /// ticket. Personal requests precede queued job steps on a single slot, FIFO within each group.
+    queue: HashMap<String, std::collections::VecDeque<Waiter>>,
+    active: HashMap<String, HashMap<usize, Active>>,
     next_ticket: u64,
 }
 
@@ -426,11 +451,15 @@ impl SlotCache {
     }
 
     /// Saves `slot` of `router_id` when it holds an unsaved chat; the log line, if any.
-    fn save_unsaved(&self, router_port: u16, router_id: &str, slot: usize) -> Option<String> {
+    fn save_unsaved(&self, router_port: u16, router_id: &str, slot: usize, switching: bool) -> Option<String> {
         let Unsaved { key, tokens, marks, topic, .. } = self.state().unsaved.get_mut(router_id)?.remove(&slot)?;
         let name = Self::file_name(router_id, &key);
         let on_disk = if self.dir.join(&name).is_file() { self.state().on_disk.get(&name).copied() } else { None };
-        if !worth_saving(tokens, on_disk) {
+        // On a rapid return the previous snapshot already supplies the prefix. Refresh it at
+        // most once per idle interval on switches. Restoring touches the .bin, never the .marks.
+        let recent = switching && on_disk.is_some() && std::fs::metadata(self.dir.join(marks_name(&name)))
+            .and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < self.idle);
+        if recent || !worth_saving(tokens, on_disk) {
             return None;
         }
         let outcome = slot_action(router_port, router_id, slot, "save", &name);
@@ -459,20 +488,28 @@ impl SlotCache {
     /// Before `router_id` is unloaded: every slot holding an unsaved chat is saved.
     pub fn save_all(&self, router_port: u16, router_id: &str) -> Vec<String> {
         let slots: Vec<usize> = self.state().unsaved.get(router_id).map(|m| m.keys().copied().collect()).unwrap_or_default();
-        slots.into_iter().filter_map(|s| self.save_unsaved(router_port, router_id, s)).collect()
+        slots.into_iter().filter_map(|s| self.save_unsaved(router_port, router_id, s, false)).collect()
     }
 
     /// Chats idle for longer than the cache's idle time are saved, while their slot is free.
     pub fn save_idle(&self, router_port: u16) -> Vec<String> {
-        let due: Vec<(String, usize)> = {
-            let st = self.state();
-            st.unsaved
-                .iter()
-                .flat_map(|(id, m)| m.iter().filter(|(_, u)| u.at.elapsed() >= self.idle).map(move |(s, _)| (id.clone(), *s)))
-                .filter(|(id, s)| !st.busy.get(id).is_some_and(|b| b.contains(s)))
-                .collect()
-        };
-        due.into_iter().filter_map(|(id, s)| self.save_unsaved(router_port, &id, s)).collect()
+        let due: Vec<(String, usize)> = self.state().unsaved.iter()
+            .flat_map(|(id, slots)| slots.iter().filter(|(_, u)| u.at.elapsed() >= self.idle).map(move |(slot, _)| (id.clone(), *slot)))
+            .collect();
+        due.into_iter().filter_map(|(id, slot)| {
+            {
+                let mut st = self.state();
+                let still_due = st.unsaved.get(&id).and_then(|slots| slots.get(&slot)).is_some_and(|u| u.at.elapsed() >= self.idle);
+                if !still_due || st.active.get(&id).is_some_and(|m| m.contains_key(&slot)) || st.queue.get(&id).is_some_and(|q| !q.is_empty()) {
+                    return None;
+                }
+                // Reserve only the slot being saved. Other models may start immediately.
+                st.active.entry(id.clone()).or_default().insert(slot, Active { turn: Turn::default(), invalidated: false });
+            }
+            let line = self.save_unsaved(router_port, &id, slot, false);
+            self.finished(&mut self.state(), &id, slot);
+            line
+        }).collect()
     }
 
     pub fn dir(&self) -> &Path {
@@ -553,12 +590,35 @@ impl SlotCache {
     /// read 17,656 tokens again. Waiting here, the chat the slot holds is saved before the question
     /// takes it. Waiting requests take a slot in the order they came: the job's next turn, a few
     /// milliseconds after its answer, does not pass a question that waited the whole turn. A lease
-    /// with no slot when the wait ends (the caller left, the cap) goes as before.
+    /// without a slot indicates that the caller left or this caller-supplied cap expired.
     pub fn acquire_request_waiting(&self, router_port: u16, router_id: &str, request: &Value, keep_waiting: &dyn Fn() -> bool, cap: Duration) -> Option<Lease> {
-        request["messages"].as_array()?.iter().find(|m| m["role"] == "user")?;
+        self.acquire_turn(router_port, router_id, request, keep_waiting, cap, Turn::default())
+    }
+
+    /// Wait before changing the slot, including requests with no user message (a system-only
+    /// classifier, for example). Their full prompt identifies their snapshot.
+    pub(crate) fn acquire_turn(&self, router_port: u16, router_id: &str, request: &Value, connected: &dyn Fn() -> bool, cap: Duration, turn: Turn) -> Option<Lease> {
         let variables = self.variables_in_start(router_port, router_id, request);
-        let key = prefix_key_with(router_id, request, variables)?;
-        Some(self.take_with(router_port, router_id, &key, Shape::of_with(router_id, request, variables), Some((keep_waiting, cap))))
+        let shape = Shape::of_with(router_id, request, variables);
+        let key = prefix_key_with(router_id, request, variables).or_else(|| shape.marks.last().cloned())?;
+        Some(self.take_with(router_port, router_id, &key, shape, Some(Wait { connected, cap, turn })))
+    }
+
+    /// The holder of the single slot and the message waiting for it, without prompt text.
+    pub fn waiting(&self) -> Vec<Value> {
+        let st = self.state();
+        let mut rows = vec![];
+        for (model, queue) in &st.queue {
+            if st.slots.get(model).copied().unwrap_or(1) != 1 {
+                continue;
+            }
+            let Some(holder) = st.active.get(model).and_then(|m| m.get(&0)) else { continue };
+            for waiter in queue {
+                rows.push(json!({"model":model, "turn":waiter.turn.message, "reason":if holder.turn.job { "job_step" } else { "chat_turn" },
+                    "chat":holder.turn.chat, "elapsed_ms":waiter.since.elapsed().as_millis() as u64}));
+            }
+        }
+        rows
     }
 
     /// Requests of `router_id` waiting for a free slot now.
@@ -569,44 +629,47 @@ impl SlotCache {
     /// How long each request of every model has waited for a free slot, in ms (`/earendel/reading`'s
     /// `queued_ms`): the host matches an answer's own wait with one of them.
     pub fn queued_ms(&self) -> Vec<u64> {
-        self.state().queue.values().flatten().map(|(_, at)| at.elapsed().as_millis() as u64).collect()
+        self.state().queue.values().flatten().map(|w| w.since.elapsed().as_millis() as u64).collect()
     }
 
     /// A free slot for `key`, marked busy; with `wait`, the request queues for one (see
     /// [`acquire_request_waiting`](Self::acquire_request_waiting)).
-    fn choose(&self, router_id: &str, key: &str, wait: Option<(&dyn Fn() -> bool, Duration)>) -> Option<Pick> {
-        let free = |st: &mut State| {
+    fn choose(&self, router_id: &str, key: &str, wait: Option<Wait<'_>>) -> Option<Pick> {
+        let free = |st: &mut State, turn: &Turn| {
             let n = st.slots.get(router_id).copied().unwrap_or(1);
             let holds = st.holds.get(router_id).cloned().unwrap_or_default();
-            let busy = st.busy.get(router_id).cloned().unwrap_or_default();
+            let busy: Vec<usize> = st.active.get(router_id).into_iter().flat_map(|slots| slots.keys().copied()).collect();
             let chosen = pick(n, &holds, &busy, key);
             if let Some(p) = chosen {
-                st.busy.entry(router_id.into()).or_default().push(p.slot);
+                st.active.entry(router_id.into()).or_default().insert(p.slot, Active { turn: turn.clone(), invalidated: false });
             }
             chosen
         };
         let mut st = self.state();
-        let Some((keep_waiting, cap)) = wait else { return free(&mut st) };
+        let Some(wait) = wait else { return free(&mut st, &Turn::default()) };
         if st.queue.get(router_id).is_none_or(|q| q.is_empty()) {
-            if let Some(p) = free(&mut st) {
+            if let Some(p) = free(&mut st, &wait.turn) {
                 return Some(p);
             }
         }
         let ticket = st.next_ticket;
         st.next_ticket += 1;
         let since = std::time::Instant::now();
-        st.queue.entry(router_id.into()).or_default().push_back((ticket, since));
+        let single = st.slots.get(router_id).copied().unwrap_or(1) == 1;
+        let queue = st.queue.entry(router_id.into()).or_default();
+        let position = if single && !wait.turn.job { queue.iter().position(|w| w.turn.job) } else { None };
+        queue.insert(position.unwrap_or(queue.len()), Waiter { ticket, since, turn: wait.turn.clone() });
         loop {
             // A caller that left takes no slot: nothing saved for a request never sent.
-            if since.elapsed() >= cap || !keep_waiting() {
+            if since.elapsed() >= wait.cap || !(wait.connected)() {
                 if let Some(q) = st.queue.get_mut(router_id) {
-                    q.retain(|(t, _)| *t != ticket);
+                    q.retain(|w| w.ticket != ticket);
                 }
                 self.freed.notify_all();
                 return None;
             }
-            if st.queue.get(router_id).and_then(|q| q.front()).map(|(t, _)| *t) == Some(ticket) {
-                if let Some(p) = free(&mut st) {
+            if st.queue.get(router_id).and_then(|q| q.front()).map(|w| w.ticket) == Some(ticket) {
+                if let Some(p) = free(&mut st, &wait.turn) {
                     st.queue.get_mut(router_id).map(|q| q.pop_front());
                     // The next in line may find another free slot.
                     self.freed.notify_all();
@@ -621,7 +684,7 @@ impl SlotCache {
         self.take_with(router_port, router_id, key, shape, None)
     }
 
-    fn take_with(&self, router_port: u16, router_id: &str, key: &str, shape: Shape, wait: Option<(&dyn Fn() -> bool, Duration)>) -> Lease {
+    fn take_with(&self, router_port: u16, router_id: &str, key: &str, shape: Shape, wait: Option<Wait<'_>>) -> Lease {
         let started = std::time::Instant::now();
         let chosen = self.choose(router_id, key, wait);
         let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None, shape, held: None, started, warm: false } };
@@ -653,10 +716,16 @@ impl SlotCache {
             starts_here
         };
         if !chosen.holds_key && !unsaved_here && !warm_start {
-            // The chat the slot holds now is saved before this one replaces it.
-            note = self.save_unsaved(router_port, router_id, chosen.slot);
+            // Refresh the incoming file's LRU position before saving the outgoing chat. At
+            // the folder limit, pruning must not evict the very file we are about to restore.
             let name = Self::file_name(router_id, key);
+            touch(&self.dir.join(&name));
+            note = self.save_unsaved(router_port, router_id, chosen.slot, true);
             let fits = self.saved(router_id).iter().find(|f| f.name == name).is_none_or(|f| self.fits(router_id, f));
+            if !fits {
+                // A previous load's snapshot cannot spare a write of this load's first prefix.
+                self.state().on_disk.remove(&name);
+            }
             if self.dir.join(&name).is_file() && fits {
                 let outcome = self.restore(router_port, router_id, chosen.slot, &name);
                 if let Ok(text) = &outcome {
@@ -712,6 +781,13 @@ impl SlotCache {
         Some(lease)
     }
 
+    /// Free the reservation even when a concurrent load discarded this turn's KV contents.
+    fn finished(&self, st: &mut State, id: &str, slot: usize) -> bool {
+        let active = st.active.get_mut(id).and_then(|m| m.remove(&slot));
+        self.freed.notify_all();
+        active.is_some_and(|a| !a.invalidated)
+    }
+
     /// After an answer: the slot holds this chat and is free again. A long chat is marked unsaved:
     /// it is written only when needed (see the module docs), never here.
     pub fn release(&self, router_port: u16, router_id: &str, lease: &Lease, prompt_tokens: i64) -> Option<String> {
@@ -733,13 +809,13 @@ impl SlotCache {
         let prompt_tokens = usage.prompt;
         let anchor = prompt_tokens < self.min_tokens && prompt_tokens >= ANCHOR_TOKENS && self.needs_anchor(router_id, &lease.shape);
         let mut st = self.state();
+        if !self.finished(&mut st, router_id, slot) {
+            return line;
+        }
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
         let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: prompt_tokens, warm: lease.warm };
         st.held.entry(router_id.into()).or_default().insert(slot, held);
-        if let Some(busy) = st.busy.get_mut(router_id) {
-            busy.retain(|s| *s != slot);
-        }
-        self.freed.notify_all();
+
         let unsaved = st.unsaved.entry(router_id.into()).or_default();
         if prompt_tokens >= self.min_tokens {
             unsaved.insert(slot, Unsaved::of(&lease.key, prompt_tokens, &lease.shape));
@@ -762,10 +838,9 @@ impl SlotCache {
     /// written when needed like an answered one.
     fn keep_cut(&self, router_id: &str, slot: usize, lease: &Lease) {
         let mut st = self.state();
-        if let Some(busy) = st.busy.get_mut(router_id) {
-            busy.retain(|s| *s != slot);
+        if !self.finished(&mut st, router_id, slot) {
+            return;
         }
-        self.freed.notify_all();
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
         let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: 0, warm: lease.warm };
         st.held.entry(router_id.into()).or_default().insert(slot, held);
@@ -783,10 +858,9 @@ impl SlotCache {
             return self.keep_cut(router_id, slot, lease);
         }
         let mut st = self.state();
-        if let Some(busy) = st.busy.get_mut(router_id) {
-            busy.retain(|s| *s != slot);
+        if !self.finished(&mut st, router_id, slot) {
+            return;
         }
-        self.freed.notify_all();
         if let Some(holds) = st.holds.get_mut(router_id) {
             holds.remove(&slot);
         }
@@ -800,7 +874,11 @@ impl SlotCache {
         let mut st = self.state();
         st.holds.remove(router_id);
         st.held.remove(router_id);
-        st.busy.remove(router_id);
+        // A preload may be requested while a turn is answering. Losing the cached state
+        // does not release that request's hold on the upstream slot.
+        for active in st.active.get_mut(router_id).into_iter().flat_map(|m| m.values_mut()) {
+            active.invalidated = true;
+        }
         st.unsaved.remove(router_id);
         self.freed.notify_all();
     }
@@ -810,7 +888,7 @@ impl SlotCache {
     /// slot is trusted to hold a chat any more; the next turn of each restores its file, if any.
     fn slotless_ran(&self, router_id: &str) {
         let mut st = self.state();
-        let busy = st.busy.get(router_id).cloned().unwrap_or_default();
+        let busy: Vec<usize> = st.active.get(router_id).into_iter().flat_map(|slots| slots.keys().copied()).collect();
         if let Some(m) = st.holds.get_mut(router_id) {
             m.retain(|s, _| busy.contains(s));
         }

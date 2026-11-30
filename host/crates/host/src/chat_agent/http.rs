@@ -31,18 +31,25 @@ pub struct OllamaHttp {
     base: String,
     reader: Option<(BufReader<TcpStream>, Body)>,
     probe_router: bool,
+    turn: Option<String>,
 }
 
 impl OllamaHttp {
     /// `OLLAMA_URL` with trailing slashes removed (the module constant).
     pub fn new(base: &str) -> OllamaHttp {
-        OllamaHttp { base: base.trim_end_matches('/').to_string(), reader: None, probe_router: false }
+        OllamaHttp { base: base.trim_end_matches('/').to_string(), reader: None, probe_router: false, turn: None }
     }
 
     /// [`ModelStream::router_away`] and [`ModelStream::router_thinks`] ask the engine's `/api/ps`
     /// (the chat's routes).
     pub fn probing_router(mut self) -> OllamaHttp {
         self.probe_router = true;
+        self
+    }
+
+    /// Identify the queued classifier as part of this answer when the host polls the engine.
+    pub fn for_turn(mut self, turn: Option<&str>) -> OllamaHttp {
+        self.turn = turn.filter(|id| !id.is_empty()).map(str::to_owned);
         self
     }
 }
@@ -299,6 +306,11 @@ fn strip_bytes(line: &[u8]) -> &[u8] {
 
 impl ModelStream for OllamaHttp {
     fn start(&mut self, payload: &Value, timeout: f64) -> Result<(), StreamError> {
+        if let Some(turn) = &self.turn {
+            let mut tagged = payload.clone();
+            tagged["options"]["earendel_wait_turn"] = Value::String(turn.clone());
+            return self.open(&tagged, timeout);
+        }
         self.open(payload, timeout)
     }
 

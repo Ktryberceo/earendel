@@ -201,7 +201,13 @@ pub fn status_line(live: &Value) -> String {
         };
     }
     // Waiting for a model busy with another request (a job's turn writing, another chat).
-    if truthy(get(live, "queued")) && get(live, "reading").is_null() {
+    if let Some(chat) = get(live, "queued_job_chat").as_str() {
+        text = if en {
+            format!("Arc is finishing a job step in chat {chat}, then it will answer here")
+        } else {
+            format!("Arc sta finendo un passo del lavoro nella chat {chat}, poi risponde qui")
+        };
+    } else if truthy(get(live, "queued")) && get(live, "reading").is_null() {
         text = say(
             "Arc sta finendo un passo di un altro lavoro (un progetto o un'altra chat): la risposta parte appena finisce",
             "Arc is finishing a step of other work (a project or another chat): this answer starts as soon as it ends",
@@ -295,14 +301,27 @@ pub const QUEUED_AFTER_MS: i64 = 15_000;
 
 /// `reading`'s `queued_ms` (how long each request has waited for a busy slot of the engine) on a chat
 /// answer still waiting for its first text: the status line says Arc is finishing other work. The
-/// engine names no chat: the answer is taken as queued when one wait began within
+/// engine identifies a waiting message and the job holding its slot. For older engines,
+/// the answer is taken as queued when one wait began within
 /// [`QUEUED_AFTER_MS`] of the answer's own start. A job's next turn queued behind a question that
 /// is being answered began much later than that question, so the question's line stays as it was.
 pub fn with_queue(live: &mut Value, reading: &Value) {
-    let waiting = matches!(get(live, "phase").as_str(), Some("inoltro" | "attesa")) && get(live, "developer_progress").is_null();
+    let waiting = matches!(get(live, "phase").as_str(), Some("instradamento" | "inoltro" | "attesa")) && get(live, "developer_progress").is_null();
+    if !waiting {
+        return;
+    }
+    if let (Some(id), Some(rows)) = (live["message_id"].as_str(), reading["waiting"].as_array()) {
+        if let Some(row) = rows.iter().find(|r| r["turn"].as_str() == Some(id)) {
+            live["queued"] = json!(true);
+            if row["reason"] == "job_step" {
+                live["queued_job_chat"] = row["chat"].clone();
+            }
+        }
+        return;
+    }
     let Some(elapsed) = get(live, "elapsed_ms").as_i64() else { return };
     let mine = get(reading, "queued_ms").as_array().into_iter().flatten().filter_map(Value::as_i64).any(|age| (-2_000..=QUEUED_AFTER_MS).contains(&(elapsed - age)));
-    if waiting && mine {
+    if mine {
         live["queued"] = json!(true);
     }
 }
@@ -362,6 +381,7 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
         }
         let mut live = progress_of(&turn, now, progress);
         with_reading(&mut live, &reading_for(reading, &auth, waiting, super::prewarm::started_by));
+        live["message_id"] = json!(key);
         with_queue(&mut live, reading);
         let line = status_line(&live);
         put(key, if line.is_empty() { None } else { Some((chat_id, auth, line)) });
@@ -396,6 +416,7 @@ pub fn keep_engine_waits(host: &Host, now: f64, reading: &Value) {
         if !held && !waits {
             continue;
         }
+        live["message_id"] = json!(id);
         with_queue(&mut live, reading);
         let mine = if waits { reading_for(reading, get(&data, "auth"), waiting, super::prewarm::started_by) } else { json!({}) };
         earendel_core::reasoning::engine_holds(&mut data, &mine, get(&live, "queued") == &json!(true), held, now);

@@ -2191,3 +2191,13 @@ fn test_reasoning_that_keeps_streaming_is_not_cut_at_the_limit() {
     assert!(monotonic() - started > 0.3, "it ran past the first limit");
     assert_ne!(turn.get("outcome"), json!("scaduta"), "{:?}", turn.get("outcome"));
 }
+
+#[test]
+fn a_waiting_message_names_the_job_chat_even_while_its_prompt_is_read() {
+    use super::handle::{status_line, with_queue};
+    let mut live = json!({"kind":"routing","phase":"instradamento","message_id":"m2","elapsed_ms":31000,"reading":{"total":40000,"processed":3000}});
+    with_queue(&mut live, &json!({"waiting":[{"turn":"m1","chat":"other","reason":"job_step"},
+        {"turn":"m2","chat":"chat-X","reason":"job_step"}]}));
+    assert!(status_line(&live).contains("chat-X"));
+    assert!(!status_line(&live).contains("other"));
+}
