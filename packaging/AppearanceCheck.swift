@@ -456,6 +456,16 @@ enum AppearanceCheck {
         expect(!shown("thinkHead") && !shown("groupHead") && !shown("j-0-0-tc") && !shown("thinkHeadBody") && shown("answer"), "native chat shows the answer and keeps the steps in the panel")
         _ = run(done + ".click(); 'ok'")
         expect(shown("thinkHeadBody") && !shown("j-0-0-tc"), "the thought's line opens that thought in place")
+        // Open WebUI's streaming caret (ResponseMessage.svelte: a pulsing <span> alone in a row of the
+        // content) stood on its own line above the live line (live 2026-11-30): hidden while that line shows.
+        _ = run("""
+        (function(){ var m = document.createElement('div'); m.id = 'message-m9';
+          m.innerHTML = '<div class="chat-assistant"><div id="response-content-container"><p id="caretText">Hi</p><div id="caretRow" class="text-[0.9375rem] leading-relaxed"><span class="inline-block w-[0.125rem] h-3.5 bg-gray-400 ml-0.5 animate-pulse align-text-bottom"></span></div></div><a id="caretLive" class="earendel-live-line"><span class="words">Thinking…</span></a></div>';
+          document.getElementById('messages-container').appendChild(m); return 'ok'; })()
+        """)
+        expect(!shown("caretRow") && shown("caretText") && shown("caretLive"), "no stray caret above the live line")
+        _ = run("document.getElementById('caretLive').remove(); 'ok'")
+        expect(shown("caretRow"), "Open WebUI's caret as it is when no live line shows")
     }
 
     /// The page in Impostazioni: every indexed row is on it, the controls save and apply at once.

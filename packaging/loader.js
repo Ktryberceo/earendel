@@ -2696,6 +2696,9 @@
       "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning > button{display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning:not(.earendel-reasoning-open) > :not(button){display:none!important}",
       "html[data-earendel-panels=right] .chat-assistant:has(.earendel-live-line) :has(> .status-description){display:none!important}",
+      // Open WebUI's streaming caret (ResponseMessage.svelte: a pulsing <span> alone in a row) stood on a
+      // line of its own above the live line (live 2026-11-30): the live line says Arc is working.
+      ".chat-assistant:has(.earendel-live-line) #response-content-container > div:has(> span.animate-pulse:only-child){display:none!important}",
       ".earendel-thought,.earendel-live-line{display:flex;align-items:center;gap:6px;max-width:100%;padding:2px 0;border:0;background:transparent;color:rgb(107 114 128);font:inherit;font-size:.9375rem;text-align:left;cursor:pointer}",
       ".earendel-thought .words,.earendel-live-line .words{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;color:inherit;text-decoration:none}",
       ".earendel-thought .chevron,.earendel-live-line .chevron{flex:none;opacity:.7}",
