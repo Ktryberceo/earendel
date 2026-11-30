@@ -437,6 +437,7 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
         "detail": line,
         "checks": checks,
         "elapsed_ms": get(live, "elapsed_ms"),
+        "message_id": get(live, "message_id"),
         // The turn's language (its request's), for the words the page writes itself.
         "english": get(live, "english").as_bool().unwrap_or_else(crate::language::english),
     })

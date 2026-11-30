@@ -2269,3 +2269,21 @@ fn plain_chat_tool_reaches_the_compact_status_line_until_its_output_arrives() {
     }
     crate::language::FORCED.with(|f| f.set(None));
 }
+
+#[test]
+fn plain_chat_request_language_reaches_its_own_page_message() {
+    let (host, _, _) = fixture(|_| ok(200, b"{}"));
+    run(&host, async {
+        for (request, english) in [("Please search the web for a recipe", true), ("Cerca sul web una ricetta per me", false)] {
+            let raw = super::view::dumps(&json!({"id":"asst", "chat_id":"chat", "messages":[{"role":"user","content":request}]}));
+            single_forward(&host, &raw, || async {
+                let turn = host.active_get("asst").unwrap();
+                let live = super::handle::progress_of(&lock(&turn.data), monotonic(), None);
+                let stack = super::workspace::stack_payload(None, &live);
+                assert_eq!(stack["english"], english);
+                assert_eq!(stack["message_id"], "asst");
+                ok(200, b"{}")
+            }, None, false, None).await.unwrap();
+        }
+    });
+}

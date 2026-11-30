@@ -58,7 +58,7 @@ fn or_empty(v: &Value) -> Value {
 
 /// `reasoning.progress_of(turn, now)`
 pub fn progress_of(turn: &Value, now: f64, developer_progress: Option<Value>) -> Value {
-    // A job's turn carries its request's language (run_owned): what it shows is said in it.
+    // The turn carries its request’s language, including when a chat tool runs.
     match get(turn, "english").as_bool() {
         Some(english) => earendel_i18n::in_language(english, || progress_now(turn, now, developer_progress)),
         None => progress_now(turn, now, developer_progress),
@@ -79,6 +79,8 @@ fn progress_now(turn: &Value, now: f64, developer_progress: Option<Value>) -> Va
             ("strumento", Some("fetch_url")) => crate::language::pick("Leggo la pagina…", "Reading the page…"),
             ("strumento", Some("search_web")) => crate::language::pick("Cerco in rete…", "Searching the web…"),
             ("strumento", Some("write_file")) => crate::language::pick("Scrivo il file…", "Writing the file…"),
+            ("strumento", Some("search_document" | "view_file")) => crate::language::pick("Leggo l’allegato…", "Reading the attachment…"),
+            ("strumento", Some("query_table")) => crate::language::pick("Interrogo la tabella…", "Querying the table…"),
             _ => file.unwrap_or_else(|| phase_label(phase_text)),
         }
     };
@@ -97,6 +99,9 @@ fn progress_now(turn: &Value, now: f64, developer_progress: Option<Value>) -> Va
     out.insert("notice".into(), notice);
     out.insert("elapsed_ms".into(), json!((((now - started) * 1000.0).trunc() as i64).max(0)));
     out.insert("limit_s".into(), json!(limit_s));
+    if let Some(id) = get(turn, "message_id").as_str() {
+        out.insert("message_id".into(), json!(id));
+    }
     if let Some(english) = get(turn, "english").as_bool() {
         out.insert("english".into(), json!(english));
     }
