@@ -351,7 +351,7 @@ enum QuickEntrySendResult: Equatable {
     case failed(String)
 
     static func from(_ answer: Any?, error: Error?) -> QuickEntrySendResult {
-        if error != nil { return .failed(L("La chat non ha risposto. Il testo è ancora qui: riprova.")) }
+        if error != nil || answer as? String == "offline" { return .failed(L("La chat non ha risposto. Il testo è ancora qui: riprova.")) }
         switch answer as? String {
         case "sent": return .sent
         case "draft": return .failed(L("Nella sessione c’è già un testo non inviato: non l’ho toccato. Il testo è ancora qui."))
@@ -380,12 +380,22 @@ enum QuickEntrySend {
     static let script = """
     const quietLimit = typeof quietMs === 'number' ? quietMs : 60000;
     const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-    let idle = 0;
+    let idle = 0, missed = 0, nextProbe = Date.now() + 5000;
     const wait = async (ms) => {
       const from = Date.now();
       await sleep(ms);
       const busy = document.readyState !== 'complete' || (window.__earendelPending || 0) > 0;
-      if (!busy) idle += Date.now() - from;
+      if (!busy) {
+        idle += Date.now() - from;
+        missed = 0;
+      } else if (Date.now() >= nextProbe) {
+        // A pending page request can outlive the local chat. Probe the chat independently.
+        try {
+          const response = await fetch('/api/config', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+          missed = response.status >= 500 ? missed + 1 : 0;
+        } catch (_) { missed++; }
+        nextProbe = Date.now() + 5000;
+      }
     };
     const wanted = chat ? '/c/' + chat : '/';
     let input = null;
@@ -394,6 +404,7 @@ enum QuickEntrySend {
       if (location.pathname === wanted && input) break;
       input = null;
       await wait(150);
+      if (missed >= 2) return 'offline';
     }
     if (!input) return 'not-ready';
     await sleep(300);
@@ -414,6 +425,7 @@ enum QuickEntrySend {
       if (button && !button.disabled) { button.click(); return 'sent'; }
       if (document.getElementById('stop-response-button')) return 'busy';
       await wait(150);
+      if (missed >= 2) return 'offline';
     }
     return 'not-ready';
     """
@@ -573,6 +585,15 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
         field.isEnabled = false
         send.isEnabled = false
         show(L("Invio…"))
+        let started = ProcessInfo.processInfo.systemUptime
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self, self.sending, self.attempt == mine else {
+                timer.invalidate()
+                return
+            }
+            let elapsed = Int(ProcessInfo.processInfo.systemUptime - started)
+            self.show(L("Attendo la chat per inviare il testo (\(elapsed) s)."))
+        }
         onSend(text, destination) { [weak self] result in
             guard let self, mine == self.attempt else { return }
             self.finished(result, destination)

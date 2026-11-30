@@ -120,12 +120,16 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
     if let Ok(mut f) = std::fs::File::open(&part) {
         let mut buf = vec![0u8; 1 << 20];
         loop {
+            if stop.load(Ordering::SeqCst) {
+                return Err("annullato".into());
+            }
             let n = f.read(&mut buf).map_err(|e| e.to_string())?;
             if n == 0 {
                 break;
             }
             hasher.update(&buf[..n]);
             have += n as u64;
+            progress(have);
         }
     }
     if have > size {

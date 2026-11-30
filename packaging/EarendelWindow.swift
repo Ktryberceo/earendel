@@ -2771,6 +2771,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
     let stopNotYet = L("Il lavoro di Arc non si è ancora fermato. Premi di nuovo il pulsante per fermarlo.")
     let stopFailedNote = L("Non sono riuscito a fermare il lavoro di Arc: \("{reason}") Premi di nuovo il pulsante per riprovare.")
     let stopUnconfirmed = L("il lavoro non ha confermato l’arresto.")
+    let statusUnanswered = L("Il servizio non risponde. Riprova tra qualche secondo.")
     let stopUnanswered = L("il servizio di Earendel non ha risposto.")
     let stopRefusedStatus = L("la chat ha rifiutato la richiesta (errore \("{status}")).")
     let source = """
@@ -2819,7 +2820,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       // (its classes and icon, in the same place); no composer, no Stop (Giuseppe, 2026-11-05: the
       // floating red pill was detached from the composer and styled outside the theme).
       (function() {
-        let button = null, chat = null, stopping = null, failed = null, misses = 0;
+        let button = null, chat = null, stopping = null, failed = null, misses = 0, polling = null;
         // The note: its element, the chat it speaks of, and the chat whose stop the host accepted.
         let note = null, noteChat = null, accepted = null;
         const say = function(text, target, kind) {
@@ -2875,7 +2876,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
               if (chat === target) show(true);
               setTimeout(function() { if (failed === target) { failed = null; if (chat === target) show(true); } }, 8000);
             };
-            window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', headers: {
+            window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', signal: AbortSignal.timeout(15000), headers: {
               'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
             }, body: '{}'}).then(r => {
               if (!r.ok && stopping === target) stopping = null;
@@ -2941,13 +2942,18 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         const poll = function() {
           const id = openChat();
           if (noteChat !== null && noteChat !== id) say('', null);
-          if (!id) { chat = null; show(false); return; }
+          if (!id) { polling = null; chat = null; show(false); return; }
+          if (polling && polling.id === id) return;
+          const probe = {id};
+          polling = probe;
           // One slow or failed answer keeps what the window last knew; three in a row, or another
           // chat open, and no Stop is offered for a job the window cannot see.
-          originalFetch('/earendel/running', {headers: login()})
+          originalFetch('/earendel/running', {headers: login(), signal: AbortSignal.timeout(5000)})
             .then(r => { if (!r.ok) throw new Error('running ' + r.status); return r.json(); })
             .then(v => {
+              if (polling !== probe || openChat() !== id) return;
               misses = 0;
+              if (noteChat === id && note?.textContent === '\(jsString(statusUnanswered))') say('', null);
               const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
               chat = running ? id : null;
               if (stopping !== null && stopping !== id) stopping = null;
@@ -2962,9 +2968,11 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
               show(running);
             })
             .catch(() => {
+              if (polling !== probe || openChat() !== id) return;
               misses += 1;
+              if (misses >= 3 && chat === id) say('\(jsString(statusUnanswered))', id, 'error');
               if (misses >= 3 || chat !== id) { chat = null; show(false); }
-            });
+            }).finally(() => { if (polling === probe) polling = null; });
         };
         setInterval(poll, 2000);
         // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.

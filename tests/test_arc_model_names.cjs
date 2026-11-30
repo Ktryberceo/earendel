@@ -31,15 +31,18 @@ class Response {
 function load(status) {
   const calls = [];
   const window = {
-    fetch(input) {
+    fetch(input, options) {
       const url = typeof input === 'string' ? input : input.url;
       calls.push(url);
+      if (url === '/earendel/status' && status === 'stalled') {
+        return new Promise((_, reject) => options.signal?.addEventListener('abort', () => reject(new Error('silent'))));
+      }
       if (url === '/earendel/status') return Promise.resolve(status ? new Response(JSON.stringify(status)) : new Response('{}', { status: 503 }));
       if (url === '/api/models') return Promise.resolve(new Response(JSON.stringify(MODELS)));
       return Promise.resolve(new Response('{}'));
     },
   };
-  vm.runInNewContext(section, { window, Response, URL, location: { origin: 'http://localhost:47322' }, localStorage: { getItem: () => 't' } });
+  vm.runInNewContext(section, { window, Response, URL, AbortSignal: {timeout: () => AbortSignal.timeout(1)}, location: { origin: 'http://localhost:47322' }, localStorage: { getItem: () => 't' } });
   return { window, calls };
 }
 
@@ -77,4 +80,13 @@ test('without the engine the names stay as stored', async () => {
   const { window } = load(null);
   const body = await (await window.fetch('/api/models')).json();
   assert.deepEqual(body.data.map((m) => m.name), ['Arc Light', 'Arc Heavy', 'Claude Haiku 5.5']);
+});
+
+test('a stalled engine status leaves the local model menu usable', async () => {
+  const { window } = load('stalled');
+  const menu = await Promise.race([
+    window.fetch('/api/models').then(response => response.json()),
+    new Promise(resolve => setTimeout(() => resolve('status blocked the menu'), 150))
+  ]);
+  assert.deepEqual(menu, MODELS);
 });

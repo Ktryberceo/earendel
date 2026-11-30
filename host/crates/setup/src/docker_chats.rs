@@ -31,7 +31,6 @@
 use crate::http::{self, Request};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// What came over: `{"imported": [Docker chat ids], "complete": bool, "retired": bool}`.
@@ -97,19 +96,14 @@ impl DockerCli {
     }
 
     fn run(&self, args: &[&str], input: Option<&str>) -> Result<String, String> {
-        let mut child = Command::new(&self.path)
-            .args(args)
-            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("docker: {e}"))?;
-        if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-            use std::io::Write;
-            stdin.write_all(text.as_bytes()).map_err(|e| format!("docker: {e}"))?;
-        }
-        let out = child.wait_with_output().map_err(|e| format!("docker: {e}"))?;
-        if out.status.success() {
+        let path = self.path.to_str().ok_or("docker: invalid executable path")?;
+        let command: Vec<_> = std::iter::once(path).chain(args.iter().copied()).collect();
+        // An info/inspect/control call that never answers must not keep the startup screen
+        // open. The SQL export can legitimately take much longer on a large chat archive.
+        let timeout = input.is_none().then(|| self.patience.as_secs_f64());
+        let out = earendel_host::resident_model::io::native_run(&command, Some(input.unwrap_or_default().as_bytes()), true, timeout)
+            .map_err(|e| format!("docker: {}", e.message))?;
+        if out.returncode == 0 {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -441,6 +435,20 @@ mod tests {
         assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::Import), Ok(Outcome::DockerStopped));
         assert!(!support.join(MARKER).exists());
         assert_eq!(calls(temp.path()), ["info"], "nothing but the question whether Docker runs");
+    }
+
+    #[test]
+    fn a_docker_control_command_that_never_answers_cannot_block_startup() {
+        let temp = TempDir::new("docker-unresponsive");
+        let support = install(temp.path());
+        let path = temp.path().join("frozen-cli");
+        std::fs::write(&path, "#!/bin/sh\nexec /bin/sleep 3\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let docker = DockerCli::at(path, Duration::from_millis(150));
+        let start = Instant::now();
+        assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::Import), Ok(Outcome::DockerStopped));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(!support.join(MARKER).exists());
     }
 
     /// Docker running: the conversations are read from the running Postgres with the read-only

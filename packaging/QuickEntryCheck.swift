@@ -185,6 +185,8 @@ enum QuickEntryCheck {
         _ = panel.control(panel.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
         expect(sent.count == 1 && sent[0].0 == "controlla i test del driver" && sent[0].1 == .chat("chat-b"), "sent, trimmed, to the chosen session")
         expect(panel.sending && !panel.field.isEnabled && panel.status.stringValue == "Invio…", "waits for the page")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.3))
+        expect(panel.status.stringValue.contains("chat") && panel.status.stringValue.contains(" s"), "the pending send shows what it awaits and elapsed time")
         panel.submit(nil)
         expect(sent.count == 1, "no second send while the first waits")
 

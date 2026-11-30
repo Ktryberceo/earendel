@@ -322,10 +322,19 @@ async fn exchange(
     let mut conn = Conn::open(port).await?;
     let mut wire = request_head(port, request.len(), model, pass_for(model).as_deref()).into_bytes();
     wire.extend_from_slice(request);
-    conn.send(&wire).await?;
-    let head = conn.read_head(reader_limit).await?;
+    let opening = async {
+        conn.send(&wire).await?;
+        conn.read_head(reader_limit).await
+    };
+    // A model load can legitimately delay the first header. Only fail the turn when the
+    // engine's independent version endpoint also stops answering.
+    let probe_every = silence.unwrap_or(Duration::from_secs(15)).min(Duration::from_secs(15));
+    let head = tokio::select! {
+        head = opening => head?,
+        () = engine_unreachable(port, probe_every) => return Err(Stop::Fail(code(stream::ENGINE_SILENT))),
+    };
     let headers = match parse_head(&head, strict) {
-        Err(fail) if fail == code(stream::MODEL_FAILED) => return Err(refused(&head, &mut conn).await),
+        Err(fail) if fail == code(stream::MODEL_FAILED) => return Err(refused(&head, &mut conn, probe_every.min(Duration::from_secs(5))).await),
         other => other?,
     };
     let mut body = BodyReader::new(&headers, body_limit, reader_limit)?;
@@ -356,18 +365,45 @@ async fn exchange(
     Ok(())
 }
 
+async fn engine_unreachable(port: u16, every: Duration) {
+    let mut missed = 0;
+    loop {
+        tokio::time::sleep(every).await;
+        let probe = async {
+            let mut conn = Conn::open(port).await?;
+            conn.send(format!("GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+            let head = conn.read_head(8192).await?;
+            parse_head(&head, false).map_err(Stop::from)
+        };
+        if matches!(tokio::time::timeout(every.min(Duration::from_secs(3)), probe).await, Ok(Ok(_))) {
+            missed = 0;
+        } else {
+            missed += 1;
+            if missed >= 2 {
+                return;
+            }
+        }
+    }
+}
+
 /// A refused request: its status and the engine's `error` (or the start of its body), read up to 8 KiB.
 /// Live final27t: a 503 while Heavy waited for memory reached the job as a bare local_model_failed.
-async fn refused(head: &[u8], conn: &mut Conn) -> Stop {
-    let status = latin1(head).split_whitespace().nth(1).and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
+async fn refused(head: &[u8], conn: &mut Conn, silence: Duration) -> Stop {
+    let head = latin1(head);
+    let status = head.split_whitespace().nth(1).and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
     let mut body = std::mem::take(&mut conn.buf);
-    while body.len() < 8192 {
-        match conn.read_piece().await {
-            Ok(piece) if !piece.is_empty() => body.extend_from_slice(&piece),
+    let length = head.lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse::<usize>().ok());
+    let limit = length.unwrap_or(8192).min(8192);
+    while body.len() < limit {
+        match tokio::time::timeout(silence, conn.read_piece()).await {
+            Ok(Ok(piece)) if !piece.is_empty() => body.extend_from_slice(&piece),
             _ => break,
         }
     }
-    body.truncate(8192);
+    body.truncate(limit);
     let text = String::from_utf8_lossy(&body).to_string();
     let error = match serde_json::from_str::<Value>(text.trim()) {
         Ok(Value::Object(m)) => m.get("error").and_then(Value::as_str).map(str::to_string).unwrap_or_default(),
@@ -1294,6 +1330,68 @@ mod tests {
             assert_eq!(e["args"], json!(["local_model_failed"]));
             assert_eq!(e["metrics"]["upstream_status"], json!(503), "{e:?}");
             assert_eq!(e["metrics"]["upstream_error"], "Arc Heavy aspetta che il Mac liberi memoria");
+        });
+    }
+
+    #[test]
+    fn a_dead_engine_before_the_response_head_is_reported() {
+        crate::bridge::block_on(async {
+            let (port, peer) = serve(Vec::new(), true).await;
+            let mut t = turn(port, 1.5);
+            t.silence_s = Some(0.1);
+            let Raised(error) = chat_turn(&t, &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(error["args"], json!([stream::ENGINE_SILENT]));
+            assert!(peer.await.unwrap().1);
+        });
+    }
+
+    #[test]
+    fn a_slow_model_may_keep_loading_while_its_engine_answers() {
+        crate::bridge::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (mut model, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !body_complete(&request) {
+                    assert!(model.read_buf(&mut request).await.unwrap() > 0);
+                }
+                for _ in 0..3 {
+                    let (mut probe, _) = listener.accept().await.unwrap();
+                    let mut head = Vec::new();
+                    while !body_complete(&head) {
+                        assert!(probe.read_buf(&mut head).await.unwrap() > 0);
+                    }
+                    assert!(head.starts_with(b"GET /api/version "));
+                    probe.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").await.unwrap();
+                }
+                let body = r#"{"model":"m","done":true,"message":{"content":"ready"}}"#;
+                model.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}\n", body.len() + 1).as_bytes()).await.unwrap();
+            });
+            let mut t = turn(port, 2.0);
+            t.silence_s = Some(0.1);
+            assert_eq!(chat_turn(&t, &mut NoSink, never()).await.unwrap().0["content"], "ready");
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_refusal_is_reported_even_when_the_connection_stays_open() {
+        crate::bridge::block_on(async {
+            for body in [r#"{"error":"model unavailable"}"#, ""] {
+                let reply = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 29\r\n\r\n{body}");
+                let (port, peer) = serve(reply.into_bytes(), true).await;
+                let mut t = turn(port, 0.8);
+                // A complete rejection is available immediately. For an incomplete one,
+                // use the diagnostic inactivity timeout while preserving the 503.
+                t.silence_s = Some(if body.is_empty() { 0.1 } else { 2.0 });
+                let Raised(e) = chat_turn(&t, &mut NoSink, never()).await.unwrap_err();
+                assert_eq!(e["metrics"]["upstream_status"], 503, "{e:?}");
+                if !body.is_empty() {
+                    assert_eq!(e["metrics"]["upstream_error"], "model unavailable");
+                }
+                assert!(peer.await.unwrap().1);
+            }
         });
     }
 

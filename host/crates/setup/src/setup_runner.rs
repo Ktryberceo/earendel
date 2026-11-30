@@ -157,21 +157,41 @@ pub fn main(args: &[String], diagnostics: Diagnostics) -> i32 {
         let mut tick = 0.0f64;
         let mut open = true;
         let mut buf = vec![0u8; 65536];
-        while open {
+        let mut trailing = None;
+        loop {
             if STOPPING.load(Ordering::SeqCst) || unsafe { libc::getppid() } != parent {
-                if let Some(pid) = child {
+                if !reaped {
                     terminate_group(pid);
                     reaped = true;
                 }
                 code = 130;
                 break;
             }
-            let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            if !reaped {
+                if let Some(status) = spawn::try_wait(pid) {
+                    reaped = true;
+                    code = status;
+                    // A descendant may still own this pipe. Preserve what the script already
+                    // wrote, without waiting for the descendant to close it or stop writing.
+                    let mut bytes: libc::c_int = 0;
+                    if open && unsafe { libc::ioctl(fd, libc::FIONREAD, &mut bytes) } < 0 {
+                        return Err(PyExc::last_os(None));
+                    }
+                    trailing = Some(bytes.max(0) as usize);
+                }
+            }
+            if reaped && (!open || trailing == Some(0)) {
+                break;
+            }
+            // A script may close both outputs and keep working. Keep sending heartbeats and
+            // checking for cancellation until the script itself exits.
+            let mut poll = libc::pollfd { fd: if open { fd } else { -1 }, events: libc::POLLIN, revents: 0 };
             // SAFETY: one valid pollfd.
             let ready = unsafe { libc::poll(&mut poll, 1, 200) };
             if ready > 0 {
                 // SAFETY: reading into our buffer.
-                let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+                let want = trailing.unwrap_or(buf.len()).min(buf.len());
+                let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), want) };
                 if n < 0 {
                     let e = std::io::Error::last_os_error();
                     if e.kind() != std::io::ErrorKind::Interrupted {
@@ -180,6 +200,9 @@ pub fn main(args: &[String], diagnostics: Diagnostics) -> i32 {
                 } else if n == 0 {
                     open = false;
                 } else {
+                    if let Some(left) = trailing.as_mut() {
+                        *left -= n as usize;
+                    }
                     pending.extend(buf[..n as usize].iter().map(|b| if *b == b'\r' { b'\n' } else { *b }));
                     while let Some(i) = pending.iter().position(|b| *b == b'\n') {
                         let line: Vec<u8> = pending.drain(..=i).collect();
@@ -207,16 +230,10 @@ pub fn main(args: &[String], diagnostics: Diagnostics) -> i32 {
             let all = std::mem::take(&mut pending);
             runner.line_received(&all)?;
         }
-        drop(read_end);
-        if code != 130 {
-            if let Some(pid) = child {
-                code = spawn::wait(pid);
-                reaped = true;
-            }
-        }
         Ok(())
     })();
     if let Err(error) = outcome {
+        code = 1;
         if let (Some(pid), false) = (child, reaped) {
             if spawn::try_wait(pid).is_none() {
                 terminate_group(pid);

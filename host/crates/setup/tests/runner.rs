@@ -83,3 +83,32 @@ fn the_docker_chats_line_reaches_the_window_as_it_is() {
     assert!(value.lines().any(|l| l == "EARENDEL_DOCKER_CHATS {\"state\":\"docker-stopped\"}"), "{value}");
     assert!(!value.contains("EARENDEL_DETAIL {\"text\": \"EARENDEL_DOCKER_CHATS"), "{value}");
 }
+
+#[test]
+fn an_exited_setup_script_does_not_wait_for_a_descendants_pipe() {
+    let dir = scratch("runner-inherited-output");
+    let script = dir.join("setup.sh");
+    std::fs::write(&script, "sleep 4 &\nprintf 'last detail'\nexit 9\n").unwrap();
+    let start = Instant::now();
+    let out = runner(&dir, &script).output().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(3), "waited for a descendant after setup exited");
+    assert_eq!(out.status.code(), Some(9));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("last detail") && text.contains("EARENDEL_DIAGNOSTIC"), "{text}");
+}
+
+#[test]
+fn a_silent_setup_can_still_be_cancelled_after_its_output_closes() {
+    let dir = scratch("runner-closed-output");
+    let script = dir.join("setup.sh");
+    std::fs::write(&script, "exec >/dev/null 2>&1\ntouch \"$HOME/ready\"\nsleep 4\n").unwrap();
+    let mut child = runner(&dir, &script).stdout(Stdio::null()).spawn().unwrap();
+    let start = Instant::now();
+    while !dir.join("ready").exists() && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(dir.join("ready").exists());
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    assert!(start.elapsed() < Duration::from_secs(3));
+}

@@ -54,7 +54,7 @@ const context = {
   setInterval(callback) { timers.push(callback); },
   innerWidth: 1280, innerHeight: 400,
   addEventListener(name, callback) { documentListeners['window:' + name] = callback; },
-  URL, Request, Headers, JSON,
+  URL, Request, Headers, JSON, AbortSignal,
 };
 context.window = context;
 context.fetch = function (input, init) { sent.push(new Request(input, init)); return Promise.resolve({ok: true}); };

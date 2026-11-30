@@ -18,7 +18,7 @@ class ArcStopButtonTests(unittest.TestCase):
         self.script = re.search(r'private func startupScript\(.*?\n\}\n', swift, re.S).group(0)
 
     def test_the_window_asks_which_chats_run_a_job(self):
-        self.assertIn("originalFetch('/earendel/running', {headers: login()})", self.script)
+        self.assertIn("originalFetch('/earendel/running', {headers: login(), signal: AbortSignal.timeout(5000)})", self.script)
         login = self.script[self.script.index('const login = function()'):][:300]
         self.assertIn("'X-Earendel-Window': '\\(windowSessionID)'", login)
         self.assertIn("'Authorization': 'Bearer ' + (localStorage.getItem('token') || '')", login)
@@ -128,15 +128,24 @@ const timers = [];
 global.setTimeout = (f, ms) => { timers.push([f, ms || 0]); };
 const ANSWERS = ANSWERLIST, STOP = STOPANSWER, PRESS = PRESSED, AFTER = AFTERLIST;
 let asked = 0;
-const originalFetch = () => {
+const originalFetch = (_, options) => {
   const all = ANSWERS.concat(AFTER);
   const a = all[Math.min(asked++, all.length - 1)];
+  if (a === 'stalled') return stalled(options);
   if (a === 'down') return Promise.reject(new Error('down'));
   if (a === 'error') return Promise.resolve({ ok: false, status: 503, json: () => ({}) });
   return Promise.resolve({ ok: true, json: () => ({ chats: a === 'running' ? ['abc'] : [] }) });
 };
+global.AbortSignal.timeout = ms => {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+};
+const stalled = options => new Promise((resolve, reject) => {
+  if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('unanswered')));
+});
 const STATUS = { ok: 200, refused: 403, unconfirmed: 503 };
-global.window = { fetch: () => STOP === 'down' ? Promise.reject(new Error('down')) : Promise.resolve({ ok: STOP === 'ok', status: STATUS[STOP],
+global.window = { fetch: (_, options) => STOP === 'stalled' ? stalled(options) : STOP === 'down' ? Promise.reject(new Error('down')) : Promise.resolve({ ok: STOP === 'ok', status: STATUS[STOP],
   json: () => Promise.resolve(STOP === 'refused' ? { detail: 'Il progetto appartiene a un’altra finestra.' } : { status: STOP === 'ok' }) }) };
 BLOCK
 setInterval(poll, 2000);
@@ -155,7 +164,7 @@ const find = () => [...root.walk()].find(e => e.id === 'earendel-arc-stop');
   const note = document.getElementById('earendel-arc-stop-note');
   const shown = [...root.walk()].filter(e => e.tagName === 'BUTTON' && e.style.display !== 'none').map(e => e.id || e.className.split(' ')[0]);
   console.log(JSON.stringify({ stop: !!stop && stop.style.display !== 'none', placed: !!stop && stop.parentElement === last, shown, seen,
-    label: stop ? stop.title : null, aria: stop ? stop.getAttribute('aria-label') : null, disabled: stop ? stop.disabled : null,
+    asked, label: stop ? stop.title : null, aria: stop ? stop.getAttribute('aria-label') : null, disabled: stop ? stop.disabled : null,
     pressedNote, note: note && note.style.display !== 'none' ? note.textContent : '', role: note ? note.getAttribute('role') : null }));
 })();
 """.replace('COMPOSER', json.dumps(composer)).replace('ANSWERLIST', json.dumps(list(answers))).replace('STOPANSWER', json.dumps(stop)).replace('PRESSED', json.dumps(press)).replace('AFTERLIST', json.dumps(list(after))).replace('WAIT', json.dumps(wait)).replace('BLOCK', block)
@@ -182,6 +191,7 @@ const find = () => [...root.walk()].find(e => e.id === 'earendel-arc-stop');
         # Several in a row: the window no longer knows, and no Stop is offered for a job it cannot see.
         seen = self.run_stop_block('send', answers=('running', 'down', 'down', 'down'))
         self.assertEqual(seen['seen'], [True, True, True, False], seen)
+        self.assertEqual(seen['note'], 'statusUnanswered', seen)
         # The host says the job ended: gone at once.
         self.assertEqual(self.run_stop_block('send', answers=('running', 'idle'))['seen'], [True, False])
 
@@ -191,6 +201,16 @@ const find = () => [...root.walk()].find(e => e.id === 'earendel-arc-stop');
             self.assertTrue(seen['stop'] and not seen['disabled'], f'{stop}: {seen}')
             self.assertEqual((seen['label'], seen['aria']), ('stopFailedLabel', 'stopFailedLabel'), f'{stop}: {seen}')
         self.assertIn('L("Non sono riuscito a fermare il lavoro di Arc: riprova")', self.script)
+
+    def test_a_stuck_running_probe_does_not_start_more_probes(self):
+        seen = self.run_stop_block('send', answers=('running', 'stalled', 'stalled', 'stalled'), wait=15000)
+        self.assertEqual(seen['asked'], 2, seen)
+        self.assertTrue(seen['stop'], seen)
+
+    def test_a_stop_that_never_gets_a_reply_can_be_retried(self):
+        seen = self.run_stop_block('send', stop='stalled', press=True, wait=20000)
+        self.assertIn('stopUnanswered', seen['note'], seen)
+        self.assertFalse(seen['disabled'], seen)
 
     def test_stop_always_says_stopping_stopped_or_why_it_could_not(self):
         # work-swift-app-2: the outcome was only in the button's tooltip and aria-label. A note under the

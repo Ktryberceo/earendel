@@ -185,6 +185,31 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             let n = SLOT_DECODED.fetch_add(step, std::sync::atomic::Ordering::SeqCst) + step;
             json_reply(&mut stream, "200 OK", json!([{"id": 0, "is_processing": true, "next_token": {"has_next_token": true, "n_decoded": n}}]))
         }
+        ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("advancing prewarm") => {
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+            for processed in 1..=8 {
+                let chunk = format!("data: {}\n\n", json!({"prompt_progress":{"total":8,"processed":processed,"cache":0}}));
+                write!(stream, "{:x}\r\n{chunk}\r\n", chunk.len()).unwrap();
+                stream.flush().unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            write!(stream, "e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n").unwrap();
+        }
+        ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("stalled prewarm") => {
+            let chunk = "data: {\"prompt_progress\":{\"total\":1024,\"processed\":512}}\n\n";
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{chunk}\r\n", chunk.len()).unwrap();
+            stream.flush().unwrap();
+            if body["messages"].to_string().contains("repeated count") {
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if write!(stream, "{:x}\r\n{chunk}\r\n", chunk.len()).is_err() { break; }
+                }
+                return;
+            }
+            // Keep the connection open without advancing, until the watcher disconnects.
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let _ = stream.read(&mut [0]);
+        }
         // "chiamata silenziosa" / "motore fermo": nothing streams for 1.5 s, then the whole tool call.
         ("POST", "/v1/chat/completions") if ["chiamata silenziosa", "motore fermo"].iter().any(|k| body["messages"].to_string().contains(k)) => {
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
@@ -633,6 +658,33 @@ fn a_prewarm_reads_the_prompt_and_answers_nothing() {
     assert_eq!(serde_json::from_slice::<Value>(&reading).unwrap(), json!({}), "nothing is being read any more");
     let (status, cancelled) = host_request(w.port, "POST", "/earendel/prewarm/cancel", Some(json!({})));
     assert_eq!((status, serde_json::from_slice::<Value>(&cancelled).unwrap()), (200, json!({"cancelled": false})));
+}
+
+#[test]
+fn a_stalled_prewarm_releases_the_document_and_explains_the_silence() {
+    let w = world_with(vec![], |c| c.silence_between = Duration::from_millis(250));
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({
+        "model": "qwen3.6:35b-coding", "messages": [
+            {"role": "system", "content": "stalled prewarm"},
+            {"role": "user", "content": earendel_engine::prewarm::MARK}
+        ]})));
+    assert_eq!(status, 504, "{}", String::from_utf8_lossy(&body));
+    let error = serde_json::from_slice::<Value>(&body).unwrap();
+    assert!(error["error"].as_str().unwrap().contains("il server del modello non mandava più niente"), "{error}");
+    let (repeated, _) = request(w.port, "POST", "/api/chat", Some(json!({
+        "model": "qwen3.6:35b-coding", "messages": [
+            {"role": "system", "content": "stalled prewarm, repeated count"},
+            {"role": "user", "content": earendel_engine::prewarm::MARK}
+        ]})));
+    assert_eq!(repeated, 504, "repeating the same processed count is not progress");
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({
+        "model": "qwen3.6:35b-coding", "messages": [
+            {"role": "system", "content": "advancing prewarm"},
+            {"role": "user", "content": earendel_engine::prewarm::MARK}
+        ]})));
+    assert_eq!(status, 200, "prompt processing lasted longer than the silence threshold but kept advancing");
+    let (_, reading) = request(w.port, "GET", "/earendel/reading", None);
+    assert_eq!(serde_json::from_slice::<Value>(&reading).unwrap(), json!({}));
 }
 
 /// Live final27z (04:48): attached, waited 75 s, asked. The prewarm waited «for the engine» the whole

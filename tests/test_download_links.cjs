@@ -24,7 +24,10 @@ const elements = new Map();
 const listeners = new Map();
 const reads = [];
 const inertText = 'Caffè Δοκιμή 日本語 🌍\n<img src=x onerror=alert(1)>\n';
-const context = {location:{pathname:'/c/synthetic'}, Date:{now:()=>clock}, Promise,
+let nextTimeout = 0;
+const deadlines = new Map();
+const context = {AbortController, TransformStream, Response, setTimeout(fn) { deadlines.set(++nextTimeout, fn); return nextTimeout; },
+  clearTimeout(id) { deadlines.delete(id); }, location:{pathname:'/c/synthetic'}, Date:{now:()=>clock}, Promise,
   fetch:async(url)=>{reads.push(url);return {ok:true,json:async()=>({chat:{history:{messages}}}),
     headers:{get:()=> 'text/plain; charset=utf-8'},text:async()=>inertText};},
   setInterval:(cb)=>{timers.push(cb);return 1;},
@@ -101,6 +104,22 @@ vm.runInNewContext(src, context);
   pending.get('/api/v1/files/second-file/content')({ok:false,status:404,headers:{get:()=> ''},text:async()=>''});
   await new Promise(setImmediate);await new Promise(setImmediate);
   assert.equal(body.textContent,'Non sono riuscito ad aprire il file (HTTP 404).');
+  // The service sends headers and one body chunk, then stops writing without closing.
+  let feed;
+  const pendingBody = new ReadableStream({start(controller) { feed = controller; }});
+  context.fetch = async (url, options) => {
+    options?.signal?.addEventListener('abort', () => feed.error(new Error('disconnected')));
+    return new Response(pendingBody);
+  };
+  click(nodes[1]);
+  const beforeChunk = nextTimeout;
+  feed.enqueue(new TextEncoder().encode('first bytes'));
+  await new Promise(setImmediate);
+  assert.match(body.textContent, /Caricamento/);
+  assert.ok(nextTimeout > beforeChunk, 'each chunk renews the wait');
+  for (const tick of [...deadlines.values()]) tick();
+  await new Promise(setImmediate);
+  assert.equal(body.textContent,'Non sono riuscito ad aprire il file.');
   let chatReads=0;
   context.fetch=async()=>{chatReads++;return {ok:true,json:async()=>({chat:{history:{messages}}})};};
   // A new verified attachment appears after an earlier empty cached fetch: it is attached on the

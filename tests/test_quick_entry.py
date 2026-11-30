@@ -71,6 +71,11 @@ const STEPS = STEPLIST;
 let step = 0;
 const at = () => STEPS[Math.min(step, STEPS.length - 1)];
 global.window = global;
+global.fetch = async (url) => {
+  if (url !== '/api/config') throw new Error('unexpected probe ' + url);
+  if (at().offline) throw new Error('connection refused');
+  return {ok:true};
+};
 const input = { tagName: 'TEXTAREA', value: '', focus() {}, dispatchEvent() {} };
 global.document = {
   get readyState() { return at().loading ? 'loading' : 'complete'; },
@@ -117,6 +122,12 @@ run('ciao', '', QUIET).then(answer => console.log(JSON.stringify({ answer, steps
         # The send button: the same rule.
         seen = self.run_send_script([{'ready': True}] * 3 + [{'ready': True, 'pending': 1}] * 400 + [{'ready': True, 'button': True}])
         self.assertEqual(seen['answer'], 'sent', seen)
+
+    def test_a_dead_chat_during_quick_entry_returns_without_sending(self):
+        for ready in (False, True):
+            seen = self.run_send_script([{'pending': 1, 'offline': True, 'ready': ready}] * 500
+                                        + [{'ready': True, 'button': True}])
+            self.assertEqual((seen['answer'], seen['clicked']), ('offline', False), seen)
 
     def test_the_window_counts_the_pages_requests_and_refuses_while_the_services_are_down(self):
         window = (PACKAGING / 'EarendelWindow.swift').read_text()

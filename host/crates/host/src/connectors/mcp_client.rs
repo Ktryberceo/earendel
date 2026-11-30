@@ -244,11 +244,49 @@ impl StdioWire {
     }
 }
 
+impl StdioWire {
+    fn send_line(&mut self, mut bytes: &[u8]) -> Result<(), McpError> {
+        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        use std::io::ErrorKind;
+        let network = |e: std::io::Error| McpError::Network(format!("the server stopped ({e})"));
+        // Only this wire writes to the pipe. A blocking write can fill it before the
+        // response timeout even starts when the connector stops reading its input.
+        rustix::fs::fcntl_setfl(&self.stdin, rustix::fs::OFlags::NONBLOCK).map_err(|e| network(e.into()))?;
+        let mut deadline = Instant::now() + self.timeout;
+        while !bytes.is_empty() {
+            match self.stdin.write(bytes) {
+                Ok(0) => return Err(McpError::Network("the server stopped reading".into())),
+                Ok(n) => {
+                    self.sent += n as u64;
+                    bytes = &bytes[n..];
+                    deadline = Instant::now() + self.timeout;
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let mut fds = [PollFd::new(&self.stdin, PollFlags::OUT)];
+                    let wait = Timespec::try_from(left).map_err(|e| McpError::Protocol(e.to_string()))?;
+                    match poll(&mut fds, Some(&wait)) {
+                        Ok(0) => {
+                            // A partial JSON line cannot be reused for a later request.
+                            let _ = self.child.kill();
+                            return Err(McpError::Timeout);
+                        }
+                        Ok(_) | Err(rustix::io::Errno::INTR) => continue,
+                        Err(e) => return Err(network(e.into())),
+                    }
+                }
+                Err(e) => return Err(network(e)),
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Wire for StdioWire {
     fn exchange(&mut self, message: &Value, reply: bool) -> Result<Option<Value>, McpError> {
         let line = format!("{message}\n");
-        self.stdin.write_all(line.as_bytes()).and_then(|()| self.stdin.flush()).map_err(|e| McpError::Network(format!("the server stopped ({e})")))?;
-        self.sent += line.len() as u64;
+        self.send_line(line.as_bytes())?;
         if !reply {
             return Ok(None);
         }
