@@ -1,11 +1,12 @@
 //! The web search key exists before the host answers: on a fresh Mac the chat server, started
 //! once the task module's port answers, reads it to give Open WebUI its search engine.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
+use std::time::Duration;
 
 struct Host {
     child: Child,
@@ -27,13 +28,8 @@ fn empty_home(name: &str) -> PathBuf {
     std::fs::canonicalize(&home).unwrap()
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
-
-/// Starts `earendel-host` on a free port with `home` as HOME, and returns once the port answers.
+/// The host binds an ephemeral port and reports it as soon as it can accept connections.
 fn start(home: &Path, web: Option<&str>) -> Host {
-    let port = free_port();
     let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts");
     let mut command = Command::new(env!("CARGO_BIN_EXE_earendel-host"));
     command
@@ -42,25 +38,32 @@ fn start(home: &Path, web: Option<&str>) -> Host {
         .env("HOME", home)
         .env("EARENDEL_TEST_ISOLATION", "1")
         .env("EARENDEL_SCRIPTS_DIR", scripts)
-        .env("EARENDEL_TEST_TASK_LOOP_PORT", port.to_string())
+        .env("EARENDEL_TEST_TASK_LOOP_PORT", "0")
+        .env("EARENDEL_AGENT_OFF", "1")
         .env("OLLAMA_URL", "http://127.0.0.1:1")
         .env("EARENDEL_WEB_CACHE", "off")
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(std::fs::File::create(home.with_extension("log")).unwrap());
     if let Some(value) = web {
         command.env("EARENDEL_WEB", value);
     }
     let child = command.spawn().expect("earendel-host");
-    let mut host = Host { child, port };
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        if let Ok(Some(status)) = host.child.try_wait() {
-            panic!("the host ended ({status}): {}", std::fs::read_to_string(home.with_extension("log")).unwrap_or_default());
+    let mut host = Host { child, port: 0 };
+    let stdout = host.child.stdout.take().unwrap();
+    let (ready, report) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(port) = line.strip_prefix("listening ").and_then(|p| p.parse::<u16>().ok()) {
+                let _ = ready.send(port);
+                break;
+            }
         }
-        let log = || std::fs::read_to_string(home.with_extension("log")).unwrap_or_default();
-        assert!(Instant::now() < deadline, "the host did not listen on {port}: {}", log());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    });
+    let limit = Duration::from_secs(120);
+    host.port = report.recv_timeout(limit).unwrap_or_else(|err| {
+        let log = std::fs::read_to_string(home.with_extension("log")).unwrap_or_default();
+        panic!("host readiness: {err} (deadline {limit:?}, status {:?}): {log}", host.child.try_wait())
+    });
     host
 }
 

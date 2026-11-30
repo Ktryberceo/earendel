@@ -620,11 +620,13 @@ fn own_group() -> i32 {
 
 #[test]
 fn the_owner_of_the_chat_port_is_told_apart() {
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = free.local_addr().unwrap().port();
-    drop(free);
+    // Reserve the port throughout both checks so another parallel test cannot take it.
+    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+    socket.bind(&address.into()).unwrap();
+    let port = socket.local_addr().unwrap().as_socket().unwrap().port();
     assert_eq!(owner(port, None), Owner::Nobody);
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    socket.listen(128).unwrap();
     // This test process listens: ours only when the chat's process group is this one.
     assert_eq!(owner(port, Some(own_group())), Owner::Ours);
     match owner(port, None) {
@@ -638,7 +640,7 @@ fn the_owner_of_the_chat_port_is_told_apart() {
         Owner::Other { .. } => {}
         other => panic!("{other:?}"),
     }
-    drop(listener);
+    drop(socket);
 }
 
 #[test]
