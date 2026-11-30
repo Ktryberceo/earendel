@@ -46,6 +46,8 @@ mkdir -p "${APP}/Contents/Resources/skills/rea-static"
 cp docs/skills/rea-static/SKILL.md "${APP}/Contents/Resources/skills/rea-static/SKILL.md"
 mkdir -p "${APP}/Contents/Resources/licenses"
 cp scripts/licenses/*.txt "${APP}/Contents/Resources/licenses/"
+# Catalog and upstream notices for the signed distribution, including native and browser dependencies.
+cp -R docs/third-party/release "${APP}/Contents/Resources/licenses/release"
 # Learned skills refuse bench task text; the app carries only hashes of it (M1.24).
 "${PYTHON:-python3}" -I -B scripts/bench_shingles.py > "${APP}/Contents/Resources/bench_shingles.json"
 cp -R scripts/developer-skills "${APP}/Contents/Resources/developer-skills"
@@ -215,6 +217,9 @@ required=(
   voice/bin/whisper-server
   voice/bin/earendel-tts
   voice/lib/libsherpa-onnx-c-api.dylib
+  licenses/release/components.tsv
+  licenses/release/files.tsv
+  licenses/release/notices.zip
   licenses/voice-NOTICE.txt
   licenses/llama.cpp-MIT.txt
   earendel-documents

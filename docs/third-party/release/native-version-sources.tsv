@@ -1,0 +1,5 @@
+component	version	binaries in cv2/.dylibs	identity evidence	upstream source	download sha256
+OpenSSL	3.6.0	libcrypto.3.dylib, libssl.3.dylib	OpenSSL version string in libcrypto; libssl imports the packaged libcrypto.	https://github.com/openssl/openssl/releases/download/openssl-3.6.0/openssl-3.6.0.tar.gz	b6a5f44b7eb69e3fa35dbf15524405b44837a481d43d81daddde3ff21fcbb8e9
+GMP	6.3.0	libgmp.10.dylib	Embedded version string.	https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz	a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898
+x264	31e19f92f00c7003fa115047ce50978bc98c3a0d	libx264.164.dylib	Embedded x264 revision r3108 31e19f9.	https://code.videolan.org/videolan/x264/-/archive/31e19f92f00c7003fa115047ce50978bc98c3a0d/x264-31e19f92f00c7003fa115047ce50978bc98c3a0d.tar.gz	d053c9d86988d6bc78237ca5205865c5ddf99c98ef4cd9927eec8f6d388f6dd9
+ZeroMQ	4.3.5	libzmq.5.dylib	Values returned by the arm64 zmq_version function, read from its instructions.	https://github.com/zeromq/libzmq/releases/download/v4.3.5/zeromq-4.3.5.tar.gz	6653ef5910f17954861fe72332e68b03ca6e4d9c7160eb3a8de5a5a913bfab43
