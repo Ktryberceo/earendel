@@ -7,7 +7,6 @@
 //! permission. This module has no filesystem, process, network or model access.
 
 use earendel_i18n::tr;
-use crate::frontend_prototype::{has_lone_surrogate, raise};
 use crate::py::get;
 use pycompat::pyre;
 use pycompat::re::{A, I, S};
@@ -196,28 +195,6 @@ avvio, compilazione e modifica del progetto richiedono una richiesta separata.")
         error(&mut result, "context_too_large", tr("Riduci la domanda di analisi statica a un massimo di 4096 byte."));
     }
     Some(Value::Object(result))
-}
-
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    Ok(match function {
-        "_rea_text" => json!(rea_text(&p["value"])),
-        "_rea_current" => {
-            if !p["body"].is_object() {
-                return Ok(raise("AttributeError", "body is not a dict"));
-            }
-            json!(rea_current(&p["body"]))
-        }
-        "_rea_unquoted" => json!(rea_unquoted(p["text"].as_str().ok_or("text must be a str")?)),
-        "rea_request" => {
-            // hashlib on a str holding a lone surrogate raises in Python (bridge marker, D4).
-            let result = rea_request(&p["body"]);
-            if result.is_some() && has_lone_surrogate(&rea_current(&p["body"])) {
-                return Ok(raise("UnicodeEncodeError", "surrogates not allowed"));
-            }
-            result.unwrap_or(Value::Null)
-        }
-        _ => return Err(format!("unknown function rea_intent.{function}")),
-    })
 }
 
 #[cfg(test)]

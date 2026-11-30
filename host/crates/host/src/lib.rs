@@ -3,7 +3,6 @@
 pub mod app_watch;
 pub mod arc_settings;
 pub mod at_references;
-pub mod bridge;
 pub mod capabilities;
 pub mod cloud_projects;
 pub mod chat_server;

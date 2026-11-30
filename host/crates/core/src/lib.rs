@@ -1,7 +1,6 @@
 //! Earendel's pure host logic (seam S1 of the migration): intent, routing contracts, reasoning,
 //! calculator, file contracts and the pure parts of the developer job. No I/O.
 
-pub mod bridge;
 pub mod developer_intent;
 pub mod calculator;
 pub mod file_contract;
@@ -20,8 +19,5 @@ pub mod developer_skill_learning;
 pub mod developer_skills;
 pub mod developer_variants;
 pub mod developer_memory;
-pub mod modules;
-pub mod objects;
 pub mod ollama_stream;
 pub mod py;
-pub mod unicode_probe;

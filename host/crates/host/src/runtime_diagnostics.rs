@@ -16,7 +16,7 @@ mod zip;
 
 use crate::language::{tr, trf};
 use crate::resident_model::io::{self, HttpRequest, Overrides, PyExc, PyResult, Val};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 pub const AGE: f64 = 24.0 * 3600.0;
@@ -1130,152 +1130,6 @@ fn pairs(v: &Val) -> Vec<(String, Val)> {
     }
 }
 
-fn store_from(p: &Value) -> Store {
-    let s = &p["_store"];
-    Store {
-        directory: PathBuf::from(s["directory"].as_str().unwrap_or("")),
-        max_bytes: s["max_bytes"].as_f64().map(|n| n.max(0.0) as u64).unwrap_or(MAX_BYTES),
-        max_bytes_value: io::value_to_val(&s["max_bytes"]),
-        age: s["age"].as_f64().unwrap_or(AGE),
-        errors: s["errors"].as_i64().unwrap_or(0),
-        last_prune: s["last_prune"].as_f64().unwrap_or(0.0),
-    }
-}
-
-fn store_value(s: &Store) -> Value {
-    json!({"errors": s.errors, "last_prune": pycompat::json::float(s.last_prune)})
-}
-
-fn build_from(p: &Value) -> Build {
-    Build {
-        here: PathBuf::from(p["_build"]["here"].as_str().unwrap_or(".")),
-        python_version: p["_build"]["python_version"].as_str().unwrap_or("").to_string(),
-        context_tokens: io::value_to_val(&p["_build"]["context_tokens"]),
-    }
-}
-
-/// The trace's Python-held state.
-fn trace_from(p: &Value) -> Trace {
-    let t = &p["_trace"];
-    Trace {
-        validation_run_id: io::value_to_val(&t["validation_run_id"]),
-        request_id: t["request_id"].as_str().unwrap_or("").to_string(),
-        started: t["started"].as_f64().unwrap_or(0.0),
-        ended: t["ended"].as_bool().unwrap_or(false),
-        first: t["first"].as_bool().unwrap_or(false),
-        phase: t["phase"].as_str().map(str::to_string),
-        tools: t["tools"]
-            .as_array()
-            .map(|a| a.iter().map(|k| (k[0].as_str().unwrap_or("").to_string(), k[1].as_str().unwrap_or("").to_string())).collect())
-            .unwrap_or_default(),
-        skill: pairs(&io::value_to_val(&t["skill"])),
-        model: t["model"].as_str().unwrap_or("other").to_string(),
-        session: t["session"].as_str().unwrap_or("").to_string(),
-        checked: t["checked"].as_bool().unwrap_or(false),
-    }
-}
-
-fn trace_value(t: &Trace) -> Value {
-    json!({
-        "request_id": t.request_id, "started": t.started, "ended": t.ended, "first": t.first, "phase": t.phase,
-        "tools": t.tools.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>(), "model": t.model,
-        "checked": t.checked,
-    })
-}
-
-/// A trace's store in the bridge: the Python object (`store.emit(event)`).
-struct PySink(Option<earendel_core::rpc::PyObject>);
-
-impl Sink for PySink {
-    fn emit(&self, event: Vec<(String, Val)>) -> PyResult<()> {
-        let Some(store) = &self.0 else { return Err(PyExc::new("AttributeError", "'NoneType' object has no attribute 'emit'")) };
-        store.call("emit", vec![io::val_to_value(&Val::Dict(event))], serde_json::Map::new()).map(|_| ()).map_err(PyExc::from_callback)
-    }
-}
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    io::set_bridge_mode();
-    let over = Overrides::from_params(p);
-    let seams = BridgeSeams { over: &over, zip_time: p["_zip_time"].as_f64() };
-    let val = |name: &str| io::value_to_val(&p[name]);
-    Ok(match function {
-        "clean" => match &val("event") {
-            Val::Dict(e) => io::reply(Ok(io::val_to_value(&Val::Dict(clean(e))))),
-            other => io::reply(Err(PyExc::new("AttributeError", format!("'{}' object has no attribute 'items'", io::val_type(other))))),
-        },
-        "clean_job_progress" => io::reply(Ok(io::val_to_value(&clean_job_progress(&val("value"))))),
-        "identifiers" => io::reply(Ok(io::val_to_value(&Val::Dict(identifiers(&build_from(p)))))),
-        "sample" => io::reply(sample(&val("model"), &seams).map(|d| io::val_to_value(&Val::Dict(d)))),
-        "Store" => {
-            // Python's default follows the caller's (possibly patched) HOME, not the bridge's.
-            let directory = p["directory"].as_str().map(PathBuf::from).or_else(|| p["_home"].as_str().map(|h| default_directory_in(Path::new(h))));
-            let store = Store::new(directory, val("max_bytes"), p["age"].as_f64().unwrap_or(AGE));
-            io::reply(Ok(json!({"directory": store.directory.to_string_lossy()})))
-        }
-        "store_read" => {
-            let store = store_from(p);
-            io::reply(store.read(&seams).map(|(events, invalid)| {
-                json!({"result": [events.iter().map(|e| io::val_to_value(&Val::Dict(e.clone()))).collect::<Vec<_>>(), invalid], "store": store_value(&store)})
-            }))
-        }
-        "store_rewrite" => {
-            let store = store_from(p);
-            let events: Vec<Vec<(String, Val)>> = match &val("events") {
-                Val::List(items) => items.iter().map(pairs).collect(),
-                _ => vec![],
-            };
-            io::reply(store.rewrite(&events).map(|_| json!({"result": null, "store": store_value(&store)})))
-        }
-        "store_emit" => {
-            let mut store = store_from(p);
-            let event = match &val("event") {
-                Val::Dict(e) => e.clone(),
-                other => return Ok(io::reply(Err(PyExc::new("TypeError", format!("'{}' object is not a mapping", io::val_type(other)))))),
-            };
-            let outcome = store.emit(&event, &seams);
-            io::reply(outcome.map(|done| json!({"result": done, "store": store_value(&store)})))
-        }
-        "store_prune" => {
-            let mut store = store_from(p);
-            let outcome = store.prune(&seams);
-            io::reply(outcome.map(|done| json!({"result": done, "store": store_value(&store)})))
-        }
-        "store_export" => {
-            let mut store = store_from(p);
-            let destination = PathBuf::from(p["destination"].as_str().ok_or("destination must be a path")?);
-            let outcome = store.export(&destination, &val("validation_run_id"), &build_from(p), &seams);
-            io::reply(outcome.map(|d| json!({"result": d.to_string_lossy(), "store": store_value(&store)})))
-        }
-        "account_home" => io::reply(Ok(account_home().map_or(Value::Null, |h| json!(h.to_string_lossy())))),
-        "test_isolation" => {
-            // The caller's environment (a test may patch it); bridge mode stands for "a test runner".
-            let env = p["_env"].as_object().cloned().unwrap_or_default();
-            let var = |name: &str| env.get(name).and_then(Value::as_str).map(str::to_string);
-            io::reply(Ok(json!(pycompat::isolation::test_isolation_with(var))))
-        }
-        "Trace" => {
-            let sink = PySink(earendel_core::rpc::PyObject::from_value(&p["store"]));
-            let build = build_from(p);
-            let session = state["SESSION"].as_str().unwrap_or("");
-            let outcome = seams.identifiers(&build)
-                .and_then(|ids| Trace::new(&val("body"), val("validation_run_id"), session, ids, &sink));
-            io::reply(outcome.map(|t| trace_value(&t)))
-        }
-        "trace_emit" | "trace_finish" | "trace_observe" => {
-            let sink = PySink(earendel_core::rpc::PyObject::from_value(&p["_trace"]["store"]));
-            let mut trace = trace_from(p);
-            let fields = pairs(&val("fields"));
-            let outcome = match function {
-                "trace_emit" => trace.emit(p["event"].as_str().unwrap_or(""), fields, &sink),
-                "trace_finish" => trace.finish(&val("outcome"), fields, &sink),
-                _ => trace.observe(&val("phase"), &val("message"), &val("prose"), &sink),
-            };
-            io::reply(outcome.map(|_| trace_value(&trace)))
-        }
-        _ => return Err(format!("runtime_diagnostics.{function} is not ported")),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1424,7 +1278,7 @@ mod tests {
             .collect()
     }
 
-    fn entry_json(archive: &Path, name: &str) -> Value {
+    fn entry_json(archive: &Path, name: &str) -> serde_json::Value {
         let (_, bytes) = entries(archive).into_iter().find(|(n, _)| n == name).unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
@@ -1616,10 +1470,6 @@ mod tests {
         assert!(pycompat::isolation::test_isolation_with(env_of(&on)));
         assert!(!pycompat::isolation::test_isolation_with(env_of(&lifted)));
         assert!(!pycompat::isolation::test_isolation_with(env_of(&[("EARENDEL_BRIDGE_ALLOW_HOME", "1")])));
-        // The bridge proxy reads the caller's environment the same way.
-        let reply = |env: Value| bridge("test_isolation", &json!({"_env": env}), &json!({})).unwrap()["result"].clone();
-        assert_eq!(reply(json!({"EARENDEL_TEST_ISOLATION": "1", "EARENDEL_BRIDGE_ALLOW_HOME": null})), json!(true));
-        assert_eq!(reply(json!({"EARENDEL_TEST_ISOLATION": "1", "EARENDEL_BRIDGE_ALLOW_HOME": "1"})), json!(false));
     }
 
     /// test_runtime_diagnostics.IsolationTests.test_store_refuses_the_real_folder_in_every_spelling
@@ -1667,9 +1517,8 @@ mod tests {
         let tmp = scratch();
         let account = tmp.join("account");
         let seams = StandIn(account.clone());
-        // `Store()` under HOME=<account>: the bridge receives the caller's `Path.home()`.
-        let made = bridge("Store", &json!({"directory": null, "max_bytes": MAX_BYTES, "age": AGE, "_home": account.to_string_lossy()}), &json!({})).unwrap();
-        let directory = PathBuf::from(made["result"]["directory"].as_str().unwrap());
+        // `Store()` under HOME=<account>: the default folder follows that home.
+        let directory = default_directory_in(&account);
         assert_eq!(directory, account.join("Library/Application Support/Earendel/RuntimeDiagnostics"));
         let mut store = Store::new(Some(directory), max(), AGE);
         assert!(!store.emit(&runtime(), &seams).unwrap());

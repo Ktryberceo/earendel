@@ -4,7 +4,7 @@
 use earendel_i18n::tr;
 use crate::developer_intent::{self as di, Routes};
 use crate::frontend_prototype::{
-    bad_contract, bytes_arg, frontend_prototype, has_lone_surrogate, is_lone_surrogate, SURROGATE_BASE, py_json_loads, raise, verify_prototype, Loads,
+    bad_contract, frontend_prototype, has_lone_surrogate, is_lone_surrogate, SURROGATE_BASE, py_json_loads, verify_prototype, Loads,
     FRONTEND_ID, FRONTEND_INPUT_ERROR, FRONTEND_INSTRUCTION, FRONTEND_UNAVAILABLE,
 };
 use crate::py::{get, list, truthy};
@@ -523,49 +523,6 @@ pub fn receipts(message: &Value) -> Vec<Value> {
 
 // ---------------------------------------------------------------------------------------------
 // Bridge.
-
-fn routes(p: &Value) -> Routes {
-    Routes::from_value(&p["_routes"])
-}
-
-pub fn err_raise(e: &str) -> Value {
-    match e.split_once(": ") {
-        Some((kind @ ("KeyError" | "TypeError" | "AttributeError" | "UnicodeEncodeError"), msg)) => raise(kind, msg),
-        _ => raise("ValueError", e),
-    }
-}
-
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    let opt = |v: Option<Value>| v.unwrap_or(Value::Null);
-    Ok(match function {
-        "_file_text" => json!(file_text(&p["value"])),
-        "current_text" => json!(current_text(&p["body"])),
-        "text_export" => opt(text_export(&p["body"])),
-        "restrict_text_export" => {
-            let mut body = p["body"].clone();
-            match restrict_text_export(&mut body, &p["contract"]) {
-                Ok(()) => json!({"result": null, "body": body}),
-                Err(e) => err_raise(&e),
-            }
-        }
-        "skill_tool_error" => opt(skill_tool_error(&p["message"]).map(Value::String)),
-        "skill_input_error" => json!(skill_input_error(&p["contract"])),
-        "skill_unavailable" => json!(skill_unavailable(&p["contract"])),
-        "skill_payload_matches" => match skill_payload_matches(bytes_arg(&p["payload"]).as_deref(), &p["contract"]) {
-            Ok(b) => json!(b),
-            Err(e) => err_raise(&e),
-        },
-        "file_instruction" => match file_instruction(&p["contract"]) {
-            Ok(s) => json!(s),
-            Err(e) => err_raise(&e),
-        },
-        "requested_file" => opt(requested_file_with(&p["body"], truthy(&p["use_routes"]), &routes(p))),
-        "_keyword_suffix" => json!(keyword_suffix(&p["body"])),
-        "_keyword_file" => opt(keyword_file(&p["body"], truthy(&p["require_action"]))),
-        "receipts" => json!(receipts(&p["message"])),
-        _ => return Err(format!("unknown function file_contract.{function}")),
-    })
-}
 
 #[cfg(test)]
 mod tests {

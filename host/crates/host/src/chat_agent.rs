@@ -1597,12 +1597,6 @@ fn quick_only() -> bool {
     std::env::var("EARENDEL_ROUTER_QUICK_ONLY").as_deref() == Ok("1")
 }
 
-/// What `route_request` did to its caller's state, also when it raised.
-#[derive(Debug, Default)]
-pub struct RouteOutcome {
-    pub route: Option<Value>,
-}
-
 /// Ask once; store the action in body[ROUTE_KEY] and remember it by text.
 ///
 /// `decide(messages, project_mode)` replaces the model call (tests); `None` asks the model of
@@ -2499,11 +2493,6 @@ fn has_formula(text: &str) -> bool {
     let operator = |c: char| matches!(c, '^' | '=' | '*' | '+');
     chars.windows(2).any(|w| w[0] == '^' || (operator(w[0]) && w[1].is_ascii_digit()) || (w[0].is_ascii_digit() && operator(w[1])))
 }
-
-// ---- bridge (test tooling) -------------------------------------------------------------------
-
-mod bridge_impl;
-pub use bridge_impl::bridge;
 
 #[cfg(test)]
 mod tests;

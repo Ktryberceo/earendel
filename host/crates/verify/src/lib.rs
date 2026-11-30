@@ -13,8 +13,6 @@
 //! shipped): see `delivery` for its ported logic.
 
 pub mod backend;
-pub mod bridge;
-pub mod delivery;
 pub mod export;
 pub mod html;
 mod html_entities;

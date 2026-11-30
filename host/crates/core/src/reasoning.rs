@@ -17,7 +17,6 @@ use pycompat::pyre;
 use pycompat::re::Re;
 use pycompat::text::{head, len, rstrip, strip};
 use serde_json::{json, Map, Value};
-use crate::file_contract::err_raise;
 
 pub const EXTRACTION: &str = "extraction";
 pub const ANALYSIS: &str = "analysis";
@@ -537,15 +536,6 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, Stri
     Ok(decision)
 }
 
-/// A fast reply is not accepted unless the calculator verified that number.
-pub fn model_answer_passes(user_text: &str, answer: &str, has_files: bool, routes: &Routes) -> bool {
-    let decision = choose(user_text, has_files, false, routes);
-    if decision.kind != CALCULATION || decision.verified.is_empty() {
-        return false;
-    }
-    answer_matches(answer, &decision.verified)
-}
-
 fn num(v: &Value) -> Option<f64> {
     v.as_f64()
 }
@@ -774,55 +764,6 @@ pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes
     turn["notice"] = json!("");
     turn["settled"] = json!(false);
     decision
-}
-
-fn routes_of(p: &Value) -> Routes {
-    Routes::from_value(&p["_routes"])
-}
-
-fn f(p: &Value, name: &str) -> f64 {
-    p[name].as_f64().unwrap_or(0.0)
-}
-
-fn s<'a>(p: &'a Value, name: &str) -> &'a str {
-    p[name].as_str().unwrap_or("")
-}
-
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    Ok(match function {
-        "choose" => choose(s(p, "text"), truthy(&p["has_files"]), truthy(&p["routed"]), &routes_of(p)).to_value(),
-        "_text_of" => json!(text_of(&p["content"])),
-        "latest_user_text" => json!(latest_user_text(&p["body"])),
-        "has_files" => json!(has_files(&p["body"])),
-        "_ensure_system" => {
-            let mut body = p["body"].clone();
-            match ensure_system(&mut body, s(p, "text")) {
-                Ok(()) => json!({"result": null, "body": body}),
-                Err(e) => err_raise(&e),
-            }
-        }
-        "apply_request" => {
-            let mut body = p["body"].clone();
-            match apply_request(&mut body, &routes_of(p)) {
-                Ok(decision) => json!({"result": decision.to_value(), "body": body}),
-                Err(e) => err_raise(&e),
-            }
-        }
-        "model_answer_passes" => json!(model_answer_passes(s(p, "user_text"), s(p, "answer"), truthy(&p["has_files"]), &routes_of(p))),
-        "extend" => {
-            let mut turn = p["turn"].clone();
-            extend(&mut turn, s(p, "prose"), f(p, "now"));
-            json!({"result": null, "turn": turn})
-        }
-        "expired" => expired(&p["turn"], s(p, "prose"), f(p, "now")),
-        "resolution" => resolution(&p["turn"], s(p, "prose"), truthy(&p["finished"]), f(p, "now")),
-        "attach_decision" => {
-            let mut turn = p["turn"].clone();
-            let decision = attach_decision(&mut turn, &p["body"], f(p, "now"), &routes_of(p));
-            json!({"result": decision.to_value(), "turn": turn})
-        }
-        _ => return Err(format!("reasoning.{function} is not ported")),
-    })
 }
 
 #[cfg(test)]

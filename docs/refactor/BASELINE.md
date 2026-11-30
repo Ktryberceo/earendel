@@ -1,0 +1,249 @@
+# Baseline of the Rust host, 2026-11-26
+
+Measured on `ai/fix-collaudo-f728` at `8f48d06b` (the night's base for the build that goes to users on
+2026-11-27), before any refactoring. The plan that follows from it is [PLAN.md](PLAN.md). R0 was then
+rebased onto that branch's `6a5fa7a0`, which holds the night's fixes. The counts at the end of this
+file compare `7d44c761` with the R0 tip rebased onto it; `6a5fa7a0` only adds one i18n commit on top.
+
+## How it was counted
+
+- **Lines**: every `.rs` file under `host/crates`, newline count.
+- **Test lines**: whole files that are tests (under `tests/`, named `tests.rs`, `*_tests.rs` or included only by
+  `#[cfg(test)] mod x;`), plus the `#[cfg(test)]` and `#[test]` blocks inside other files. The brief's 37,800
+  probably counted only `tests/` directories and `*_tests.rs` files. This count is 60,608.
+- **Comment lines**: lines holding only a comment (`//`, `///`, `//!`, `/* */`).
+- **fns**: `fn name` tokens; **Value**: the token `Value` in code; **structs/enums**: their definitions;
+  **py**: calls into the compatibility layer (`py::`, `pyv::`, `pyobj::`, `pyre!`). Comments and string
+  literals are blanked out first.
+- **Branches** of a function: `if`, `while`, `for`, `loop`, `=>` (match arms), `&&`, `||` and `?` in its body.
+
+The counter is [tools/count.py](tools/count.py): `python3 docs/refactor/tools/count.py host/crates --top 15`.
+It blanks comments, strings and raw strings, then counts the tokens. [tools/nmscan.py](tools/nmscan.py)
+reads a linker symbol list, and [tools/orphans.py](tools/orphans.py) lists pub items no other file names.
+
+## Per crate, before
+
+| crate | files | lines | test | comment | fns | Value | structs | enums | py |
+|---|---|---|---|---|---|---|---|---|---|
+| host | 125 | 65,875 | 20,785 | 6,183 | 4,135 | 4,045 | 322 | 47 | 951 |
+| job | 43 | 34,073 | 9,193 | 2,943 | 1,999 | 3,252 | 141 | 15 | 1,872 |
+| engine | 54 | 22,761 | 9,673 | 2,749 | 1,164 | 585 | 120 | 17 | 0 |
+| sandbox | 44 | 21,102 | 8,423 | 1,898 | 897 | 304 | 80 | 22 | 11 |
+| core | 27 | 17,266 | 2,950 | 1,333 | 1,006 | 1,198 | 43 | 18 | 387 |
+| setup | 24 | 10,709 | 3,003 | 721 | 556 | 34 | 34 | 11 | 174 |
+| verify | 22 | 9,225 | 1,102 | 532 | 583 | 69 | 37 | 2 | 10 |
+| data | 18 | 5,224 | 2,017 | 389 | 315 | 92 | 23 | 6 | 6 |
+| pycompat | 10 | 4,954 | 591 | 308 | 253 | 20 | 14 | 13 | 1 |
+| web | 9 | 2,463 | 764 | 164 | 140 | 14 | 17 | 5 | 0 |
+| tables | 4 | 2,453 | 714 | 135 | 105 | 53 | 11 | 2 | 0 |
+| documents | 8 | 2,093 | 481 | 137 | 104 | 5 | 8 | 1 | 0 |
+| i18n | 3 | 1,478 | 572 | 81 | 32 | 0 | 3 | 0 | 0 |
+| media | 3 | 1,009 | 340 | 89 | 55 | 15 | 8 | 2 | 0 |
+| bridge | 1 | 140 | 0 | 14 | 5 | 13 | 0 | 0 | 0 |
+| **total** | 395 | 200,825 | 60,608 | 17,676 | 11,349 | 9,699 | 861 | 161 | 3,412 |
+
+The brief's numbers were 9,720 `Value`, 852 structs and 3,444 pycompat calls. The small differences come
+from blanking comments and strings here.
+
+Other facts the plan relies on:
+- `job/src/tool_loop.rs` builds 58 refusal results by hand (`("reason", s("…"))`). Across `job`, `host`,
+  `sandbox` and `core` there are 138 distinct `"reason"` strings.
+- The job contract is a `Value` read by string key at 105 or more sites. The most read keys are `skill_id` 14,
+  `runtime` 12, `request` 9, `skill_error` 8, `needs_migration` 8, `needs_launch` 7 and `source_readonly` 6.
+- Check profiles are bare strings: `"shell_test"` appears in 7 non-test places across `job` and `sandbox`.
+  `developer_jobs::test_evidence` matches them with a `_ => None` arm.
+- `Job::st()` hands out a `std::sync::MutexGuard`. It is called 110 times in `tool_loop.rs`, 53 in
+  `developer_job.rs`, 21 in `plan_engine.rs` and 15 in `review_v2_job.rs`.
+- There are four copies of Python truthiness: `job::jobs_py::truthy`, `core::py::truthy`,
+  `core::rea_contract::truthy` and `core::skill_usage` `Py::truthy`. The most called pycompat helpers are
+  `py::truthy` 429, `py::str_of` 276, `py::set` 140 and `py::eq` 104.
+
+## Largest files and the functions with the most branches
+
+| file | lines |
+|---|---|
+| job/src/tool_loop.rs | 5,049 |
+| job/src/job_tests.rs | 3,709 |
+| engine/src/facade.rs | 3,236 |
+| core/src/rea_contract.rs | 2,672 |
+| engine/tests/facade.rs | 2,596 |
+| verify/src/html_entities.rs | 2,404 (a data table) |
+| job/src/rea_job.rs | 2,310 |
+| host/src/developer_runtime.rs | 2,160 |
+| host/src/task_loop/tests.rs | 2,023 |
+| host/src/chat_agent.rs | 2,020 |
+
+| # | function | where | branches | lines |
+|---|---|---|---|---|
+| 1 | `route` | host/src/task_loop/handle.rs:591 | 310 | 579 |
+| 2 | `admit` | host/src/developer_runtime/owned.rs:822 | 224 | 381 |
+| 3 | `run_owned_body` | host/src/developer_runtime/owned.rs:321 | 179 | 267 |
+| 4 | `execute` | verify/src/backend.rs:667 | 177 | 264 |
+| 5 | `project` | core/src/rea_contract.rs:972 | 158 | 286 |
+| 6 | `context` | job/src/plan_context.rs:82 | 155 | 436 |
+| 7 | `dispatch` | job/src/jobs_bridge.rs:1019 | 141 | 181 (removed in R0) |
+| 8 | `call_tool_for_helper` | job/src/tool_loop.rs:1938 | 130 | 335 |
+| 9 | `review_steps` | job/src/developer_review_v2.rs:636 | 127 | 298 |
+| 10 | `complete_local` | engine/src/facade.rs:1729 | 122 | 366 |
+
+The next five are `replay` (owned.rs:1220, 121), `call` (earendel-sandbox-helper, 118, removed in R0),
+`run_owned` (rea_job.rs:2027, 114), `run_turn` (chat_commands.rs:698, 113) and `run_turns`
+(tool_loop.rs:4325, 107).
+
+## Build and test time
+
+The Mac was saturated by five other sessions: load average 170 to 250 during the builds, 71 falling
+to 39 during the tests. Every build ran under `nice -n 15` with `-j 4`. Read these times as an upper
+bound, and compare counts rather than seconds.
+
+| what | time |
+|---|---|
+| clean `cargo build` (dev) of the six shipped binaries, new target folder | 6 min 10 s wall, 763 s user (load 170–250) |
+| clean `cargo check --workspace --all-targets` (separate target folder) | 6 min 04 s |
+| `cargo test --release --workspace` via `tests/rust_port/cargo_tests.py`, isolated HOME as in `check.sh`: release build | 12 min 47 s |
+| the same: build plus run | 19 min 10 s, **1,862 passed, 0 failed, 16 ignored**, no test retried alone |
+
+The first build timed only the shipped binaries, not the whole workspace.
+
+## What is dead: proof
+
+The shipped binaries are the ones `scripts/build-mac-app.sh` copies into the app: `earendel-host`
+(built as a binary of `earendel-verify`), `earendel-migrate`, `earendel-engine`, `earendel-setup`,
+`earendel-documents`, plus `earendel-tts`, which `bundle-voice.sh` ships.
+
+1. **Linker map.** All six were built in debug, which means opt-level 0, no inlining and `-dead_strip`.
+   `nm -U | c++filt` of all six gave 473,181 symbols. A module none of whose paths occur in any symbol is
+   unreachable from `main`. This was a lead, not the proof: files that only hold `impl` blocks for types
+   defined elsewhere show up under the type's path, so they were rechecked against
+   `Type::method`. These modules had no symbol, test modules apart: `verify::bridge`, the three
+   `bridge_impl` modules of `host`, `developer_sessions::bridge`, `developer_agents::bridge`,
+   `rea_adapter::py`, `rea_job::py`, `core::{bridge, modules, objects, unicode_probe}`, `host::bridge`,
+   `job::check_digits`, `verify::delivery`, `developer_agents::fs`, `developer_runtime::webui`,
+   `host::language`, `data::{sqlite_build, hooks}` and `developer_acceptance`. The data tables
+   `html_entities` and `mime_defaults` had none either, because constants leave no symbol.
+2. **Deletion.** Each removal was made on a scratch worktree. `cargo check --workspace --all-targets`
+   (tests included) had to stay green with no warning before the commit. Private items that became
+   unused were removed until rustc reported none. Pub items that became unreferenced were found by
+   name, removed, and the check rerun. Removing a module whose deletion broke the build was undone.
+   Four deletions broke it:
+   - `host::language` (56 errors): it re-exports `tr`/`trf!`, which leave no symbol of their own;
+   - `developer_acceptance` (5): constants other modules use;
+   - `developer_agents::fs` (73): used by `developer_agents`, the external-agents prototype;
+   - `developer_runtime::webui` (11): referenced only by two of its own tests.
+
+   `developer_agents` (Codex, OpenCode or Goose as the job's actor) has no symbol in the app apart
+   from `proxy::py_int` and `SHELL_RULES`. Only the removed bridge started it. It is a feature, so
+   it is listed for the founder (PLAN.md), not removed. `webui` was removed with its two tests.
+   `data::sqlite_build` is checked by a living data test of the SQLite build flags, and `data::hooks`
+   is test fault injection for living tests.
+4. **The final series.** R0 is 63 commits, one module each, from `refactor(host): remove the Python-parity crate…`
+   to `refactor(host): remove developer_runtime::webui…`.
+   Every commit passed `cargo check --workspace --all-targets` with no warning when it was made on
+   `8f48d06b`. After the rebase onto `7d44c761`, the R0 tip and the final tip passed again. No string
+   literal changed: a tokenizer comparison of all 50 modified files, `7d44c761` against the R0 tip ([tools/litcheck.py](tools/litcheck.py)) found no new or changed literal.
+   As a control, it does flag the literals of a restored test.
+3. **Users of the removed binaries.** No shipped binary, no Rust test (`CARGO_BIN_EXE_*` names only
+   documents, host, migrate, setup and tts) and nothing `check.sh` runs starts
+   `earendel-core-bridge`, `earendel-verify-bridge`, `earendel-data-bridge`,
+   `earendel-workspace-helper`, `earendel-sandbox-helper` or `earendel-preview-helper`. Only the Python
+   differentials under `tests/rust_port/` used them. Those are history since 2026-10-30 and are not run by
+   `check.sh`. `tests/test_fast_differentials.py`, which `check.sh` runs, tests the script's timeout with
+   stand-in scripts and never starts a bridge.
+
+### Not dead (the brief's list, checked)
+
+| module | why it stays |
+|---|---|
+| `developer_review_v2.rs`, `review_v2_job.rs` | wired: the app's job is `Kind { tool_loop: true, review_v2: true }` (`host/src/developer_runtime/jobs.rs:42`). Removing them is a behaviour change (PLAN R7) |
+| `developer_checker.rs` | writes the delivery headline and the facts lines (`developer_runtime.rs:666, 1001, 1060`) |
+| `developer_acceptance.rs` | 13 lines of interpreters and suffixes other modules use |
+| `plan_engine.rs` | the app runs it for migrations and read-only sources (`developer_runtime.rs:1959`, `job_choice`) |
+| `developer_skill_learning.rs` | live: since 2026-11-25 the person's reaction queues a job (`lessons.rs:1054`). The brief's «queues only verified jobs» is out of date |
+| `jobs_bridge.rs` | half live: `NativeChat`, `NativePlan`, `NativeTransport`, the error stash and the preferences file (R0 removed the other half) |
+| `developer_agents` (with `fs`, `proxy`) | the external-agents prototype: unreachable in the app since the bridge went, about 2,260 lines. A feature, so it needs a founder decision (PLAN.md) |
+| `earendel-job-runner` | the bench runner (`tests/rust_port/bench/run_rust.py`). The bench is how milestones are measured |
+| `earendel-tables-check` | started by `tests/test_big_tables_end_to_end.py`, which `check.sh` runs |
+| `rea_*` | a feature. Founder decision (PLAN.md) |
+
+### Dead-looking code left for later (needs reasoning, not only the compiler)
+
+The Python-callback types are still referenced by live code. Their branches are never taken in the
+app, but the compiler cannot prove that, so they belong to R5, not R0:
+- `core::rpc` (`PyObject`, `PyErr`);
+- `job::pyshared`'s handle-backed types;
+- `developer_review_v2::PyValidator`;
+- `resident_model::io`'s handle lookups;
+- `pycompat::isolation::bridge_mode`.
+
+`host/src/task_loop/rea_env.rs` has 21 of its 81 functions without a symbol. The per-function
+section of the linker scan was read too. It lists modules with half their function names missing,
+but those are mostly test functions, trait methods and inlined code, so it gives leads, not dead code.
+
+## After R0, rebased onto `7d44c761`
+
+R0 is measured against the branch it now sits on, so both tables below come from the same method on
+clean exports of each commit.
+
+Before (`7d44c761`, the night's fixes merged):
+
+| crate | files | lines | test | comment | fns | value | structs | enums | py |
+|---|---|---|---|---|---|---|---|---|---|
+| host | 126 | 66,591 | 21,311 | 6,253 | 4,152 | 4,071 | 326 | 47 | 958 |
+| job | 43 | 34,579 | 9,478 | 3,032 | 2,019 | 3,281 | 142 | 15 | 1,886 |
+| engine | 54 | 23,281 | 9,993 | 2,852 | 1,191 | 587 | 120 | 17 | 0 |
+| sandbox | 44 | 21,516 | 8,583 | 1,975 | 905 | 306 | 80 | 22 | 11 |
+| core | 27 | 17,355 | 2,950 | 1,361 | 1,009 | 1,198 | 43 | 18 | 396 |
+| setup | 24 | 10,926 | 3,096 | 749 | 572 | 34 | 34 | 11 | 174 |
+| verify | 22 | 9,225 | 1,102 | 532 | 583 | 69 | 37 | 2 | 10 |
+| data | 18 | 5,224 | 2,017 | 389 | 315 | 92 | 23 | 6 | 6 |
+| pycompat | 10 | 4,954 | 591 | 308 | 253 | 20 | 14 | 13 | 1 |
+| web | 9 | 2,463 | 764 | 164 | 140 | 14 | 17 | 5 | 0 |
+| tables | 4 | 2,453 | 714 | 135 | 105 | 53 | 11 | 2 | 0 |
+| documents | 8 | 2,093 | 481 | 137 | 104 | 5 | 8 | 1 | 0 |
+| i18n | 3 | 1,568 | 607 | 87 | 32 | 0 | 3 | 0 | 0 |
+| media | 3 | 1,009 | 340 | 89 | 55 | 15 | 8 | 2 | 0 |
+| bridge | 1 | 140 | 0 | 14 | 5 | 13 | 0 | 0 | 0 |
+| **total** | 396 | 203,377 | 62,027 | 18,077 | 11,440 | 9,758 | 866 | 161 | 3,442 |
+
+After (the R0 tip, `refactor(host): remove developer_runtime::webui…`):
+
+| crate | files | lines | test | comment | fns | value | structs | enums | py |
+|---|---|---|---|---|---|---|---|---|---|
+| host | 118 | 63,736 | 21,209 | 6,074 | 3,921 | 3,594 | 307 | 44 | 918 |
+| job | 40 | 31,983 | 9,306 | 2,907 | 1,783 | 2,796 | 122 | 15 | 1,741 |
+| engine | 54 | 23,279 | 9,993 | 2,851 | 1,191 | 587 | 120 | 17 | 0 |
+| sandbox | 43 | 20,330 | 8,454 | 1,894 | 861 | 223 | 76 | 22 | 11 |
+| core | 23 | 15,929 | 2,879 | 1,296 | 913 | 985 | 40 | 18 | 369 |
+| setup | 24 | 10,926 | 3,096 | 749 | 572 | 34 | 34 | 11 | 174 |
+| verify | 19 | 8,152 | 1,085 | 462 | 474 | 17 | 26 | 2 | 7 |
+| data | 16 | 5,061 | 2,017 | 379 | 307 | 92 | 23 | 6 | 6 |
+| pycompat | 10 | 4,954 | 591 | 308 | 253 | 20 | 14 | 13 | 1 |
+| web | 9 | 2,463 | 764 | 164 | 140 | 14 | 17 | 5 | 0 |
+| tables | 4 | 2,453 | 714 | 135 | 105 | 53 | 11 | 2 | 0 |
+| documents | 8 | 2,093 | 481 | 137 | 104 | 5 | 8 | 1 | 0 |
+| i18n | 3 | 1,568 | 607 | 87 | 32 | 0 | 3 | 0 | 0 |
+| media | 3 | 1,009 | 340 | 89 | 55 | 15 | 8 | 2 | 0 |
+| **total** | 374 | 193,936 | 61,536 | 17,532 | 10,711 | 8,435 | 809 | 158 | 3,227 |
+
+The deltas are **−9,441 lines** (git: 9,515 deleted, 31 added), −729 functions, −1,323 `Value` uses
+and −215 pycompat calls.
+
+Tests after R0, the same isolated `cargo test --release --workspace` as the baseline, on the first
+build of the series (on `8f48d06b`): **1,848 passed, 0 failed, none retried** (490 s at load 24, the
+build already warm). The six shipped binaries build. The run on the rebased tip is in the session's
+report. 14 tests disappeared from that run. Thirteen tested only removed code. One was a mistake, and
+the final series keeps it.
+
+| test | what it tested |
+|---|---|
+| `check_digits::tests::*` (3) | the removed `check_digits` |
+| `delivery::tests::normalization` | the removed `verify::delivery` |
+| `objects::tests::dropping_an_object_that_drops_another_does_not_deadlock` | the removed `core::objects` |
+| `skill_candidates::tests::folded_description_is_one_line` | `parse_skill`, reachable only from the removed `import_skill` |
+| `isolation_guards::developer_projects_import_destination` | a path guard that ran only inside the bridge |
+| `copied_data_calls_refuse_busy_while_a_stage_holds_the_workspace` (3 copies: sandbox, workspace and data helpers) | the helper binary's own locking around a workspace |
+| `jobs_bridge::attribute_tests::{review_attempt_set_from_python…, string_sets_arrive…, test_review_model_and_thinking…}` | the bridge's decoding of Python arguments |
+| `jobs_bridge::attribute_tests::test_a_link_or_a_damaged_file_is_never_used` | **living** `read_preferences`/`write_preferences`: removed by mistake in the first build, **kept** in the final series (now `jobs_bridge::tests`) |
+
+The `webui` removal, added later, takes two more tests with it:
+`requests_are_encoded_as_the_task_loop_encodes_them` and `replies_are_read_sized_chunked_or_until_close`.

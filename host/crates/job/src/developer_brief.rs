@@ -25,7 +25,7 @@ use pycompat::json::Dumps;
 use pycompat::text;
 use serde_json::{json, Map, Value};
 
-use crate::pyshared::{handle, pyv, Chat, ChatCall, PyChat, PyFail};
+use crate::pyshared::{pyv, Chat, ChatCall, PyFail};
 
 /// Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Briefs measured 2,000-2,600 tokens without
 /// reasoning. The brief, its split retry and its check ask for no thinking (`think: false`, the model's
@@ -959,80 +959,6 @@ pub fn render_for_model(brief: &Value) -> Result<String, PyFail> {
     Ok(Dumps::new().ascii(false).indent(1).dumps(&pyv::json_ready(&Value::Object(out))))
 }
 
-/// The bridge's chat: the module's own BRIEF_SCHEMA and CHECK_SCHEMA objects as `format_schema`
-/// (the tests compare them), each for the call that sends that schema.
-struct BriefChat {
-    brief: PyChat,
-    check: PyChat,
-}
-
-impl Chat for BriefChat {
-    fn chat<'a>(&'a self, model: &'a Value, messages: Value, tools: Value, call: ChatCall) -> crate::pyshared::Fut<'a, crate::pyshared::Generated> {
-        if call.format_schema == *check_schema() {
-            self.check.chat(model, messages, tools, call)
-        } else {
-            self.brief.chat(model, messages, tools, call)
-        }
-    }
-}
-
-fn brief_chat(p: &Value) -> Result<BriefChat, String> {
-    let obj = handle(p, "chat")?;
-    let opaque = |key: &str| if p[key].is_null() { None } else { Some(p[key].clone()) };
-    Ok(BriefChat { brief: PyChat { obj: obj.clone(), schema: opaque("_schema") }, check: PyChat { obj, schema: opaque("_check_schema") } })
-}
-
-fn reply(result: Result<Value, PyFail>) -> Result<Value, String> {
-    Ok(result.unwrap_or_else(PyFail::into_reply))
-}
-
-fn constants() -> Value {
-    json!({
-        "BRIEF_LIMIT_S": BRIEF_LIMIT_S, "BRIEF_TOKENS": BRIEF_TOKENS, "MAX_ITEMS": MAX_ITEMS,
-        "BRIEF_INSTRUCTION": BRIEF_INSTRUCTION, "BRIEF_SCHEMA": brief_schema(),
-        "ITEM_CHARS": ITEM_CHARS, "CHECK_LIMIT_S": CHECK_LIMIT_S, "SLOWEST_TOKENS_PER_S": SLOWEST_TOKENS_PER_S, "CHECK_TOKENS": CHECK_TOKENS,
-        "CHECK_MAX_FLAGGED": CHECK_MAX_FLAGGED, "CHECK_INSTRUCTION": CHECK_INSTRUCTION, "CHECK_SCHEMA": check_schema(),
-        "ENVIRONMENT": Value::Object(ENVIRONMENT.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()),
-        "_WORDS": {"Italian": ITALIAN, "English": ENGLISH},
-    })
-}
-
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    match function {
-        "constants" => Ok(constants()),
-        "request_language" => Ok(json!(request_language(&p["text"]))),
-        "brief_messages" => reply(brief_messages_with(&p["request"], &p["runtime"], &p["files"], p["_brief_language"].as_str())),
-        "validate" => reply(validate(&p["value"])),
-        "make_brief" => {
-            let chat = brief_chat(p)?;
-            let check = !p.as_object().is_some_and(|m| m.contains_key("check")) || truthy(&p["check"]);
-            reply(crate::bridge::block_on(async {
-                let (brief, metrics) =
-                    make_brief(&p["model"], &p["request"], &p["runtime"], &p["timeout"], &chat, &p["files"], p["_brief_language"].as_str(), check).await?;
-                Ok(json!([brief, metrics]))
-            }))
-        }
-        "sanitize" => reply(sanitize(&p["brief"], &p["request"], &p["runtime"]).map(|(brief, dropped)| json!([brief, dropped]))),
-        "numbered_items" => reply(numbered_items(&p["brief"]).map(Value::Object)),
-        "check_messages" => reply(check_messages(&p["request"], &p["brief"], &p["runtime"])),
-        "check_brief" => {
-            let chat = brief_chat(p)?;
-            reply(crate::bridge::block_on(async {
-                let (brief, dropped) = check_brief(&p["model"], &p["request"], &p["brief"], &chat, &p["timeout"], &p["runtime"]).await?;
-                Ok(json!([brief, dropped]))
-            }))
-        }
-        "blocking_questions" => reply(blocking_questions(&p["brief"]).map(Value::Array)),
-        "understood" => reply((|| {
-            let limit = pyobj::int_i128(&p["limit"]).ok_or_else(|| PyFail::raise("TypeError", "limit must be an int"))?;
-            understood(&p["brief"], limit).map(Value::String)
-        })()),
-        "questions_text" => reply(questions_text(&p["brief"]).map(Value::String)),
-        "render_for_model" => reply(render_for_model(&p["brief"]).map(Value::String)),
-        _ => Err(format!("developer_brief.{function} is not ported")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     /// What the brief reads for a Node job while npm's part of the mirror downloads, and nothing extra
@@ -1366,7 +1292,6 @@ mod tests {
         assert!(BRIEF_INSTRUCTION.contains("How the person wants the work done"));
         assert!(BRIEF_INSTRUCTION.contains("never turn it into a requirement, a constraint or an acceptance check"));
     }
-
 
     /// Independent pieces (builder subagents): kept from two up, each with a goal and files.
     #[test]

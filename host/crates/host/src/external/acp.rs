@@ -30,7 +30,6 @@ use std::time::Duration;
 use earendel_sandbox::exec::Event;
 
 pub const PROTOCOL_VERSION: u64 = 1;
-pub const SCHEMA_PIN: &str = "agent-client-protocol-schema 1.12.0";
 /// Files copied into the staging folder: at most this many, each at most 1 MB, 50 MB in all.
 pub const MAX_FILES: usize = 2000;
 pub const MAX_FILE: u64 = 1024 * 1024;

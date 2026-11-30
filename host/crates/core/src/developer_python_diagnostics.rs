@@ -256,17 +256,6 @@ pub fn python_traceback_summary(stderr: &Value, workspace_root: &Value, max_byte
     Ok(summary)
 }
 
-pub fn bridge(function: &str, params: &Value, _state: &Value) -> Result<Value, String> {
-    match function {
-        "python_traceback_summary" => pyobj::reply(python_traceback_summary(
-            &params["stderr"],
-            &params["workspace_root"],
-            &params["max_bytes"],
-        )),
-        _ => Err(format!("developer_python_diagnostics.{function} is not ported")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

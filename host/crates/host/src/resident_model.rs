@@ -626,44 +626,6 @@ pub fn main(args: &[String]) -> PyResult<()> {
     }
 }
 
-// ----------------------------------------------------------------------------- bridge
-
-fn text(p: &Value, name: &str) -> Result<String, String> {
-    p[name].as_str().map(str::to_string).ok_or_else(|| format!("{name} must be a str"))
-}
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    io::set_bridge_mode();
-    let over = Overrides::from_params(p);
-    let sys = Bridged(&over);
-    let cfg = Config::from_state(state).map_err(|e| e.message.clone())?;
-    // The function itself is never overridden inside its own call.
-    let r = Resident { cfg, sys: &sys, over: &over };
-    let path = |v: PyResult<PathBuf>| v.map(|p| json!(p.to_string_lossy()));
-    let unit = |v: PyResult<()>| v.map(|_| Value::Null);
-    Ok(io::reply(match function {
-        "support_dir" => path(r.support_dir()),
-        "state_path" => path(r.state_path()),
-        "log_path" => path(r.log_path()),
-        "record" => unit(r.record(&text(p, "line")?)),
-        "remember" => unit(r.remember(p["model"].as_str().unwrap_or("\u{0}not a model"))),
-        "remembered" => r.remembered().map(Value::String),
-        "others" => Ok(json!(r.others(p["active"].as_str().unwrap_or("\u{0}")))),
-        "post" => r.post(&p["body"], p["timeout"].as_f64().unwrap_or(30.0)),
-        "warm" => unit(r.warm(&text(p, "model")?)),
-        "touch" => r.touch(&text(p, "model")?).map(Value::String),
-        "soften" => unit(r.soften(&text(p, "model")?)),
-        "loaded_names" => r.loaded_names().map(Value::Array),
-        "dual_residency" => r.dual_residency().map(Value::Bool),
-        "note" => unit(r.note(p["model"].as_str().unwrap_or("\u{0}"))),
-        "window_open" => r.window_open().map(Value::Bool),
-        "ensure_resident" => unit(r.ensure_resident(&text(p, "model")?)),
-        "hold" => unit(r.hold()),
-        "check" => unit(r.check()),
-        _ => return Err(format!("resident_model.{function} is not ported")),
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

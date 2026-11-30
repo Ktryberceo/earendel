@@ -24,11 +24,6 @@ path = "src/bin/earendel-verify.rs"
 name = "earendel-host"
 path = "../host/src/bin/earendel-host.rs"
 
-# Test tooling only: earendel-core-bridge plus this crate's entry points (`portable_verification.*`).
-[[bin]]
-name = "earendel-verify-bridge"
-path = "src/bin/earendel-verify-bridge.rs"
-
 [dependencies]
 # The engine's address: one setting, one default (11434), the port the engine recorded.
 earendel-address = { path = "../address" }

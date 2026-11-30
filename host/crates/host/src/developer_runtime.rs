@@ -24,7 +24,6 @@
 //!   expired scope surfaces as [`RtErr::Expired`] until its own scope turns it into TimeoutError,
 //!   so an inner `except TimeoutError` never catches an outer deadline, as in Python.
 
-mod bridge_impl;
 pub mod jobs;
 pub mod learn;
 pub mod live;
@@ -35,13 +34,11 @@ pub mod queue;
 /// At most this long, at a Stop, for the host's checks on the files written so far (final2,
 /// 2026-11-25: a stopped job was neither built nor checked).
 pub const STOP_FACTS_S: f64 = 30.0;
-pub mod webui;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod media_tests;
 
-pub use bridge_impl::{bridge, register};
 pub use jobs::JobChoice;
 
 use crate::language::{tr, trf};

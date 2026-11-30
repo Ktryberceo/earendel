@@ -6,7 +6,6 @@
 //! request rewriting: serialization always reads the editor's current document.
 
 use crate::resident_model::io::{self, PyExc, PyResult};
-use serde_json::{json, Value};
 
 pub const PREFIX: &str = "/earendel/ui/literal-v1";
 /// Where every UI asset path starts; [`prefix`] adds this build's identity.
@@ -138,21 +137,6 @@ pub fn html_with(payload: &[u8], prefix: &str) -> Vec<u8> {
 
 pub fn html(payload: &[u8]) -> Vec<u8> {
     html_with(payload, prefix())
-}
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    io::set_bridge_mode();
-    let prefix = state["PREFIX"].as_str().unwrap_or(PREFIX);
-    let bytes = |name: &str| io::unhex(p[name].as_str().unwrap_or("")).ok_or_else(|| format!("{name} must be bytes"));
-    Ok(match function {
-        "patch_chunk" => {
-            let sha = state["SHA256"].as_str().unwrap_or(SHA256);
-            io::reply(patch_chunk_with(&bytes("payload")?, sha).map(|b| json!(io::hex(&b))))
-        }
-        "asset_path" => io::reply(Ok(json!(asset_path_with(p["route"].as_str().ok_or("route must be a str")?, prefix)))),
-        "html" => io::reply(Ok(json!(io::hex(&html_with(&bytes("payload")?, prefix))))),
-        _ => return Err(format!("literal_input.{function} is not ported")),
-    })
 }
 
 #[cfg(test)]

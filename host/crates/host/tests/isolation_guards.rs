@@ -122,22 +122,6 @@ fn resident_model_support_dir() {
     assert!(made.is_dir());
 }
 
-#[test]
-fn developer_projects_import_destination() {
-    let _env = isolated();
-    let source = scratch("import-source");
-    std::fs::write(source.join("main.py"), "print(1)\n").unwrap();
-    let call = |destination: &Path| {
-        let p = json!({"selected_root": {"path": source.to_string_lossy()}, "destination": {"path": destination.to_string_lossy()}});
-        earendel_host::developer_projects::bridge("import_project", &p, &json!({}))
-    };
-    let refused = call(&real().join("Projects/imported"));
-    assert!(refused.as_ref().is_err_and(|m| m.contains("Operation not permitted")), "{refused:?}");
-    let destination = scratch("import-destination").join("imported");
-    let accepted = call(&destination).expect("a scratch destination passes the guard");
-    assert!(accepted.get("result").is_some() || accepted.get("raise").is_some(), "{accepted}");
-}
-
 struct DoneRunner;
 
 impl earendel_host::mcp::Runner for DoneRunner {
