@@ -85,3 +85,14 @@ test('a 2 MB file is parsed only as far as asked, within a bound', () => {
   assert.ok(shown.length > 0);
   assert.ok(shown.every((t) => t.to <= 5_000), 'nothing coloured past what was asked');
 });
+
+test('the page\'s palette outranks CodeMirror\'s light base theme on the gutter, its active line and the panels', () => {
+  // Acceptance 2026-11-30: in dark mode the line-number gutter was a white strip. CodeMirror's base theme
+  // («.ͼ2 .cm-gutters», #f5f5f5) has two classes and wins over the page's one-class rule, so the palette
+  // never reached the gutter. The page's rules for what the base theme paints carry the editor's id.
+  const page = fs.readFileSync('packaging/code-editor/editor.html', 'utf8');
+  for (const name of ['cm-gutters', 'cm-activeLineGutter', 'cm-panels']) {
+    assert.match(source, new RegExp(`"&light \\.${name}":\\{backgroundColor`), name);
+    assert.match(page, new RegExp(`^\\s*#editor \\.${name} \\{ background: var\\(--`, 'm'), name);
+  }
+});
