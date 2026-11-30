@@ -776,7 +776,7 @@ impl NativeEnv {
             // view_image is offered only with the vision model installed (final2, 2026-11-25) and
             // room for it beside the job's model (job n2, 2026-11-26: memory «one»).
             let ollama = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
-            let vision = crate::capabilities::job_vision(crate::capabilities::ollama_models(&ollama).as_deref(), crate::capabilities::ollama_ps(&ollama).as_deref());
+            let vision = crate::capabilities::job_vision(crate::capabilities::ollama_tags(&ollama).as_deref());
             job.attrs.lock().unwrap_or_else(|e| e.into_inner()).vision = vision;
         }
         // Impostazioni › Avanzate › Limiti di Arc (today's values when nothing was chosen).
