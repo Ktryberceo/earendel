@@ -51,9 +51,22 @@ struct CapabilityGroup: Equatable {
     var tools: [CapabilityTool]
 }
 
+/// One model on this Mac as the engine has it (capabilities.rs `models`): its name and quantisation as
+/// Impostazioni › Modelli says them, the slot it serves, its window and whether it is in memory.
 struct CapabilityModel: Equatable {
     let name: String
+    var quant = ""
+    var slotText = ""
     let context: Int?
+    var loaded = false
+
+    /// «Inkling 2 Mini · Q8_0».
+    var title: String { quant.isEmpty ? name : "\(name) · \(quant)" }
+
+    /// «Arc Heavy · contesto 262.144 token · in memoria».
+    var facts: String {
+        ([slotText, contextText] + (loaded ? [L("in memoria")] : [])).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     var contextText: String {
         guard let context else { return L("contesto non applicabile") }
@@ -66,8 +79,8 @@ struct CapabilityModel: Equatable {
 
 struct Capabilities: Equatable {
     var groups: [CapabilityGroup]
-    /// `nil` when Ollama did not answer.
-    let models: [CapabilityModel]?
+    /// `nil` when the model engine did not answer.
+    var models: [CapabilityModel]?
 
     init?(_ value: [String: Any]) {
         guard let groups = value["groups"] as? [[String: Any]] else { return nil }
@@ -77,7 +90,8 @@ struct Capabilities: Equatable {
         }
         models = (value["models"] as? [[String: Any]])?.compactMap { item in
             guard let name = item["name"] as? String else { return nil }
-            return CapabilityModel(name: name, context: item["context"] as? Int)
+            return CapabilityModel(name: name, quant: item["quant"] as? String ?? "", slotText: item["slot_text"] as? String ?? "",
+                                   context: item["context"] as? Int, loaded: item["loaded"] as? Bool ?? false)
         }
     }
 
@@ -348,7 +362,9 @@ final class CapabilitiesView: NSView {
     }
 
     func show(_ capabilities: Capabilities) {
-        if capabilities.groups.map({ $0.tools.map(\.id) }) == shown?.groups.map({ $0.tools.map(\.id) }) {
+        // Same rows and same models: only the tools' states change. A model loaded, swapped or downloaded
+        // since the page last loaded redraws the list (it kept «in memoria» of the first load).
+        if capabilities.groups.map({ $0.tools.map(\.id) }) == shown?.groups.map({ $0.tools.map(\.id) }) && capabilities.models == shown?.models {
             for tool in capabilities.groups.flatMap(\.tools) { update(tool) }
             shown = capabilities
             return
@@ -369,7 +385,7 @@ final class CapabilitiesView: NSView {
         if let models = capabilities.models, !models.isEmpty {
             for model in models { add(modelRow(model)) }
         } else {
-            let label = NSTextField(wrappingLabelWithString: capabilities.models == nil ? L("Ollama non risponde: elenco dei modelli non disponibile.") : L("Nessun modello installato."))
+            let label = NSTextField(wrappingLabelWithString: capabilities.models == nil ? L("Il motore dei modelli non risponde: elenco dei modelli non disponibile.") : L("Nessun modello installato."))
             label.font = .systemFont(ofSize: 12)
             label.textColor = CapabilitiesPalette.quiet
             add(label)
@@ -411,10 +427,10 @@ final class CapabilitiesView: NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: "cpu", accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = EarendelPalette.accent
         icon.cell?.setAccessibilityElement(false)
-        let name = NSTextField(labelWithString: model.name)
+        let name = NSTextField(labelWithString: model.title)
         name.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
         name.textColor = CapabilitiesPalette.text
-        let context = NSTextField(labelWithString: model.contextText)
+        let context = NSTextField(labelWithString: model.facts)
         context.font = .systemFont(ofSize: 12)
         context.textColor = CapabilitiesPalette.quiet
         let card = CardView()
@@ -432,7 +448,7 @@ final class CapabilitiesView: NSView {
             context.centerYAnchor.constraint(equalTo: card.centerYAnchor),
         ])
         card.setAccessibilityElement(true)
-        card.setAccessibilityLabel("\(model.name), \(model.contextText)")
+        card.setAccessibilityLabel("\(model.title), \(model.facts)")
         return card
     }
 }

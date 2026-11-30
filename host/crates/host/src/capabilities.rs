@@ -9,7 +9,8 @@
 //! calls (the chat's attachments and dictation, write diagnostics, skill learning, `/learn`).
 //!
 //! The state is measured, never assumed: toolchains are looked up where the sandbox looks for
-//! them, the vision model in Ollama's list, dictation as `chat_server::voice_sides` finds it.
+//! them, the vision model in the engine's list, dictation as `chat_server::voice_sides` finds it.
+//! The installed models are the engine's own (`GET /earendel/downloads`, [`models`]).
 //! A switch exists only where a setting already exists and turning it off is safe: today
 //! `skill_learning` and `delegate` (subagents, on by default) in developer-settings.json. Web search has none: it stays on, and
 //! `EARENDEL_WEB=off` (an environment variable for tests) is shown, not offered.
@@ -50,6 +51,11 @@ pub enum Check {
     WriteDiagnostics,
     SkillLearning,
     Delegate,
+    /// Offered to a job only at a fenced terminal level (Protected, Ask): `developer_tools::open_tools`
+    /// leaves it out at the open one, the default.
+    Fenced,
+    /// The vision model installed and room for it beside the job's model ([`job_vision`]).
+    JobVision,
     /// Not in the Rust host yet: the reason.
     NotYet(&'static str),
 }
@@ -80,11 +86,11 @@ pub const ENTRIES: &[Entry] = &[
     Entry { job: &["write_file", "apply_edit", "notebook_edit", "delete_file"], ..entry("edit_files", Group::Files, "Scrivere e modificare", "Crea, modifica e cancella i file del progetto, anche le celle dei notebook.") },
     Entry { chat: &["create_file"], ..entry("create_file", Group::Files, "Creare un documento", "Prepara un documento o un file di dati (PDF, DOCX, XLSX, CSV) da scaricare.") },
     Entry { feature_in_chat: true, ..entry("attachments", Group::Files, "Leggere gli allegati", "Legge i documenti allegati alla conversazione.") },
-    Entry { chat: &["start_project"], ..entry("start_project", Group::Code, "Avviare un progetto", "Scrive, compila e prova il programma in uno spazio di lavoro controllato.") },
+    Entry { chat: &["start_project"], ..entry("start_project", Group::Code, "Avviare un progetto", "Scrive, compila e prova il programma in una cartella di progetto sul Mac.") },
     Entry { chat: &["run_command"], check: Check::Programs(&[("ffmpeg", "ffmpeg")]), ..entry("chat_command", Group::Code, "Eseguire un programma", "Lancia una volta ffmpeg, python3 o node sui file allegati, senza rete.") },
-    Entry { job: &["run_command", "command_status", "try_input_variants"], ..entry("job_command", Group::Code, "Comandi nel progetto", "Esegue comandi nella sandbox del progetto e prova il programma con input diversi.") },
+    Entry { job: &["run_command", "command_status", "try_input_variants"], ..entry("job_command", Group::Code, "Comandi nel progetto", "Esegue comandi nel terminale, nella cartella del progetto, e prova il programma con input diversi.") },
     Entry { job: &["run_check"], ..entry("run_check", Group::Code, "Compilare e testare", "Compila e lancia i test con i profili del linguaggio del progetto.") },
-    Entry { job: &["install_package"], internet: true, ..entry("install_package", Group::Code, "Installare pacchetti", "Aggiunge al progetto una libreria dai registri ufficiali (pip, npm, cargo), o dal mirror offline quando manca la rete.") },
+    Entry { job: &["install_package"], internet: true, check: Check::Fenced, ..entry("install_package", Group::Code, "Installare pacchetti", "Aggiunge al progetto una libreria dai registri ufficiali (pip, npm, cargo), o dal mirror offline quando manca la rete.") },
     Entry { check: Check::WriteDiagnostics, ..entry("write_diagnostics", Group::Code, "Errori dopo ogni scrittura", "Controlla col compilatore ogni file appena scritto e riporta gli errori subito.") },
     Entry { check: Check::Programs(&[("cargo", "Rust"), ("rustc", "Rust"), ("clang", "Apple")]), ..entry("toolchain_rust", Group::Code, "Rust", "Toolchain per compilare e testare progetti Rust.") },
     Entry { check: Check::Programs(&[("python3", "Python")]), ..entry("toolchain_python", Group::Code, "Python", "Interprete per eseguire e testare progetti Python.") },
@@ -95,14 +101,14 @@ pub const ENTRIES: &[Entry] = &[
     Entry { job: &["read_web_page"], internet: true, check: Check::Web, ..entry("read_web_page", Group::Web, "Leggere una pagina", "Legge una pagina web pubblica come testo, con il suo indirizzo.") },
     Entry { job: &["check_web"], ..entry("check_web", Group::Web, "Provare una pagina del progetto", "Apre la pagina web del progetto in un browser locale e la usa come una persona.") },
     Entry { feature_in_chat: true, check: Check::Vision, ..entry("vision", Group::Media, "Vedere le immagini", "Descrive e legge le immagini allegate alla conversazione.") },
-    Entry { job: &["view_image"], check: Check::Vision, ..entry("view_image", Group::Media, "Guardare un\u{2019}immagine", "Guarda uno screenshot, un grafico o una foto del progetto con il modello visivo del Mac.") },
+    Entry { job: &["view_image"], check: Check::JobVision, ..entry("view_image", Group::Media, "Guardare un\u{2019}immagine", "Guarda uno screenshot, un grafico o una foto del progetto con il modello visivo del Mac.") },
     Entry { job: &["observe_app"], ..entry("observe_app", Group::Media, "Osservare l'app", "Avvia l'app del progetto, preme i tasti e legge cosa mostra lo schermo.") },
     Entry { feature_in_chat: true, check: Check::Dictation, ..entry("recordings", Group::Media, "Registrazioni e video", "Trascrive sul Mac l\u{2019}audio e i video allegati, con i tempi e la lingua; dei video descrive i fotogrammi chiave.") },
     Entry { feature_in_chat: true, ..entry("scans", Group::Media, "Leggere le scansioni", "Legge il testo dei PDF scansionati e delle foto di documenti con il riconoscimento di macOS, sul Mac.") },
     Entry { feature_in_chat: true, check: Check::Dictation, ..entry("dictation", Group::Media, "Dettatura", "Trascrive la voce in testo sul Mac, senza rete.") },
     Entry { feature_in_chat: true, check: Check::VoiceChat, ..entry("voice_chat", Group::Media, "Conversazione a voce", "Parli con Arc e ti risponde a voce; puoi interromperlo parlando. Tutto sul Mac.") },
     Entry { job: &["read_skill"], ..entry("read_skill", Group::Memory, "Consultare le guide", "Legge le guide di Earendel per il linguaggio o il tipo di progetto.") },
-    Entry { check: Check::SkillLearning, ..entry("skill_learning", Group::Memory, "Imparare dai lavori riusciti", "Scrive una guida nuova solo da un lavoro che Earendel ha verificato.") },
+    Entry { check: Check::SkillLearning, ..entry("skill_learning", Group::Memory, "Imparare dai lavori riusciti", "Dopo un lavoro che il tuo messaggio successivo non corregge, scrive la bozza di una guida per i lavori simili.") },
     Entry { feature_in_chat: true, check: Check::SkillLearning, ..entry("learn_source", Group::Memory, "Imparare da un manuale", "Con /learn e una cartella o un file del Mac scrive la bozza di una guida; /guide le mostra, /dimentica ne cancella una.") },
     Entry { job: &["finish"], ..entry("finish", Group::Memory, "Chiudere e ricordare", "Chiude il lavoro con un riepilogo e una nota per la memoria del progetto.") },
     Entry { chat: &["reply"], ..entry("reply", Group::Agents, "Rispondere", "Risponde in conversazione o fa una domanda quando la richiesta non è chiara.") },
@@ -126,11 +132,16 @@ pub struct Probe {
     pub settings: PathBuf,
     /// The bundled chat (`EARENDEL_OPENWEBUI_DIR`), `None` when the chat runs elsewhere.
     pub chat_bundle: Option<PathBuf>,
-    /// Context window per model as the host asks for it.
-    pub context: Box<dyn Fn(&str) -> Option<i64>>,
     /// The engine's download status (`offline-packages/status.json`): the Node and Rust builds it
     /// fetches for a Mac without them (`node-toolchain`, `rust-toolchain`).
     pub downloads: Value,
+    /// The model engine's `GET /earendel/downloads` (every level's model, its file, window and state);
+    /// `None` when it does not answer.
+    pub engine: Option<Value>,
+    /// The job's terminal level (`terminal_level` in arc-settings.json): "open", "protected" or "ask".
+    pub terminal: String,
+    /// The engine keeps one model in memory (`memory_mode` «one» in `/api/ps`).
+    pub one_model: bool,
 }
 
 pub const VISION_MODEL: &str = "qwen3-vl:8b";
@@ -184,6 +195,15 @@ fn downloaded(id: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// The vision model in the engine's list.
+fn vision(probe: &Probe) -> (Value, Option<String>) {
+    match &probe.models {
+        None => unavailable(tr("il motore dei modelli non risponde")),
+        Some(models) if models.iter().any(|m| m == VISION_MODEL) => (state(true), None),
+        Some(_) => unavailable(&trf!("modello {} non installato", VISION_MODEL)),
+    }
+}
+
 fn evaluate(entry: &Entry, probe: &Probe) -> (Value, Option<String>) {
     match entry.check {
         Check::Always => (state(true), None),
@@ -219,11 +239,15 @@ fn evaluate(entry: &Entry, probe: &Probe) -> (Value, Option<String>) {
             unavailable(&reason)
         }
         Check::Web => (state(!switched_off((probe.env)("EARENDEL_WEB"))), None),
-        Check::Vision => match &probe.models {
-            None => unavailable(tr("Ollama non risponde")),
-            Some(models) if models.iter().any(|m| m == VISION_MODEL) => (state(true), None),
-            Some(_) => unavailable(&trf!("modello {} non installato", VISION_MODEL)),
+        Check::Vision => vision(probe),
+        Check::JobVision => match vision(probe) {
+            (_, None) if probe.one_model => unavailable(tr("questo Mac tiene in memoria un modello alla volta: il modello visivo non si carica accanto a quello del lavoro")),
+            other => other,
         },
+        Check::Fenced if probe.terminal == "open" => {
+            unavailable(tr("col terminale Aperto il lavoro installa da sé con npm, pip e cargo; si usa con Protetto o Chiedi in Impostazioni › Sicurezza"))
+        }
+        Check::Fenced => (state(true), None),
         Check::Dictation => dictation(probe.chat_bundle.as_deref()),
         Check::VoiceChat => voice_chat(probe.chat_bundle.as_deref()),
         Check::WriteDiagnostics => (state(!switched_off((probe.env)(earendel_job::write_diagnostics::SWITCH_ENV))), None),
@@ -263,11 +287,34 @@ pub fn tool(entry: &Entry, probe: &Probe) -> Value {
     })
 }
 
+/// The models on this Mac as the engine has them (`GET /earendel/downloads`): only those whose file is
+/// on disk, by the name a person reads (Settings › Models: «Inkling 2 Mini», «Q8_0»), the slot each
+/// serves, the window the engine gives it and whether it is in memory now. `Null` without the engine:
+/// `/api/tags` lists the levels' caller names, models still to download and cloud models, and its
+/// windows are not the engine's (Capacità, 2026-11-30).
 pub fn models(probe: &Probe) -> Value {
-    let Some(names) = &probe.models else { return Value::Null };
-    let mut names = names.clone();
-    names.sort();
-    Value::Array(names.iter().map(|name| json!({"name": name, "context": (probe.context)(name)})).collect())
+    let Some(rows) = probe.engine.as_ref().and_then(|d| d["models"].as_array()) else { return Value::Null };
+    let slot_text = |role: &str| match role {
+        "light" => "Arc Light",
+        "medium" => "Arc Medium",
+        "heavy" => "Arc Heavy",
+        "vision" => tr("visione"),
+        _ => tr("embedding dei documenti"),
+    };
+    let shown = rows.iter().filter(|m| {
+        let role = m["role"].as_str().unwrap_or("");
+        ["light", "medium", "heavy", "vision", "embedding"].contains(&role) && m["usable"] == json!(true)
+    });
+    Value::Array(
+        shown
+            .map(|m| {
+                let role = m["role"].as_str().unwrap_or("");
+                let name = m["title"].as_str().filter(|t| !t.is_empty()).or(m["model"].as_str()).or(m["name"].as_str()).unwrap_or("");
+                json!({"name": name, "quant": m["quant"].as_str().unwrap_or(""), "slot": role, "slot_text": slot_text(role),
+                       "context": m["ctx"].as_i64(), "loaded": m["state"] == json!("loaded")})
+            })
+            .collect(),
+    )
 }
 
 pub fn payload(probe: &Probe) -> Value {
@@ -349,6 +396,15 @@ pub fn ollama_models(ollama: &str) -> Option<Vec<String>> {
         .map(|list| list.iter().filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string)).collect())
 }
 
+/// The model engine's `GET /earendel/downloads`, or None when it does not answer (Ollama, engine down).
+pub fn engine_downloads(ollama: &str) -> Option<Value> {
+    let request = crate::resident_model::io::HttpRequest::get(format!("{ollama}/earendel/downloads"), 3.0);
+    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(|v| v["models"].is_array())
+}
+
 /// Whether the vision model view_image needs is installed (final2, 2026-11-25: offered and
 /// called twice without it). No answer from Ollama: not installed.
 pub fn vision_installed(models: Option<&[String]>) -> bool {
@@ -374,22 +430,19 @@ pub fn this_mac() -> Probe {
     let config = crate::resident_model::Config::from_env().ok();
     let ollama = config.as_ref().map(|c| c.ollama_url.clone()).unwrap_or_else(earendel_address::url);
     let models = ollama_models(&ollama);
-    let contexts: Vec<(String, i128)> = config.map(|c| c.model_num_ctx).unwrap_or_default();
+    let engine = engine_downloads(&ollama);
+    let one_model = ollama_ps(&ollama).is_some_and(|ps| crate::chat_agent::one_model_in_ps(&ps));
     let program_home = home.clone();
     Probe {
         program: Box::new(move |name| find_program(&program_home, name)),
         downloads: earendel_sandbox::toolchains::mirror_status(&earendel_sandbox::toolchains::mirror_dir()),
         env: Box::new(|name| std::env::var(name).ok()),
         models,
+        engine,
+        terminal: crate::arc_settings::ArcSettings::current().terminal_level,
+        one_model,
         settings: home.join("Library/Application Support/Earendel").join(crate::developer_settings::FILE),
         chat_bundle: std::env::var_os("EARENDEL_OPENWEBUI_DIR").filter(|v| !v.is_empty()).map(PathBuf::from),
-        context: Box::new(move |name| {
-            if name.contains("embedding") {
-                return None;
-            }
-            let found = contexts.iter().find(|(m, _)| m == name).map(|(_, n)| *n);
-            Some(found.unwrap_or(crate::chat_context::MINIMUM_NUM_CTX) as i64)
-        }),
     }
 }
 
@@ -467,9 +520,99 @@ mod tests {
             models: Some(vec!["qwen3.5:9b".into(), "qwen3-embedding:4b".into()]),
             settings: dir.join("developer-settings.json"),
             chat_bundle: None,
-            context: Box::new(|name| (!name.contains("embedding")).then_some(262144)),
             downloads: json!({}),
+            engine: Some(engine_downloads()),
+            terminal: "protected".into(),
+            one_model: false,
         }
+    }
+
+    /// The engine's `GET /earendel/downloads` as the 64 GB Mac answered it on 2026-11-30 (shortened):
+    /// Light and Heavy on disk, Heavy loaded, Medium only on request, vision and embedding on disk,
+    /// and a package piece that is not a model.
+    fn engine_downloads() -> Value {
+        json!({"working": "qwen3.6:35b-coding", "models": [
+            {"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "downloaded", "usable": true, "title": "Gemma 4 E4B", "quant": "Q8_0", "ctx": 32768},
+            {"name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "on_request", "usable": false, "title": "Qwen3.8 27B", "quant": "Q8_0", "ctx": 262144},
+            {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "loaded", "usable": true, "title": "Inkling 2 Mini", "quant": "Q8_0", "ctx": 262144},
+            {"name": "qwen3-vl:8b", "label": "Images", "role": "vision", "state": "downloaded", "usable": true, "title": "Qwen3-vl 8B", "quant": "", "ctx": 262144},
+            {"name": "qwen3-embedding:4b", "label": "Documents", "role": "embedding", "state": "downloaded", "usable": true, "title": "Qwen3-embedding 4B", "quant": "", "ctx": 4096},
+            {"name": "packages-python", "label": "Python libraries", "role": "packages", "state": "downloaded", "usable": true, "title": "49 packages"}]})
+    }
+
+    /// Capacità › Modelli installati, 2026-11-30: five caller names (qwen3.8:27b, not on disk, among
+    /// them), each «context 262,144». The list is the engine's: the models on disk by the name a person
+    /// reads, the slot each serves, the window the engine gives it and which one is in memory.
+    #[test]
+    fn installed_models_are_the_engines_models_on_disk() {
+        let dir = scratch("engine-models");
+        let p = probe(&dir);
+        assert_eq!(models(&p), json!([
+            {"name": "Gemma 4 E4B", "quant": "Q8_0", "slot": "light", "slot_text": "Arc Light", "context": 32768, "loaded": false},
+            {"name": "Inkling 2 Mini", "quant": "Q8_0", "slot": "heavy", "slot_text": "Arc Heavy", "context": 262144, "loaded": true},
+            {"name": "Qwen3-vl 8B", "quant": "", "slot": "vision", "slot_text": "visione", "context": 262144, "loaded": false},
+            {"name": "Qwen3-embedding 4B", "quant": "", "slot": "embedding", "slot_text": "embedding dei documenti", "context": 4096, "loaded": false},
+        ]));
+        let english = earendel_i18n::in_english(|| models(&p));
+        assert_eq!((english[2]["slot_text"].as_str(), english[3]["slot_text"].as_str()), (Some("vision"), Some("document embedding")));
+        let mut without = probe(&dir);
+        without.engine = None;
+        assert_eq!(models(&without), Value::Null, "no engine: unknown, never the caller names of /api/tags");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// At the open terminal (the default, 2026-11-30) the job is not offered install_package
+    /// (`developer_tools::open_tools`): the row says so instead of «On».
+    #[test]
+    fn install_package_is_on_only_at_a_fenced_terminal() {
+        let dir = scratch("install");
+        let mut p = probe(&dir);
+        p.terminal = "open".into();
+        let row = find(&payload(&p), "install_package").clone();
+        assert_eq!(row["state"], "unavailable");
+        assert!(row["reason"].as_str().unwrap().contains("Protetto"), "{row}");
+        for level in ["protected", "ask"] {
+            p.terminal = level.into();
+            assert_eq!(find(&payload(&p), "install_package")["state"], "active", "{level}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With one model in memory (`memory_mode` «one», the 64 GB Mac) a job is never offered
+    /// view_image ([`job_vision`]): the row says why.
+    #[test]
+    fn view_image_is_unavailable_with_one_model_in_memory() {
+        let dir = scratch("view-image");
+        let mut p = probe(&dir);
+        p.models = Some(vec![VISION_MODEL.into()]);
+        assert_eq!(find(&payload(&p), "view_image")["state"], "active");
+        p.one_model = true;
+        let row = find(&payload(&p), "view_image").clone();
+        assert_eq!(row["state"], "unavailable", "{row}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Words the page said that are not true today: the host verifies nothing (founder, 2026-11-25), the
+    /// job's terminal is the Mac's own by default (2026-11-30), and the English command is /forget.
+    #[test]
+    fn the_rows_say_nothing_the_host_no_longer_does() {
+        let dir = scratch("wording");
+        let p = probe(&dir);
+        for english in [false, true] {
+            let shown = if english { earendel_i18n::in_english(|| payload(&p)) } else { payload(&p) };
+            let text = |id: &str| find(&shown, id)["description"].as_str().unwrap().to_lowercase();
+            for word in ["verific", "verified"] {
+                assert!(!text("skill_learning").contains(word), "{}", text("skill_learning"));
+            }
+            assert!(!text("job_command").contains("sandbox"), "{}", text("job_command"));
+            for word in ["controllato", "controlled"] {
+                assert!(!text("start_project").contains(word), "{}", text("start_project"));
+            }
+            if english {
+                assert!(text("learn_source").contains("/forget") && !text("learn_source").contains("/dimentica"), "{}", text("learn_source"));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -602,7 +745,7 @@ mod tests {
         assert_eq!(find(&payload, "dictation")["state"], "unavailable");
         assert_eq!((find(&payload, "delegate")["state"].as_str(), find(&payload, "delegate")["switch"].as_bool()), (Some("active"), Some(true)),
                    "subagents are on by default and can be turned off");
-        assert_eq!(payload["models"], json!([{"name": "qwen3-embedding:4b", "context": null}, {"name": "qwen3.5:9b", "context": 262144}]));
+        assert_eq!(payload["models"].as_array().map(Vec::len), Some(4), "the engine's models on disk");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -611,9 +754,10 @@ mod tests {
         let dir = scratch("ollama");
         let mut p = probe(&dir);
         p.models = None;
+        p.engine = None;
         let payload = payload(&p);
         assert_eq!(payload["models"], Value::Null);
-        assert_eq!(find(&payload, "vision")["reason"], "Ollama non risponde");
+        assert_eq!(find(&payload, "vision")["reason"], "il motore dei modelli non risponde");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

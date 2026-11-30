@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### The Capabilities page says only what is true (2026-11-30)
+- «Installed models» lists the engine's models on disk (`GET /earendel/downloads`) by the name and
+  quantisation Settings › Models uses («Inkling 2 Mini · Q8_0»), with the slot each serves, the window
+  the engine gives it and «in memory» for the loaded one. It listed `/api/tags`: the levels' caller
+  names, a model not downloaded (Medium on request) and one context figure from the host for all.
+- «Install packages» is unavailable at the Open terminal (the job is not offered it there) and says
+  so; «Look at an image» is unavailable when the engine keeps one model in memory (jobs are not
+  offered it then). Wording fixed: skill learning no longer claims work «Earendel verified», project
+  commands no longer run «in the sandbox», a project is not a «controlled workspace», the English
+  learn row names /forget, and the model engine is no longer called Ollama.
+- At the Open terminal the job's opening says to try a program that acts on the person's own folders or files outside the project
+  on a small sample folder made inside the project, never on the real ones, and to say in finish what
+  ran and what did not (live 2026-11-30: a backup script ran on a real 40 GB folder).
+
 ### The terminal is the Mac's own; installing a package is `npm install` (2026-11-30)
 - Founder decision: no sandbox by default anywhere. The open level is the default for the app, the
   bench runner and every job test that names no level (the sandbox crate's own tests and the chat's

@@ -538,7 +538,7 @@
 "Torna alla conversazione" = "Back to the conversation";
 "Caricamento…" = "Loading…";
 "Modelli installati" = "Installed models";
-"Ollama non risponde: elenco dei modelli non disponibile." = "Ollama is not answering: the list of models is not available.";
+"Il motore dei modelli non risponde: elenco dei modelli non disponibile." = "The model engine is not answering: the list of models is not available.";
 "Nessun modello installato." = "No models installed.";
 "Accedi alla chat per vedere le capacità." = "Sign in to the chat to see the capabilities.";
 "Il modulo locale non risponde. Riprova tra qualche secondo." = "The local module is not answering. Try again in a few seconds.";
