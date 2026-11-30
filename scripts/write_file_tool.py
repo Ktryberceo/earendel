@@ -1956,10 +1956,16 @@ def pptx_bytes(text: str, picture=None) -> bytes:
 
     sections, current = [], None
     in_notes = False
-    for kind, value in md_blocks(text):
+    blocks = [(kind, value) for kind, value in md_blocks(text) if kind == 'break' or value]
+    for block_index, (kind, value) in enumerate(blocks):
         if kind == 'break':
             current = None
             in_notes = False
+            continue
+        if (kind == 'h2' and block_index == 1 and blocks[0][0] == 'h1' and
+                (len(blocks) == 2 or blocks[2][0] == 'break')):
+            # A subtitle before the first explicit slide break belongs on the cover.
+            current[1].append((value, False))
             continue
         if kind in ('h1', 'h2'):
             current = [value, [], []]
@@ -2053,19 +2059,32 @@ def pptx_bytes(text: str, picture=None) -> bytes:
             slide, body, text_width, remaining = page(group, cover and group_index == 0)
         if notes:
             slide.notes_slide.notes_text_frame.text = '\n'.join(notes)
+        # Try two smaller, readable sizes before carrying content onto a new slide.
+        body_size = 22
+        for candidate in (22, 20, 18):
+            used = 0
+            for line, bullet in items:
+                count = len(measured(line, candidate, text_width - (30 if bullet else 4)))
+                used += count * (candidate + 7) + 9
+                if used > remaining:
+                    break
+            if used <= remaining:
+                body_size = candidate
+                break
+        line_height = body_size + 7
         fresh = True
         for line, bullet in items:
-            lines = measured(line, 22, text_width - (30 if bullet else 4))
+            lines = measured(line, body_size, text_width - (30 if bullet else 4))
             while lines:
-                capacity = int((remaining - 9) // 29)
+                capacity = int((remaining - 9) // line_height)
                 if capacity <= 0:
                     slide, body, text_width, remaining = page(groups[-1], False)
                     fresh = True
                     continue
                 chunk, lines = lines[:capacity], lines[capacity:]
                 p = body.paragraphs[0] if fresh else body.add_paragraph()
-                paragraph(p, chunk, 22, bullet=bullet)
-                remaining -= len(chunk) * 29 + 9
+                paragraph(p, chunk, body_size, bullet=bullet)
+                remaining -= len(chunk) * line_height + 9
                 fresh = False
                 bullet = False
     buffer = io.BytesIO()

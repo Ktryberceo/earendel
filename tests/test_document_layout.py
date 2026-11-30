@@ -96,6 +96,16 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(sheet['A3'].number_format, '0.00"%"')
 
     @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
+    def test_tester_cover_tagline_and_ten_short_price_rows_fit_two_slides(self):
+        from pptx import Presentation
+        lines = ['# Café', '## Coffee and conversation', '---', '# Prices',
+                 '| Item | Price |', '|---|---|'] + [f'| Item {i} | €2.50 |' for i in range(9)]
+        slides = Presentation(sample('cafe.pptx', '\n'.join(lines))).slides
+        self.assertEqual(len(slides), 2)
+        self.assertEqual(slides[0].placeholders[1].text, 'Coffee and conversation')
+        self.assertIn('Item 8', slides[1].placeholders[1].text)
+
+    @unittest.skipUnless(importlib.util.find_spec('pptx'), 'requires the shipped PowerPoint reader')
     def test_slides_layouts_notes_bullets_and_measured_continuations(self):
         from PIL import ImageFont
         from pptx import Presentation
