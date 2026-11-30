@@ -786,6 +786,8 @@ pub struct ToolState {
     pub written_files: BTreeSet<String>,
     /// Second implementations refused once (a new program source beside the delivered page).
     pub second_refused: BTreeSet<String>,
+    /// A change told once that a delivered file of the kind asked for is byte-identical to before (item 25).
+    pub unchanged_told: bool,
     /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
     /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
     pub vision_down: bool,
@@ -5031,6 +5033,18 @@ impl Job {
                     ("detail", s("The file the person asked for (a picture, a sound, a video, a database, an archive…) was not made in the project folder during this job. Run the script with run_command so it writes the file, then call finish naming it.")),
                 ])), None));
             }
+            // A fact, said once (live test 2026-11-30, item 25: the changed QR code was delivered as before).
+            let unchanged = self.unchanged_media(h)?;
+            if !unchanged.is_empty() && !self.st().tl.unchanged_told && self.st().tl.limit_reached.is_none() {
+                self.tl(|t| t.unchanged_told = true);
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("media_unchanged")), ("files", json!(unchanged))]));
+                return Ok((Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("reason", s("media_unchanged")),
+                    ("detail", s(&format!("{} byte for byte the same as delivered before this job. If the change asks for it to change, run the script again so it writes it; then call finish. If it stays as it is, the delivery says so.",
+                        unchanged.iter().map(|p| format!("{p} is")).collect::<Vec<_>>().join(", ")))),
+                ])), None));
+            }
         }
         self.tl(|t| {
             t.finish_attempts += 1;
@@ -5807,7 +5821,7 @@ impl Job {
 
     /// What the delivery carries in `acceptance`: «no_changes» and «run_only» as they are, otherwise the
     /// facts (computed again when the source changed after finish, or when finish did not set them).
-    pub fn delivered_facts(&self, h: &Host<'_>) -> JR<Value> {
+    fn delivered_facts_before_notice(&self, h: &Host<'_>) -> JR<Value> {
         let verdict = self.st().tl.checker_verdict.clone();
         let state = self.source_state(h)?;
         if matches!(verdict["state"].as_str(), Some("no_changes" | "run_only" | "facts")) && verdict["source_state"] == json!(state) {
@@ -5819,6 +5833,43 @@ impl Job {
             (st.tl.delivery_notes.clone(), st.tl.limit_reached.clone())
         };
         Ok(json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state, "limit": limit}))
+    }
+
+    /// The facts of [`Self::delivered_facts_before_notice`] with, for a change, each file of the kind asked
+    /// for that is byte-identical to the one there when the job started (live test 2026-11-30, item 25).
+    pub fn delivered_facts(&self, h: &Host<'_>) -> JR<Value> {
+        let mut verdict = self.delivered_facts_before_notice(h)?;
+        if verdict["state"] == "facts" {
+            let notes = self.unchanged_media(h)?.into_iter().map(|p| trf!("{} non è cambiato dall\u{2019}ultima consegna (identico byte per byte)", p));
+            if let Some(list) = verdict.get_mut("notes").and_then(Value::as_array_mut) {
+                for note in notes {
+                    if !list.contains(&s(&note)) {
+                        list.push(s(&note));
+                    }
+                }
+            }
+        }
+        Ok(verdict)
+    }
+
+    /// In a change to a project whose request asks for a file only a program makes (a picture, a sound, a
+    /// video, a database, an archive), the files of that kind present when the job started and byte for
+    /// byte the same now: the earlier delivery, handed over again unchanged. Facts, no judgement.
+    pub fn unchanged_media(&self, h: &Host<'_>) -> JR<Vec<String>> {
+        let request = py::str_of(&self.contract_get("request"));
+        if !py::truthy(&self.contract_get("continues")) || !earendel_core::developer_intent::asks_for_program_made_file(&request) {
+            return Ok(Vec::new());
+        }
+        let (pictures, data) = MEDIA_EXTENSIONS.split_at(20);
+        let media = earendel_core::developer_intent::asks_for_media_file(&request);
+        let wanted = |ext: &str| (media && pictures.contains(&ext)) || (earendel_core::developer_intent::asks_for_data_file(&request) && data.contains(&ext));
+        let before = self.st().tl.start_hashes.clone();
+        let rows = h.workspace.list_files()?;
+        Ok(py::list(&rows).iter().filter_map(|row| {
+            let path = py::str_of(get(row, "path"));
+            let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+            (wanted(ext.as_str()) && before.get(&path) == Some(&py::str_of(get(row, "sha256")))).then_some(path)
+        }).collect())
     }
 
 

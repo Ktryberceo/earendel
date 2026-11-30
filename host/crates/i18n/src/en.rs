@@ -178,6 +178,7 @@ pub static EN: &[(&str, &str)] = &[
     ("file {}", "file {}"),
     ("sì", "yes"),
     ("il progetto contiene anche {}, un\u{2019}altra versione: quella da aprire è {}", "the project also has {}, another version: the one to open is {}"),
+    ("{} non è cambiato dall\u{2019}ultima consegna (identico byte per byte)", "{} is unchanged since the last delivery (byte-identical)"),
     ("compila: sì", "compiles: yes"),
     ("Modello: {}, ragionamento: {}.", "Model: {}, thinking: {}."),
     ("- non compila: «{}»", "- does not compile: “{}”"),
