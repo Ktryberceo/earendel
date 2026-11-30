@@ -1989,3 +1989,94 @@ fn interrupted_terminal_publisher_uses_the_stopped_jobs_own_receipt() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn open_level_leftovers_delivers_window_apps_without_claiming_a_bundle() {
+    for (runtime, language, request) in [("python", "Python", "Make a Python window app."), ("shell", "Swift", "Make a Swift window app.")] {
+        let contract = earendel_core::developer_intent::routed_contract(request, &json!({"runtime":runtime, "graphical":runtime == "shell"}));
+        let mut contract = contract;
+        contract["open_terminal"] = json!(true);
+        let dir = scratch("window-source");
+        let entry = if runtime == "shell" { "Clock.swift" } else { "clock.py" };
+        std::fs::write(std::path::Path::new(&dir).join(entry), "").unwrap();
+        let (what, how) = earendel_i18n::in_english(|| super::delivery_parts(&contract, None, &json!({"no_run":true}), Some(&dir)).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(what.contains("window") && what.contains(language), "{what}");
+        assert!(how.is_empty() && !what.contains("Desktop") && !what.contains("build/"), "{what} {how:?}");
+    }
+}
+
+#[test]
+fn open_level_leftovers_uses_the_project_interpreter_even_after_a_fenced_run() {
+    let dir = scratch("open-python");
+    let root = std::path::Path::new(&dir);
+    for folder in [".venv/bin", "build/venv/bin"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        std::fs::write(root.join(folder).join("python"), "").unwrap();
+        std::fs::write(root.join(folder).join("python3"), "").unwrap();
+    }
+    std::fs::write(root.join("main.py"), "").unwrap();
+    std::fs::write(root.join("requirements.txt"), "pandas\n").unwrap();
+    let run = json!({"command":"python3 main.py", "output":"total: 10"});
+    let (what, how) = super::delivery_parts(&json!({"runtime":"python","open_terminal":true}), None, &run, Some(&dir)).unwrap();
+    let directions = how.join("\n");
+    assert!(what.contains(".venv/bin/python3 main.py"), "{what}");
+    assert!(directions.contains(". .venv/bin/activate") && !directions.contains("build/venv") && !directions.contains("\npip install"), "{directions}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn open_level_leftovers_six_deliveries() {
+    for (kind, runtime, role, entry, cargo, request, expected) in [
+        ("script", "python", "development", "main.py", false, "Write a Python date script.", "python3 main.py"),
+        ("service", "node", "backend", "main.js", false, "Build a Node service.", "npm start"),
+        ("tool", "rust", "development", "Cargo.toml", true, "Write a Rust tool.", "cargo run"),
+        ("page", "python", "frontend", "index.html", false, "Make an HTML page.", "browser"),
+        ("window", "shell", "development", "Clock.swift", false, "Make a Swift window app.", "window"),
+        ("data", "python", "development", "totals.py", false, "Read a CSV and print the total.", "python3 totals.py sales.csv"),
+    ] {
+        let dir = scratch("delivery-audit");
+        let root = std::path::Path::new(&dir);
+        std::fs::write(root.join(entry), "").unwrap();
+        if kind == "service" {
+            std::fs::write(root.join("package.json"), r#"{"scripts":{"start":"node main.js"}}"#).unwrap();
+        }
+        let mut contract = earendel_core::developer_intent::routed_contract(request, &json!({"runtime":runtime,"graphical":kind=="window"}));
+        contract["role"] = json!(role);
+        contract["open_terminal"] = json!(true);
+        contract["cargo_run"] = json!(cargo);
+        let run = if kind == "data" { json!({"command":"python3 totals.py sales.csv","output":"10"}) } else { Value::Null };
+        let render = || super::delivery_parts(&contract, None, &run, Some(&dir)).unwrap();
+        let (what, how) = earendel_i18n::in_english(render);
+        let en = format!("{what}\n{}", how.join("\n"));
+        let (what, how) = render();
+        if let Some(out) = std::env::var_os("EARENDEL_OPEN_AUDIT_DIR") {
+            std::fs::write(std::path::Path::new(&out).join(format!("{kind}-delivery.txt")), format!("{en}\n\n{what}\n{}", how.join("\n"))).unwrap();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(en.contains(expected) && !en.contains("./build/app"), "{kind}: {en}");
+    }
+}
+
+#[test]
+fn open_level_leftovers_preserves_the_observed_project_launch_command() {
+    let exists = |path: &str| ["totals.py", "sales.csv", "Clock.swift", ".venv/bin/python3", "venv/bin/python"].contains(&path);
+    for command in [".venv/bin/python3 totals.py sales.csv", "venv/bin/python totals.py sales.csv", "swift Clock.swift"] {
+        let rows = [json!({"phase":"command","command":command,"backend":"open","exit_code":0,"ok":true,"stdout_head":"ready"})];
+        assert_eq!(super::delivery_run(&rows, &exists)["command"], command);
+        let rows = [json!({"phase":"command","command":command,"backend":"protected","exit_code":0,"ok":true,"stdout_head":"ready"})];
+        assert_eq!(super::delivery_run(&rows, &exists)["no_run"], true);
+    }
+}
+
+#[test]
+fn open_level_leftovers_opens_the_bundle_the_job_actually_delivered() {
+    let dir = scratch("window-bundle");
+    let root = std::path::Path::new(&dir);
+    std::fs::create_dir_all(root.join("build/Wall Clock.app/Contents")).unwrap();
+    std::fs::write(root.join("build/Wall Clock.app/Contents/Info.plist"), "<plist/>").unwrap();
+    let contract = json!({"runtime":"shell","request":"Build the clock in Swift.","open_terminal":true,"window_app":true});
+    let (what, how) = earendel_i18n::in_english(|| super::delivery_parts(&contract, None, &json!({"no_run":true}), Some(&dir)).unwrap());
+    assert!(what.contains("window") && how.join("\n").contains("open build/Wall\\ Clock.app"), "{what}, {how:?}");
+    std::fs::remove_dir_all(root).unwrap();
+}

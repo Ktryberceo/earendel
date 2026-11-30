@@ -97,10 +97,15 @@ impl Part {
     }
 
     /// What the builder reads about its part.
-    pub fn opening(&self) -> String {
+    pub fn opening(&self, open: bool) -> String {
         let tests = if self.check["profile"] == "python_test" {
             let folder = self.check["path"].as_str().filter(|p| !p.is_empty()).unwrap_or("tests");
-            format!("\ntests: write them as test_*.py files in {folder}/ among your files; the check runs them with the project folder on the import path, with pytest when it is installed in build/venv (install_package pytest), otherwise with unittest")
+            let runner = if open {
+                "with pytest when installed in your project venv (python3 -m venv .venv, then .venv/bin/python -m pip install pytest), otherwise with unittest"
+            } else {
+                "with pytest when it is installed in build/venv (install_package pytest), otherwise with unittest"
+            };
+            format!("\ntests: write them as test_*.py files in {folder}/ among your files; the check runs them with the project folder on the import path, {runner}")
         } else {
             String::new()
         };
@@ -332,7 +337,7 @@ fn on<'b>(h: &'b Host<'b>, workspace: &'b dyn Workspace) -> Host<'b> {
 }
 
 /// What a builder reads when its report came back because the part's check failed.
-pub fn check_feedback(part: &Part, checked: &Value) -> Value {
+pub fn check_feedback(part: &Part, checked: &Value, open: bool) -> Value {
     let output = excerpt(checked);
     refusal(
         "part_check_failed",
@@ -340,17 +345,22 @@ pub fn check_feedback(part: &Part, checked: &Value) -> Value {
             ("check", part.check.clone()),
             ("exit_code", get(checked, "exit_code").clone()),
             ("output", s(&output)),
-            ("detail", s(&check_detail(part, &output))),
+            ("detail", s(&check_detail(part, &output, open))),
         ],
     )
 }
 
 /// What the builder reads when its check failed: the usual words, or the cause when it is one a
 /// builder cannot guess (live test final17: four parts failed on "NO TESTS RAN" or `import pytest`).
-pub fn check_detail(part: &Part, output: &str) -> String {
+pub fn check_detail(part: &Part, output: &str, open: bool) -> String {
     let folder = part.check["path"].as_str().filter(|p| !p.is_empty()).unwrap_or("tests");
     if output.contains("No module named 'pytest'") {
-        format!("pytest is not in build/venv: install it from the offline mirror (install_package pytest), or write the tests with unittest (import unittest, classes of unittest.TestCase) in test_*.py files in {folder}/, then call report again.")
+        let install = if open {
+            "Install pytest in your project venv (python3 -m venv .venv, then .venv/bin/python -m pip install pytest)"
+        } else {
+            "pytest is not in build/venv: install it from the offline mirror (install_package pytest)"
+        };
+        format!("{install}, or write the tests with unittest (import unittest, classes of unittest.TestCase) in test_*.py files in {folder}/, then call report again.")
     } else if output.contains("NO TESTS RAN") || output.contains("Ran 0 tests") {
         format!("The check found no tests: write test_*.py files in {folder}/ (they are among your files) with unittest.TestCase classes and test_ methods, then call report again.")
     } else {

@@ -1250,6 +1250,7 @@ impl Env for NativeEnv {
             Obj::Job(job) => self.job_attr(job, id, name),
             Obj::Rea(rea) => rea_env::job_attr(self, rea, id, name),
             Obj::Workspace(ws) => match name {
+                "terminal_level" => Some(json!(earendel_job::jobs_host::Workspace::terminal(&ws.rust))),
                 "export_source_zip" => Some(self.put(Obj::Bound(id, "export_source_zip"))),
                 "root" => earendel_job::jobs_host::Workspace::root(&ws.rust).ok().flatten().map(Value::String),
                 _ => None,

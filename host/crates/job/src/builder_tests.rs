@@ -246,15 +246,15 @@ fn existing_tests_are_found_and_timed_from_their_first_run() {
 fn a_part_check_with_no_tests_or_pytest_says_what_to_write() {
     use crate::developer_builder::{check_detail, Part};
     let part = Part::of(&json!({"files": ["soci.py", "tests/test_soci.py"], "check": {"profile": "python_test", "path": "tests"}})).unwrap();
-    let opening = part.opening();
+    let opening = part.opening(false);
     assert!(opening.contains("install_package pytest") && opening.contains("otherwise with unittest") && opening.contains("test_*.py files in tests/"), "{opening}");
-    let none = check_detail(&part, "----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nNO TESTS RAN");
+    let none = check_detail(&part, "----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nNO TESTS RAN", false);
     assert!(none.contains("found no tests") && none.contains("tests/"), "{none}");
-    let pytest = check_detail(&part, "ModuleNotFoundError: No module named 'pytest'");
+    let pytest = check_detail(&part, "ModuleNotFoundError: No module named 'pytest'", false);
     assert!(pytest.contains("install_package pytest") && pytest.contains("unittest"), "{pytest}");
-    assert!(check_detail(&part, "AssertionError: 2 != 3").contains("Fix your part's files"));
+    assert!(check_detail(&part, "AssertionError: 2 != 3", false).contains("Fix your part's files"));
     let command = Part::of(&json!({"files": ["a.js"], "check": "node a.js"})).unwrap();
-    assert!(!command.opening().contains("unittest"), "only for Python test checks");
+    assert!(!command.opening(false).contains("unittest"), "only for Python test checks");
 }
 
 /// Live test final17: a routine's question on a project was answered right ("venerdì") without
@@ -504,4 +504,13 @@ fn notebook_edit_changes_a_large_notebook_on_the_real_sandbox() {
     assert_eq!(written["cells"][0]["outputs"][0]["text"][0].as_str().map(str::len), Some(output.len()), "the other cell is kept whole");
     ws.rollback_file(&s("analysis.ipynb")).unwrap();
     assert_eq!(std::fs::read_to_string(root.0.join("analysis.ipynb")).unwrap(), notebook, "the previous version was kept");
+}
+
+#[test]
+fn open_level_leftovers_builder_gives_usable_python_test_directions() {
+    use crate::developer_builder::{check_detail, Part};
+    let part = Part::of(&json!({"files":["tests/test_words.py"], "check":{"profile":"python_test","path":"tests"}})).unwrap();
+    for text in [part.opening(true), check_detail(&part, "No module named 'pytest'", true)] {
+        assert!(text.contains("pip install pytest") && !text.contains("install_package") && !text.contains("build/venv"), "{text}");
+    }
 }

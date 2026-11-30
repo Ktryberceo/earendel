@@ -337,7 +337,11 @@ impl<'a> Subagent<'a> {
     }
 
     fn tools(&self) -> Value {
-        let offered = if self.job.a().shell { dt::tools() } else { dt::no_shell_tools() };
+        let offered = match (self.job.a().shell, self.h.workspace.terminal().as_str()) {
+            (false, _) => dt::no_shell_tools(),
+            (true, "open") => dt::open_tools(),
+            (true, _) => dt::tools(),
+        };
         let mut out: Vec<Value> = py::list(offered)
             .iter()
             .filter(|tool| tool["function"]["name"].as_str().is_some_and(|n| self.allowed().contains(&n) && (n != dt::VIEW_IMAGE || self.job.a().vision)))
@@ -367,7 +371,7 @@ impl<'a> Subagent<'a> {
             format!("<files>\n{}\n</files>", if files.is_empty() { "(none)" } else { &files }),
         ];
         if let Some(part) = &self.part {
-            parts.push(part.opening());
+            parts.push(part.opening(self.h.workspace.terminal() == "open"));
         }
         if self.allowed().contains(&"run_command") && self.h.workspace.has("commands") {
             let commands = self.h.workspace.commands()?;
@@ -483,7 +487,7 @@ impl<'a> Subagent<'a> {
                             ("content", if py::truthy(content) { content.clone() } else { s("") }),
                             ("tool_calls", Value::Array(vec![reported.clone()])),
                         ]));
-                        messages.push(dict(vec![("role", s("tool")), ("tool_name", s("report")), ("content", s(&py::dumps_utf8(&crate::developer_builder::check_feedback(&part, &checked))?))]));
+                        messages.push(dict(vec![("role", s("tool")), ("tool_name", s("report")), ("content", s(&py::dumps_utf8(&crate::developer_builder::check_feedback(&part, &checked, h.workspace.terminal() == "open"))?))]));
                         continue;
                     }
                     self.checked = Some(checked);
