@@ -495,7 +495,8 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             guard let node = outline.item(atRow: row) as? ProjectNode, outline.isItemExpanded(node) else { return nil }
             return node.url
         })
-        let selected = outline.selectedURL
+        // The open file's row, even when it left the tree for a while (removed, then saved back).
+        let selected = outline.selectedURL ?? previewedURL
         reloading = true
         defer {
             reloading = false

@@ -4,7 +4,8 @@ import WebKit
 /// Checks of the project panel (tests/test_project_panel.py compiles and runs it): the terminal
 /// screen fed with the sequences shells and programs write, a real /bin/sh in a pseudo-terminal in a
 /// temporary folder (its folder, Stop, hang-up), the file tree of a temporary project, the terminal
-/// tabs and Arc's page embedded. Laid out in windows never shown; no host, no model.
+/// tabs and Arc's page embedded. Laid out in windows never shown, except the one that takes real key
+/// events (editorKeys): ordered in fully transparent, never key, the check never activated; no host, no model.
 @main
 enum ProjectPanelCheck {
     static func expect(_ condition: Bool, _ message: String) {
@@ -897,7 +898,9 @@ enum ProjectPanelCheck {
                && (try? String(contentsOf: moved, encoding: .utf8)) == text,
                "⌘S recreates the file at its path inside the project with the edit, and leaves the moved copy alone")
         panel.reloadTree(nil)
-        expect(rows(panel.outline).contains("lungo.py"), "the refreshed tree lists it again")
+        expect(rows(panel.outline).contains("lungo.py") && panel.outline.selectedURL?.lastPathComponent == "lungo.py"
+               && editor.editor.file?.lastPathComponent == "lungo.py" && !editor.isHidden,
+               "the refreshed tree lists it again, selected, and the editor keeps it open")
         // Opened again from the tree, the next ⌘S writes as before.
         panel.outline.selectRowIndexes([rows(panel.outline).firstIndex(of: "lungo.py")!], byExtendingSelection: false)
         wait(3) { count(".cm-line") >= 30 }
