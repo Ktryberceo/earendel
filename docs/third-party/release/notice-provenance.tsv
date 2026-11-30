@@ -1,0 +1,20 @@
+kind	component	version	provenance	details
+crate	adobe-cmap-parser	0.4.1	publisher declaration with standard terms	Manifest names the author and declares MIT. The pinned crate and source tree contain no independent copyright notice. The SPDX reference text is supplemental.
+crate	type1-encoding-parser	0.1.1	publisher declaration with standard terms	Manifest names the author and declares MIT. The pinned crate and source tree contain no independent copyright notice. The SPDX reference text is supplemental.
+frontend-lock	@svelte-put/shortcut	3.1.1	upstream project notice	The publisher restored the root licence for all packages. The shortcut source tree is identical to the 3.1.1 tag.
+frontend-lock	@ungap/with-resolvers	0.1.0	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+frontend-lock	codedent	0.1.2	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+frontend-lock	dingbat-to-unicode	1.0.1	upstream project notice	The 1.0.1 manifest declares BSD-2-Clause. The publisher subsequently supplied the project copyright and full terms.
+frontend-lock	gc-hook	0.3.1	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+frontend-lock	guid-typescript	1.0.9	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+frontend-lock	is-reference	1.2.1	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+frontend-lock	is-reference	3.0.3	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+frontend-lock	isarray	1.0.0	notice from exact release	Full copyright and permission text in README.
+frontend-lock	locate-character	3.0.0	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+frontend-lock	onnxruntime-common	1.21.0	upstream project notice	MIT notice from the matching upstream release.
+frontend-lock	onnxruntime-common	1.22.0-dev.20250409-89f8206ba4	upstream project notice	The Microsoft publisher notice is identical across both releases; the shipped prerelease source identifies Microsoft and MIT.
+frontend-lock	onnxruntime-node	1.21.0	upstream project notice	MIT notice from the matching upstream release.
+frontend-lock	onnxruntime-web	1.22.0-dev.20250409-89f8206ba4	upstream project notice	The Microsoft publisher notice is identical across both releases; the shipped prerelease source identifies Microsoft and MIT.
+frontend-lock	to-json-callback	0.1.1	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+frontend-lock	varint	6.0.0	lock candidate, publisher declaration	No source entry in the packaged Svelte maps or in the two examined upstream sub-bundle maps. Publisher manifest retained with supplemental standard terms.
+wheel	starlette-compress	1.7.1	publisher declaration with standard terms	The wheel declares 0BSD; its standard terms impose no attribution condition. No independent licence file appears in the upstream tag.

@@ -27,13 +27,49 @@ bundled	JetBrains Mono Nerd Font Mono	v3.4.0	OFL-1.1 and upstream glyph notices	
 bundled	ONNX Runtime	1.28.2	MIT	scripts/bundle-voice.sh	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	licenses/onnxruntime-MIT.txt
 bundled	Silero VAD	6.2.0	MIT	https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/LICENSE	2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b.txt	-
 bundled	Three.js	r128	MIT	scripts/licenses	7dddf7c5b8fd10ee654db8857d75d104b5557889aa5a91fc4ca545ea7c07062f.txt	licenses/three-r128-MIT.txt
-bundled	Twemoji graphics	v17.0.2 (four unmatched SVGs)	CC-BY-4.0	https://raw.githubusercontent.com/jdecked/twemoji/v17.0.2/LICENSE-GRAPHICS	8ae9438818c26e4873b91d8c6ad620526c011e27e125677f13031eda903f007c.txt	-
+bundled	Twemoji graphics	v17.0.2 and v15.1.0 (content matches)	CC-BY-4.0	https://raw.githubusercontent.com/jdecked/twemoji/v17.0.2/LICENSE-GRAPHICS	8ae9438818c26e4873b91d8c6ad620526c011e27e125677f13031eda903f007c.txt	-
 bundled	Vazirmatn	33.003	OFL-1.1	https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/OFL.txt	17e355067c8284f47743a1ee3b1ef7ff684ff0601eda357f9353b10b3016ab31.txt	-
 bundled	espeak-ng	1.52.0	GPL-3.0-or-later	scripts/bundle-voice.sh	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt	licenses/espeak-ng-GPL-3.0.txt
 bundled	llama.cpp	b12649	MIT	scripts/bundle-llama-cpp.sh	94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d.txt	licenses/llama.cpp-MIT.txt
 bundled	sherpa-onnx	v1.13.8	Apache-2.0	scripts/bundle-voice.sh	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	licenses/sherpa-onnx-Apache-2.0.txt
 bundled	whisper.cpp	v1.9.5	MIT	scripts/bundle-voice.sh	94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d.txt	licenses/whisper.cpp-MIT.txt
 bundled	zlib-ng source dependency	2.2.4	Zlib	https://raw.githubusercontent.com/python/cpython-source-deps/zlib-ng-2.2.4/LICENSE.md	6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee.txt	-
+bundled-font	KaTeX font KaTeX_AMS-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_AMS-Regular.DRggAlZN.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt e8e1765095a4e8bc2131b91aca198a0e8472359c9c48568c3e6c15fb89211bef.txt	-
+bundled-font	KaTeX font KaTeX_Caligraphic-Bold	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Caligraphic-Bold.ATXxdsX0.ttf	0708ba514b7b081d73cf3962db74eddade2b63da7a2a358558fd625e13bdea21.txt 8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	-
+bundled-font	KaTeX font KaTeX_Caligraphic-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Caligraphic-Regular.wX97UBjC.ttf	0708ba514b7b081d73cf3962db74eddade2b63da7a2a358558fd625e13bdea21.txt 8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	-
+bundled-font	KaTeX font KaTeX_Fraktur-Bold	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Fraktur-Bold.BdnERNNW.ttf	40c4e9ba273f8ec264ef1be5cb2d880ef7df7d0e7ea2d5b3561eefb4e7b12554.txt 8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	-
+bundled-font	KaTeX font KaTeX_Fraktur-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Fraktur-Regular.CB_wures.ttf	40c4e9ba273f8ec264ef1be5cb2d880ef7df7d0e7ea2d5b3561eefb4e7b12554.txt 8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	-
+bundled-font	KaTeX font KaTeX_Main-Bold	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Main-Bold.waoOVXN0.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt ee1ae08b725ca70adfa39e53983e82e2e2a2894e81b3c24440c173473bcd0a24.txt	-
+bundled-font	KaTeX font KaTeX_Main-BoldItalic	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Main-BoldItalic.DzxPMmG6.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt ee1ae08b725ca70adfa39e53983e82e2e2a2894e81b3c24440c173473bcd0a24.txt	-
+bundled-font	KaTeX font KaTeX_Main-Italic	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Main-Italic.3WenGoN9.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt ee1ae08b725ca70adfa39e53983e82e2e2a2894e81b3c24440c173473bcd0a24.txt	-
+bundled-font	KaTeX font KaTeX_Main-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Main-Regular.ypZvNtVU.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt ee1ae08b725ca70adfa39e53983e82e2e2a2894e81b3c24440c173473bcd0a24.txt	-
+bundled-font	KaTeX font KaTeX_Math-BoldItalic	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Math-BoldItalic.B3XSjfu4.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt 98a04a31ad80ffd3bf87f20cc85ddd919ae1e27ac864655489328af1cb755b9b.txt	-
+bundled-font	KaTeX font KaTeX_Math-Italic	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Math-Italic.flOr_0UB.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt 98a04a31ad80ffd3bf87f20cc85ddd919ae1e27ac864655489328af1cb755b9b.txt	-
+bundled-font	KaTeX font KaTeX_SansSerif-Bold	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_SansSerif-Bold.CFMepnvq.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt a64cb907ee4e54b4122798e451adb291ad2414724327228f6d4edd62261049d5.txt	-
+bundled-font	KaTeX font KaTeX_SansSerif-Italic	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_SansSerif-Italic.YYjJ1zSn.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt a64cb907ee4e54b4122798e451adb291ad2414724327228f6d4edd62261049d5.txt	-
+bundled-font	KaTeX font KaTeX_SansSerif-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_SansSerif-Regular.BNo7hRIc.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt a64cb907ee4e54b4122798e451adb291ad2414724327228f6d4edd62261049d5.txt	-
+bundled-font	KaTeX font KaTeX_Script-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Script-Regular.C5JkGWo-.ttf	4144230dfe7b0faf8dfbed1be7e0be40b9b33922f22243784ca77eb6cc634e7d.txt 8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	-
+bundled-font	KaTeX font KaTeX_Size1-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Size1-Regular.Dbsnue_I.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt c3e2570d44c79471c07ef6528d2d478d82fbaeaa744917f2e6a09b8807a8e205.txt	-
+bundled-font	KaTeX font KaTeX_Size2-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Size2-Regular.B7gKUWhC.ttf	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt a79353d44c380d360838ea6fdac6f7c9b9a79d1722113f1595ee67aef7aea498.txt	-
+bundled-font	KaTeX font KaTeX_Size3-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Size3-Regular.DgpXs0kz.ttf	694c64930441d4a6c870b3b1794024c8d2ad3ec218c3f2dab5152363dcfb6a12.txt 8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	-
+bundled-font	KaTeX font KaTeX_Size4-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Size4-Regular.DWFBv043.ttf	4254ac0df063bd014ec7bb3c140b06ecc5cbae72c43ea638ad698ab49bf3b7cb.txt 8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	-
+bundled-font	KaTeX font KaTeX_Typewriter-Regular	Version 1.1	OFL-1.1	Open WebUI / _app/immutable/assets/KaTeX_Typewriter-Regular.D3Ib7_Hf.ttf	51a0404a05a6c8b7b3292c02490f2b074a75be93eb746bd991db89f48427c0d7.txt 8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	-
+bundled-model	PP-OCRv6_det_small	090f04abcd9d	Apache-2.0	https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx	3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333.txt	open-webui/site-packages/rapidocr/models/PP-OCRv6_det_small.onnx
+bundled-model	PP-OCRv6_rec_small	6f327246b503	Apache-2.0	https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx	3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333.txt	open-webui/site-packages/rapidocr/models/PP-OCRv6_rec_small.onnx
+bundled-model	Silero VAD v6 in faster-whisper	4cbf549b8326	MIT	https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/assets/silero_vad_v6.onnx	2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b.txt	open-webui/site-packages/faster_whisper/assets/silero_vad_v6.onnx
+bundled-model	ch_ppocr_mobile_v2.0_cls_mobile	e47acedf6632	Apache-2.0	https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx	3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333.txt	open-webui/site-packages/rapidocr/models/ch_ppocr_mobile_v2.0_cls_mobile.onnx
+codec-source	dav1d	2abfb0c89212	see upstream notices	https://code.videolan.org/videolan/dav1d/-/archive/1.5.4/dav1d-1.5.4.tar.bz2	dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5.txt	-
+codec-source	ffmpeg	8c3850283eb2	see build-specific terms	https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz	246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30.txt 2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af.txt 8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643.txt 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768.txt	-
+codec-source	homebrew-ffmpeg	733984395e0d	GPL-3.0-or-later	https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz	8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643.txt 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt b634ab5640e258563c536e658cad87080553df6f34f62269a21d554844e58bfe.txt cb48bf09a11f5fb576cddb0431c8f5ed0a60157a9ec942adffc13907cbe083f2.txt da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768.txt	-
+codec-source	lamer	3.101.0	LGPL-2.1 (see upstream source notices)	https://github.com/basswood-io/bwlame/tree/3ffd14f5531e0e5078e31eba4b2fb6ccc277b843	246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30.txt	-
+codec-source	libsvtav1	512f2ea5649e	see upstream notices	https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.2.0/SVT-AV1-v4.2.0.tar.bz2	0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6.txt c582fcbeb9cf972a60d298bfaf41dc5adff2dd14208946edcb9bb56a281e8438.txt	-
+codec-source	libvmaf	5df7386911bc	see upstream notices	https://github.com/Netflix/vmaf/archive/refs/tags/v3.2.1.tar.gz	a6fdb51d02b9dfe198e55534bb8047fe6d756eda117f4ff83de98f92c1952710.txt	-
+codec-source	opus	6ffcb593207b	see upstream notices	https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz	01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551.txt	-
+codec-source	png	28eb403f51f0	see upstream notices	https://downloads.sourceforge.net/project/libpng/libpng16/1.6.58/libpng-1.6.58.tar.xz	508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1.txt bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526.txt	-
+codec-source	vpx	1020f1840461	see upstream notices	https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz	8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615.txt	-
+codec-source	webp	93a852c2b3ef	see upstream notices	https://github.com/webmproject/libwebp/archive/refs/tags/v1.6.0.tar.gz	5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf.txt	-
+codec-source	x264	6eeb82934e69	GPL-2.0-or-later	https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2	32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670.txt	-
+codec-source	x265	83c53e4c8bbb	GPL-2.0-or-later	https://github.com/Multicorewareinc/x265/releases/download/4.3/x265_4.3.tar.gz	d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49.txt	-
 cpython-extension	_bz2	3.12.14+20260901	bzip2-1.0.6	https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.12.14%2B20260901-aarch64-apple-darwin-pgo%2Blto-full.tar.zst	1f38bbc7caacafd65169276d759c0d88c991b753b643ce35d0e45ea1971dd441.txt	-
 cpython-extension	_ctypes	3.12.14+20260901	MIT	https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.12.14%2B20260901-aarch64-apple-darwin-pgo%2Blto-full.tar.zst	deaf3a42effb551a5b140fa9afefed183a27f1341c6d1bf430d106a5e6931fc0.txt	-
 cpython-extension	_curses	3.12.14+20260901	X11	https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.12.14%2B20260901-aarch64-apple-darwin-pgo%2Blto-full.tar.zst	87a4c4442337b8968ef956031c406b74f9cb7149b7ba87311bdaba534816201c.txt	-
@@ -50,7 +86,7 @@ cpython-extension	pyexpat	3.12.14+20260901	MIT	https://github.com/astral-sh/pyth
 cpython-extension	readline	3.12.14+20260901	BSD-3-Clause	https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.12.14%2B20260901-aarch64-apple-darwin-pgo%2Blto-full.tar.zst	29cea33c32bbc9785142386377915612a2fa786482c46843383384aded2e09b1.txt	-
 cpython-extension	zlib	3.12.14+20260901	Zlib	https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.12.14%2B20260901-aarch64-apple-darwin-pgo%2Blto-full.tar.zst	818922b2620f12801a12bf78e399644a30990e66824abd8ca8ec24d451d6f92c.txt	-
 crate	adler2	2.0.1	0BSD OR MIT OR Apache-2.0	https://crates.io/crates/adler2/2.0.1	23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt 861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17.txt 8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb.txt	-
-crate	adobe-cmap-parser	0.4.1	MIT	https://crates.io/crates/adobe-cmap-parser/0.4.1		-
+crate	adobe-cmap-parser	0.4.1	MIT	https://crates.io/crates/adobe-cmap-parser/0.4.1	a213b5a96e692c1473cb156fc19028fee007014656c3dfa6c40e24135ef3a769.txt b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	-
 crate	aes	0.8.4	MIT OR Apache-2.0	https://crates.io/crates/aes/0.8.4	a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt f7e8ab639afef15573680c97f796166835cbeb3865175882fea41c60d106b733.txt	-
 crate	ahash	0.8.12	MIT OR Apache-2.0	https://crates.io/crates/ahash/0.8.12	0444c6991eead6822f7b9102e654448d51624431119546492e8b231db42c48bb.txt a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt	-
 crate	aho-corasick	1.1.5	Unlicense OR MIT	https://crates.io/crates/aho-corasick/1.1.5	01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt 0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt 7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c.txt	-
@@ -243,7 +279,7 @@ crate	tinyvec	1.13.3	Zlib OR Apache-2.0 OR MIT	https://crates.io/crates/tinyvec/
 crate	tokio	1.54.1	MIT	https://crates.io/crates/tokio/1.54.1	253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt	-
 crate	tokio-macros	2.7.2	MIT	https://crates.io/crates/tokio-macros/2.7.2	0b83dc40cba89b9922bb84b0a9c7d2768ce37c1d7e138b7424fd4549915778c9.txt	-
 crate	ttf-parser	0.25.1	MIT OR Apache-2.0	https://crates.io/crates/ttf-parser/0.25.1	a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt f3c9fe731c701ed77fd5fbaac573872af04dc5869385eb9bd5e3c73c42713814.txt	-
-crate	type1-encoding-parser	0.1.1	MIT	https://crates.io/crates/type1-encoding-parser/0.1.1		-
+crate	type1-encoding-parser	0.1.1	MIT	https://crates.io/crates/type1-encoding-parser/0.1.1	3ecd26d53abb6ed11e82871d5d633d4bb49463df9be71c7e32f32bed81b4506f.txt b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	-
 crate	typed-path	0.12.4	MIT OR Apache-2.0	https://crates.io/crates/typed-path/0.12.4	23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt	-
 crate	typenum	1.20.1	MIT OR Apache-2.0	https://crates.io/crates/typenum/1.20.1	516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406.txt a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f.txt db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a.txt	-
 crate	unicode-bidi	0.3.18	MIT OR Apache-2.0	https://crates.io/crates/unicode-bidi/0.3.18	1ff3a7c8519b29544bb28ba9b1e7502df0cb764051fb9a1172e60006aa2b8dcc.txt 7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0.txt a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt edb20b474f6cbd4f4db066b54a9e0f687d0009d309412a63431189b59b8e2a07.txt	-
@@ -480,7 +516,7 @@ frontend-lock	@shikijs/types	4.0.2	MIT	https://registry.npmjs.org/@shikijs/types
 frontend-lock	@shikijs/vscode-textmate	10.0.2	MIT	https://registry.npmjs.org/@shikijs/vscode-textmate/-/vscode-textmate-10.0.2.tgz	b5cb7ff7859e7d282d98fc43ab081b0dda5dc659dc3385cf65740c759a7e6a6c.txt	-
 frontend-lock	@socket.io/component-emitter	3.1.2	MIT	https://registry.npmjs.org/@socket.io/component-emitter/-/component-emitter-3.1.2.tgz	0f0b408b8b871d983e767528c6dc51e0ad7efaa022890c449fe2b2e1ee24dbb7.txt	-
 frontend-lock	@standard-schema/spec	1.1.0	MIT	https://registry.npmjs.org/@standard-schema/spec/-/spec-1.1.0.tgz	653b779005a3a4d64a7288c940f7b9a0e8f0b1e0375f6aa6af9473caf131e564.txt	-
-frontend-lock	@svelte-put/shortcut	3.1.1	MIT	https://registry.npmjs.org/@svelte-put/shortcut/-/shortcut-3.1.1.tgz		-
+frontend-lock	@svelte-put/shortcut	3.1.1	MIT	https://registry.npmjs.org/@svelte-put/shortcut/-/shortcut-3.1.1.tgz	648eaefbc3c5df7b73740a3878c0a02609288baa6f5f8fd01229a02a09bc91d3.txt f3e147e7aa7ed7fcc162127e521d2850342d3b6544825bc1f482345ebf0023b3.txt	-
 frontend-lock	@sveltejs/acorn-typescript	1.0.10	MIT	https://registry.npmjs.org/@sveltejs/acorn-typescript/-/acorn-typescript-1.0.10.tgz	54e58ba168330ad6c315813fd50e729b2748d1ed38314fd30b833a4e89e15f2a.txt	-
 frontend-lock	@sveltejs/adapter-node	2.1.2	MIT	https://registry.npmjs.org/@sveltejs/adapter-node/-/adapter-node-2.1.2.tgz	ac6ecdc526c9e6aec1db76f0e8dfe344d792380e974686476e7c512152ae2636.txt	-
 frontend-lock	@sveltejs/kit	2.68.0	MIT	https://registry.npmjs.org/@sveltejs/kit/-/kit-2.68.0.tgz	ac6ecdc526c9e6aec1db76f0e8dfe344d792380e974686476e7c512152ae2636.txt	-
@@ -577,7 +613,7 @@ frontend-lock	@types/trusted-types	2.0.7	MIT	https://registry.npmjs.org/@types/t
 frontend-lock	@types/unist	3.0.3	MIT	https://registry.npmjs.org/@types/unist/-/unist-3.0.3.tgz	c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt	-
 frontend-lock	@typescript-eslint/types	8.57.0	MIT	https://registry.npmjs.org/@typescript-eslint/types/-/types-8.57.0.tgz	2eb5c7a0bba9deb77a98c81bf6b9d3fb1c67118eebf968b6b1a787b3f8928ee0.txt	-
 frontend-lock	@ungap/structured-clone	1.3.0	ISC	https://registry.npmjs.org/@ungap/structured-clone/-/structured-clone-1.3.0.tgz	dc6d4961d8b6ee747231582ae9c53ce1d66bf76bc9f5a28f554c0e97210953bf.txt	-
-frontend-lock	@ungap/with-resolvers	0.1.0	ISC	https://registry.npmjs.org/@ungap/with-resolvers/-/with-resolvers-0.1.0.tgz		-
+frontend-lock	@ungap/with-resolvers	0.1.0	ISC	https://registry.npmjs.org/@ungap/with-resolvers/-/with-resolvers-0.1.0.tgz	7b259147924658335553ccd3d0d1adcb297318ca94ecfb1f2910b2c42ccac37a.txt f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	-
 frontend-lock	@upsetjs/venn.js	2.0.0	MIT	https://registry.npmjs.org/@upsetjs/venn.js/-/venn.js-2.0.0.tgz	6a3508febf2cfccfee96597394543a6154a4bb0b1f91f28404be42c09e9fcb54.txt	-
 frontend-lock	@vue/reactivity	3.1.5	MIT	https://registry.npmjs.org/@vue/reactivity/-/reactivity-3.1.5.tgz	1bb85cc9b13b81ef41c81c51866172fc345e0503c86726a6755b796590b70175.txt	-
 frontend-lock	@vue/shared	3.1.5	MIT	https://registry.npmjs.org/@vue/shared/-/shared-3.1.5.tgz	1bb85cc9b13b81ef41c81c51866172fc345e0503c86726a6755b796590b70175.txt	-
@@ -624,7 +660,7 @@ frontend-lock	chownr	3.0.0	BlueOak-1.0.0	https://registry.npmjs.org/chownr/-/cho
 frontend-lock	classcat	5.0.5	MIT	https://registry.npmjs.org/classcat/-/classcat-5.0.5.tgz	f101c761d255d0dddc77dd8a9327733b03d381798ec54a1bb718367207b48a8e.txt	-
 frontend-lock	cliui	9.0.1	ISC	https://registry.npmjs.org/cliui/-/cliui-9.0.1.tgz	2dc0465729366c3a7890dfa9e972a1ba7048a26c02116fb8b419a6a1ac110149.txt	-
 frontend-lock	clsx	2.1.1	MIT	https://registry.npmjs.org/clsx/-/clsx-2.1.1.tgz	9a9edad7baae52622bddf3c15b2ef8a33d2c89f2d25408ad13e8a7481c6b0c97.txt	-
-frontend-lock	codedent	0.1.2	ISC	https://registry.npmjs.org/codedent/-/codedent-0.1.2.tgz		-
+frontend-lock	codedent	0.1.2	ISC	https://registry.npmjs.org/codedent/-/codedent-0.1.2.tgz	5824f85d62d3a6c715ca0d4db2fccdebc560bc02fd14bca0992be737bfeaddc9.txt f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	-
 frontend-lock	codemirror	6.0.2	MIT	https://registry.npmjs.org/codemirror/-/codemirror-6.0.2.tgz	05c6130cda97e7600ca91427a41e8a065efcf82365fc0293e7de80faec494c07.txt	-
 frontend-lock	codemirror-lang-elixir	4.0.1	Apache-2.0	https://registry.npmjs.org/codemirror-lang-elixir/-/codemirror-lang-elixir-4.0.1.tgz	a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9.txt	-
 frontend-lock	codemirror-lang-hcl	0.1.0	MIT	https://registry.npmjs.org/codemirror-lang-hcl/-/codemirror-lang-hcl-0.1.0.tgz	3bd37d54b9429a205c68cb71df249d31718e729be566c05801afd03e7b1ab2a5.txt	-
@@ -696,7 +732,7 @@ frontend-lock	detect-libc	2.1.2	Apache-2.0	https://registry.npmjs.org/detect-lib
 frontend-lock	detect-node	2.1.0	MIT	https://registry.npmjs.org/detect-node/-/detect-node-2.1.0.tgz	54b32293ea560d22cd9b62af9b2cda1a030d910a48c6601d227c5ff2338d95f8.txt	-
 frontend-lock	devalue	5.8.1	MIT	https://registry.npmjs.org/devalue/-/devalue-5.8.1.tgz	e399db7e952e45cae84f1b53d72ba8dbad2daaa7ab8cd1f0ab72fea5ab73b225.txt	-
 frontend-lock	devlop	1.1.0	MIT	https://registry.npmjs.org/devlop/-/devlop-1.1.0.tgz	6f296a5eccc1dc96714bb94ebaa9cac25b0a1467d74cc5263ac4d0646ab01f62.txt	-
-frontend-lock	dingbat-to-unicode	1.0.1	BSD-2-Clause	https://registry.npmjs.org/dingbat-to-unicode/-/dingbat-to-unicode-1.0.1.tgz		-
+frontend-lock	dingbat-to-unicode	1.0.1	BSD-2-Clause	https://registry.npmjs.org/dingbat-to-unicode/-/dingbat-to-unicode-1.0.1.tgz	1013cef4b629a3c7eaf737c110fb5bebbf3abbc16e154d769468d71c3653fa37.txt e34a07af5c8074ec60fdc1f9db775d117d2b2f985d88175c455c9fc37f898d59.txt	-
 frontend-lock	docx-preview	0.4.0	Apache-2.0	https://registry.npmjs.org/docx-preview/-/docx-preview-0.4.0.tgz	8668bf4417d161e4eb4d47d6044526e4914d9eb3c748573d9bb7e87708c1253f.txt	-
 frontend-lock	dompurify	3.4.11	(MPL-2.0 OR Apache-2.0)	https://registry.npmjs.org/dompurify/-/dompurify-3.4.11.tgz	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85.txt	-
 frontend-lock	duck	0.1.12	BSD	https://registry.npmjs.org/duck/-/duck-0.1.12.tgz	6663bbd049205d38a496ccacb412a151980b444627d38de218b3b809aef330f1.txt	-
@@ -730,7 +766,7 @@ frontend-lock	fs.realpath	1.0.0	ISC	https://registry.npmjs.org/fs.realpath/-/fs.
 frontend-lock	fsevents	2.3.3	MIT	https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz	2a8a5d6197bb97a018b8a190dd3ed853d750ca87c8e80c17aad41d6c6ff448e1.txt	-
 frontend-lock	function-bind	1.1.2	MIT	https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz	773e131a7684726005a7e4688a80b4620033bc08499bc1404dd1a1eb3bca725e.txt	-
 frontend-lock	fuse.js	7.1.0	Apache-2.0	https://registry.npmjs.org/fuse.js/-/fuse.js-7.1.0.tgz	cc807e3caa26cdee316bab2ff6fdb508a2f619b74959fe59e513ef6e61635ebe.txt	-
-frontend-lock	gc-hook	0.3.1	ISC	https://registry.npmjs.org/gc-hook/-/gc-hook-0.3.1.tgz		-
+frontend-lock	gc-hook	0.3.1	ISC	https://registry.npmjs.org/gc-hook/-/gc-hook-0.3.1.tgz	5b43e5c48dc6b9a376a3468c9f6bbb15fefc6c7efa503f64614e5c9aed991f7b.txt f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	-
 frontend-lock	get-caller-file	2.0.5	ISC	https://registry.npmjs.org/get-caller-file/-/get-caller-file-2.0.5.tgz	902dbb4154679fb2b8d7c33878183f45b268d01eae5e5033dddaa8852d45f213.txt	-
 frontend-lock	get-east-asian-width	1.5.0	MIT	https://registry.npmjs.org/get-east-asian-width/-/get-east-asian-width-1.5.0.tgz	5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3.txt	-
 frontend-lock	glob	8.1.0	ISC	https://registry.npmjs.org/glob/-/glob-8.1.0.tgz	dedc5ba48845093da9bbe6f2bb0b3cc87d9829c7d49d55c2dfe661671364d821.txt	-
@@ -739,7 +775,7 @@ frontend-lock	global-agent	3.0.0	BSD-3-Clause	https://registry.npmjs.org/global-
 frontend-lock	globalthis	1.0.4	MIT	https://registry.npmjs.org/globalthis/-/globalthis-1.0.4.tgz	acfaf437865d82f0fa9b9cdcae8b550bed8d011adaa5b42d973191caf99f62a8.txt	-
 frontend-lock	gopd	1.2.0	MIT	https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz	d90bf0a089da4cf43d644ed240a0b3825dcdb705e64e38371d56995a4cc9e4c5.txt	-
 frontend-lock	graceful-fs	4.2.11	ISC	https://registry.npmjs.org/graceful-fs/-/graceful-fs-4.2.11.tgz	f65c5d9f22a317b2a10803bd1868461ce6499c2ed7217bc80c0cc772a748789c.txt	-
-frontend-lock	guid-typescript	1.0.9	ISC	https://registry.npmjs.org/guid-typescript/-/guid-typescript-1.0.9.tgz		-
+frontend-lock	guid-typescript	1.0.9	ISC	https://registry.npmjs.org/guid-typescript/-/guid-typescript-1.0.9.tgz	ed86856ee95fe87eadd8552b6803a85b7fb4f6cce08603bf9c8385972b5badb6.txt f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	-
 frontend-lock	hachure-fill	0.5.2	MIT	https://registry.npmjs.org/hachure-fill/-/hachure-fill-0.5.2.tgz	5e807b516a9be9229ed459880bf353a336e2d947867247290680d437017be391.txt	-
 frontend-lock	has-flag	4.0.0	MIT	https://registry.npmjs.org/has-flag/-/has-flag-4.0.0.tgz	48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0.txt	-
 frontend-lock	has-property-descriptors	1.0.2	MIT	https://registry.npmjs.org/has-property-descriptors/-/has-property-descriptors-1.0.2.tgz	0f0ca96f50793990031ebc488a38f7292ff70bce8ab6a8e5eeda674abc32ccdf.txt	-
@@ -771,9 +807,9 @@ frontend-lock	is-extglob	2.1.1	MIT	https://registry.npmjs.org/is-extglob/-/is-ex
 frontend-lock	is-glob	4.0.3	MIT	https://registry.npmjs.org/is-glob/-/is-glob-4.0.3.tgz	4cd903859549d4b20b571041f96dfae1136ed079c476126268f9d7cc1b611150.txt	-
 frontend-lock	is-module	1.0.0	MIT	https://registry.npmjs.org/is-module/-/is-module-1.0.0.tgz	7872bd497520cf409aaf18fc82428f524caa1ccce85c553229ea8a86b9873e08.txt	-
 frontend-lock	is-number	7.0.0	MIT	https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz	35bdd8a44339719441900fb50fbefc5e2dca1ca662cbaed7a687de842c8b70f2.txt	-
-frontend-lock	is-reference	1.2.1	MIT	https://registry.npmjs.org/is-reference/-/is-reference-1.2.1.tgz		-
-frontend-lock	is-reference	3.0.3	MIT	https://registry.npmjs.org/is-reference/-/is-reference-3.0.3.tgz		-
-frontend-lock	isarray	1.0.0	MIT	https://registry.npmjs.org/isarray/-/isarray-1.0.0.tgz		-
+frontend-lock	is-reference	1.2.1	MIT	https://registry.npmjs.org/is-reference/-/is-reference-1.2.1.tgz	b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt e78195f4109af5a58394454ca6c4d3d68755bdfe3ed0fc29575ab535400706b9.txt	-
+frontend-lock	is-reference	3.0.3	MIT	https://registry.npmjs.org/is-reference/-/is-reference-3.0.3.tgz	5ab4c14eb3e5726b0704c624ee6649e8026dc8a14471e7cdc4c7d55699162ec7.txt b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	-
+frontend-lock	isarray	1.0.0	MIT	https://registry.npmjs.org/isarray/-/isarray-1.0.0.tgz	3a7c107a9e6227f8e67ae8aab097925e6ba81f210193eef54ff38f7b0023fb39.txt 93165ce56e458216c18240cd961a522af5b18e51da06f55d88ac552234455d95.txt	-
 frontend-lock	isomorphic.js	0.2.5	MIT	https://registry.npmjs.org/isomorphic.js/-/isomorphic.js-0.2.5.tgz	dd6488c9c1a4ce2dc978ecee067e5b6a725b52e6057a450b24f1a23bc373b057.txt	-
 frontend-lock	js-sha256	0.10.1	MIT	https://registry.npmjs.org/js-sha256/-/js-sha256-0.10.1.tgz	b93ec75ab3fd2862ba2c39d1ae79290fda6aaa940570def63168686ee96ae6b3.txt	-
 frontend-lock	json-stringify-pretty-compact	4.0.0	MIT	https://registry.npmjs.org/json-stringify-pretty-compact/-/json-stringify-pretty-compact-4.0.0.tgz	2d51145876dda3dd13253463b852aa83b78aa598b90fca1709f39f1740ff9a2f.txt	-
@@ -805,7 +841,7 @@ frontend-lock	lightningcss-win32-arm64-msvc	1.31.1	MPL-2.0	https://registry.npmj
 frontend-lock	lightningcss-win32-x64-msvc	1.31.1	MPL-2.0	https://registry.npmjs.org/lightningcss-win32-x64-msvc/-/lightningcss-win32-x64-msvc-1.31.1.tgz	5eba353fe5076ac3432177f8ab1cf75e3afcd0584251e37c3bfead5f447d040e.txt	-
 frontend-lock	linkify-it	5.0.1	MIT	https://registry.npmjs.org/linkify-it/-/linkify-it-5.0.1.tgz	95e3f7f0e81e9b4940cdfaa1956aaff5e4dfd2fb1565041e7c78eb9a606f23e3.txt	-
 frontend-lock	linkifyjs	4.3.2	MIT	https://registry.npmjs.org/linkifyjs/-/linkifyjs-4.3.2.tgz	58e6f3677452cca096ce5328ebf7de37a1406bbeeb2f263c1b2ededc8c7d0228.txt	-
-frontend-lock	locate-character	3.0.0	MIT	https://registry.npmjs.org/locate-character/-/locate-character-3.0.0.tgz		-
+frontend-lock	locate-character	3.0.0	MIT	https://registry.npmjs.org/locate-character/-/locate-character-3.0.0.tgz	b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt b6a378f56e34ba7323a3c7a9e7e265acb49dbd616b1219477ca90fc0fc21b16d.txt	-
 frontend-lock	lodash-es	4.18.1	MIT	https://registry.npmjs.org/lodash-es/-/lodash-es-4.18.1.tgz	f71e8ed126b46346494aad5486874cd8f0aafe95092ed67d2e3cb6110f939abc.txt	-
 frontend-lock	long	5.3.2	Apache-2.0	https://registry.npmjs.org/long/-/long-5.3.2.tgz	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	-
 frontend-lock	lop	0.4.2	BSD-2-Clause	https://registry.npmjs.org/lop/-/lop-0.4.2.tgz	6663bbd049205d38a496ccacb412a151980b444627d38de218b3b809aef330f1.txt	-
@@ -842,10 +878,10 @@ frontend-lock	object-keys	1.1.1	MIT	https://registry.npmjs.org/object-keys/-/obj
 frontend-lock	once	1.4.0	ISC	https://registry.npmjs.org/once/-/once-1.4.0.tgz	4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b.txt	-
 frontend-lock	oniguruma-parser	0.12.1	MIT	https://registry.npmjs.org/oniguruma-parser/-/oniguruma-parser-0.12.1.tgz	3d19c2b6246b3072547af2bd05e6b4c09bd3d15955590f1f1e1d20382c919a49.txt	-
 frontend-lock	oniguruma-to-es	4.3.5	MIT	https://registry.npmjs.org/oniguruma-to-es/-/oniguruma-to-es-4.3.5.tgz	c1a5a1ebc88f3e0f3caa04c0af52bf8f3a5405a467337a09594ae1ad149cec83.txt	-
-frontend-lock	onnxruntime-common	1.21.0	MIT	https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.21.0.tgz		-
-frontend-lock	onnxruntime-common	1.22.0-dev.20250409-89f8206ba4	MIT	https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.22.0-dev.20250409-89f8206ba4.tgz		-
-frontend-lock	onnxruntime-node	1.21.0	MIT	https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.0.tgz		-
-frontend-lock	onnxruntime-web	1.22.0-dev.20250409-89f8206ba4	MIT	https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.22.0-dev.20250409-89f8206ba4.tgz		-
+frontend-lock	onnxruntime-common	1.21.0	MIT	https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.21.0.tgz	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt 5b762baf33234e76ea922ee7a13e80780035f2799b7608c4f3a58b41dbd69d48.txt	-
+frontend-lock	onnxruntime-common	1.22.0-dev.20250409-89f8206ba4	MIT	https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.22.0-dev.20250409-89f8206ba4.tgz	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt ef503ddd4abe1e980cce0f680c0b1d76ca800ae59eb6d8a8fee446c8443e2f14.txt	-
+frontend-lock	onnxruntime-node	1.21.0	MIT	https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.0.tgz	0956b483c9f285a2cbfff3cbb9b15540ed8e2b00523c2e39ed9d5aa0b10415ae.txt 2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	-
+frontend-lock	onnxruntime-web	1.22.0-dev.20250409-89f8206ba4	MIT	https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.22.0-dev.20250409-89f8206ba4.tgz	02f25f8c2c4f090efee69090b9264776f5593123ae2172b862fe9b942bbddeac.txt 2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	-
 frontend-lock	option	0.2.4	BSD-2-Clause	https://registry.npmjs.org/option/-/option-0.2.4.tgz	6663bbd049205d38a496ccacb412a151980b444627d38de218b3b809aef330f1.txt	-
 frontend-lock	orderedmap	2.1.1	MIT	https://registry.npmjs.org/orderedmap/-/orderedmap-2.1.1.tgz	869c30f368eb08735e779027b9f4bc9fea2f39624351856aebe42741f0bc0884.txt	-
 frontend-lock	p-map	7.0.4	MIT	https://registry.npmjs.org/p-map/-/p-map-7.0.4.tgz	5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3.txt	-
@@ -967,6 +1003,7 @@ frontend-lock	stylis	4.3.6	MIT	https://registry.npmjs.org/stylis/-/stylis-4.3.6.
 frontend-lock	supports-color	8.1.1	MIT	https://registry.npmjs.org/supports-color/-/supports-color-8.1.1.tgz	5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3.txt	-
 frontend-lock	supports-preserve-symlinks-flag	1.0.0	MIT	https://registry.npmjs.org/supports-preserve-symlinks-flag/-/supports-preserve-symlinks-flag-1.0.0.tgz	0f0ca96f50793990031ebc488a38f7292ff70bce8ab6a8e5eeda674abc32ccdf.txt	-
 frontend-lock	svelte	5.56.0	MIT	https://registry.npmjs.org/svelte/-/svelte-5.56.0.tgz	06257f4847b13a49a039efb17b944c141e71b12fd8d231b362d86919067d77a3.txt	-
+frontend-lock	svelte-confetti	2.3.2	MIT	https://registry.npmjs.org/svelte-confetti/-/svelte-confetti-2.3.2.tgz	436a6d536138f203ac333858cff92a568be62797752b3adb94bcaa0f6ffe7ef6.txt	-
 frontend-lock	svelte-sonner	0.3.28	MIT	https://registry.npmjs.org/svelte-sonner/-/svelte-sonner-0.3.28.tgz	314ab61774803e48f9a60ad6deb08d422e6045bed53eae4bb7e78d7231b70541.txt	-
 frontend-lock	svelte-toolbelt	0.10.6	undeclared	https://registry.npmjs.org/svelte-toolbelt/-/svelte-toolbelt-0.10.6.tgz	8914f144af4333312a07b30438dc6b75dd8da7a665c3ae9fa751f229eb615e8b.txt	-
 frontend-lock	svg-pathdata	6.0.3	MIT	https://registry.npmjs.org/svg-pathdata/-/svg-pathdata-6.0.3.tgz	cd05e8e2516f46a2cd79494bbabdea76f874e8d049dbc19a76b367534a4e013e.txt	-
@@ -977,7 +1014,7 @@ frontend-lock	tar	7.5.19	BlueOak-1.0.0	https://registry.npmjs.org/tar/-/tar-7.5.
 frontend-lock	text-segmentation	1.0.3	MIT	https://registry.npmjs.org/text-segmentation/-/text-segmentation-1.0.3.tgz	8b00952cd8d0f5cbbefb13576778e1185dc963943151353d90c4e14a5a4caf40.txt	-
 frontend-lock	tinyexec	1.0.4	MIT	https://registry.npmjs.org/tinyexec/-/tinyexec-1.0.4.tgz	f95f668fe64081ddb4153b322e34fdd719b991285ed08177d5ad7133b7988d92.txt	-
 frontend-lock	tippy.js	6.3.7	MIT	https://registry.npmjs.org/tippy.js/-/tippy.js-6.3.7.tgz	7f4929c55f525ae510a77c361496c5a86a092434a3681c95a4dc89e951c67e98.txt	-
-frontend-lock	to-json-callback	0.1.1	ISC	https://registry.npmjs.org/to-json-callback/-/to-json-callback-0.1.1.tgz		-
+frontend-lock	to-json-callback	0.1.1	ISC	https://registry.npmjs.org/to-json-callback/-/to-json-callback-0.1.1.tgz	ec545179e80c1853f1ea276046c30a4aba3bb6c1006445e3d36d98500a160c06.txt f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	-
 frontend-lock	to-regex-range	5.0.1	MIT	https://registry.npmjs.org/to-regex-range/-/to-regex-range-5.0.1.tgz	e7d1fee7347ffddccc5fd03327ffdb50f8c112be0d5016d62388a92c4ae6e7a9.txt	-
 frontend-lock	topojson-client	3.1.0	ISC	https://registry.npmjs.org/topojson-client/-/topojson-client-3.1.0.tgz	4c4d15b635e04e691825a76db7d33f7f2033b55669a7430011694f31e6c65999.txt	-
 frontend-lock	totalist	3.0.1	MIT	https://registry.npmjs.org/totalist/-/totalist-3.0.1.tgz	306fa513e39b23a6e8747520de761809d206b99800ef41907b530226574c59ae.txt	-
@@ -1003,7 +1040,7 @@ frontend-lock	universalify	2.0.1	MIT	https://registry.npmjs.org/universalify/-/u
 frontend-lock	util-deprecate	1.0.2	MIT	https://registry.npmjs.org/util-deprecate/-/util-deprecate-1.0.2.tgz	0154425673db15cdfa80ecba2c9b1f1a867f7197a006764712849bfc3a93cbb7.txt	-
 frontend-lock	utrie	1.0.2	MIT	https://registry.npmjs.org/utrie/-/utrie-1.0.2.tgz	8b00952cd8d0f5cbbefb13576778e1185dc963943151353d90c4e14a5a4caf40.txt	-
 frontend-lock	uuid	11.1.1	MIT	https://registry.npmjs.org/uuid/-/uuid-11.1.1.tgz	beaa6b04fb82e41dd2ad679e19e27953afb5999b1abbb455b6564e78ebfeb332.txt	-
-frontend-lock	varint	6.0.0	MIT	https://registry.npmjs.org/varint/-/varint-6.0.0.tgz		-
+frontend-lock	varint	6.0.0	MIT	https://registry.npmjs.org/varint/-/varint-6.0.0.tgz	0de8597aecaa5ebfbf9b67fbb5c5ecdade75571b637b12d855df8c04505f5cbf.txt b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	-
 frontend-lock	vega	6.2.0	BSD-3-Clause	https://registry.npmjs.org/vega/-/vega-6.2.0.tgz	63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8.txt	-
 frontend-lock	vega-canvas	2.0.0	BSD-3-Clause	https://registry.npmjs.org/vega-canvas/-/vega-canvas-2.0.0.tgz	63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8.txt	-
 frontend-lock	vega-crossfilter	5.1.0	BSD-3-Clause	https://registry.npmjs.org/vega-crossfilter/-/vega-crossfilter-5.1.0.tgz	63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8.txt	-
@@ -1060,6 +1097,81 @@ frontend-lock	yargs-parser	22.0.0	ISC	https://registry.npmjs.org/yargs-parser/-/
 frontend-lock	yjs	13.6.30	MIT	https://registry.npmjs.org/yjs/-/yjs-13.6.30.tgz	341baa53605ed85d6f95782322854cca56c655ebc7fd4712649b8e7afc6020ff.txt	-
 frontend-lock	zimmerframe	1.1.4	MIT	https://registry.npmjs.org/zimmerframe/-/zimmerframe-1.1.4.tgz	5fde0201805ca0ffc8884fac6a3447b7f2918a6c22efb68b94019298d16bad9e.txt	-
 frontend-lock	zwitch	2.0.4	MIT	https://registry.npmjs.org/zwitch/-/zwitch-2.0.4.tgz	ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt	-
+linked-bottle	aom	3.12.1	BSD-2-Clause	homebrew-recipes.zip#aom-3.12.1.rb	4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2.txt	-
+linked-bottle	aribb24	1.0.4	LGPL-3.0-only	homebrew-recipes.zip#aribb24-1.0.4.rb	da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768.txt	-
+linked-bottle	brotli	1.1.0	MIT	homebrew-recipes.zip#brotli-1.1.0.rb	3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94.txt	-
+linked-bottle	cjson	1.7.18	MIT	homebrew-recipes.zip#cjson-1.7.18.rb	a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c.txt	-
+linked-bottle	dav1d	1.5.1	BSD-2-Clause	homebrew-recipes.zip#dav1d-1.5.1.rb	b327887de263238deaa80c34cdd2ff3e0ba1d35db585ce14a37ce3e74ee389e9.txt	-
+linked-bottle	fontconfig	2.16.0	MIT	homebrew-recipes.zip#fontconfig-2.16.0.rb	51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067.txt	-
+linked-bottle	freetype	2.13.3	FTL	homebrew-recipes.zip#freetype-2.13.3.rb	2e3bbb7d7c5c396368dd0853a790ec29ce5b8647163dde42a0493fb0d6556b2b.txt	-
+linked-bottle	fribidi	1.0.16	GPL-2.0-or-later AND LGPL-2.1-or-later	homebrew-recipes.zip#fribidi-1.0.16.rb	32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b.txt	-
+linked-bottle	gettext	0.25	GPL-3.0-or-later	homebrew-recipes.zip#gettext-0.25.rb	e79e9c8a0c85d735ff98185918ec94ed7d175efc377012787aebcf3b80f0d90b.txt	-
+linked-bottle	giflib	5.2.2	MIT	homebrew-recipes.zip#giflib-5.2.2.rb	0c9b7990ecdca88b676db232c226548ac408b279f550d424d996f0d83591dd8e.txt	-
+linked-bottle	glib	2.84.3	LGPL-2.1-or-later	homebrew-recipes.zip#glib-2.84.3.rb	074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff.txt 5749785c8bdefafcb5d798270ed0a967036fe2ca63dcedade1627565dfef81d2.txt 6214f8b1300bb9f37b16ebc146f8f61af0187e0025042ff95c8b3030744a8795.txt a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499.txt aaf135472f81c5b4a0dca9367e5bb5e9750032b5bebe5442b36e4c0a47430df3.txt b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0.txt e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e.txt fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb.txt fb261b2d5dbe76c4850f90da763210bc385e52428df6bbfd7b06295ac8a32914.txt	-
+linked-bottle	gnutls	3.8.9	LGPL-2.1-or-later AND GPL-3.0-only	homebrew-recipes.zip#gnutls-3.8.9.rb	20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95.txt 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt	-
+linked-bottle	graphite2	1.3.14	LGPL-2.1	homebrew-recipes.zip#graphite2-1.3.14.rb	2c272829ff23f182c8bf7ea12fedea69b0ae148663123ed5240c117cb129c9c1.txt a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861.txt	-
+linked-bottle	harfbuzz	11.2.1	MIT	homebrew-recipes.zip#harfbuzz-11.2.1.rb	ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64.txt	-
+linked-bottle	highway	1.2.0	Apache-2.0	homebrew-recipes.zip#highway-1.2.0.rb	43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1.txt d25e82e26acd42ca3ccc9993622631163425b869b9e16284226d534cff6470f2.txt	-
+linked-bottle	imath	3.1.12	BSD-3-Clause	homebrew-recipes.zip#imath-3.1.12.rb	c20236d3b39fd20eba8e3d1fb3b892a5483df2e7d8d61bf43f165d3fac22f601.txt	-
+linked-bottle	jpeg-turbo	3.1.1	IJG AND Zlib AND BSD-3-Clause	homebrew-recipes.zip#jpeg-turbo-3.1.1.rb	96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430.txt	-
+linked-bottle	jpeg-xl	0.11.1_1	BSD-3-Clause	homebrew-recipes.zip#jpeg-xl-0.11.1_1.rb	8405932022a556380c2d8c272eff154a923feb197233f348ce5f7334fb0a5ede.txt	-
+linked-bottle	lame	3.100	LGPL-2.0	homebrew-recipes.zip#lame-3.100.rb	7a40cbd8818c57e5285e83c772a459a996d1662c824a879836b97b473c07cae4.txt bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd.txt	-
+linked-bottle	leptonica	1.85.0	BSD-2-Clause	homebrew-recipes.zip#leptonica-1.85.0.rb	87829abb5bbb00b55a107365da89e9a33f86c4250169e5a1e5588505be7d5806.txt	-
+linked-bottle	libarchive	3.8.1	BSD-2-Clause	homebrew-recipes.zip#libarchive-3.8.1.rb	30e556b3959e3985d66efefec5eaac51d4995053caa1d3cffe6eb916f146f229.txt	-
+linked-bottle	libass	0.17.4	ISC	homebrew-recipes.zip#libass-0.17.4.rb	f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c.txt	-
+linked-bottle	libavif	1.3.0	BSD-2-Clause	homebrew-recipes.zip#libavif-1.3.0.rb	165abf92cc04b39e80d29cadea7a6a7e8fddf59407d4ad2616507a7ebe8216f9.txt	-
+linked-bottle	libb2	0.98.1	CC0-1.0	homebrew-recipes.zip#libb2-0.98.1.rb	6a1ee543e5282cd9061881edf462e6fdab181f328da71fc2c9a6950a80e94d01.txt	-
+linked-bottle	libbluray	1.3.4	LGPL-2.1-or-later	homebrew-recipes.zip#libbluray-1.3.4.rb	b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d.txt	-
+linked-bottle	libdeflate	1.24	MIT	homebrew-recipes.zip#libdeflate-1.24.rb	4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a.txt	-
+linked-bottle	libidn2	2.3.8	(GPL-2.0-or-later OR LGPL-3.0-or-later) AND (Unicode-TOU AND Unicode-DFS-2016) AND GPL-3.0-or-later AND LGPL-2.1-or-later AND FSFAP-no-warranty-disclaimer	homebrew-recipes.zip#libidn2-2.3.8.rb	01d621eef165cf4d3d3dbb737aa0699178d94c6f18cf87e9dde6db3ca7790f46.txt 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118.txt	-
+linked-bottle	libogg	1.3.5	BSD-3-Clause	homebrew-recipes.zip#libogg-1.3.5.rb	d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814.txt	-
+linked-bottle	libpng	1.6.49	libpng-2.0	homebrew-recipes.zip#libpng-1.6.49.rb	16d9daaafbf63a31a5bdc91d4600972548fef5aaa1244202393288dbd079c49a.txt	-
+linked-bottle	librist	0.2.11	BSD-2-Clause	homebrew-recipes.zip#librist-0.2.11.rb	b9841591a3452ee30033d8e3586c7b1244a0b2fc1dc6cb04576957c313cb2792.txt	-
+linked-bottle	libsamplerate	0.2.2	BSD-2-Clause	homebrew-recipes.zip#libsamplerate-0.2.2.rb	2c1f76ce2effdddb425018405d5690c0b1ab4e6976e35296b0a6db65c5e1a55d.txt	-
+linked-bottle	libsodium	1.0.20	ISC	homebrew-recipes.zip#libsodium-1.0.20.rb	43964d976a6db3fb986af689d05f8ca0e9971878bccae709750dac8fdc4a99cf.txt	-
+linked-bottle	libsoxr	0.1.3-1	LGPL-2.1-or-later	homebrew-recipes.zip#libsoxr-0.1.3-1.rb	dc98676341fdcd29d9f279c9679d6a75288785b174ded8d1b2e316c366166135.txt f2f118b9029ec1871b953639ecc46651b2fc7b62e295e6cf3ef2ac4c9a058b33.txt	-
+linked-bottle	libssh	0.11.1	LGPL-2.1-or-later	homebrew-recipes.zip#libssh-0.11.1.rb	1656186e951db1c010a8485481fa94587f7e53a26d24976bef97945ad0c4df5a.txt	-
+linked-bottle	libtasn1	4.20.0	LGPL-2.1-or-later	homebrew-recipes.zip#libtasn1-4.20.0.rb	20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95.txt 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt	-
+linked-bottle	libtiff	4.7.0	libtiff	homebrew-recipes.zip#libtiff-4.7.0.rb	0780558a8bfba0af1160ec1ff11ade4f41c0d7deafd6ecfc796b492a788e380d.txt	-
+linked-bottle	libunibreak	6.1	Zlib	homebrew-recipes.zip#libunibreak-6.1.rb	0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db.txt	-
+linked-bottle	libunistring	1.3	GPL-2.0-only OR LGPL-3.0-or-later	homebrew-recipes.zip#libunistring-1.3.rb	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c.txt	-
+linked-bottle	libvidstab	1.1.1	GPL-2.0-or-later	homebrew-recipes.zip#libvidstab-1.1.1.rb	03f095c5c70ea18ffb2b89dd58e4ee57e4f613d04632993f90c890f4cc125b99.txt	-
+linked-bottle	libvmaf	3.0.0-1	BSD-2-Clause-Patent	homebrew-recipes.zip#libvmaf-3.0.0-1.rb	a6fdb51d02b9dfe198e55534bb8047fe6d756eda117f4ff83de98f92c1952710.txt	-
+linked-bottle	libvorbis	1.3.7	BSD-3-Clause	homebrew-recipes.zip#libvorbis-1.3.7.rb	ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a.txt	-
+linked-bottle	libvpx	1.15.2	BSD-3-Clause	homebrew-recipes.zip#libvpx-1.15.2.rb	8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615.txt	-
+linked-bottle	libx11	1.8.12	MIT	homebrew-recipes.zip#libx11-1.8.12.rb	2e7012a140f000735a7172674a2d314398d79622444fba65d108b029b29ab283.txt	-
+linked-bottle	libxau	1.0.12	MIT	homebrew-recipes.zip#libxau-1.0.12.rb	56abe29bb1d9806a9e04fa9f80fed2c0f18027594df3f098148d814aef6bddfa.txt	-
+linked-bottle	libxcb	1.17.0	MIT	homebrew-recipes.zip#libxcb-1.17.0.rb	c5ffbfeaa501071ceeb97b7de2c0d703fdaa35de01c0fb6cbac1c28453a3e9fd.txt	-
+linked-bottle	libxdmcp	1.1.5	MIT	homebrew-recipes.zip#libxdmcp-1.1.5.rb	8a3c3f35b0dbcb60a4e242b9e4394a352a65bb27deb2938ea1e2e62a626e16e9.txt	-
+linked-bottle	little-cms2	2.17	MIT	homebrew-recipes.zip#little-cms2-2.17.rb	6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31.txt	-
+linked-bottle	lz4	1.10.0	BSD-2-Clause	homebrew-recipes.zip#lz4-1.10.0.rb	4bc9c403f6b679cc076dee210e0e21c27b4e8f6d3fb43d85364c76657bfaaac5.txt	-
+linked-bottle	mbedtls	3.6.3.1	Apache-2.0	homebrew-recipes.zip#mbedtls-3.6.3.1.rb	9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b.txt	-
+linked-bottle	nettle	3.10.1	GPL-2.0-or-later OR LGPL-3.0-or-later	homebrew-recipes.zip#nettle-3.10.1.rb	a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c.txt	-
+linked-bottle	opencore-amr	0.1.6	Apache-2.0	homebrew-recipes.zip#opencore-amr-0.1.6.rb	8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb.txt	-
+linked-bottle	openexr	3.3.4	BSD-3-Clause	homebrew-recipes.zip#openexr-3.3.4.rb	84853c91d4c2e0310741d4773469d98bb93e61029608e0ba0882a3fffdf330bd.txt	-
+linked-bottle	openjpeg	2.5.3	BSD-2-Clause	homebrew-recipes.zip#openjpeg-2.5.3.rb	a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6.txt	-
+linked-bottle	opus	1.5.2	BSD-3-Clause	homebrew-recipes.zip#opus-1.5.2.rb	01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551.txt	-
+linked-bottle	p11-kit	0.25.5-1	BSD-3-Clause	homebrew-recipes.zip#p11-kit-0.25.5-1.rb	2e1ba993904df807a10c3eda1e5c272338edc35674b679773a8b3ad460731054.txt	-
+linked-bottle	p11-kit	0.25.5-2	BSD-3-Clause	homebrew-recipes.zip#p11-kit-0.25.5-2.rb	2e1ba993904df807a10c3eda1e5c272338edc35674b679773a8b3ad460731054.txt	-
+linked-bottle	pcre2	10.45	BSD-3-Clause	homebrew-recipes.zip#pcre2-10.45.rb	99272c55f3dcfa07a8a7e15a5c1a33096e4727de74241d65fa049fccfdd59507.txt 9cf7ac6976099a1d856826d3ef1b093bd6b84489dc6100628ac79e740cf9885a.txt	-
+linked-bottle	rav1e	0.8.0	BSD-2-Clause	homebrew-recipes.zip#rav1e-0.8.0.rb	2dd0a109751e939dec3f80ddcfbc1ba91553f18c574399e85c159632182a2c0a.txt	-
+linked-bottle	rubberband	4.0.0	GPL-2.0-or-later	homebrew-recipes.zip#rubberband-4.0.0.rb	cedd4c1885d75991bf1077cc6e33359103cf04fbc996f20d30ab043d5fc5fcc5.txt	-
+linked-bottle	sdl2	2.32.8	Zlib	homebrew-recipes.zip#sdl2-2.32.8.rb	97f35b302b361680ec1e891e95d2d52097bb95abff361434916d99dc1305f127.txt	-
+linked-bottle	snappy	1.2.2	BSD-3-Clause	homebrew-recipes.zip#snappy-1.2.2.rb	55172044f7e241207117448a4d9d6ba1d0925c8ad66b5d4c08c70adfa9cc3de6.txt	-
+linked-bottle	speex	1.2.1	BSD-3-Clause	homebrew-recipes.zip#speex-1.2.1.rb	2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01.txt	-
+linked-bottle	srt	1.5.4	MPL-2.0	homebrew-recipes.zip#srt-1.5.4.rb	fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85.txt	-
+linked-bottle	svt-av1	3.0.2	BSD-3-Clause	homebrew-recipes.zip#svt-av1-3.0.2.rb	0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6.txt c582fcbeb9cf972a60d298bfaf41dc5adff2dd14208946edcb9bb56a281e8438.txt	-
+linked-bottle	tesseract	5.5.1	Apache-2.0	homebrew-recipes.zip#tesseract-5.5.1.rb	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	-
+linked-bottle	theora	1.1.1-4	see bottle notice	homebrew-recipes.zip#theora-1.1.1-4.rb	654a0238f789f4435c4818f50005b141d013c5a09a31d861efc1d0d67ba975a4.txt 8417fad7da775735564e209484a2e011e0fa201e94f01fdbee6e4977e478e6fc.txt	-
+linked-bottle	webp	1.5.0	BSD-3-Clause	homebrew-recipes.zip#webp-1.5.0.rb	5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf.txt	-
+linked-bottle	x265	4.1	GPL-2.0-only	homebrew-recipes.zip#x265-4.1.rb	d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49.txt	-
+linked-bottle	xz	5.8.1	0BSD AND GPL-2.0-or-later	homebrew-recipes.zip#xz-5.8.1.rb	0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1.txt 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt 616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8.txt 8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643.txt dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551.txt	-
+linked-bottle	zimg	3.0.5	WTFPL	homebrew-recipes.zip#zimg-3.0.5.rb	7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40.txt	-
+linked-bottle	zstd	1.5.7	(BSD-3-Clause OR GPL-2.0-only) AND BSD-2-Clause AND MIT	homebrew-recipes.zip#zstd-1.5.7.rb	7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8.txt f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505.txt	-
+native-version	GMP	6.3.0	LGPL-3.0-or-later OR GPL-2.0-or-later	https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c.txt	-
+native-version	OpenSSL	3.6.0	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.0/openssl-3.6.0.tar.gz	7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a.txt	-
+native-version	ZeroMQ	4.3.5	MPL-2.0	https://github.com/zeromq/libzmq/releases/download/v4.3.5/zeromq-4.3.5.tar.gz	1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5.txt	-
+native-version	x264	31e19f92f00c7003fa115047ce50978bc98c3a0d	GPL-2.0-or-later	https://code.videolan.org/videolan/x264/-/archive/31e19f92f00c7003fa115047ce50978bc98c3a0d/x264-31e19f92f00c7003fa115047ce50978bc98c3a0d.tar.gz	32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670.txt	-
 optional-weights	Kokoro weights	v1.0	Apache-2.0	scripts/bundle-voice.sh	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	-
 optional-weights	Whisper model and Core ML encoder	large-v3-turbo	MIT	scripts/bundle-voice.sh	b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d.txt	-
 runtime	CPython	3.12.14+20260901	PSF-2.0 and bundled notices	https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.12.14%2B20260901-aarch64-apple-darwin-pgo%2Blto-full.tar.zst	86e61415828a8b5b06ec8d024e6f086ce155a8b85fd0c419c0ba4dc004e74fdd.txt	python/lib/python3.12/LICENSE.txt
@@ -1351,7 +1463,7 @@ wheel	soupsieve	3.0.4	MIT	https://pypi.org/project/soupsieve/3.0.4/	76a0acdb98c3
 wheel	sqlalchemy	2.0.50	MIT	https://pypi.org/project/sqlalchemy/2.0.50/	e862bb5b904fb5513c3e14288d7a25a12eb0ecc7847a0a965d310e9a955e7cb9.txt	open-webui/site-packages/sqlalchemy-2.0.50.dist-info/licenses/LICENSE
 wheel	sse-starlette	3.6.0	BSD-3-Clause	https://pypi.org/project/sse-starlette/3.6.0/	80af6bfccbebd2c14d4aab96695cab9950e177190cc80f5ef819e99996883e8e.txt c2ff63d2ecf128bbda8ab1b2016830a5da124202fbb97168685bb9946aed3f1a.txt	open-webui/site-packages/sse_starlette-3.6.0.dist-info/licenses/AUTHORS | open-webui/site-packages/sse_starlette-3.6.0.dist-info/licenses/LICENSE
 wheel	starlette	1.10.0	BSD-3-Clause	https://pypi.org/project/starlette/1.10.0/	dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf.txt	open-webui/site-packages/starlette-1.10.0.dist-info/licenses/LICENSE.md
-wheel	starlette-compress	1.7.1	0BSD	https://pypi.org/project/starlette-compress/1.7.1/		-
+wheel	starlette-compress	1.7.1	0BSD	https://pypi.org/project/starlette-compress/1.7.1/	7d141cd260a4013db24195d560bb3bdb1316606965cccb84809b6797cd0e8299.txt e3f18c71e10d673590eb9856c1d79dd3b4b0d65404efb5e8584dbede7edd608b.txt	-
 wheel	starsessions	2.2.1	MIT License	https://pypi.org/project/starsessions/2.2.1/	a04c552939d1173a21c7db66219e2158537e7c86734f6b548313e0b900709a65.txt	open-webui/site-packages/starsessions-2.2.1.dist-info/LICENSE
 wheel	sympy	1.14.0	BSD License	https://pypi.org/project/sympy/1.14.0/	007bc30a58fa40a996e772047120de4eaf31f5110e4f9c3b5f93fcdfbe2eaca1.txt 07a5e9819f727b4986ad2829c7a29a6320d42575f720eb24d71b7fef573a0286.txt 82b1038521b0696c63c90b31ed4a0a2c9c4c16871c648b157b07ca44b6f18f8d.txt	open-webui/site-packages/sympy-1.14.0.dist-info/licenses/AUTHORS | open-webui/site-packages/sympy-1.14.0.dist-info/licenses/LICENSE | open-webui/site-packages/sympy/parsing/latex/LICENSE.txt
 wheel	tenacity	9.2.1	Apache-2.0	https://pypi.org/project/tenacity/9.2.1/	58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd.txt	open-webui/site-packages/tenacity-9.2.1.dist-info/licenses/LICENSE

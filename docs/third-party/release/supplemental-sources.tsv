@@ -71,23 +71,198 @@ component	notice	upstream source
 @rollup/rollup-win32-ia32-msvc@4.59.0	fa1bd040c5bdeefe65b3821cebf474f2733ce65df13089bd151dda1778e62fe8.txt	https://raw.githubusercontent.com/rollup/rollup/ae846957f109690a866cc3e4c073613c338d3476/LICENSE.md
 @rollup/rollup-win32-x64-gnu@4.59.0	fa1bd040c5bdeefe65b3821cebf474f2733ce65df13089bd151dda1778e62fe8.txt	https://raw.githubusercontent.com/rollup/rollup/ae846957f109690a866cc3e4c073613c338d3476/LICENSE.md
 @rollup/rollup-win32-x64-msvc@4.59.0	fa1bd040c5bdeefe65b3821cebf474f2733ce65df13089bd151dda1778e62fe8.txt	https://raw.githubusercontent.com/rollup/rollup/ae846957f109690a866cc3e4c073613c338d3476/LICENSE.md
+@svelte-put/shortcut 3.1.1	648eaefbc3c5df7b73740a3878c0a02609288baa6f5f8fd01229a02a09bc91d3.txt	https://github.com/vnphanquang/svelte-put/blob/3b082e60e3d7ce468e3a19678021b3403ee3b1aa/LICENSE
+@svelte-put/shortcut 3.1.1	f3e147e7aa7ed7fcc162127e521d2850342d3b6544825bc1f482345ebf0023b3.txt	https://registry.npmjs.org/@svelte-put/shortcut/-/shortcut-3.1.1.tgz#package/package.json
+@ungap/with-resolvers 0.1.0	7b259147924658335553ccd3d0d1adcb297318ca94ecfb1f2910b2c42ccac37a.txt	https://registry.npmjs.org/@ungap/with-resolvers/-/with-resolvers-0.1.0.tgz#package/package.json
+@ungap/with-resolvers 0.1.0	f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/ISC.txt
+GMP 6.3.0	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt	https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz#COPYING
+GMP 6.3.0	a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c.txt	https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz#COPYING.LESSERv3
+KaTeX font KaTeX_AMS-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_AMS-Regular Version 1.1	e8e1765095a4e8bc2131b91aca198a0e8472359c9c48568c3e6c15fb89211bef.txt	Open WebUI / _app/immutable/assets/KaTeX_AMS-Regular.DRggAlZN.ttf#OpenType-name-13
+KaTeX font KaTeX_Caligraphic-Bold Version 1.1	0708ba514b7b081d73cf3962db74eddade2b63da7a2a358558fd625e13bdea21.txt	Open WebUI / _app/immutable/assets/KaTeX_Caligraphic-Bold.ATXxdsX0.ttf#OpenType-name-13
+KaTeX font KaTeX_Caligraphic-Bold Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Caligraphic-Regular Version 1.1	0708ba514b7b081d73cf3962db74eddade2b63da7a2a358558fd625e13bdea21.txt	Open WebUI / _app/immutable/assets/KaTeX_Caligraphic-Regular.wX97UBjC.ttf#OpenType-name-13
+KaTeX font KaTeX_Caligraphic-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Fraktur-Bold Version 1.1	40c4e9ba273f8ec264ef1be5cb2d880ef7df7d0e7ea2d5b3561eefb4e7b12554.txt	Open WebUI / _app/immutable/assets/KaTeX_Fraktur-Bold.BdnERNNW.ttf#OpenType-name-13
+KaTeX font KaTeX_Fraktur-Bold Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Fraktur-Regular Version 1.1	40c4e9ba273f8ec264ef1be5cb2d880ef7df7d0e7ea2d5b3561eefb4e7b12554.txt	Open WebUI / _app/immutable/assets/KaTeX_Fraktur-Regular.CB_wures.ttf#OpenType-name-13
+KaTeX font KaTeX_Fraktur-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Main-Bold Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Main-Bold Version 1.1	ee1ae08b725ca70adfa39e53983e82e2e2a2894e81b3c24440c173473bcd0a24.txt	Open WebUI / _app/immutable/assets/KaTeX_Main-Bold.waoOVXN0.ttf#OpenType-name-13
+KaTeX font KaTeX_Main-BoldItalic Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Main-BoldItalic Version 1.1	ee1ae08b725ca70adfa39e53983e82e2e2a2894e81b3c24440c173473bcd0a24.txt	Open WebUI / _app/immutable/assets/KaTeX_Main-BoldItalic.DzxPMmG6.ttf#OpenType-name-13
+KaTeX font KaTeX_Main-Italic Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Main-Italic Version 1.1	ee1ae08b725ca70adfa39e53983e82e2e2a2894e81b3c24440c173473bcd0a24.txt	Open WebUI / _app/immutable/assets/KaTeX_Main-Italic.3WenGoN9.ttf#OpenType-name-13
+KaTeX font KaTeX_Main-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Main-Regular Version 1.1	ee1ae08b725ca70adfa39e53983e82e2e2a2894e81b3c24440c173473bcd0a24.txt	Open WebUI / _app/immutable/assets/KaTeX_Main-Regular.ypZvNtVU.ttf#OpenType-name-13
+KaTeX font KaTeX_Math-BoldItalic Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Math-BoldItalic Version 1.1	98a04a31ad80ffd3bf87f20cc85ddd919ae1e27ac864655489328af1cb755b9b.txt	Open WebUI / _app/immutable/assets/KaTeX_Math-BoldItalic.B3XSjfu4.ttf#OpenType-name-13
+KaTeX font KaTeX_Math-Italic Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Math-Italic Version 1.1	98a04a31ad80ffd3bf87f20cc85ddd919ae1e27ac864655489328af1cb755b9b.txt	Open WebUI / _app/immutable/assets/KaTeX_Math-Italic.flOr_0UB.ttf#OpenType-name-13
+KaTeX font KaTeX_SansSerif-Bold Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_SansSerif-Bold Version 1.1	a64cb907ee4e54b4122798e451adb291ad2414724327228f6d4edd62261049d5.txt	Open WebUI / _app/immutable/assets/KaTeX_SansSerif-Bold.CFMepnvq.ttf#OpenType-name-13
+KaTeX font KaTeX_SansSerif-Italic Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_SansSerif-Italic Version 1.1	a64cb907ee4e54b4122798e451adb291ad2414724327228f6d4edd62261049d5.txt	Open WebUI / _app/immutable/assets/KaTeX_SansSerif-Italic.YYjJ1zSn.ttf#OpenType-name-13
+KaTeX font KaTeX_SansSerif-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_SansSerif-Regular Version 1.1	a64cb907ee4e54b4122798e451adb291ad2414724327228f6d4edd62261049d5.txt	Open WebUI / _app/immutable/assets/KaTeX_SansSerif-Regular.BNo7hRIc.ttf#OpenType-name-13
+KaTeX font KaTeX_Script-Regular Version 1.1	4144230dfe7b0faf8dfbed1be7e0be40b9b33922f22243784ca77eb6cc634e7d.txt	Open WebUI / _app/immutable/assets/KaTeX_Script-Regular.C5JkGWo-.ttf#OpenType-name-13
+KaTeX font KaTeX_Script-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Size1-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Size1-Regular Version 1.1	c3e2570d44c79471c07ef6528d2d478d82fbaeaa744917f2e6a09b8807a8e205.txt	Open WebUI / _app/immutable/assets/KaTeX_Size1-Regular.Dbsnue_I.ttf#OpenType-name-13
+KaTeX font KaTeX_Size2-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Size2-Regular Version 1.1	a79353d44c380d360838ea6fdac6f7c9b9a79d1722113f1595ee67aef7aea498.txt	Open WebUI / _app/immutable/assets/KaTeX_Size2-Regular.B7gKUWhC.ttf#OpenType-name-13
+KaTeX font KaTeX_Size3-Regular Version 1.1	694c64930441d4a6c870b3b1794024c8d2ad3ec218c3f2dab5152363dcfb6a12.txt	Open WebUI / _app/immutable/assets/KaTeX_Size3-Regular.DgpXs0kz.ttf#OpenType-name-13
+KaTeX font KaTeX_Size3-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Size4-Regular Version 1.1	4254ac0df063bd014ec7bb3c140b06ecc5cbae72c43ea638ad698ab49bf3b7cb.txt	Open WebUI / _app/immutable/assets/KaTeX_Size4-Regular.DWFBv043.ttf#OpenType-name-13
+KaTeX font KaTeX_Size4-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+KaTeX font KaTeX_Typewriter-Regular Version 1.1	51a0404a05a6c8b7b3292c02490f2b074a75be93eb746bd991db89f48427c0d7.txt	Open WebUI / _app/immutable/assets/KaTeX_Typewriter-Regular.D3Ib7_Hf.ttf#OpenType-name-13
+KaTeX font KaTeX_Typewriter-Regular Version 1.1	8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/OFL-1.1.txt
+OpenSSL 3.6.0	7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a.txt	https://github.com/openssl/openssl/releases/download/openssl-3.6.0/openssl-3.6.0.tar.gz#LICENSE.txt
+PP-OCRv6_det_small	3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333.txt	https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/README.md
+PP-OCRv6_rec_small	3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333.txt	https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/README.md
+Silero VAD v6 in faster-whisper	2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b.txt	https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/LICENSE
+ZeroMQ 4.3.5	1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5.txt	https://github.com/zeromq/libzmq/releases/download/v4.3.5/zeromq-4.3.5.tar.gz#LICENSE
+adobe-cmap-parser 0.4.1	a213b5a96e692c1473cb156fc19028fee007014656c3dfa6c40e24135ef3a769.txt	https://static.crates.io/crates/adobe-cmap-parser/adobe-cmap-parser-0.4.1.crate#Cargo.toml.orig
+adobe-cmap-parser 0.4.1	b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt
 alpinejs@3.15.8	08b7502da6e7aa1d0bbdc97d220fbf669b9366c61bd0f072238283c89bc4773a.txt	https://raw.githubusercontent.com/alpinejs/alpine/4674e391f8a7ffa3f0a061d7236f4b550ca98eee/LICENSE.md
+aom 3.12.1	4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2.txt	https://ghcr.io/v2/homebrew/core/aom/blobs/sha256:cf9e2b2e861a14756ce2fd7c527bf54003a0b0af8838cc87d428e6e5579320a1#LICENSE
+aribb24 1.0.4	da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768.txt	https://ghcr.io/v2/homebrew/core/aribb24/blobs/sha256:14ac368a22499dc0de526a744fd69ba07c64a01de95e5f9fbf16df2a90c38a6e#COPYING
+brotli 1.1.0	3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94.txt	https://ghcr.io/v2/homebrew/core/brotli/blobs/sha256:a7af609813ab31e0816e7fde2510ee8b23045c1720c799bc94dfae7b8d6cc1bf#LICENSE
+ch_ppocr_mobile_v2.0_cls_mobile	3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333.txt	https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/README.md
+cjson 1.7.18	a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c.txt	https://ghcr.io/v2/homebrew/core/cjson/blobs/sha256:f8cd3c29957ec2a1007c52197f924e7f5262da5809bf928a451b25ea95df5203#LICENSE
+codedent 0.1.2	5824f85d62d3a6c715ca0d4db2fccdebc560bc02fd14bca0992be737bfeaddc9.txt	https://registry.npmjs.org/codedent/-/codedent-0.1.2.tgz#package/package.json
+codedent 0.1.2	f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/ISC.txt
 ctranslate2-4.8.4	54aa79d9fe3c09e67a16dcd95b9e88676405a6ec174efda31036983cf7672ecb.txt	https://raw.githubusercontent.com/OpenNMT/CTranslate2/v4.8.4/LICENSE
+dav1d 1.5.1	b327887de263238deaa80c34cdd2ff3e0ba1d35db585ce14a37ce3e74ee389e9.txt	https://ghcr.io/v2/homebrew/core/dav1d/blobs/sha256:554aac9fa65b6d94e721c59a4974182d1d77e5be4ebc31f1408ec1e3fe460ae2#COPYING
+dav1d 2abfb0c89212	dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5.txt	https://code.videolan.org/videolan/dav1d/-/archive/1.5.4/dav1d-1.5.4.tar.bz2#dav1d-1.5.4-COPYING
+dingbat-to-unicode 1.0.1	1013cef4b629a3c7eaf737c110fb5bebbf3abbc16e154d769468d71c3653fa37.txt	https://github.com/mwilliamson/dingbat-to-unicode/blob/a89b69198c2dd030b097cbf44b4eb7dd8b85722d/js/LICENSE
+dingbat-to-unicode 1.0.1	e34a07af5c8074ec60fdc1f9db775d117d2b2f985d88175c455c9fc37f898d59.txt	https://registry.npmjs.org/dingbat-to-unicode/-/dingbat-to-unicode-1.0.1.tgz#package/package.json
 duckdb-1.10506.1	e00a318e49c9ff90254194864b2b695efc04c0384a8682c93ef51518e77ff5ea.txt	https://raw.githubusercontent.com/duckdb/duckdb-rs/2d25cb2a4e6c477e9d48db9b22fa67d80c859b1e/LICENSE
+ffmpeg 8c3850283eb2	246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30.txt	https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz#ffmpeg-9.0.2-COPYING.LGPLv2.1
+ffmpeg 8c3850283eb2	2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af.txt	https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz#ffmpeg-9.0.2-LICENSE.md
+ffmpeg 8c3850283eb2	8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643.txt	https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz#ffmpeg-9.0.2-COPYING.GPLv2
+ffmpeg 8c3850283eb2	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt	https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz#ffmpeg-9.0.2-COPYING.GPLv3
+ffmpeg 8c3850283eb2	da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768.txt	https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz#ffmpeg-9.0.2-COPYING.LGPLv3
 ffmpeg-7.1.1	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt	https://raw.githubusercontent.com/FFmpeg/FFmpeg/n7.1.1/COPYING.GPLv3
 flatbuffers-25.12.19	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	https://raw.githubusercontent.com/google/flatbuffers/v25.12.19/LICENSE
+fontconfig 2.16.0	51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067.txt	https://ghcr.io/v2/homebrew/core/fontconfig/blobs/sha256:9af1bb1acad87514d53aa77cab95e15200794466c4618e9f96446b2113aa6dba#COPYING
+freetype 2.13.3	2e3bbb7d7c5c396368dd0853a790ec29ce5b8647163dde42a0493fb0d6556b2b.txt	https://ghcr.io/v2/homebrew/core/freetype/blobs/sha256:47122c7d025f841f3816f1bc2c14ad1e6b4227ccc56eae2827fa585d3b58dbc5#LICENSE.TXT
+fribidi 1.0.16	32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b.txt	https://ghcr.io/v2/homebrew/core/fribidi/blobs/sha256:334c412359217397f5e5c5ad082540ac3d5d494ef543d81c01f4e482b36b699b#COPYING
+gc-hook 0.3.1	5b43e5c48dc6b9a376a3468c9f6bbb15fefc6c7efa503f64614e5c9aed991f7b.txt	https://registry.npmjs.org/gc-hook/-/gc-hook-0.3.1.tgz#package/package.json
+gc-hook 0.3.1	f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/ISC.txt
+gettext 0.25	e79e9c8a0c85d735ff98185918ec94ed7d175efc377012787aebcf3b80f0d90b.txt	https://ghcr.io/v2/homebrew/core/gettext/blobs/sha256:af2c9962b3d92649642157dc7630672b18825a462b0c9d4f7285df58b7c2efa8#COPYING
+giflib 5.2.2	0c9b7990ecdca88b676db232c226548ac408b279f550d424d996f0d83591dd8e.txt	https://ghcr.io/v2/homebrew/core/giflib/blobs/sha256:f0c469da58fa4384fb67b249b4869f3daced90a8326e520aeb2a030af54ccc48#COPYING
+glib 2.84.3	074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/Apache-2.0.txt
+glib 2.84.3	5749785c8bdefafcb5d798270ed0a967036fe2ca63dcedade1627565dfef81d2.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/subprojects/gvdb/LICENSES/LGPL-2.1-or-later.txt
+glib 2.84.3	6214f8b1300bb9f37b16ebc146f8f61af0187e0025042ff95c8b3030744a8795.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/MPL-1.1.txt
+glib 2.84.3	a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/CC0-1.0.txt
+glib 2.84.3	aaf135472f81c5b4a0dca9367e5bb5e9750032b5bebe5442b36e4c0a47430df3.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/GPL-2.0-or-later.txt
+glib 2.84.3	b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/MIT.txt
+glib 2.84.3	e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/LLVM-exception.txt
+glib 2.84.3	fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/LGPL-2.1-only.txt
+glib 2.84.3	fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/LGPL-2.1-or-later.txt
+glib 2.84.3	fb261b2d5dbe76c4850f90da763210bc385e52428df6bbfd7b06295ac8a32914.txt	https://download.gnome.org/sources/glib/2.84/glib-2.84.3.tar.xz#glib-2.84.3/LICENSES/LicenseRef-old-glib-tests.txt
+gnutls 3.8.9	20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95.txt	https://ghcr.io/v2/homebrew/core/gnutls/blobs/sha256:449610f6f2c79b039cf3f1ea411aad84e97f72e251bebe8c62fdbf577ecc8509#COPYING.LESSERv2
+gnutls 3.8.9	3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt	https://ghcr.io/v2/homebrew/core/gnutls/blobs/sha256:449610f6f2c79b039cf3f1ea411aad84e97f72e251bebe8c62fdbf577ecc8509#COPYING
+graphite2 1.3.14	2c272829ff23f182c8bf7ea12fedea69b0ae148663123ed5240c117cb129c9c1.txt	https://ghcr.io/v2/homebrew/core/graphite2/blobs/sha256:544e2c344f6c0a7c2c3cb6541150f0d0d91cd1100460dac9c6a08578823f91c3#COPYING
+graphite2 1.3.14	a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861.txt	https://ghcr.io/v2/homebrew/core/graphite2/blobs/sha256:544e2c344f6c0a7c2c3cb6541150f0d0d91cd1100460dac9c6a08578823f91c3#LICENSE
+guid-typescript 1.0.9	ed86856ee95fe87eadd8552b6803a85b7fb4f6cce08603bf9c8385972b5badb6.txt	https://registry.npmjs.org/guid-typescript/-/guid-typescript-1.0.9.tgz#package/package.json
+guid-typescript 1.0.9	f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/ISC.txt
+harfbuzz 11.2.1	ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64.txt	https://ghcr.io/v2/homebrew/core/harfbuzz/blobs/sha256:f3f560cff261aaf4d8f6adb7312673d85b4bddec40a1ecad7ee9c618998aa09f#COPYING
+highway 1.2.0	43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1.txt	https://ghcr.io/v2/homebrew/core/highway/blobs/sha256:26b4d20fb463b4a30a66a9bb8bf0e6bdac663b6c2ffe741652e671d20142a07b#LICENSE
+highway 1.2.0	d25e82e26acd42ca3ccc9993622631163425b869b9e16284226d534cff6470f2.txt	https://ghcr.io/v2/homebrew/core/highway/blobs/sha256:26b4d20fb463b4a30a66a9bb8bf0e6bdac663b6c2ffe741652e671d20142a07b#LICENSE-BSD3
+homebrew-ffmpeg 733984395e0d	8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643.txt	https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz#ffmpeg-7.1.1-COPYING.GPLv2
+homebrew-ffmpeg 733984395e0d	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt	https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz#ffmpeg-7.1.1-COPYING.GPLv3
+homebrew-ffmpeg 733984395e0d	b634ab5640e258563c536e658cad87080553df6f34f62269a21d554844e58bfe.txt	https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz#ffmpeg-7.1.1-COPYING.LGPLv2.1
+homebrew-ffmpeg 733984395e0d	cb48bf09a11f5fb576cddb0431c8f5ed0a60157a9ec942adffc13907cbe083f2.txt	https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz#ffmpeg-7.1.1-LICENSE.md
+homebrew-ffmpeg 733984395e0d	da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768.txt	https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz#ffmpeg-7.1.1-COPYING.LGPLv3
+imath 3.1.12	c20236d3b39fd20eba8e3d1fb3b892a5483df2e7d8d61bf43f165d3fac22f601.txt	https://ghcr.io/v2/homebrew/core/imath/blobs/sha256:b8fb4298477012d3e5b2572264a10220370e2849214df677519f92c93a522e42#LICENSE.md
 inter-3.19	4d7d9c95e7d7f2f0ebf76d5e0b344826b74e903a34028ee18ab54bb639e45906.txt	https://raw.githubusercontent.com/rsms/inter/v3.19/LICENSE.txt
 is-module@1.0.0	7872bd497520cf409aaf18fc82428f524caa1ccce85c553229ea8a86b9873e08.txt	https://registry.npmjs.org/is-module/-/is-module-1.0.0.tgz#package/README.md
+is-reference 1.2.1	b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt
+is-reference 1.2.1	e78195f4109af5a58394454ca6c4d3d68755bdfe3ed0fc29575ab535400706b9.txt	https://registry.npmjs.org/is-reference/-/is-reference-1.2.1.tgz#package/package.json
+is-reference 3.0.3	5ab4c14eb3e5726b0704c624ee6649e8026dc8a14471e7cdc4c7d55699162ec7.txt	https://registry.npmjs.org/is-reference/-/is-reference-3.0.3.tgz#package/package.json
+is-reference 3.0.3	b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt
+isarray 1.0.0	3a7c107a9e6227f8e67ae8aab097925e6ba81f210193eef54ff38f7b0023fb39.txt	https://registry.npmjs.org/isarray/-/isarray-1.0.0.tgz#package/README.md
+isarray 1.0.0	93165ce56e458216c18240cd961a522af5b18e51da06f55d88ac552234455d95.txt	https://registry.npmjs.org/isarray/-/isarray-1.0.0.tgz#package/package.json
+jpeg-turbo 3.1.1	96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430.txt	https://ghcr.io/v2/homebrew/core/jpeg-turbo/blobs/sha256:1f62cf24962df866f01e118155c7eceba8a292660a25d840a17442b7eeedae64#LICENSE.md
+jpeg-xl 0.11.1_1	8405932022a556380c2d8c272eff154a923feb197233f348ce5f7334fb0a5ede.txt	https://ghcr.io/v2/homebrew/core/jpeg-xl/blobs/sha256:d4fc2bbf1f0568e60fb5c05b49dbbd9d989ede967b33d5d120894530f9861af3#LICENSE
+lame 3.100	7a40cbd8818c57e5285e83c772a459a996d1662c824a879836b97b473c07cae4.txt	https://ghcr.io/v2/homebrew/core/lame/blobs/sha256:2ff2c6ad3cfd26e1ba53230631e2f04734a4638c344cce50ff0b8fc36b45c403#LICENSE
+lame 3.100	bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd.txt	https://ghcr.io/v2/homebrew/core/lame/blobs/sha256:2ff2c6ad3cfd26e1ba53230631e2f04734a4638c344cce50ff0b8fc36b45c403#COPYING
+lamer 3.101.0	246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30.txt	https://github.com/basswood-io/bwlame/tree/3ffd14f5531e0e5078e31eba4b2fb6ccc277b843/LICENSE
 langchain_core-1.4.8	4ec67e4ca6e6721dba849b2ca82261597c86a61ee214bbf21416006b7b2d0478.txt	https://raw.githubusercontent.com/langchain-ai/langchain/langchain-core==1.4.8/LICENSE
 langchain_text_splitters-1.1.2	4ec67e4ca6e6721dba849b2ca82261597c86a61ee214bbf21416006b7b2d0478.txt	https://raw.githubusercontent.com/langchain-ai/langchain/langchain-text-splitters==1.1.2/LICENSE
+leptonica 1.85.0	87829abb5bbb00b55a107365da89e9a33f86c4250169e5a1e5588505be7d5806.txt	https://raw.githubusercontent.com/DanBloomberg/leptonica/1.85.0/leptonica-license.txt
+libarchive 3.8.1	30e556b3959e3985d66efefec5eaac51d4995053caa1d3cffe6eb916f146f229.txt	https://ghcr.io/v2/homebrew/core/libarchive/blobs/sha256:be0595be8e5f8c9bcab85247494bd5209c0e15f31f1a95c7e1d81ea1639f2609#COPYING
+libass 0.17.4	f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c.txt	https://ghcr.io/v2/homebrew/core/libass/blobs/sha256:b7b2a447ccc5b838711fdae09c3f01c893ee2e0c81154dcc59efa929280c8550#COPYING
+libavif 1.3.0	165abf92cc04b39e80d29cadea7a6a7e8fddf59407d4ad2616507a7ebe8216f9.txt	https://ghcr.io/v2/homebrew/core/libavif/blobs/sha256:8c9b7da2440de5d6ef334c1ec5345436a7206d9594ff3c7e242b66bd3fbadafe#LICENSE
+libb2 0.98.1	6a1ee543e5282cd9061881edf462e6fdab181f328da71fc2c9a6950a80e94d01.txt	https://ghcr.io/v2/homebrew/core/libb2/blobs/sha256:7713b483f3474a3531c5830bbc8de7ad1903989e55e5da3ff5bfd85e87c5c045#COPYING
+libbluray 1.3.4	b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d.txt	https://ghcr.io/v2/homebrew/core/libbluray/blobs/sha256:b321152d681e4fcd8c7fe06dfbc6f5f2f66460b19bef0faffff975fcd98b791f#COPYING
+libdeflate 1.24	4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a.txt	https://ghcr.io/v2/homebrew/core/libdeflate/blobs/sha256:66411c4bcde1c756aaa09c46dd3e70e3b3992843efd5c795c23b0750a2f58002#COPYING
+libidn2 2.3.8	01d621eef165cf4d3d3dbb737aa0699178d94c6f18cf87e9dde6db3ca7790f46.txt	https://ghcr.io/v2/homebrew/core/libidn2/blobs/sha256:d0d933dad3ab921d09acd3fe3efa952ee8859f3d9d03aa0210490aca25e0c544#COPYING.unicode
+libidn2 2.3.8	3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt	https://ghcr.io/v2/homebrew/core/libidn2/blobs/sha256:d0d933dad3ab921d09acd3fe3efa952ee8859f3d9d03aa0210490aca25e0c544#COPYING
+libidn2 2.3.8	e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118.txt	https://ghcr.io/v2/homebrew/core/libidn2/blobs/sha256:d0d933dad3ab921d09acd3fe3efa952ee8859f3d9d03aa0210490aca25e0c544#COPYING.LESSERv3
+libogg 1.3.5	d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814.txt	https://ghcr.io/v2/homebrew/core/libogg/blobs/sha256:86f7182a3e7ad1a6cbc0520424875fcad195c97ee62db95d7b5e863be95eee95#COPYING
+libpng 1.6.49	16d9daaafbf63a31a5bdc91d4600972548fef5aaa1244202393288dbd079c49a.txt	https://ghcr.io/v2/homebrew/core/libpng/blobs/sha256:92a708784c36c6c63ff514690516a1071a4e27b57e6da680e422c91108ccbd34#LICENSE
+librist 0.2.11	b9841591a3452ee30033d8e3586c7b1244a0b2fc1dc6cb04576957c313cb2792.txt	https://ghcr.io/v2/homebrew/core/librist/blobs/sha256:891def5dc77ba1e982ab1cb27efe8f47383988e7f503b91d844ceab49a3bac5a#COPYING
+libsamplerate 0.2.2	2c1f76ce2effdddb425018405d5690c0b1ab4e6976e35296b0a6db65c5e1a55d.txt	https://ghcr.io/v2/homebrew/core/libsamplerate/blobs/sha256:3093453ad9b90daa071d033cfaf5e6cafe8963350130ef26741a1c9d1c4b5659#COPYING
+libsodium 1.0.20	43964d976a6db3fb986af689d05f8ca0e9971878bccae709750dac8fdc4a99cf.txt	https://ghcr.io/v2/homebrew/core/libsodium/blobs/sha256:21b83b95eef039b914d712f4ac5d235d85e1f1143383dfa9c5359f0cc88fa08d#LICENSE
+libsoxr 0.1.3-1	dc98676341fdcd29d9f279c9679d6a75288785b174ded8d1b2e316c366166135.txt	https://ghcr.io/v2/homebrew/core/libsoxr/blobs/sha256:cf7ef980c9553756fa4b267b52e940566dc07b9aecbfea49180dbb2ebdeb433a#LICENCE
+libsoxr 0.1.3-1	f2f118b9029ec1871b953639ecc46651b2fc7b62e295e6cf3ef2ac4c9a058b33.txt	https://ghcr.io/v2/homebrew/core/libsoxr/blobs/sha256:cf7ef980c9553756fa4b267b52e940566dc07b9aecbfea49180dbb2ebdeb433a#COPYING.LGPL
+libssh 0.11.1	1656186e951db1c010a8485481fa94587f7e53a26d24976bef97945ad0c4df5a.txt	https://ghcr.io/v2/homebrew/core/libssh/blobs/sha256:9de46491d931e959172d96481de25cae970c55d2b5212a8fae8224208940c42d#COPYING
+libsvtav1 512f2ea5649e	0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6.txt	https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.2.0/SVT-AV1-v4.2.0.tar.bz2#SVT-AV1-v4.2.0-LICENSE.md
+libsvtav1 512f2ea5649e	c582fcbeb9cf972a60d298bfaf41dc5adff2dd14208946edcb9bb56a281e8438.txt	https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.2.0/SVT-AV1-v4.2.0.tar.bz2#SVT-AV1-v4.2.0-LICENSE-BSD2.md
+libtasn1 4.20.0	20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95.txt	https://ghcr.io/v2/homebrew/core/libtasn1/blobs/sha256:b202c24f2e22f7f709473f72ec9c26f3ec43d643b8488378690c83fd96d48d69#COPYING.LESSERv2
+libtasn1 4.20.0	3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt	https://ghcr.io/v2/homebrew/core/libtasn1/blobs/sha256:b202c24f2e22f7f709473f72ec9c26f3ec43d643b8488378690c83fd96d48d69#COPYING
+libtiff 4.7.0	0780558a8bfba0af1160ec1ff11ade4f41c0d7deafd6ecfc796b492a788e380d.txt	https://ghcr.io/v2/homebrew/core/libtiff/blobs/sha256:7276c94db8b9a550cb79d37a97fd0d3a64765399640d9d37b791b4aa3b3a2341#LICENSE.md
+libunibreak 6.1	0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db.txt	https://ghcr.io/v2/homebrew/core/libunibreak/blobs/sha256:66f1874dbc3a0761b53cf03a7a72d2ca161b129c251a922a4109f93be947086e#LICENCE
+libunistring 1.3	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903.txt	https://ghcr.io/v2/homebrew/core/libunistring/blobs/sha256:b0d7a7078508070bd67589f5060a92100bd1c4aea2a41bf19e7ee8442f483df6#COPYING
+libunistring 1.3	a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c.txt	https://ghcr.io/v2/homebrew/core/libunistring/blobs/sha256:b0d7a7078508070bd67589f5060a92100bd1c4aea2a41bf19e7ee8442f483df6#COPYING.LIB
+libvidstab 1.1.1	03f095c5c70ea18ffb2b89dd58e4ee57e4f613d04632993f90c890f4cc125b99.txt	https://ghcr.io/v2/homebrew/core/libvidstab/blobs/sha256:bca6a787bd17369819451093009d298fc8a4104be1d9bd25bd9606263d097784#LICENSE
+libvmaf 3.0.0-1	a6fdb51d02b9dfe198e55534bb8047fe6d756eda117f4ff83de98f92c1952710.txt	https://ghcr.io/v2/homebrew/core/libvmaf/blobs/sha256:ca7a55e4abb5861b0bdc2fbb14fe298e466f9910298e043efc2d47d17332d686#LICENSE
+libvmaf 5df7386911bc	a6fdb51d02b9dfe198e55534bb8047fe6d756eda117f4ff83de98f92c1952710.txt	https://github.com/Netflix/vmaf/archive/refs/tags/v3.2.1.tar.gz#vmaf-3.2.1-LICENSE
+libvorbis 1.3.7	ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a.txt	https://ghcr.io/v2/homebrew/core/libvorbis/blobs/sha256:07ab1118fc6d389a8b0506d0b74a3cfc12026a837c8f2609b2133318c8818c81#COPYING
+libvpx 1.15.2	8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615.txt	https://ghcr.io/v2/homebrew/core/libvpx/blobs/sha256:8fc8387529166f2b569d3f804921d5ba26a3db0ce3c825338f3085f67dbf7675#LICENSE
+libx11 1.8.12	2e7012a140f000735a7172674a2d314398d79622444fba65d108b029b29ab283.txt	https://ghcr.io/v2/homebrew/core/libx11/blobs/sha256:693416ac252f1635f9324ff123620482daa904debeb4297f69bc61b3e72176ff#COPYING
+libxau 1.0.12	56abe29bb1d9806a9e04fa9f80fed2c0f18027594df3f098148d814aef6bddfa.txt	https://ghcr.io/v2/homebrew/core/libxau/blobs/sha256:7c0325743bb51f272a93e9fc1edd32f86d89f4f179ba474880b524834d305c2d#COPYING
+libxcb 1.17.0	c5ffbfeaa501071ceeb97b7de2c0d703fdaa35de01c0fb6cbac1c28453a3e9fd.txt	https://ghcr.io/v2/homebrew/core/libxcb/blobs/sha256:28d4e84c5f80959fcccf10e66bded2fe5d506d66fb89682d40acb6e0cc0a4611#COPYING
+libxdmcp 1.1.5	8a3c3f35b0dbcb60a4e242b9e4394a352a65bb27deb2938ea1e2e62a626e16e9.txt	https://ghcr.io/v2/homebrew/core/libxdmcp/blobs/sha256:5c459f7ceb9793912b76f6a34019aa429a6963e938e685fc2e0cf2e75a88daf4#COPYING
+little-cms2 2.17	6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31.txt	https://ghcr.io/v2/homebrew/core/little-cms2/blobs/sha256:a4edffc61a638164f92c20dbb084eb00a82ce81cb2e58aa18ad5f1d73c843c5e#LICENSE
+locate-character 3.0.0	b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt
+locate-character 3.0.0	b6a378f56e34ba7323a3c7a9e7e265acb49dbd616b1219477ca90fc0fc21b16d.txt	https://registry.npmjs.org/locate-character/-/locate-character-3.0.0.tgz#package/package.json
 loguru-0.7.3	b35d026cc7aca9d5859a02eb87ddf7a386a24c986838651bd1f283f94e003327.txt	https://raw.githubusercontent.com/Delgan/loguru/0.7.3/LICENSE
+lz4 1.10.0	4bc9c403f6b679cc076dee210e0e21c27b4e8f6d3fb43d85364c76657bfaaac5.txt	https://ghcr.io/v2/homebrew/core/lz4/blobs/sha256:bf458b5f3ae109a3512a4081708d22933bbbd18536e11641e86de957902dffa7#LICENSE
+mbedtls 3.6.3.1	9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b.txt	https://ghcr.io/v2/homebrew/core/mbedtls/blobs/sha256:f38f21dd538c3cb363069bb5d43e6d44ace47001d454779d39d57020a8502d82#LICENSE
 nerd-fonts-3.4.0	1f6ad4edae6479aaace3112ede5279a23284ae54b2a34db66357aef5f64df160.txt	https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/LICENSE
 nerd-fonts-audit	22c490a48e08adcabab0b06d317fe6c6310a420e081d8ebff7f44d0210096cd1.txt	https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/license-audit.md
+nettle 3.10.1	a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c.txt	https://ghcr.io/v2/homebrew/core/nettle/blobs/sha256:10243a9374699001a49008a6856904821a75e9a644ab49b9c2ac66c22ac31aa5#COPYING.LESSERv3
+onnxruntime-common 1.21.0	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	https://cdn.jsdelivr.net/gh/microsoft/onnxruntime@v1.21.0/LICENSE
+onnxruntime-common 1.21.0	5b762baf33234e76ea922ee7a13e80780035f2799b7608c4f3a58b41dbd69d48.txt	https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.21.0.tgz#package/package.json
+onnxruntime-common 1.22.0-dev.20250409-89f8206ba4	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	https://cdn.jsdelivr.net/gh/microsoft/onnxruntime@v1.22.0/LICENSE
+onnxruntime-common 1.22.0-dev.20250409-89f8206ba4	ef503ddd4abe1e980cce0f680c0b1d76ca800ae59eb6d8a8fee446c8443e2f14.txt	https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.22.0-dev.20250409-89f8206ba4.tgz#package/package.json
+onnxruntime-node 1.21.0	0956b483c9f285a2cbfff3cbb9b15540ed8e2b00523c2e39ed9d5aa0b10415ae.txt	https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.21.0.tgz#package/package.json
+onnxruntime-node 1.21.0	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	https://cdn.jsdelivr.net/gh/microsoft/onnxruntime@v1.21.0/LICENSE
+onnxruntime-web 1.22.0-dev.20250409-89f8206ba4	02f25f8c2c4f090efee69090b9264776f5593123ae2172b862fe9b942bbddeac.txt	https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.22.0-dev.20250409-89f8206ba4.tgz#package/package.json
+onnxruntime-web 1.22.0-dev.20250409-89f8206ba4	2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c.txt	https://cdn.jsdelivr.net/gh/microsoft/onnxruntime@v1.22.0/LICENSE
 openai-whisper	b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d.txt	https://raw.githubusercontent.com/openai/whisper/v20250625/LICENSE
+opencore-amr 0.1.6	8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb.txt	https://ghcr.io/v2/homebrew/core/opencore-amr/blobs/sha256:6dea7b138a3e3399d4295b70cd1dd9311ecec98bf6eedb24617b91d2020404f4#LICENSE
+openexr 3.3.3	84853c91d4c2e0310741d4773469d98bb93e61029608e0ba0882a3fffdf330bd.txt	https://ghcr.io/v2/homebrew/core/openexr/blobs/sha256:ce83bbf9a04d07873a41f9232740e20890da994b9fa38b524346929f98e7ed9d#LICENSE.md
+openexr 3.3.4	84853c91d4c2e0310741d4773469d98bb93e61029608e0ba0882a3fffdf330bd.txt	https://ghcr.io/v2/homebrew/core/openexr/blobs/sha256:d5e969d9d4e1cbfb293d3ef06dac589ffa1c3bc5a4dc4039d94fb3dee16a340a#LICENSE.md
+openjpeg 2.5.3	a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6.txt	https://ghcr.io/v2/homebrew/core/openjpeg/blobs/sha256:10a4d7d2b3201baa4762b09a3d399361a11685706e5428cd003d02489cf158b5#LICENSE
+opus 1.5.2	01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551.txt	https://ghcr.io/v2/homebrew/core/opus/blobs/sha256:d53715a8e666c4d91917f6746c2516aca2f160294ca5542a7db7a53d953c7447#COPYING
+opus 6ffcb593207b	01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551.txt	https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz#opus-1.6.1-COPYING
+p11-kit 0.25.5-1	2e1ba993904df807a10c3eda1e5c272338edc35674b679773a8b3ad460731054.txt	https://ghcr.io/v2/homebrew/core/p11-kit/blobs/sha256:97ccac96157529edec341b35d57e6ca9579fb25f42d62bb573a1013572101eed#COPYING
+p11-kit 0.25.5-2	2e1ba993904df807a10c3eda1e5c272338edc35674b679773a8b3ad460731054.txt	https://ghcr.io/v2/homebrew/core/p11-kit/blobs/sha256:e3bc89565cdd9876efd50024e24b5ba4c3ef5aa62b99f69b65d92fd47d24c0d9#COPYING
+pcre2 10.45	99272c55f3dcfa07a8a7e15a5c1a33096e4727de74241d65fa049fccfdd59507.txt	https://ghcr.io/v2/homebrew/core/pcre2/blobs/sha256:a780535fb2f47a39bd16d28f966da1c99b868d7e15b2d18b75b509b6deb85e0d#COPYING
+pcre2 10.45	9cf7ac6976099a1d856826d3ef1b093bd6b84489dc6100628ac79e740cf9885a.txt	https://ghcr.io/v2/homebrew/core/pcre2/blobs/sha256:a780535fb2f47a39bd16d28f966da1c99b868d7e15b2d18b75b509b6deb85e0d#LICENCE.md
+png 28eb403f51f0	508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1.txt	https://downloads.sourceforge.net/project/libpng/libpng16/1.6.58/libpng-1.6.58.tar.xz#libpng-1.6.58-ci-LICENSE_MIT.txt
+png 28eb403f51f0	bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526.txt	https://downloads.sourceforge.net/project/libpng/libpng16/1.6.58/libpng-1.6.58.tar.xz#libpng-1.6.58-LICENSE
 primp-2.0.1	64f0fdb426abd21f75b48e2ff93b9976b8c374bab3538af33d3c6d3f7c7efae7.txt	https://raw.githubusercontent.com/deedy5/primp/v2.0.1/LICENSE
 pyodide	1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5.txt	https://raw.githubusercontent.com/pyodide/pyodide/314.0.3/LICENSE
 pyodide@314.0.3	1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5.txt	https://raw.githubusercontent.com/pyodide/pyodide/ac57031be7564f864d061cb37c5c152e59f83ad4/LICENSE
 rapidocr-3.9.2	3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333.txt	https://raw.githubusercontent.com/RapidAI/RapidOCR/v3.9.2/LICENSE
+rav1e 0.8.0	2dd0a109751e939dec3f80ddcfbc1ba91553f18c574399e85c159632182a2c0a.txt	https://ghcr.io/v2/homebrew/core/rav1e/blobs/sha256:770faad426e3056b3527b135165cc81862b8cbe598e9c50606455e974dacfc6f#LICENSE
+rubberband 4.0.0	cedd4c1885d75991bf1077cc6e33359103cf04fbc996f20d30ab043d5fc5fcc5.txt	https://ghcr.io/v2/homebrew/core/rubberband/blobs/sha256:066c9310bb2eb10817aa44bc17eb1a3ce20f47b4c66e4381b097c8625caef7ff#COPYING
 sass-embedded-all-unknown@1.98.0	8a39a167fa22310375db891db0898dcec23f180fe03bf022f517f9034cee9551.txt	https://raw.githubusercontent.com/sass/embedded-host-node/908c07edb1f7a32679da18cd84bfac91729a9a3a/LICENSE
 sass-embedded-android-arm64@1.98.0	8a39a167fa22310375db891db0898dcec23f180fe03bf022f517f9034cee9551.txt	https://raw.githubusercontent.com/sass/embedded-host-node/908c07edb1f7a32679da18cd84bfac91729a9a3a/LICENSE
 sass-embedded-android-arm@1.98.0	8a39a167fa22310375db891db0898dcec23f180fe03bf022f517f9034cee9551.txt	https://raw.githubusercontent.com/sass/embedded-host-node/908c07edb1f7a32679da18cd84bfac91729a9a3a/LICENSE
@@ -106,14 +281,47 @@ sass-embedded-linux-x64@1.98.0	8a39a167fa22310375db891db0898dcec23f180fe03bf022f
 sass-embedded-unknown-all@1.98.0	8a39a167fa22310375db891db0898dcec23f180fe03bf022f517f9034cee9551.txt	https://raw.githubusercontent.com/sass/embedded-host-node/908c07edb1f7a32679da18cd84bfac91729a9a3a/LICENSE
 sass-embedded-win32-arm64@1.98.0	8a39a167fa22310375db891db0898dcec23f180fe03bf022f517f9034cee9551.txt	https://raw.githubusercontent.com/sass/embedded-host-node/908c07edb1f7a32679da18cd84bfac91729a9a3a/LICENSE
 sass-embedded-win32-x64@1.98.0	8a39a167fa22310375db891db0898dcec23f180fe03bf022f517f9034cee9551.txt	https://raw.githubusercontent.com/sass/embedded-host-node/908c07edb1f7a32679da18cd84bfac91729a9a3a/LICENSE
+sdl2 2.32.8	97f35b302b361680ec1e891e95d2d52097bb95abff361434916d99dc1305f127.txt	https://ghcr.io/v2/homebrew/core/sdl2/blobs/sha256:b709f4f2bb61ae5ef6bf769b40c61c50bc941e22fc8b48a9a7ad1b82eb5f44a8#LICENSE.txt
 selectors	fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85.txt	https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt
 sentencepiece-0.2.1	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	https://raw.githubusercontent.com/google/sentencepiece/v0.2.1/LICENSE
 silero-vad-6.2.0	2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b.txt	https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/LICENSE
 sirv@3.0.2	ba573393f24555ac0528612ad39665fab5bdcc80330a61096024bbf5f736526d.txt	https://raw.githubusercontent.com/lukeed/sirv/1135207e92c40354543cbd15c763c7a61d79d432/license
+snappy 1.2.2	55172044f7e241207117448a4d9d6ba1d0925c8ad66b5d4c08c70adfa9cc3de6.txt	https://ghcr.io/v2/homebrew/core/snappy/blobs/sha256:9e4594baee5654ab46bf4542d4e1867c6a6700cc11948ee7f496a7a681a1fd28#COPYING
+speex 1.2.1	2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01.txt	https://ghcr.io/v2/homebrew/core/speex/blobs/sha256:3cb6ffa6920e1ea4e904bb0e2a8d6e62c329c39c6f7d80d8c66f691b5ad1f427#COPYING
+srt 1.5.4	fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85.txt	https://ghcr.io/v2/homebrew/core/srt/blobs/sha256:806fa132d70ecfff69e3cecb0f4c70d8e994293e748ca21b7c30290c09e7db05#LICENSE
+starlette-compress 1.7.1	7d141cd260a4013db24195d560bb3bdb1316606965cccb84809b6797cd0e8299.txt	https://pypi.org/project/starlette-compress/1.7.1/#wheel-METADATA
+starlette-compress 1.7.1	e3f18c71e10d673590eb9856c1d79dd3b4b0d65404efb5e8584dbede7edd608b.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/0BSD.txt
+svelte-confetti 2.3.2	436a6d536138f203ac333858cff92a568be62797752b3adb94bcaa0f6ffe7ef6.txt	https://registry.npmjs.org/svelte-confetti/-/svelte-confetti-2.3.2.tgz#package/LICENSE
+svt-av1 3.0.2	0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6.txt	https://ghcr.io/v2/homebrew/core/svt-av1/blobs/sha256:3c65e6a356f2f09e9c8c7f1e9ca6ed44668646c70e4385a7319c2f4a0a58b181#LICENSE.md
+svt-av1 3.0.2	c582fcbeb9cf972a60d298bfaf41dc5adff2dd14208946edcb9bb56a281e8438.txt	https://ghcr.io/v2/homebrew/core/svt-av1/blobs/sha256:3c65e6a356f2f09e9c8c7f1e9ca6ed44668646c70e4385a7319c2f4a0a58b181#LICENSE-BSD2.md
+tesseract 5.5.1	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt	https://ghcr.io/v2/homebrew/core/tesseract/blobs/sha256:894270307a4fe98f7b0caa386c24efc7d995b60e468f5e4536b48b4b5275126d#LICENSE
+theora 1.1.1-4	654a0238f789f4435c4818f50005b141d013c5a09a31d861efc1d0d67ba975a4.txt	https://ghcr.io/v2/homebrew/core/theora/blobs/sha256:1e5271cb88e3dad8eb5f06460e7f3f2cec0129679c7f7fb4f84db1d09664b827#LICENSE
+theora 1.1.1-4	8417fad7da775735564e209484a2e011e0fa201e94f01fdbee6e4977e478e6fc.txt	https://ghcr.io/v2/homebrew/core/theora/blobs/sha256:1e5271cb88e3dad8eb5f06460e7f3f2cec0129679c7f7fb4f84db1d09664b827#COPYING
+to-json-callback 0.1.1	ec545179e80c1853f1ea276046c30a4aba3bb6c1006445e3d36d98500a160c06.txt	https://registry.npmjs.org/to-json-callback/-/to-json-callback-0.1.1.tgz#package/package.json
+to-json-callback 0.1.1	f2ec607f67bb0dd3053b49835b02110d5cd0f8eb6da3aac4dc0b142a6b299be9.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/ISC.txt
 tokenizers-0.22.2	c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt	https://raw.githubusercontent.com/huggingface/tokenizers/v0.22.2/LICENSE
 twemoji	8ae9438818c26e4873b91d8c6ad620526c011e27e125677f13031eda903f007c.txt	https://raw.githubusercontent.com/jdecked/twemoji/v17.0.2/LICENSE-GRAPHICS
+type1-encoding-parser 0.1.1	3ecd26d53abb6ed11e82871d5d633d4bb49463df9be71c7e32f32bed81b4506f.txt	https://static.crates.io/crates/type1-encoding-parser/type1-encoding-parser-0.1.1.crate#Cargo.toml.orig
+type1-encoding-parser 0.1.1	b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt
+varint 6.0.0	0de8597aecaa5ebfbf9b67fbb5c5ecdade75571b637b12d855df8c04505f5cbf.txt	https://registry.npmjs.org/varint/-/varint-6.0.0.tgz#package/package.json
+varint 6.0.0	b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt	https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt
 vazirmatn	17e355067c8284f47743a1ee3b1ef7ff684ff0601eda357f9353b10b3016ab31.txt	https://raw.githubusercontent.com/rastikerdar/vazirmatn/v33.003/OFL.txt
 vega-functions@6.1.1	63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8.txt	https://raw.githubusercontent.com/vega/vega/v6.1.1/LICENSE
 vega-selections@6.1.2	63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8.txt	https://raw.githubusercontent.com/vega/vega/7514fd2ad718646ac6cc9ace2beefe1577c85f78/LICENSE
+vpx 1020f1840461	8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615.txt	https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz#libvpx-1.17.0-LICENSE
+webp 1.5.0	5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf.txt	https://ghcr.io/v2/homebrew/core/webp/blobs/sha256:a0ce31323770314c805a305cccb2e30f2a0f04d461842448de9d569f5baa6306#COPYING
+webp 93a852c2b3ef	5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf.txt	https://github.com/webmproject/libwebp/archive/refs/tags/v1.6.0.tar.gz#libwebp-1.6.0-COPYING
+x264 31e19f92f00c7003fa115047ce50978bc98c3a0d	32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670.txt	https://code.videolan.org/videolan/x264/-/archive/31e19f92f00c7003fa115047ce50978bc98c3a0d/x264-31e19f92f00c7003fa115047ce50978bc98c3a0d.tar.gz#COPYING
+x264 6eeb82934e69	32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670.txt	https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2#x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55-COPYING
+x265 4.1	d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49.txt	https://ghcr.io/v2/homebrew/core/x265/blobs/sha256:eaff65e197b22f708f4d44d12b9baf6ed8efeec1439460311ea3ba7722d8d2b3#COPYING
+x265 83c53e4c8bbb	d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49.txt	https://github.com/Multicorewareinc/x265/releases/download/4.3/x265_4.3.tar.gz#x265_4.3-COPYING
+xz 5.8.1	0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1.txt	https://ghcr.io/v2/homebrew/core/xz/blobs/sha256:82fef9b66eea967b55cd0f26fd7356d60a0b926c5d9eaaf9c300a46f21391af5#COPYING.0BSD
+xz 5.8.1	3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt	https://ghcr.io/v2/homebrew/core/xz/blobs/sha256:82fef9b66eea967b55cd0f26fd7356d60a0b926c5d9eaaf9c300a46f21391af5#COPYING.GPLv3
+xz 5.8.1	616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8.txt	https://ghcr.io/v2/homebrew/core/xz/blobs/sha256:82fef9b66eea967b55cd0f26fd7356d60a0b926c5d9eaaf9c300a46f21391af5#COPYING
+xz 5.8.1	8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643.txt	https://ghcr.io/v2/homebrew/core/xz/blobs/sha256:82fef9b66eea967b55cd0f26fd7356d60a0b926c5d9eaaf9c300a46f21391af5#COPYING.GPLv2
+xz 5.8.1	dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551.txt	https://ghcr.io/v2/homebrew/core/xz/blobs/sha256:82fef9b66eea967b55cd0f26fd7356d60a0b926c5d9eaaf9c300a46f21391af5#COPYING.LGPLv2.1
+zimg 3.0.5	7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40.txt	https://ghcr.io/v2/homebrew/core/zimg/blobs/sha256:10507ec0d32970c00e04b4e76714ea452d22f315fdd116af5d56c3d81a7e1f39#COPYING
 zlib-ng	6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee.txt	https://raw.githubusercontent.com/zlib-ng/zlib-ng/2.3.3/LICENSE.md
 zlib-ng-2.2.4	6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee.txt	https://raw.githubusercontent.com/python/cpython-source-deps/zlib-ng-2.2.4/LICENSE.md
+zstd 1.5.7	7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8.txt	https://ghcr.io/v2/homebrew/core/zstd/blobs/sha256:56faac95df2a57e866c23339db384c5b3fe7d58984314c1a0bba2823123e0972#LICENSE
+zstd 1.5.7	f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505.txt	https://ghcr.io/v2/homebrew/core/zstd/blobs/sha256:56faac95df2a57e866c23339db384c5b3fe7d58984314c1a0bba2823123e0972#COPYING
