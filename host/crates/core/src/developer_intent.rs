@@ -648,11 +648,11 @@ pub fn asks_for_data_file(request: &str) -> bool {
 /// («ipynb», «GeoJSON»), or by its tool's name beside a word for a file («a Jupyter notebook», «a LaTeX
 /// document»). Such a file is text the chat writes, never a page.
 pub fn named_text_kind(request: &str) -> Option<&'static str> {
-    const KINDS: [(&str, &str); 24] = [
+    const KINDS: [(&str, &str); 27] = [
         ("ipynb", "ipynb"), ("jupyter", "ipynb"), ("srt", "srt"), ("vtt", "vtt"), ("ics", "ics"), ("icalendar", "ics"), ("vcf", "vcf"),
         ("vcard", "vcf"), ("geojson", "geojson"), ("gpx", "gpx"), ("kml", "kml"), ("graphviz", "dot"), ("dot", "dot"), ("gv", "dot"),
         ("latex", "tex"), ("tex", "tex"), ("bibtex", "bib"), ("bib", "bib"), ("sql", "sql"), ("sh", "sh"), ("py", "py"), ("tsv", "tsv"),
-        ("toml", "toml"), ("ini", "ini"),
+        ("toml", "toml"), ("ini", "ini"), ("m3u", "m3u"), ("m3u8", "m3u8"), ("plist", "plist"),
     ];
     // Words that are also other words, or code: only with their period or next to «file».
     const PLAIN: [&str; 9] = ["dot", "gv", "tex", "bib", "sql", "sh", "py", "toml", "ini"];
@@ -661,10 +661,25 @@ pub fn named_text_kind(request: &str) -> Option<&'static str> {
     const NAMES: [&str; 6] = ["jupyter", "icalendar", "vcard", "graphviz", "latex", "bibtex"];
     const FILE_NOUNS: [&str; 10] = ["file", "notebook", "document", "documento", "diagram", "diagramma", "graph", "grafo", "calendar", "card"];
     // A file named by what it holds rather than by its extension («a calendar file», «un file di sottotitoli»):
-    // that kind only next to «file» (live 2026-11-30, item 36: «a calendar file I can import» became printed dates).
-    const DESCRIBED: [(&str, &str); 10] = [
-        ("calendar", "ics"), ("calendario", "ics"), ("contacts", "vcf"), ("contact", "vcf"), ("contatti", "vcf"), ("contatto", "vcf"),
-        ("subtitles", "srt"), ("subtitle", "srt"), ("sottotitoli", "srt"), ("sottotitolo", "srt"),
+    // that kind only with «file» in what is made, other words between included («a contact card file»), or with an
+    // import named («a calendar I can import», «un biglietto da visita da importare»); a phrase for the file
+    // itself (true: a contact card, a vCard, «una scheda contatto», a calendar invite or event) needs neither. A
+    // business card («un biglietto da visita») may be a printed design, so it needs one. Never with an interface
+    // anywhere in what is made, nor a technology anywhere in the request («a contact card component in React»).
+    // Live 2026-11-30, item 36: «a calendar file I can import» became printed dates; acceptance 9e001bfa, item 37:
+    // «a contact card file» reached the classifier and became a contact web page.
+    const DESCRIBED: [(&str, &str, bool); 14] = [
+        ("calendar", "ics", false), ("calendario", "ics", false), ("contacts", "vcf", false), ("contact", "vcf", false),
+        ("contatti", "vcf", false), ("contatto", "vcf", false), ("subtitles", "srt", false), ("subtitle", "srt", false),
+        ("sottotitoli", "srt", false), ("sottotitolo", "srt", false), ("playlist", "m3u", false), ("businesscard", "vcf", false),
+        ("contactcard", "vcf", true), ("calendarevent", "ics", true),
+    ];
+    // Phrases read as one described word above, before the clause cut («un evento di calendario»).
+    let phrases: [(&Re, &str); 3] = [
+        (pyre!(r"\b(?:contacts?\s+cards?|v-?cards?|sched[ae]\s+(?:(?:di|del|dei)\s+)?contatt[oi])\b", I), "contactcard"),
+        (pyre!(concat!(r"\b(?:calendar\s+(?:invites?|invitations?|events?|entry|entries|appointments?)|",
+                       r"(?:invit[oi]|event[oi]|appuntament[oi])\s+(?:(?:di|del|nel|sul|per\s+il)\s+)?calendario)\b"), I), "calendarevent"),
+        (pyre!(r"\b(?:business\s+cards?|bigliett[oi]\s+da\s+visita)\b", I), "businesscard"),
     ];
     let intent = selection_str(request);
     if intent.trim_end().ends_with('?')
@@ -677,20 +692,28 @@ pub fn named_text_kind(request: &str) -> Option<&'static str> {
         r"fammi|fai|crea|creami|genera|generami|scrivi|scrivimi|prepara|preparami|realizza|realizzami|produci|mi\s+serve|voglio|vorrei)\b"), I);
     let clause = pyre!(r"[,;:!?]|\.(?!\w)|\b(?:with|that|which|who|where|to|for|from|of|about|showing|using|in|on|con|che|per|di|da|dove|su|sul|sulla)\b", I);
     let interface = pyre!(concat!(r"\b(?:interactive|interattiv\w*|html|web|page|pagina|app|apps|dashboard|sito|website|",
-                                  r"script|programm\w*|program|tool|strumento|viewer|editor|player|converter|convertitore)\b"), I);
+                                  r"script|programm\w*|program|tool|strumento|viewer|editor|player|converter|convertitore|",
+                                  r"forms?|modul[oi]|design|layout|mockup|widgets?|component\w*|componente|ui|importer)\b"), I);
+    let technology = pyre!(concat!(r"\b(?:html|css|react|vue|svelte|angular|swiftui|javascript|typescript|tailwind|",
+                                   r"widgets?|component\w*|componente|ui|frontend|front-end)\b"), I);
+    let import = pyre!(r"\b(?:import|imported|importing|importable|importar\w*|importabil\w*|rubrica|address\s+book)\b", I);
     let verb = make.search(&intent)?;
     // «un file di calendario» names the file as «a calendar file» does: the «di» is not a clause there.
-    let rest = pyre!(r"\bfile\s+(?:di|del|dei|degli|delle)\s+", I).sub("file ", &intent[verb.end()..], 1);
+    let mut rest = pyre!(r"\bfile\s+(?:di|del|dei|degli|delle)\s+", I).sub("file ", &intent[verb.end()..], 1);
+    for (phrase, kind) in phrases {
+        rest = phrase.sub(kind, &rest, 0);
+    }
     let rest = rest.as_str();
     let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
     let words = pyre!(r"\.?[A-Za-z0-9]+", I).finditer(head);
+    let filed = words.iter().any(|w| w.as_str().eq_ignore_ascii_case("file")) || import.is_search(rest);
     words.iter().enumerate().find_map(|(i, word)| {
         let text = word.as_str();
         let (dotted, name) = match text.strip_prefix('.') { Some(n) => (true, n.to_ascii_lowercase()), None => (false, text.to_ascii_lowercase()) };
         let beside = |nouns: &[&str]| [i.checked_sub(1), Some(i + 1)].into_iter().flatten()
             .any(|j| words.get(j).is_some_and(|w| nouns.iter().any(|n| w.as_str().eq_ignore_ascii_case(n))));
-        if let Some((_, kind)) = DESCRIBED.iter().find(|(k, _)| *k == name).filter(|_| !dotted && beside(&["file"])) {
-            return (!interface.is_search(&head[word.end()..])).then_some(*kind);
+        if let Some((_, kind, itself)) = DESCRIBED.iter().find(|(k, _, _)| *k == name).filter(|_| !dotted) {
+            return ((*itself || filed) && !interface.is_search(head) && !technology.is_search(&intent)).then_some(*kind);
         }
         let (_, kind) = KINDS.iter().find(|(k, _)| *k == name)?;
         let counts = dotted || beside(&["file"])
