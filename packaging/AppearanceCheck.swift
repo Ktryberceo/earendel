@@ -444,11 +444,18 @@ enum AppearanceCheck {
         window.__earendelTranscript.apply('chat-one'); 'ok'
         """)
         let nativeMessage = "document.getElementById('message-m1')"
-        expect(run(nativeMessage + ".querySelectorAll('.earendel-reasoning-switch').length") == "1", "one reasoning disclosure per answer")
+        // Each reasoning block is one closed grey line of its own (6a228cbb, founder 2026-11-30: one line
+        // per thought, «Thought for N seconds» once done), no longer one switch for the whole answer.
+        let thoughts = nativeMessage + ".querySelectorAll('.earendel-thought')"
+        let blocks = run(nativeMessage + ".querySelectorAll('.earendel-reasoning').length")
+        expect((Int(blocks) ?? 0) > 0 && run(thoughts + ".length") == blocks, "one reasoning line per reasoning block: \(run(thoughts + ".length")) of \(blocks)")
+        let done = "document.getElementById('thinkHead').parentElement.previousElementSibling"
+        expect(run(done + ".className + ' ' + " + done + ".getAttribute('aria-expanded') + ' ' + " + done + ".textContent") == "earendel-thought false Thought for 3 seconds\u{203a}",
+               "a finished thought is a closed line «Thought for 3 seconds»: \(run(done + ".textContent"))")
         expect(run(nativeMessage + ".querySelectorAll('.earendel-history-link').length") == "1", "one activity link per completed answer")
-        expect(!shown("thinkHead") && !shown("groupHead") && !shown("j-0-0-tc") && shown("answer"), "native chat shows the answer and keeps the steps in the panel")
-        _ = run(nativeMessage + ".querySelector('.earendel-reasoning-switch').click(); 'ok'")
-        expect(shown("thinkHeadBody") && shown("innerThinkBody") && !shown("j-0-0-tc"), "one reasoning action opens all thoughts in place")
+        expect(!shown("thinkHead") && !shown("groupHead") && !shown("j-0-0-tc") && !shown("thinkHeadBody") && shown("answer"), "native chat shows the answer and keeps the steps in the panel")
+        _ = run(done + ".click(); 'ok'")
+        expect(shown("thinkHeadBody") && !shown("j-0-0-tc"), "the thought's line opens that thought in place")
     }
 
     /// The page in Impostazioni: every indexed row is on it, the controls save and apply at once.
