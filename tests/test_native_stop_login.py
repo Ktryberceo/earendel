@@ -8,6 +8,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class NativeStopLoginTests(unittest.TestCase):
+    def test_quit_uses_the_chat_windows_sheet_and_accepts_keyboard_answers(self):
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        body = re.search(r'func applicationShouldTerminate\(.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('ConfirmAction.present(alert, on: chat.window)', body)
+        self.assertNotIn('alert.runModal()', body)
+        dialog = (ROOT / 'packaging/SidebarControls.swift').read_text()
+        self.assertIn('beginSheetModal(for: window', dialog)
+        self.assertIn('keyEquivalent = "\\r"', dialog)
+        self.assertIn('keyEquivalent = "\\u{1b}"', dialog)
+
     def test_quit_stop_sends_the_window_and_the_login(self):
         swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
         quit_handler = re.search(r'func applicationShouldTerminate\(.*?\n    \}\n', swift, re.S)
@@ -23,8 +33,9 @@ class NativeStopLoginTests(unittest.TestCase):
         body = re.search(r'func applicationShouldTerminate\(.*?\n    \}\n', swift, re.S).group(0)
         self.assertIn('quitNeedsQuestion(runningTurns: chat.arcActivity.runningTurns, relaunching: Relaunch.underway)', body)
         # Cancel leaves everything running: nothing is stopped before the answer.
-        self.assertLess(body.index('return .terminateCancel'), body.index('chat.stopSetup()'))
-        self.assertLess(body.index('return .terminateCancel'), body.index('/earendel/stop'))
+        self.assertRegex(body, r'guard response == \.alertFirstButtonReturn else \{\s*sender.reply\(toApplicationShouldTerminate: false\)\s*return\s*\}\s*self.chat.showStopping\(\)\s*finishQuit\(\)')
+        self.assertLess(body.index('func finishQuit()'), body.index('chat.stopSetup()'))
+        self.assertLess(body.index('func finishQuit()'), body.index('/earendel/stop'))
         # The red button goes through the same question, and the window stays when the person cancels.
         close = re.search(r'func windowShouldClose\(.*?\n    \}\n', swift, re.S).group(0)
         self.assertIn('NSApp.terminate(nil)', close)

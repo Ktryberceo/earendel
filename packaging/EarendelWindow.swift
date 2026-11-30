@@ -52,36 +52,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The host and the engine stop with the app, so quitting ends the work in progress: ask first
         // (audit 2026-11-29: the red button and ⌘Q ended a long job without a question). The count is
         // the last poll's, at most 5 s old.
+        func finishQuit() {
+            chat.quit()
+            chat.stopSetup()
+            chat.stopProjects {}
+            chat.stopShells()
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
+            request.httpMethod = "POST"
+            request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
+            // The host stops a window's work only for the account that owns it.
+            request.setValue("Bearer " + chat.localToken, forHTTPHeaderField: "Authorization")
+            // Allow the bounded preview/API startup and process cleanup to finish
+            // before the native application replies to the quit request.
+            request.timeoutInterval = 40
+            URLSession.shared.dataTask(with: request) { _, response, error in
+                if error != nil || (response as? HTTPURLResponse)?.statusCode != 200 {
+                    NSLog("Earendel: cancellation was not acknowledged on quit")
+                }
+                // From the run loop, not the main queue: a quit begun inside a main-queue block
+                // would otherwise never get its reply (Relaunch.onMain, live final27g).
+                Relaunch.onMain { sender.reply(toApplicationShouldTerminate: true) }
+            }.resume()
+        }
         if quitNeedsQuestion(runningTurns: chat.arcActivity.runningTurns, relaunching: Relaunch.underway) {
             let alert = NSAlert()
             alert.messageText = L("Arc sta ancora lavorando.")
             alert.informativeText = L("Se esci da Earendel, il lavoro in corso si ferma.")
             alert.addButton(withTitle: L("Esci e ferma il lavoro"))
             alert.addButton(withTitle: L("Annulla"))
-            if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
-            // The stop below may take up to 40 s: say what Earendel is doing meanwhile.
-            chat.showStopping()
-        }
-        chat.quit()
-        chat.stopSetup()
-        chat.stopProjects {}
-        chat.stopShells()
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
-        request.httpMethod = "POST"
-        request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
-        // The host stops a window's work only for the account that owns it.
-        request.setValue("Bearer " + chat.localToken, forHTTPHeaderField: "Authorization")
-        // Allow the bounded preview/API startup and process cleanup to finish
-        // before the native application replies to the quit request.
-        request.timeoutInterval = 40
-        URLSession.shared.dataTask(with: request) { _, response, error in
-            if error != nil || (response as? HTTPURLResponse)?.statusCode != 200 {
-                NSLog("Earendel: cancellation was not acknowledged on quit")
+            ConfirmAction.present(alert, on: chat.window) { response in
+                guard response == .alertFirstButtonReturn else {
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+                self.chat.showStopping()
+                finishQuit()
             }
-            // From the run loop, not the main queue: a quit begun inside a main-queue block
-            // would otherwise never get its reply (Relaunch.onMain, live final27g).
-            Relaunch.onMain { sender.reply(toApplicationShouldTerminate: true) }
-        }.resume()
+        } else {
+            finishQuit()
+        }
+
         return .terminateLater
     }
 }
@@ -249,7 +259,7 @@ private func installMenus() {
 
 final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     static weak var current: ChatWindow?
-    private let window: NSWindow
+    fileprivate let window: NSWindow
     private let setupView = SetupView(frame: .zero)
     private var webView: WKWebView?
     private var fileWebView: WKWebView?
@@ -1442,8 +1452,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         }
         ask.addButton(withTitle: L("Ripristina"))
         ask.addButton(withTitle: L("Annulla"))
-        guard ask.runModal() == .alertFirstButtonReturn else { return }
-        restore(archive, key: nil)
+        ConfirmAction.present(ask, on: NSApp.keyWindow ?? window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.restore(archive, key: nil) }
+        }
     }
 
     private func restore(_ archive: URL, key: URL?) {
@@ -1568,8 +1579,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     ) {
         let alert = NSAlert()
         alert.messageText = message
-        alert.runModal()
-        completionHandler()
+        alert.addButton(withTitle: L("Ok"))
+        ConfirmAction.present(alert, on: webView.window ?? window) { _ in completionHandler() }
     }
 
     func webView(
@@ -1582,7 +1593,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         alert.messageText = message
         alert.addButton(withTitle: L("Ok"))
         alert.addButton(withTitle: L("Annulla"))
-        completionHandler(alert.runModal() == .alertFirstButtonReturn)
+        ConfirmAction.present(alert, on: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn) }
     }
 }
 
@@ -1620,11 +1631,11 @@ final class ClientApprovals {
         alert.informativeText = prompt.detail
         alert.addButton(withTitle: L("Consenti"))
         alert.addButton(withTitle: L("Non consentire"))
-        NSApp.activate(ignoringOtherApps: true)
-        let allow = alert.runModal() == .alertFirstButtonReturn
-        answered.insert(client.id)
-        send("POST", allow ? "/earendel/clients/approve" : "/earendel/clients/revoke", body: ["client_id": client.id]) { [weak self] _ in
-            self?.asking = false
+        ConfirmAction.present(alert, on: NSApp.mainWindow) { [weak self] response in
+            guard let self else { return }
+            self.answered.insert(client.id)
+            let route = response == .alertFirstButtonReturn ? "/earendel/clients/approve" : "/earendel/clients/revoke"
+            self.send("POST", route, body: ["client_id": client.id]) { [weak self] _ in self?.asking = false }
         }
     }
 
@@ -3073,45 +3084,51 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             event.preventDefault();
             // Per chat: a Stop still pending in another chat never silences this one (d3769b0d).
             if (!chat || stopping === chat) return;
-            const target = chat;
-            stopping = target;
-            failed = null;
-            accepted = null;
-            say('\(jsString(stoppingLabel))', target);
-            show(true);
-            // Refused or unanswered: the note says why and what to do, the button can be pressed again.
-            const refused = function(reason) {
-              failed = target;
-              say('\(jsString(stopFailedNote))'.replace('{reason}', reason), target, 'error');
-              if (chat === target) show(true);
-              setTimeout(function() { if (failed === target) { failed = null; if (chat === target) show(true); } }, 8000);
-            };
-            window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', signal: AbortSignal.timeout(15000), headers: {
-              'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
-            }, body: '{}'}).then(r => {
-              if (!r.ok && stopping === target) stopping = null;
-              if (r.ok) {
-                accepted = target;
-                // Accepted, and the job still runs a while later: say so, and let it be pressed again.
-                setTimeout(function() {
-                  if (stopping === target && chat === target) {
-                    stopping = null;
-                    say('\(jsString(stopNotYet))', target);
-                    show(true);
-                  }
-                }, 15000);
-                return;
-              }
-              // The host's own sentence when it gives one (403: the job belongs to another window).
-              return Promise.resolve().then(() => r.json()).catch(() => null).then(body => {
-                const detail = body && typeof body.detail === 'string' && body.detail.trim() ? body.detail.trim() : '';
-                refused(detail || (r.status === 503 ? '\(jsString(stopUnconfirmed))'
-                  : '\(jsString(stopRefusedStatus))'.replace('{status}', String(r.status))));
-              });
-            }).catch(() => { if (stopping === target) stopping = null; refused('\(jsString(stopUnanswered))'); })
-              .finally(() => setTimeout(poll, 500));
+            window.earendelStopChat(chat);
           });
           return made;
+        };
+        window.earendelStopChat = function(target) {
+          const request = () => window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', signal: AbortSignal.timeout(15000), headers: {
+            'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
+          }, body: '{}'});
+          if (target !== openChat()) return request().then(r => r.status).catch(() => 0);
+          if (stopping === target) return Promise.resolve(409);
+          stopping = target;
+          failed = null;
+          accepted = null;
+          say('\(jsString(stoppingLabel))', target);
+          show(true);
+          // Refused or unanswered: the note says why and what to do, the button can be pressed again.
+          const refused = function(reason) {
+            failed = target;
+            say('\(jsString(stopFailedNote))'.replace('{reason}', reason), target, 'error');
+            if (chat === target) show(true);
+            setTimeout(function() { if (failed === target) { failed = null; if (chat === target) show(true); } }, 8000);
+          };
+          return request().then(r => {
+            if (!r.ok && stopping === target) stopping = null;
+            if (r.ok) {
+              accepted = target;
+              // Accepted, and the job still runs a while later: say so, and let it be pressed again.
+              setTimeout(function() {
+                if (stopping === target && chat === target) {
+                  stopping = null;
+                  say('\(jsString(stopNotYet))', target);
+                  show(true);
+                }
+              }, 15000);
+              return r.status;
+            }
+            // The host's own sentence when it gives one (403: the job belongs to another window).
+            return Promise.resolve().then(() => r.json()).catch(() => null).then(body => {
+              const detail = body && typeof body.detail === 'string' && body.detail.trim() ? body.detail.trim() : '';
+              refused(detail || (r.status === 503 ? '\(jsString(stopUnconfirmed))'
+                : '\(jsString(stopRefusedStatus))'.replace('{status}', String(r.status))));
+              return r.status;
+            });
+          }).catch(() => { if (stopping === target) stopping = null; refused('\(jsString(stopUnanswered))'); return 0; })
+            .finally(() => setTimeout(poll, 500));
         };
         // Where the Stop goes: Open WebUI's send button or, with nothing typed, the voice-mode button
         // it shows in the same place (MessageInput.svelte, 0.11.4). Wiped install a04c2a1c: with an
