@@ -2129,6 +2129,12 @@ fn file_names_with_underscores_stay_literal_in_the_answer() {
     for kept in ["$ python3 -m pytest tests/test_find_duplicates.py", "`python3 find_duplicates.py .`", "(/api/v1/files/a_b/content?attachment=true)", "<summary>What Arc did</summary>"] {
         assert!(text.contains(kept), "{kept} in {text}");
     }
+    // Indented code, a bare web address and raw HTML stay as written.
+    let raw = answer::message(&["See https://example.org/a_b and <code>my_file.py</code>.".to_string()], &[],
+                              &["Output:\n\n    total_size = 3\n    done_ok".to_string()], "x", "", "", "");
+    for kept in ["https://example.org/a_b", "<code>my_file.py</code>", "    total_size = 3", "    done_ok"] {
+        assert!(raw.contains(kept), "{kept} in {raw}");
+    }
     // Only underscores: the rest of the Markdown (a list, bold) is untouched.
     let bold = answer::message(&["**Done.** It is `ok`.".to_string()], &[], &[], "", "", "", "");
     assert_eq!(bold, "**Done.** It is `ok`.");

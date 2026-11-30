@@ -228,22 +228,39 @@ fn inert(text: &str) -> String {
     text.replace("<details", "\u{2039}details").replace("</details", "\u{2039}/details")
 }
 
-/// File names, paths and commands as written: every underscore outside code, a link's address and the
-/// line's HTML is escaped, so Markdown never reads `find_duplicates.py, tests/test_find_duplicates.py` as
-/// emphasis (tester 2026-11-30: «findduplicates.py»). Fenced blocks and code spans stay as they are.
+/// File names, paths and commands as written: every underscore outside code (fenced, indented or a
+/// span), a link's address, a web address and the line's HTML is escaped, so Markdown never reads `find_duplicates.py, tests/test_find_duplicates.py` as
+/// emphasis (tester 2026-11-30: «findduplicates.py»).
 fn literal(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut fenced = false;
+    // Inside raw HTML code (`<code>`, `<pre>`): its closing tag.
+    let mut raw: Option<&str> = None;
     for (n, line) in text.split('\n').enumerate() {
         if n > 0 {
             out.push('\n');
+        }
+        let mut line = line;
+        if let Some(close) = raw {
+            match line.find(close) {
+                Some(at) => {
+                    out.push_str(&line[..at + close.len()]);
+                    line = &line[at + close.len()..];
+                    raw = None;
+                }
+                None => {
+                    out.push_str(line);
+                    continue;
+                }
+            }
         }
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
             out.push_str(line);
             continue;
         }
-        if fenced {
+        // A fenced block, or a line indented as code: as written.
+        if fenced || line.starts_with("    ") || line.starts_with('\t') {
             out.push_str(line);
             continue;
         }
@@ -262,10 +279,31 @@ fn literal(text: &str) -> String {
                     continue;
                 }
             }
-            // An HTML tag or a link's address: as written.
+            // Raw HTML code: up to its closing tag, on this line or a later one.
+            if c == '<' {
+                let rest: String = chars[i..].iter().collect::<String>().to_lowercase();
+                if let Some(close) = [("<code", "</code>"), ("<pre", "</pre>")].iter().find(|(open, _)| rest.starts_with(open)).map(|(_, close)| *close) {
+                    match rest.find(close) {
+                        Some(at) => {
+                            let end = i + rest[..at + close.len()].chars().count();
+                            out.extend(&chars[i..end]);
+                            i = end;
+                        }
+                        None => {
+                            out.extend(&chars[i..]);
+                            i = chars.len();
+                            raw = Some(close);
+                        }
+                    }
+                    continue;
+                }
+            }
+            // An HTML tag, a link's address or a bare web address: as written.
+            let web = chars[i..].starts_with(&['h', 't', 't', 'p', ':', '/', '/']) || chars[i..].starts_with(&['h', 't', 't', 'p', 's', ':', '/', '/']);
             let end = match c {
                 '<' => chars[i..].iter().position(|&e| e == '>').map(|p| i + p),
                 '(' if i > 0 && chars[i - 1] == ']' => chars[i..].iter().position(|&e| e == ')').map(|p| i + p),
+                'h' if web => Some(chars[i..].iter().position(|e| e.is_whitespace()).map_or(chars.len(), |p| i + p) - 1),
                 _ => None,
             };
             if let Some(end) = end {
