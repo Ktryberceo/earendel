@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### The terminal is the Mac's own; installing a package is `npm install` (2026-11-30)
+- Founder decision: no sandbox by default anywhere. The open level is the default for the app, the
+  bench runner and every test that names no level; Protected and Ask are fenced levels a person turns
+  on in Settings › Security (`DEFAULT_LEVEL`, guarded by a test).
+- At the open level the job's opening says in one passage that this is the Mac's own terminal with
+  the network, lists the tools with their versions, and says to install with `npm install`,
+  `pip install` in a venv the model makes, `cargo add`, and to run the project's own tests. It no
+  longer mentions the offline mirror, `install_package` (not offered there), build/venv, leased ports,
+  the proxy or the sandbox; the guides offline-packages and sandbox-rules are not offered, and five
+  others read without their fence passages. The opening is shorter (system text 7,440 to 6,621 bytes).
+- An install that finds no network is told where the local package copy is and how pip, npm and
+  cargo read it.
+- run_check at the open level runs the project's own commands: `cargo test` / `cargo build` on the
+  project as it is (no checked copy, no refusal of build scripts or proc macros, no proxy),
+  `npm test` when package.json has a test script (jest, vitest and mocha summaries are read), and
+  pytest or unittest with the project's own venv (.venv, venv or build/venv).
+- The fenced levels read byte for byte what they read before (pinned in
+  host/crates/job/src/fixtures/fenced).
+
 ### Arc's terminal is the person's own by default (2026-11-29)
 - Founder decision: the open level is the default for a new install and for one that never chose a
   level (`earendel_sandbox::terminal::DEFAULT_LEVEL`, read by the host and mirrored in Settings ›
