@@ -30,6 +30,13 @@ enum WindowLimitsCheck {
 
     static func main() {
         _ = NSApplication.shared
+        let panels = ChatPanelHost()
+        let menu = panels.menu(running: 3) { _ in }
+        expect(menu.items.count == 5 && menu.items.last?.title.contains("3") == true, "five panels with the running count")
+        let first = NSView(), second = NSView()
+        panels.place(first)
+        panels.place(second)
+        expect(first.superview == nil && second.superview === panels, "one panel at a time")
         let suite = "earendel-window-limits-\(getpid())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

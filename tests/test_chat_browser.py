@@ -32,18 +32,17 @@ class ChatBrowser(unittest.TestCase):
         self.assertIn('packaging/ChatBrowser.swift', build)
         self.assertNotIn('packaging/ChatBrowserCheck.swift', build)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
-        self.assertIn('attachChatBrowser(root: root, over: view)', window)
+        self.assertIn('ChatBrowserView(frame: .zero, store: chatBrowserStore())', window)
         self.assertIn('chatsThatFinished(before:', window)
         self.assertIn('deliveredWebPage(', window)
 
-    def test_a_globe_in_the_toolbar_opens_the_browser_at_any_time(self):
-        # Founder, 2026-11-27: «non vedo un'icona per aprire il browser come è su di te».
-        views = (PACKAGING / 'WorkspaceViews.swift').read_text()
-        self.assertIn('case .browser: return "globe"', views)
-        self.assertIn('browserToggle.trailingAnchor.constraint(equalTo: sessionsToggle.leadingAnchor', views)
+    def test_the_panel_menu_opens_the_browser_at_any_time(self):
+        host = (PACKAGING / 'ChatPanelHost.swift').read_text()
+        self.assertIn('case .browser: return L("Browser")', host)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
-        self.assertIn('layout.browserToggle.action = #selector(toggleChatBrowser(_:))', window)
-        self.assertIn('layout?.browserToggle.shown = shown', window)
+        self.assertIn('panelHost.place(browser)', window)
+        self.assertIn('browser.showEmpty()', window)
+        self.assertIn('self.openPanel(.browser)', window)
 
 
 if __name__ == '__main__':

@@ -116,3 +116,9 @@
 "Arc non riesce a parlare adesso: la voce non è partita, di solito perché la memoria del Mac è piena. La risposta resta scritta nella chat." = "Arc cannot speak right now: the voice did not start, usually because the Mac's memory is full. The answer stays written in the chat.";
 "Arc non riesce ad ascoltare adesso: la dettatura non è partita, di solito perché la memoria del Mac è piena. Riprova tra poco, o scrivi il messaggio." = "Arc cannot listen right now: dictation did not start, usually because the Mac's memory is full. Try again in a moment, or type the message.";
 "Caricamento…" = "Loading…";
+
+"1 passo" = "1 step";
+
+"{{n}} passi" = "{{n}} steps";
+
+"Attività in background" = "Background activity";

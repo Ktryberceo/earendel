@@ -97,6 +97,22 @@ const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere 
   await tick();
   assert.equal(text(stack()), 'ADESSO Scrivere i test', 'folded: one line');
 
+  context.document.documentElement.getAttribute = key => key === 'data-earendel-panels' ? 'right' : null;
+  answer = {...working, plan: [{}, {}, {}, {}], elapsed_ms: 120000};
+  await tick();
+  const compact = stack();
+  assert.equal(compact.children.length, 1);
+  assert.equal(compact.children[0].href, '/earendel/open-agents?chat=chat-1');
+  assert.match(text(compact), /4 passi.*2 min/);
+  assert.ok(!text(compact).includes('Sommo le spese'));
+  assert.ok(text(compact).startsWith('Scrivere i test'), 'the compact line leads with what happens now');
+  answer = {...working, step: 'Installing express… 2 min', plan: [{}, {}], elapsed_ms: 5000};
+  await tick();
+  assert.equal(text(stack()), 'Installing express… 2 min · 2 passi · 5 s', 'the tool in flight is what the job line shows');
+  answer = {active: true, plan: [], elapsed_ms: 0};
+  await tick();
+  assert.equal(text(stack()), 'Lavoro in corso', 'no step: the plain words');
+  delete context.document.documentElement.getAttribute;
   // A slow or failed answer (Open WebUI busy, a dropped request) keeps the last stack drawn; only a
   // run of failures, or the host's own {active: false}, takes it away.
   answer = null;

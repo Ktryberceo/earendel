@@ -214,7 +214,30 @@ final class TerminalPageView: NSView {
         render()
     }
 
+    var transcriptDetail = "" { didSet { if oldValue != transcriptDetail { redraw() } } }
+    private var pendingFocus: (chat: String, job: String?)?
+
+    func focus(chat: String, job: String?) {
+        stateFilter = nil
+        projectFilter = nil
+        pendingFocus = (chat, job)
+        revealFocusedJob()
+    }
+
+    private func revealFocusedJob() {
+        guard let focus = pendingFocus, let state = shown else { return }
+        let match = state.jobs.filter { $0.chatID == focus.chat && (focus.job == nil || $0.jobID == focus.job) }
+            .sorted(by: newestFirst).first
+        let live = trees.first { $0.job.chatID == focus.chat && (focus.job == nil || $0.job.id == focus.job) }
+        let keys = [match.map { "job:" + $0.jobID }, live.map { "agent:" + $0.job.id }].compactMap { $0 }
+        guard let card = list.arrangedSubviews.compactMap({ $0 as? TerminalCard }).first(where: { keys.contains($0.key) }) else { return }
+        list.layoutSubtreeIfNeeded()
+        card.scrollToVisible(card.bounds)
+        pendingFocus = nil
+    }
+
     private func render() {
+        defer { revealFocusedJob() }
         guard let state = shown else { return }
         clear()
         let working = Set(trees.filter { $0.job.status == "working" || $0.job.status == "queued" }.map(\.job.id))
@@ -231,6 +254,7 @@ final class TerminalPageView: NSView {
         let background = embedded
             ? state.background.filter { row in terminalChatRow(row) || trees.contains { tree in ids.contains(tree.job.id) && ([tree.job] + tree.agents).contains(row) } }
             : state.background
+        if !transcriptDetail.isEmpty { add(outputView(transcriptDetail)) }
         if stateFilter == nil || stateFilter == .running {
             add(sectionTitle(L("IN CORSO")))
             if !state.agentsKnown {
@@ -357,11 +381,18 @@ final class TerminalPageView: NSView {
         if job.helpers > 0 { meta.append(job.helpers == 1 ? L("1 sotto-agente") : L("\(job.helpers) sotto-agenti")) }
         var views: [NSView] = [row, quiet(meta.joined(separator: " · "), size: 12)]
         let steps = activitySteps(job, output: output)
-        let shownSteps = steps.suffix(8)
+        let shownSteps = embedded ? steps.suffix(8) : steps[...]
         if steps.count > shownSteps.count {
             views.append(quiet(L("\(steps.count - shownSteps.count) passi prima di questi"), size: 11))
         }
         for step in shownSteps { views += stepViews(step) }
+        if !embedded, let tree = trees.first(where: { $0.job.id == job.jobID }) {
+            for agent in tree.agents {
+                let row = AgentRowView(agent, child: true)
+                row.onStop = { [weak self] id in self?.onStop?(id) }
+                views.append(row)
+            }
+        }
         let column = NSStackView(views: views)
         column.orientation = .vertical
         column.alignment = .leading

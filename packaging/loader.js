@@ -1917,6 +1917,21 @@
     root.id = "earendel-stack";
     root.setAttribute("role", "status");
     root.setAttribute("aria-label", t("Lavoro in corso"));
+    // Native side panels: one status link; the journal and controls live beside the chat.
+    if (document.documentElement.getAttribute && document.documentElement.getAttribute("data-earendel-panels") === "right") {
+      if (typeof window !== "undefined") window.__earendelActiveStack = {chat: id, data: data};
+      var steps = Array.isArray(data.plan) ? data.plan.length : 0;
+      var seconds = Math.floor((Number(data.elapsed_ms) || 0) / 1000);
+      // What happens now leads: the host's step is the tool call in flight when one runs («Installing
+      // express… 2 min», 1d2acbfe), otherwise the plan's step.
+      var parts = [data.step || t("Lavoro in corso")];
+      if (steps) parts.push(steps === 1 ? t("1 passo") : t("{{n}} passi", {n: steps}));
+      if (seconds > 0) parts.push(seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " min");
+      var link = element("a", "earendel-job-line", parts.join(" · "));
+      link.href = "/earendel/open-agents?chat=" + encodeURIComponent(id);
+      root.appendChild(link);
+      return root;
+    }
     var ridge = element("button", "ridge");
     ridge.type = "button";
     ridge.title = folded(id) ? t("Mostra il lavoro in corso") : t("Riduci");
@@ -2010,9 +2025,12 @@
   function render(id, data) {
     failures = 0;
     var composer = document.getElementById("message-input-container");
-    if (!composer || !composer.parentElement || !data || !data.active) return remove();
+    if (!composer || !composer.parentElement || !data || !data.active) {
+      if (typeof window !== "undefined") window.__earendelActiveStack = null;
+      return remove();
+    }
     drawnFor = id;
-    var key = JSON.stringify([id, data, folded(id), advanced()]);
+    var key = JSON.stringify([id, data, folded(id), advanced(), document.documentElement.getAttribute && document.documentElement.getAttribute("data-earendel-panels")]);
     if (key !== shown || !box || !box.isConnected) {
       var next = build(id, data);
       if (box && box.parentElement) box.replaceWith(next);
@@ -2616,10 +2634,16 @@
     var css = document.createElement("style");
     css.id = "earendel-transcript-style";
     css.textContent = [
-      "html[data-earendel-transcript=normal] .earendel-reasoning:not(:has(.shimmer)){display:none!important}",
+      "html:not([data-earendel-panels=right])[data-earendel-transcript=normal] .earendel-reasoning:not(:has(.shimmer)){display:none!important}",
       "[id$='-tc'] .rounded-2xl.space-y-2:not(:has(*)){display:none!important}",
       "[id$='-tc'][data-earendel-empty] > [role=button]{pointer-events:none;cursor:default}",
       "[id$='-tc'][data-earendel-empty] > [role=button] > div > div:last-child{display:none!important}",
+      "html[data-earendel-panels=right] #messages-container .chat-assistant :is([id$='-tc'],.earendel-activity-block,.earendel-diff){display:none!important}",
+      "html[data-earendel-panels=right] #messages-container .chat-assistant [id$='-detail-group'] > div:first-child > button[aria-expanded][aria-label]{display:none!important}",
+      "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning > button{display:none!important}",
+      "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning:not(.earendel-reasoning-open){display:none!important}",
+      "html[data-earendel-panels=right] .earendel-job-line[hidden]{display:none!important}",
+      "html[data-earendel-panels=right] .earendel-job-line{display:inline-block;padding:4px 8px;color:inherit;cursor:pointer}",
       "html[data-earendel-tools=product][data-earendel-transcript=detailed] .earendel-tool-detail{display:block!important}",
       ".earendel-transcript-label{padding:6px 8px 2px;font-size:11px;letter-spacing:.06em;opacity:.6}",
       ".earendel-transcript-item .tick{width:14px;flex:none}",
@@ -2669,7 +2693,9 @@
       var holder = button.parentElement;
       var message = button.closest("[id^='message-']");
       if (!holder || holder.id || !message || button.closest(".earendel-diff, [id^='earendel']")) continue;
-      var thought = REASONING.test(words(button).replace(/\s+/g, " ").trim());
+      var title = words(button).replace(/\s+/g, " ").trim();
+      var thought = REASONING.test(title);
+      holder.classList.toggle("earendel-activity-block", /^(?:(?:Plan|Piano) · \d+|Command run$|Command failed,|Comando eseguito$|Comando non riuscito,)/.test(title));
       holder.classList.toggle("earendel-reasoning", thought);
       // One count for both kinds, so a block keeps its key whatever its header says.
       counts[message.id] = (counts[message.id] || 0) + 1;
@@ -2717,15 +2743,22 @@
     var root = document.getElementById("messages-container");
     if (!root) return;
     var list = blocks(root);
+    if (html.getAttribute("data-earendel-panels") === "right" && window.__earendelPanelTranscript) window.__earendelPanelTranscript.scan(root, id);
     for (var i = 0; i < list.length; i++) {
       var block = list[i];
       var key = id + "|" + block.key;
+      // Native side panels (data-earendel-panels=right): the conversation stays quiet. The reasoning
+      // follows the answer's one «Reasoning» switch (__earendelPanelTranscript), not the level; a group
+      // is kept open only so the reasoning Open WebUI draws inside it exists in the page, while its header
+      // and its steps are hidden (style()), the activity being in the right-hand panel.
+      var quiet = html.getAttribute("data-earendel-panels") === "right";
+      if (quiet && block.kind === "reasoning") continue;
       if (block.kind === "group" || block.kind === "step") {
-        var keep = key in byPerson ? byPerson[key] && !block.empty : false;
+        var keep = quiet && block.kind === "group" ? true : key in byPerson ? byPerson[key] && !block.empty : false;
         if (block.open !== keep) click(block.head);
         continue;
       }
-      var want = chosen === "detailed" && !block.empty;
+      var want = !quiet && chosen === "detailed" && !block.empty;
       if (applied[key] === chosen && !(block.empty && block.open)) continue;
       applied[key] = chosen;
       if (block.open !== want) click(block.head);
@@ -2845,6 +2878,124 @@
   var api = {apply: apply, choose: choose, level: level, fill: fill, chat: chatId, LEVELS: LEVELS};
   window.__earendelTranscript = api;
 })();
+
+// Native right panels: Open WebUI owns these nodes. Keep its message and disclosure handlers
+// in place, and expose one reasoning switch and one activity link per answer.
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  var t = window.__earendelText || function (text) { return text; };
+  // The host's status line in the answer and the stack's step and detail are computed at different
+  // moments, and carry clocks («Installing express… 2 min», «… 14 s ago», 1d2acbfe): they are compared
+  // with every figure taken out, whole or by their first part («what happens now · …»).
+  function bare(text) { return String(text || "").replace(/\d+(?:[.,]\d+)*/g, "#").replace(/\s+/g, " ").trim(); }
+  function isStatus(text, data) {
+    var line = bare(text);
+    if (!line || !data) return false;
+    var head = line.split(" · ")[0];
+    return [data.step, data.detail].some(function (known) {
+      var said = bare(known);
+      return !!said && (said === line || said.split(" · ")[0] === head);
+    });
+  }
+  function scan(root, chat) {
+    if (!root.querySelectorAll) return;
+    var rendered = root.querySelectorAll("[id^='message-']");
+    var live = document.getElementById("earendel-stack");
+    rendered.forEach(function (message) {
+      var answer = message.querySelector(".chat-assistant");
+      if (!answer || message.parentElement.closest("[id^='message-']")) return;
+      var thoughts = Array.from(message.querySelectorAll(".earendel-reasoning"));
+      var toggle = message.querySelector(".earendel-reasoning-switch");
+      if (thoughts.length && !toggle) {
+        toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "earendel-reasoning-switch";
+        toggle.setAttribute("aria-label", t("Ragionamento"));
+        toggle.textContent = t("Ragionamento");
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.addEventListener("click", function () {
+          toggle.setAttribute("aria-expanded", toggle.getAttribute("aria-expanded") === "true" ? "false" : "true");
+          scan(root, chat);
+        });
+        thoughts[0].before(toggle);
+      }
+      if (toggle) {
+        toggle.hidden = !thoughts.length;
+        var expanded = toggle.getAttribute("aria-expanded") === "true";
+        thoughts.forEach(function (holder) {
+          holder.classList.toggle("earendel-reasoning-open", expanded);
+          var button = holder.querySelector("button[aria-expanded]");
+          if (button && (button.getAttribute("aria-expanded") === "true") !== expanded) button.click();
+        });
+      }
+      // The host emits its active plan as a bold heading and a Markdown list. Mark only
+      // its checklist (each line has one of the host's three state marks).
+      message.querySelectorAll("p > strong:only-child").forEach(function (title) {
+        var list = title.parentElement.nextElementSibling;
+        if (/^(?:Plan|Piano) · \d+/.test(title.textContent) && list && list.tagName === "UL" &&
+            Array.from(list.children).every(function (li) { return /^[✓▸○]/.test(li.textContent.trim()); })) {
+          title.parentElement.classList.add("earendel-activity-block");
+          list.classList.add("earendel-activity-block");
+        }
+      });
+      var activity = message.querySelectorAll("[id$='-tc'], .earendel-activity-block, .earendel-diff");
+      var link = message.querySelector(".earendel-history-link");
+      if (!activity.length) { if (link) link.remove(); return; }
+      // When the host wrote its tally before the tool group, use that summary as the link.
+      var firstTool = message.querySelector("[id$='-tc']");
+      var tally = firstTool && Array.from(message.querySelectorAll("p")).find(function (line) {
+        return /^(?:Reads?|Changes?|Changed|Creates?|Created|Runs?|Ran|Makes?|Made|Tries|Tried|Legge|Modifica|Crea|Esegue|Fa|Prova|Ha (?:letto|modificato|creato|eseguito|fatto|provato)) \d+ (?:files?|comand[oi]|commands?|checks?|controll[oi]|pages?|pagin[ae]|web search|ricerc|time|volt)/i.test(line.textContent.trim()) &&
+               !!(firstTool.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_PRECEDING);
+      });
+      if (tally) tally.classList.add("earendel-activity-block");
+      if (!link) {
+        link = document.createElement("a");
+        link.className = "earendel-history-link earendel-job-line";
+        answer.prepend(link);
+      }
+      var path = "/earendel/open-agents?chat=" + encodeURIComponent(chat) + "&message=" + encodeURIComponent(message.id);
+      if (link.getAttribute("href") !== path) link.href = path;
+      var summary = tally ? tally.textContent.trim() : t("Attività in background");
+      if (link.textContent !== summary) link.textContent = summary;
+      link.title = t("Attività in background");
+      // A live view also ends with the host status in italics. Use only text that the
+      // current chat's stack identifies, so an italic paragraph in the delivery stays.
+      var active = window.__earendelActiveStack;
+      if (active && active.chat === chat) {
+        answer.querySelectorAll("p > em:only-child").forEach(function (line) {
+          if (isStatus(line.textContent, active.data)) line.parentElement.classList.add("earendel-activity-block");
+        });
+      }
+      // The live stack already links the current answer.
+      var hidden = !!live && rendered[rendered.length - 1] === message;
+      if (link.hidden !== hidden) link.hidden = hidden;
+    });
+  }
+
+  // Return the selected answer's own activity, even for chats written by older releases without
+  // a journal identity. Every disclosure is opened through Open WebUI and its text stays plain.
+  async function details(messageID, chat) {
+    if (location.pathname !== "/c/" + chat) return "";
+    var message = messageID && document.getElementById(messageID);
+    if (message && message.closest("#messages-container")) {
+      var nodes = Array.from(message.querySelectorAll("[id$='-tc'], .earendel-activity-block, .earendel-diff"));
+      nodes.forEach(function (node) {
+        var heading = node.querySelector(":scope > [role=button], :scope > button[aria-expanded]");
+        if (heading && heading.getAttribute("aria-expanded") !== "true" && !node.querySelector(".rounded-2xl.space-y-2")) heading.click();
+      });
+      await new Promise(function (resolve) { setTimeout(resolve, 0); });
+      return nodes.map(function (node) { return node.dataset.source || node.textContent.trim(); }).filter(Boolean).join("\n\n");
+    }
+    var active = window.__earendelActiveStack;
+    if (!active || active.chat !== chat) return "";
+    var data = active.data;
+    return [data.goal].concat((data.plan || []).map(function (r) { return r.step; }),
+      (data.requirements || []).concat(data.connectors || []).map(function (r) { return r.text; }),
+      [data.step, data.detail]).filter(Boolean).join("\n");
+  }
+  window.__earendelPanelTranscript = {scan: scan, details: details, isStatus: isStatus};
+})();
+// End native right panels.
 
 // The composer's "+" menu (Open WebUI 0.11.4's InputMenu), checked item by item in its code (final26):
 // - Carica File / Upload Files: the file picker; kept, as "Allega un file dal Mac".
