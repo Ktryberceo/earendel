@@ -1358,6 +1358,152 @@ pub fn delivery_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Value 
     earendel_job::developer_tools::example_from_where(&Value::Array(runs), exists).or_else(|| chained_example(rows, exists)).unwrap_or(Value::Null)
 }
 
+/// The run the delivery quotes, from the job's own rows (live 2026-11-30: «python3 main.py» shown for a
+/// program that needs a folder): [`delivery_example`], else a clean `&&` run of a project script with its
+/// arguments, else the script's own usage line, else `{"no_run": true}`, so the delivery shows no command
+/// rather than the bare file the job never ran bare successfully.
+pub fn delivery_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Value {
+    let found = delivery_example(rows, exists);
+    if !found.is_null() {
+        return found;
+    }
+    script_run(rows, exists).or_else(|| usage_run(rows, exists)).unwrap_or_else(|| json!({"no_run": true}))
+}
+
+/// A command's top-level parts joined by `&&`, or None when it has anything else outside quotes (`;`, a
+/// pipe, `||`, a background `&`, a redirection, a here-document): only then did every part succeed.
+fn and_parts(command: &str) -> Option<Vec<String>> {
+    let (mut parts, mut part, mut quote) = (Vec::new(), String::new(), None::<char>);
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+                part.push(c);
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                part.push(c);
+            }
+            None if c == '&' && chars.peek() == Some(&'&') => {
+                chars.next();
+                parts.push(std::mem::take(&mut part).trim().to_string());
+            }
+            None if matches!(c, ';' | '|' | '&' | '<' | '>' | '\n' | '`') => return None,
+            None => part.push(c),
+        }
+    }
+    parts.push(part.trim().to_string());
+    (quote.is_none() && parts.iter().all(|p| !p.is_empty())).then_some(parts)
+}
+
+/// The words that run a project script: its interpreter and the script's project path.
+fn script_of(words: &[&str], cwd: &[String], exists: &dyn Fn(&str) -> bool) -> Option<(String, String)> {
+    const INTERPRETERS: [&str; 7] = ["python3", "python", "node", "bash", "sh", "zsh", "build/venv/bin/python3"];
+    let (program, file) = (words.first()?, words.get(1)?);
+    if !INTERPRETERS.contains(program) || file.starts_with('/') || !pycompat::pyre!(r"^[\w./-]+\.(?:py|js|mjs|cjs|sh|bash|zsh)$").is_match(file) {
+        return None;
+    }
+    let path = joined(cwd, file)?;
+    exists(&path).then(|| (program.to_string(), path))
+}
+
+/// `path` read from `cwd`, both inside the project; None when it leaves it.
+fn joined(cwd: &[String], path: &str) -> Option<String> {
+    let mut parts = cwd.to_vec();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p.to_string()),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The last clean run of a project script with arguments, every part of it joined by `&&`: a path it
+/// names that the project no longer has (a sample the job made and removed) becomes FOLDER or FILE.
+fn script_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
+    let path_word = pycompat::pyre!(r"^[\w./-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,4}$|^[\w.-]+/[\w./-]*$");
+    for row in rows.iter().rev() {
+        let line = match (row.get("phase").and_then(Value::as_str), row.get("command").and_then(Value::as_str)) {
+            (Some("command"), Some(line)) => line,
+            _ => continue,
+        };
+        // A command cut at the row's 200 characters may have lost its last words.
+        if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) || line.chars().count() >= 200 {
+            continue;
+        }
+        let Some(parts) = and_parts(line) else { continue };
+        let mut cwd: Vec<String> = Vec::new();
+        let mut found = None;
+        for part in &parts {
+            let words: Vec<&str> = part.split_whitespace().collect();
+            if let ["cd", dir] = words.as_slice() {
+                match (!dir.starts_with('/')).then(|| joined(&cwd, dir)).flatten() {
+                    Some(next) => cwd = next.split('/').filter(|p| !p.is_empty()).map(str::to_string).collect(),
+                    None => break,
+                }
+                continue;
+            }
+            // Leading assignments (`HOME=build/sample bash main.sh`): kept unless they name a removed sample.
+            let skip = words.iter().take_while(|w| pycompat::pyre!(r"^[A-Za-z_]\w*=").is_search(w)).count();
+            let Some((program, script)) = script_of(&words[skip..], &cwd, exists) else { continue };
+            let arguments = &words[skip + 2..];
+            if arguments.is_empty() || earendel_job::developer_tools::asks_help(part) {
+                continue;
+            }
+            let gone = |w: &str| !w.starts_with('-') && !w.starts_with('/') && path_word.is_match(w) && joined(&cwd, w).is_none_or(|p| !exists(&p));
+            let placeholder = |w: &str| {
+                let file = w.rsplit('/').next().unwrap_or(w).contains('.');
+                if file { crate::language::pick("FILE", "FILE").to_string() } else { crate::language::pick("CARTELLA", "FOLDER").to_string() }
+            };
+            let mut shown: Vec<String> = words[..skip].iter().filter(|w| !gone(w.split_once('=').map_or("", |(_, v)| v))).map(|w| w.to_string()).collect();
+            shown.push(program);
+            shown.push(script);
+            shown.extend(arguments.iter().map(|w| if gone(w) { placeholder(w) } else { w.to_string() }));
+            found = Some(shown.join(" "));
+        }
+        if let Some(command) = found {
+            return Some(json!({"command": command, "chain": true}));
+        }
+    }
+    None
+}
+
+/// The script's own usage line (`usage: main.py [-h] folder`, from a help run that exited 0): the run
+/// with its required arguments, named as the program names them.
+fn usage_run(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
+    for row in rows.iter().rev() {
+        let (Some(line), Some(out)) = (row.get("command").and_then(Value::as_str), row.get("stdout_head").and_then(Value::as_str)) else { continue };
+        if row.get("phase").and_then(Value::as_str) != Some("command") || row.get("exit_code") != Some(&json!(0)) {
+            continue;
+        }
+        let Some(usage) = out.lines().map(str::trim).find(|l| !l.is_empty()) else { continue };
+        let Some(rest) = usage.strip_prefix("usage:").or_else(|| usage.strip_prefix("Usage:")) else { continue };
+        let mut words = rest.split_whitespace();
+        let Some(name) = words.next() else { continue };
+        let Some(parts) = and_parts(line) else { continue };
+        let Some((program, script)) = parts.iter().find_map(|part| {
+            let words: Vec<&str> = part.split_whitespace().collect();
+            (earendel_job::developer_tools::asks_help(part)).then(|| script_of(&words, &[], exists)).flatten()
+        }) else { continue };
+        if script.rsplit('/').next() != name.rsplit('/').next() {
+            continue;
+        }
+        let tail = pycompat::pyre!(r"\[[^\]]*\]").sub("", &words.collect::<Vec<_>>().join(" "), 0);
+        let mut shown = vec![program, script];
+        shown.extend(tail.split_whitespace().filter(|w| !w.starts_with('-') && !w.contains("...") && !w.contains('|'))
+            .map(|w| w.trim_matches(|c| c == '<' || c == '>').to_uppercase()));
+        return Some(json!({"command": shown.join(" "), "chain": true}));
+    }
+    None
+}
+
 /// `delivery_parts(contract, desktop_name, example, project_dir)`: what a delivered project is, in a
 /// sentence for the person (S4, 2026-10-28), and how to use it where it already is, in Earendel's project
 /// folder: the Terminal command, with the output of a run the job really made, never an invented one.
@@ -1436,7 +1582,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         output = Some(pycompat::text::split_ws(&py::str_of(&printed)).join(" ").replace('`', "'"));
     } else if cargo {
         command = Some("cargo run".to_string());
-    } else if let Some(entry) = runtime.as_str().and_then(entry_command) {
+    } else if let Some(entry) = runtime.as_str().and_then(entry_command).filter(|_| example.get("no_run") != Some(&json!(true))) {
         // Without a recorded run the person still gets the command the brief fixes (rc1 row 36:
         // only `cd` was shown after a correction), but only when the project has that file
         // (collaudo-f72833bb 2026-11-26: «python3 main.py» shown for a project made of

@@ -309,3 +309,50 @@ fn a_job_answers_in_the_language_of_its_request() {
     let neither = "ok";
     assert_eq!(earendel_i18n::in_english(|| answer::in_request_language(neither, || answer::job_line(0, None))), "What Arc did", "the app's language");
 }
+
+/// Live 2026-11-30 (dist-alpha-ac85df72, «Write a Python script that prints the ten largest files in a folder
+/// I give it»): the answer said «To use it: `python3 main.py`», which stops with «the following arguments are
+/// required: folder». The job's rows (its evidence file): every run on its sample folders was a multi-line
+/// command or ended in `; echo "exit=$?"`, and the folders were removed after. The one command is a run the
+/// job made that exited 0, its removed sample paths as a placeholder, or the program's own usage line; never
+/// the bare file the job never ran bare successfully.
+#[test]
+fn the_one_command_is_a_run_that_works() {
+    let root = std::env::temp_dir().join(format!("earendel-answer-run-{}", uuid4_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.py"), "import argparse\n").unwrap();
+    let exists = |p: &str| root.join(p).exists();
+    let command = |line: &str, exit: i64, out: &str| json!({"phase": "command", "command": line, "ok": exit == 0, "exit_code": exit, "stdout_head": out, "with_stdin": false});
+    let job1 = vec![
+        command("mkdir -p build/sample-many build/sample-few build/sample-empty cd build/sample-many && for i in 1 2 3; do python3 -c \"open('file$i.bin','wb').write(b'x')\"; done ", 0, "build/sample-many/file3.bin  300 bytes"),
+        command("python3 main.py; echo \"exit=$?\"", 0, "exit=2\n"),
+        command("rm -rf build/sample-many build/sample-few build/sample-empty && python3 main.py --help", 0,
+                "usage: main.py [-h] folder\n\nPrint the ten largest files in a folder, largest first.\n\npositional arguments:\n  folder      folder to scan"),
+    ];
+    assert_eq!(super::delivery_run(&job1, &exists)["command"], "python3 main.py FOLDER", "the program's own usage line");
+    // The change job: a clean chain that ran it on a sample folder it then removed (its real row was cut at
+    // 200 characters before `main.py`, so it does not qualify: a cut row is never quoted).
+    let job2 = vec![
+        command("python3 main.py build/sample && echo --- && python3 main.py; echo \"exit=$?\"", 0, "x"),
+        command("rm -rf build/sample3 && mkdir -p build/sample3 && cd build/sample3 && python3 -c \"from pathlib import Path; Path('f.txt').write_bytes(b'x'*5000)\" && cd ../.. && python3 main.py build/sample3", 0, "build/sample3/f.txt 4.9 KB"),
+        command("rm -rf build/sample build/sample2 build/sample3", 0, ""),
+    ];
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let run = super::delivery_run(&job2, &exists);
+            let placeholder = if english { "python3 main.py FOLDER" } else { "python3 main.py CARTELLA" };
+            assert_eq!(run["command"], placeholder, "{run}");
+            let (what, _) = delivery_parts(&json!({"runtime": "python"}), None, &run, Some(root.to_str().unwrap())).unwrap();
+            assert!(what.contains(&format!("`{placeholder}`")), "{what}");
+        });
+    }
+    // Only runs whose success says nothing about the program: no command at all, never the bare file.
+    let unknown = vec![command("python3 main.py; echo \"exit=$?\"", 0, "exit=2\n")];
+    let run = super::delivery_run(&unknown, &exists);
+    let (what, how) = earendel_i18n::in_english(|| delivery_parts(&json!({"runtime": "python"}), None, &run, Some(root.to_str().unwrap())).unwrap());
+    assert!(!what.contains("python3 main.py") && !how.join("\n").contains("python3 main.py"), "{what} {how:?}");
+    // A bare run that exited 0 and printed is the command, as before.
+    let bare = vec![command("python3 main.py", 0, "No files found in .")];
+    assert_eq!(super::delivery_run(&bare, &exists)["command"], "python3 main.py");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -636,7 +636,7 @@ impl<'e> Rt<'e> {
         let root = project_dir.as_deref().filter(|d| !d.is_empty()).map(|d| super::local_dir(d, &std::env::var("HOME").unwrap_or_default()));
         let still_there = |path: &str| root.as_ref().is_none_or(|r| r.join(path).exists());
         let cargo_run = super::cargo_run(&rows);
-        let example = super::delivery_example(&rows, &still_there);
+        let example = super::delivery_run(&rows, &still_there);
         let acceptance = self.get(&result_ref, "acceptance")?;
         let files = self.get(&result_ref, "delivered_files")?;
         // The job's own mode when it says it: a run-only contract on an empty project made files.
