@@ -676,3 +676,136 @@ fn a_command_that_changes_only_copies_says_the_real_files_did_not_change() {
     assert_eq!(copies_note(&[]), "", "nothing changed: nothing said");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Live test 2026-11-30, item 8: «Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.»
+/// went to a one-off command; `import matplotlib` failed («No module named 'matplotlib'») and the turn
+/// ended «No file was published.». A python3 command that fails on a missing module installs it for
+/// this chat's commands, says so, and runs again.
+struct NeedsModule {
+    root: PathBuf,
+    /// What `install` answers; the names it was asked for.
+    installs: bool,
+    installed: RefCell<Vec<String>>,
+    /// The command writes the chart once the module is there (else it only prints).
+    writes: bool,
+}
+
+impl CommandWorkspace for NeedsModule {
+    type Cancel = ();
+    fn root(&self) -> Result<PathBuf, ChatError> {
+        Ok(self.root.clone())
+    }
+    fn run_command(&self, _: &[String], _: Option<&()>, _: f64, cwd: &str, _: u64) -> Result<Value, ChatError> {
+        if !self.installed.borrow().iter().any(|p| p == "matplotlib") {
+            return Ok(json!({"ok": false, "exit_code": 1, "stdout": "",
+                "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'matplotlib'\n"}));
+        }
+        if self.writes {
+            std::fs::write(self.root.join(cwd).join("out").join("chart.jpg"), b"\xff\xd8\xff\xe0jpeg").unwrap();
+        }
+        Ok(json!({"ok": true, "exit_code": 0, "stdout": "3.11.2\n", "stderr": ""}))
+    }
+    fn install(&self, package: &str, _: Option<&()>, _: f64) -> Result<Value, ChatError> {
+        if !self.installs {
+            return Ok(json!({"ok": false, "reason": "not_available_offline", "package": package,
+                "detail": format!("{package} is not in the offline mirror: nothing can be downloaded here.")}));
+        }
+        self.installed.borrow_mut().push(package.to_string());
+        Ok(json!({"ok": true, "package": package}))
+    }
+}
+
+fn chart_turn(base: &Path, installs: bool, writes: bool) -> (FakeLoop, FakeTurn, Vec<String>) {
+    let lp = FakeLoop::default();
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("chat_id", json!("chat-chart")), ("message_id", json!("reply-chart")), ("auth", json!({"authorization": "Bearer t"}))])).unwrap();
+    let body = json!({"user_message": {"content": "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.", "files": []}});
+    let open = move |root: &str| -> Result<NeedsModule, ChatError> {
+        std::fs::create_dir_all(Path::new(root).join("build")).unwrap();
+        Ok(NeedsModule { root: PathBuf::from(root), installs, installed: RefCell::new(Vec::new()), writes })
+    };
+    run_turn(&lp, &turn, &body, "python3 -c 'import matplotlib'", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let notices: Vec<String> = lp.calls.borrow().iter()
+        .filter(|(_, path, _)| path.ends_with("/event"))
+        .filter_map(|(_, _, body)| body.as_ref().map(|b| String::from_utf8_lossy(b).to_string()))
+        .collect();
+    (lp, turn, notices)
+}
+
+#[test]
+fn a_command_missing_a_module_installs_it_and_runs_again() {
+    let base = scratch("needs-module");
+    let (lp, turn, notices) = chart_turn(&base, true, true);
+    let (text, files) = lp.declared.borrow().last().cloned().unwrap();
+    assert_eq!(files.len(), 1, "the chart is published: {text}");
+    assert!(text.contains("chart.jpg") && text.contains("matplotlib"), "the person reads what was installed: {text}");
+    assert!(notices.iter().any(|n| n.contains("matplotlib")), "the progress says what it installs: {notices:?}");
+    assert_eq!(turn.get("outcome").unwrap(), json!("risposta"));
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_media_request_without_its_file_says_plainly_what_is_missing() {
+    // The module cannot be installed: one plain sentence names it, first.
+    let base = scratch("needs-module-refused");
+    let (lp, turn, _) = chart_turn(&base, false, true);
+    let (text, files) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(files.is_empty());
+    assert!(text.starts_with("Non ho creato il file") && text.contains("matplotlib"), "{text}");
+    assert_eq!(turn.get("outcome").unwrap(), json!("fallita"));
+    std::fs::remove_dir_all(&base).unwrap();
+    // The command ran and wrote nothing (it only printed a version): said plainly too, never a quiet success.
+    let base = scratch("needs-module-nofile");
+    let (lp, turn, _) = chart_turn(&base, true, false);
+    let (text, files) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(files.is_empty());
+    assert!(text.starts_with("Non ho creato il file"), "{text}");
+    assert_eq!(turn.get("outcome").unwrap(), json!("fallita"));
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn the_package_of_a_missing_module_is_named_by_its_install_name() {
+    assert_eq!(missing_module("ModuleNotFoundError: No module named 'matplotlib'\n").as_deref(), Some("matplotlib"));
+    assert_eq!(missing_module("ModuleNotFoundError: No module named 'PIL.Image'").as_deref(), Some("PIL"));
+    assert_eq!(missing_module("KeyError: 'x'"), None);
+    assert_eq!(package_of("PIL"), "pillow");
+    assert_eq!(package_of("cv2"), "opencv-python");
+    assert_eq!(package_of("matplotlib"), "matplotlib");
+}
+
+/// Founder's rule (2026-11-30): at the open level, the default, a chat command's missing module is
+/// installed as a person would in their Terminal: a venv for this chat's commands and plain `pip install`
+/// with the network. The fenced installer (install_package, the local package copy) answers only at the
+/// fenced levels, and at the open level only when pip failed for lack of network.
+#[test]
+fn at_the_open_level_a_missing_module_is_installed_with_plain_pip() {
+    use earendel_sandbox::terminal::Terminal;
+    let python = "/Applications/Earendel.app/Contents/Resources/python/bin/python3.12";
+    let run = |level: Terminal, answer: (bool, &str)| {
+        let mut ran: Vec<String> = Vec::new();
+        let mut fenced = 0;
+        let result = super::sandbox::install_for_level(level, python, "matplotlib",
+            &mut |line: &str| { ran.push(line.to_string()); (answer.0, answer.1.to_string()) },
+            &mut || { fenced += 1; json!({"ok": true, "package": "matplotlib", "from": "fenced"}) });
+        (result, ran, fenced)
+    };
+    let (result, ran, fenced) = run(Terminal::Open, (true, "Successfully installed matplotlib-3.11.2"));
+    assert_eq!(ran, vec![format!("{python} -m venv build/venv && build/venv/bin/python -m pip install matplotlib")]);
+    assert_eq!((result["ok"].clone(), fenced), (json!(true), 0), "{result}");
+    for term in crate::chat_commands::tests::FENCE_WORDS {
+        assert!(!ran[0].contains(term), "the open level runs no fenced machinery: {term} in {}", ran[0]);
+    }
+    // pip fails for lack of network: the local copy answers.
+    let (result, _, fenced) = run(Terminal::Open, (false, "ERROR: Could not find a version that satisfies the requirement matplotlib\nWARNING: Retrying ... NewConnectionError: Failed to establish a new connection: [Errno 8] nodename nor servname provided, or not known"));
+    assert_eq!((result["from"].clone(), fenced), (json!("fenced"), 1));
+    // pip fails for another reason: its own answer, no local copy.
+    let (result, _, fenced) = run(Terminal::Open, (false, "ERROR: No matching distribution found for matplotlibx"));
+    assert_eq!((result["ok"].clone(), fenced), (json!(false), 0), "{result}");
+    // A fenced level installs as before.
+    let (_, ran, fenced) = run(Terminal::Protected, (true, ""));
+    assert_eq!((ran.len(), fenced), (0, 1));
+}
+
+/// Words of the fenced machinery that the open level's install never runs.
+pub(super) const FENCE_WORDS: [&str; 5] = ["install_package", "offline", "mirror", "PIP_NO_INDEX", "PIP_FIND_LINKS"];

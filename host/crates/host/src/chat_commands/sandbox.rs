@@ -22,6 +22,13 @@ pub trait CommandWorkspace {
     fn root(&self) -> Result<PathBuf, ChatError>;
     /// `await workspace.run_command(argv, cancel_event=…, timeout=…, cwd=…, file_limit=…)`.
     fn run_command(&self, argv: &[String], cancel: Option<&Self::Cancel>, timeout: f64, cwd: &str, file_limit: u64) -> Result<Value, ChatError>;
+    /// Install one Python package for this chat's commands (`build/venv`, which `python3` then runs
+    /// in): the workspace's own `install_package`. A workspace that cannot says so.
+    fn install(&self, package: &str, cancel: Option<&Self::Cancel>, timeout: f64) -> Result<Value, ChatError> {
+        let _ = (cancel, timeout);
+        Ok(json!({"ok": false, "reason": "install_unavailable", "package": package,
+                  "detail": "packages cannot be installed for this chat's commands"}))
+    }
 }
 
 /// The host's workspace (S2). Its `run_command` needs `&mut`, so it sits behind a lock.
@@ -43,6 +50,64 @@ impl CommandWorkspace for std::sync::Mutex<earendel_sandbox::Workspace> {
                 other => ChatError::Value(other.to_string()),
             })
     }
+
+    /// At the open level (the person's Settings, the default) the plain commands a person would type,
+    /// with the network; at a fenced level `install_package` ([`install_for_level`]).
+    fn install(&self, package: &str, cancel: Option<&Self::Cancel>, timeout: f64) -> Result<Value, ChatError> {
+        let mut workspace = self.lock().unwrap_or_else(|e| e.into_inner());
+        let level = earendel_sandbox::terminal::Terminal::of_setting(&crate::arc_settings::ArcSettings::current().terminal_level);
+        let python = workspace.prerequisites().tools.python;
+        let failed = std::cell::RefCell::new(None);
+        let ws = std::cell::RefCell::new(&mut *workspace);
+        let result = install_for_level(
+            level,
+            &python,
+            package,
+            &mut |line: &str| match ws.borrow_mut().run_shell_open(Some(line), cancel, timeout, &earendel_sandbox::runs::Input::None) {
+                Ok(report) => (report.ok, format!("{}\n{}", report.stdout, report.stderr)),
+                Err(error) => (false, error.to_string()),
+            },
+            &mut || match ws.borrow_mut().install_offline(package, "pip", cancel, timeout) {
+                Ok(answer) => answer,
+                Err(error) => {
+                    *failed.borrow_mut() = Some(error);
+                    json!({"ok": false})
+                }
+            },
+        );
+        match failed.into_inner() {
+            Some(earendel_sandbox::workspace::Error::Os(errno)) => Err(ChatError::Os(format!("[Errno {errno}]"))),
+            Some(other) => Err(ChatError::Value(other.to_string())),
+            None => Ok(result),
+        }
+    }
+}
+
+/// How a chat command's missing package is installed at `level`. Open (the default, founder 2026-11-30):
+/// a venv for this chat's commands made with the Python they run (`python`, so `python3` then runs in
+/// it) and plain `pip install`, as in the person's Terminal; the fenced installer (`fenced`: the local
+/// package copy) only when pip failed for lack of network. A fenced level: `fenced` alone.
+/// `run(line)` runs a shell line in the chat's folder and answers (ok, output).
+pub fn install_for_level(
+    level: earendel_sandbox::terminal::Terminal,
+    python: &str,
+    package: &str,
+    run: &mut dyn FnMut(&str) -> (bool, String),
+    fenced: &mut dyn FnMut() -> Value,
+) -> Value {
+    if level != earendel_sandbox::terminal::Terminal::Open {
+        return fenced();
+    }
+    let line = format!("{} -m venv build/venv && build/venv/bin/python -m pip install {}", pycompat::shlex::quote(python), pycompat::shlex::quote(package));
+    let (ok, output) = run(&line);
+    if ok {
+        return json!({"ok": true, "package": package, "command": line});
+    }
+    let offline = ["NewConnectionError", "Failed to establish a new connection", "nodename nor servname", "Temporary failure in name resolution", "Network is unreachable", "No route to host"];
+    if offline.iter().any(|sign| output.contains(sign)) {
+        return fenced();
+    }
+    json!({"ok": false, "package": package, "command": line, "reason": "pip_failed", "output": pycompat::text::tail(&output, 1500)})
 }
 
 /// `read_outputs` limits (module constants; tests patch `MAX_TOTAL_OUTPUT_BYTES`).
@@ -339,6 +404,11 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
     /// on out/ itself, and must be a regular file with one link and within the size limit.
     pub fn read_outputs(&self, limits: Limits) -> Result<Vec<(String, Vec<u8>)>, ChatError> {
         read_outputs(&self.outputs, limits)
+    }
+
+    /// Install `package` for this chat's commands ([`CommandWorkspace::install`]).
+    pub fn install(&self, package: &str, cancel: Option<&W::Cancel>, timeout: f64) -> Result<Value, ChatError> {
+        self.workspace.install(package, cancel, timeout)
     }
 
     /// `await sandbox.run(command, cancel_event, timeout)`.

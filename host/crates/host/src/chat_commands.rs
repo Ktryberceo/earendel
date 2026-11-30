@@ -796,9 +796,35 @@ where
         if truthy(&turn.get("cancelled")?) {
             return Err(ChatError::Cancelled);
         }
+        let ran_and_failed = |r: &Value| !truthy(get(r, "ok")) && !truthy(get(r, "timed_out")) && !truthy(get(r, "reason"));
+        // A command that failed on a module it could not import gets it installed for this chat's
+        // commands (build/venv and pip, as a job installs a package) and runs again; the person reads
+        // what is installed (live test 2026-11-30, item 8: `import matplotlib` failed and the turn ended).
+        let mut installed: Vec<String> = Vec::new();
+        let mut not_installed: Option<String> = None;
+        while ran_and_failed(&result) && installed.len() < 3 {
+            let Some(module) = missing_module(&str_field(&result, "stderr")?) else { break };
+            let package = package_of(&module);
+            if installed.contains(&package) {
+                break;
+            }
+            progress(lp, turn, &trf!("Comando: installo {} per i comandi di questa chat.", package))?;
+            checkpoint()?;
+            let done = sandbox.install(&package, Some(&event), COMMAND_TIMEOUT_S)?;
+            checkpoint()?;
+            if !truthy(get(&done, "ok")) {
+                not_installed = Some(trf!("manca {} e non ho potuto installarlo su questo Mac", package));
+                break;
+            }
+            installed.push(package);
+            (result, outputs) = sandbox.run(command, Some(&event), COMMAND_TIMEOUT_S, limits)?;
+            checkpoint()?;
+            if truthy(&turn.get("cancelled")?) {
+                return Err(ChatError::Cancelled);
+            }
+        }
         // A command that ran and failed may have read a table written the European way: it runs
         // once more on plain copies (live final7: csv.DictReader + float() on ";" and "87,45").
-        let ran_and_failed = |r: &Value| !truthy(get(r, "ok")) && !truthy(get(r, "timed_out")) && !truthy(get(r, "reason"));
         let plain: Vec<(String, Option<String>)> =
             attached.iter().map(|(name, data)| (name.clone(), std::str::from_utf8(data).ok().and_then(plain_table))).collect();
         let mut copied: Vec<String> = Vec::new();
@@ -836,6 +862,9 @@ where
         }
         let mut reply = describe(command, &result, &cards, monotonic() - started)?;
         reply.push_str(&copies_note(&changed));
+        if !installed.is_empty() {
+            reply.push_str(&trf!("\n\nHo installato {} per i comandi di questa chat.", installed.join(", ")));
+        }
         let mut answered = truthy(get(&result, "ok"));
         if answered && !copied.is_empty() {
             reply.push_str(&trf!(
@@ -848,7 +877,20 @@ where
         // command that exited 2, and nothing said to the question).
         let texts: Vec<(String, String)> =
             attached.iter().filter_map(|(name, data)| Some((name.clone(), String::from_utf8(data.clone()).ok()?))).collect();
-        if !answered && !truthy(get(&result, "ok")) {
+        // A picture, a chart, a sound or a video asked for and not made: one plain sentence first says
+        // what is missing; a text answer in its place is not the file (live test 2026-11-30, item 8).
+        let question = get(get(body, "user_message"), "content").as_str().unwrap_or("").to_string();
+        let media = asks_for_media(&question);
+        if media && cards.is_empty() {
+            let why = match &not_installed {
+                Some(line) => line.clone(),
+                None if !truthy(get(&result, "ok")) => tr("il comando non è riuscito").to_string(),
+                None => tr("il comando non ha scritto nessun file in out/").to_string(),
+            };
+            reply = format!("{}\n\n{reply}", trf!("Non ho creato il file che hai chiesto: {}.", why));
+            answered = false;
+        }
+        if !answered && !media && !truthy(get(&result, "ok")) {
             progress(lp, turn, if texts.is_empty() { tr("Il comando non è riuscito: rispondo qui.") } else { tr("Il comando non è riuscito: leggo i file e rispondo qui.") })?;
             let question = get(get(body, "user_message"), "content").as_str().unwrap_or("").to_string();
             if let Some(answer) = lp.answer_from_files(&question, body, &texts)?.filter(|a| !text::strip(a).is_empty()) {
@@ -922,6 +964,42 @@ where
     // finally:
     lp.remember(turn)?;
     handled
+}
+
+/// The module a Python run could not import (`ModuleNotFoundError: No module named 'x.y'` → `x`).
+pub fn missing_module(stderr: &str) -> Option<String> {
+    let rest = stderr.rsplit("No module named ").next().filter(|_| stderr.contains("No module named "))?;
+    let name: String = rest.trim_start_matches(['\'', '"']).chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.').collect();
+    let top = name.split('.').next().unwrap_or("").to_string();
+    (!top.is_empty()).then_some(top)
+}
+
+/// The package that provides an importable module, where its install name differs.
+pub fn package_of(module: &str) -> String {
+    match module {
+        "PIL" => "pillow",
+        "cv2" => "opencv-python",
+        "sklearn" => "scikit-learn",
+        "yaml" => "pyyaml",
+        "bs4" => "beautifulsoup4",
+        "skimage" => "scikit-image",
+        "docx" => "python-docx",
+        "pptx" => "python-pptx",
+        other => other,
+    }
+    .to_string()
+}
+
+/// Words of a request for a picture, a chart, a sound or a video: a file the person expects back.
+const MEDIA_WORDS: [&str; 30] = [
+    "image", "images", "immagine", "immagini", "picture", "foto", "photo", "jpeg", "jpg", "png", "gif", "svg", "webp", "chart",
+    "grafico", "graph", "plot", "istogramma", "histogram", "audio", "sound", "suono", "mp3", "wav", "video", "mp4", "mov",
+    "animation", "animazione", "animated",
+];
+
+/// The request asks for an image, a chart, a GIF, a sound or a video.
+pub fn asks_for_media(text: &str) -> bool {
+    text::lower(text).split(|c: char| !c.is_alphanumeric()).any(|w| MEDIA_WORDS.contains(&w))
 }
 
 /// The delivered program the task loop found for this chat, if it is a folder of `projects` of the

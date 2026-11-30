@@ -1979,15 +1979,47 @@ const SWAP_SLOWDOWN: u64 = 10;
 /// memory, [`loading_now`]): a load is never cut by the load timeout (9ce7cd04).
 fn silence(inner: &Arc<Inner>, id: &str) -> http::Silence {
     let (inner2, id2) = (inner.clone(), id.to_string());
+    let (inner3, id3) = (inner.clone(), id.to_string());
     http::Silence {
         first: inner.cfg.load_timeout + inner.cfg.silence_between,
         between: inner.cfg.silence_between,
-        queued: Some(Box::new(move || {
-            (!inner2.cfg.slots.as_ref().is_some_and(|c| c.slots(&id2) == 1)
-                && inner2.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id2).is_some_and(|k| k.inflight > 1))
-                || loading_now(&inner2).contains(&id2)
-        })),
+        queued: Some(Box::new(move || waiting_its_turn(&inner2, &id2))),
+        alive: Some(Box::new(move || server_alive(&inner3, &id3))),
+        probe_every: inner.cfg.heartbeat,
     }
+}
+
+/// The request waits behind the model's other requests in flight, or for its load.
+fn waiting_its_turn(inner: &Inner, id: &str) -> bool {
+    (!inner.cfg.slots.as_ref().is_some_and(|c| c.slots(id) == 1)
+        && inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|k| k.inflight > 1))
+        || loading_now(inner).contains(&id.to_string())
+}
+
+/// Whether the model's server is alive while it sends nothing (live test 2026-11-30, item 9: Inkling 2
+/// Mini wrote 3,863 tokens of a whole answer with nothing streamed, and was stopped and unloaded as
+/// silent). Alive: a slot processing (whatever its counters say: reasoning, one long prompt batch), a
+/// request waiting its turn or a load, or a /slots that cannot be read (busy restoring a slot, another
+/// shape) while /health answers. Dead: the router cannot reach the model's process, /slots unreadable
+/// and /health not answering, or /slots showing nothing processing.
+fn server_alive(inner: &Inner, id: &str) -> bool {
+    if waiting_its_turn(inner, id) {
+        return true;
+    }
+    if let Ok(answer) = router_call(inner, "GET", &format!("/slots?model={id}"), None, Some(Duration::from_secs(10))) {
+        let status = answer.status;
+        if let Ok(body) = answer.read_all() {
+            if status == 200 {
+                if let Some(all) = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v.as_array().cloned()).filter(|all| all.iter().any(|s| s["is_processing"].is_boolean())) {
+                    return all.iter().any(|s| s["is_processing"] == true);
+                }
+            }
+            if child_gone(status, &body) {
+                return false;
+            }
+        }
+    }
+    router_call(inner, "GET", &format!("/health?model={id}"), None, Some(Duration::from_secs(10))).is_ok_and(|r| r.status == 200)
 }
 
 fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
