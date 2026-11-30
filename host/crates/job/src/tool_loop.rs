@@ -5788,7 +5788,11 @@ impl Job {
         self.phase(h, earendel_i18n::tr("Progetto: preparo il brief della richiesta.")).await?;
         let generator = BriefGenerator { job: self, h };
         let briefing = monotonic();
+        // The brief's reasoning streams to the live view as Arc's turns do: the person sees the model
+        // think from the first seconds (founder, 2026-11-30: 1 min 16 s of an empty message).
+        self.st().live_active = h.live_sink.is_some();
         let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
+        self.st().live_active = false;
         let (brief, metrics) = match outcome {
             Ok(pair) => pair,
             Err(error) if error.is("ValueError") || error.is("OSError") => {

@@ -619,6 +619,47 @@ fn a_new_request_for_a_media_file_starts_without_a_brief() {
     }
 }
 
+/// The brief's model call streams to the live view like Arc's turns (founder, 2026-11-30: 1 min 16 s
+/// of «preparing the tools» showed nothing in the message while the model's reasoning grew to 7 KB in
+/// the engine's counters, because the live sink was turned on only at Arc's first turn).
+struct BriefScope {
+    live: Mutex<Vec<bool>>,
+}
+
+impl Callable for BriefScope {
+    fn identity(&self) -> u64 {
+        self as *const BriefScope as u64
+    }
+    fn call<'a>(&'a self, _args: Vec<Value>, _kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            self.live.lock().unwrap().push(scope.live);
+            Err(JobError::value("brief_failed"))
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+#[test]
+fn the_brief_streams_its_reasoning_to_the_live_view() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let briefer = BriefScope { live: Mutex::default() };
+    let sink = Script::new(vec![]);
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.briefer = Some(&briefer);
+    h.live_sink = Some(&sink);
+    let mut c = contract("python");
+    c["request"] = json!("Write a tool that reads a single Python file and reports errors.");
+    let attrs = ClassAttrs { brief_first: true, ..ClassAttrs::default() };
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    assert_eq!(*briefer.live.lock().unwrap(), vec![true], "the brief's call is live");
+}
+
 /// Live test 2026-11-30, jobs 23c, 25c, 26c and c9c: a change to a project made from a one-file or a
 /// picture request spent 112-297 s on a brief before Arc's first turn (295 s for «Make it a line chart
 /// instead»), and Arc then read the same files itself. A continued request of that kind starts at once;
