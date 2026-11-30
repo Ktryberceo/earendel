@@ -466,6 +466,7 @@ def run_case(client, case, lang, folder, prefix, model):
         if "change_" + lang in case:
             stages.append(("change", case["change_" + lang]))
         minor = []
+        entry["findings"] = minor
         for stage, text in stages:
             out = folder / stage
             out.mkdir(parents=True)
@@ -474,6 +475,8 @@ def run_case(client, case, lang, folder, prefix, model):
             cid, message = client.turn(slug, text, files if stage == "initial" else [], model, row, cid)
             entry.update({k: row[k] for k in ("route", "seconds_to_first_word", "minutes", "chat")})
             (out / "answer.md").write_text(row["answer"])
+            if row["route"] == "develop":
+                minor.extend(answer_shape(row["answer"], lang))
             downloads, project = client.download(cid, message, out, slug)
             entry["files"].extend(str(f.relative_to(folder)) for f in downloads)
             if stage == "change":
@@ -486,8 +489,6 @@ def run_case(client, case, lang, folder, prefix, model):
             row["evidence"] = check_delivery(case, row, out, downloads)
             entry["evidence"][stage] = row["evidence"]
             require(row["route"] in case["route"], f"Expected {case['route']}, observed {row['route']}")
-            if row["route"] == "develop":
-                minor.extend(answer_shape(row["answer"], lang))
         entry.update(status="MINOR" if minor else "PASS", findings=minor)
     except Exception as exc:
         entry["error"] = f"{type(exc).__name__}: {exc}"

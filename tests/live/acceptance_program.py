@@ -1,5 +1,6 @@
 """Exercise the delivered project's own tests and documented command in a private copy."""
 
+import http.client
 import json
 import os
 import re
@@ -50,7 +51,6 @@ def exercise(kind, project, answer, expect, run_dir):
     fixtures.mkdir()
     sample = fixtures / "sample.txt"
     sample.write_text("one two three\n")
-    args = usage(answer, folder)
     env = {
         k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "RUSTUP_HOME", "CARGO_HOME")
     }
@@ -113,8 +113,14 @@ def exercise(kind, project, answer, expect, run_dir):
     )
     sandbox = ["/usr/bin/sandbox-exec", "-p", policy]
 
-    def run(argv):
-        result = subprocess.run([*sandbox, *argv], cwd=folder, env=env, capture_output=True, text=True)
+    def run(argv, install=False):
+        command = [*sandbox, *argv]
+        if install:
+            # Installation has network access; scripts and project tests only have loopback.
+            command[2] = policy.replace("(deny network*)", "")
+        result = subprocess.run(
+            command, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True
+        )
         require(
             result.returncode == 0, f"{argv!r} exited {result.returncode}: {result.stdout}{result.stderr}"
         )
@@ -124,31 +130,43 @@ def exercise(kind, project, answer, expect, run_dir):
         tests = run(["cargo", "test", "--offline"])
         require(re.search(r"[1-9]\d* passed", tests), "No passing Rust test")
     elif kind == "node":
-        # Install pinned dependencies in the disposable copy. Ignore lifecycle scripts.
         if not (folder / "node_modules").is_dir():
-            deps = [
-                "npm",
-                "ci" if (folder / "package-lock.json").exists() else "install",
-                "--ignore-scripts",
-                "--no-audit",
-                "--no-fund",
-                "--registry=https://registry.npmjs.org",
-            ]
-            # Only npm's install step can fetch dependencies. The test/usage processes stay local.
-            install_policy = policy.replace("(deny network*)", "")
-            result = subprocess.run(
-                ["/usr/bin/sandbox-exec", "-p", install_policy, *deps],
-                cwd=folder,
-                env=env,
-                capture_output=True,
-                text=True,
+            run(
+                [
+                    "npm",
+                    "ci" if (folder / "package-lock.json").exists() else "install",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                    "--registry=https://registry.npmjs.org",
+                ],
+                install=True,
             )
-            require(result.returncode == 0, f"npm dependency installation failed: {result.stderr}")
         tests = run(["npm", "test"])
         require(re.search(r"\d+ pass|pass(?:ed)?\s+[1-9]|PASS\s", tests, re.I), "No passing Node test")
     else:
+        if (folder / "requirements.txt").is_file():
+            deps = fixtures / "python-dependencies"
+            env.update(UV_CACHE_DIR=str(fixtures / "uv-cache"), PYTHONPATH=str(deps))
+            run(
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    sys.executable,
+                    "--target",
+                    str(deps),
+                    "--only-binary",
+                    ":all:",
+                    "-r",
+                    "requirements.txt",
+                ],
+                install=True,
+            )
         tests = run([sys.executable, "-m", "pytest", "-q"])
         require(re.search(r"[1-9]\d* passed", tests), "No passing Python test")
+    args = usage(answer, folder)
     for i, a in enumerate(args):
         if a.startswith(("<", "[")) or a.upper() in {"FILE", "PATH", "FOLDER", "WIDTH", "HEIGHT"}:
             if "width" in a.lower() or "height" in a.lower() or expect.get("input") == "dimensions":
@@ -170,24 +188,45 @@ def exercise(kind, project, answer, expect, run_dir):
                 [*sandbox, *args], cwd=folder, env=env, stdout=log, stderr=log, start_new_session=True
             )
             try:
-                # Service verification needs positive evidence of a listener. Leave the
-                # model job unbounded; a healthy foreground service is expected to stay up.
-                for _ in range(200):
+                started = time.monotonic()
+                next_notice = 15
+                while True:
                     require(proc.poll() is None, f"Service exited {proc.returncode}")
-                    try:
-                        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    # A documented service may hardcode a port. Only probe a socket actually
+                    # owned by this process group, never an unrelated daemon already on the Mac.
+                    processes = subprocess.check_output(["ps", "-axo", "pid=,pgid="], text=True)
+                    group = [
+                        pid
+                        for pid, pgid in (line.split() for line in processes.splitlines())
+                        if pgid == str(proc.pid)
+                    ]
+                    if group:
+                        listeners = subprocess.run(
+                            ["lsof", "-nP", "-a", "-p", ",".join(group), "-iTCP", "-sTCP:LISTEN", "-Fn"],
+                            capture_output=True,
+                            text=True,
+                        )
+                        match = re.search(r"(?m)^n(?:127\.0\.0\.1|\*|\[::1\]):(\d+)$", listeners.stdout)
+                        if match:
+                            conn = http.client.HTTPConnection("127.0.0.1", int(match[1]))
+                            try:
+                                conn.request("GET", "/")
+                                status = conn.getresponse().status
+                            finally:
+                                conn.close()
                             break
-                    except OSError:
-                        time.sleep(0.1)
-                else:
-                    raise ValueError(f"Documented command did not listen on PORT {port}")
+                    elapsed = time.monotonic() - started
+                    if elapsed >= next_notice:
+                        print(f"Waiting for documented service · {int(elapsed)}s", flush=True)
+                        next_notice = elapsed + 15
+                    time.sleep(0.15)
             finally:
                 import signal
 
                 if proc.poll() is None:
                     os.killpg(proc.pid, signal.SIGTERM)
                 proc.wait()
-        output = (fixtures / "service.log").read_text()
+        output = f"HTTP GET / returned {status}.\n" + (fixtures / "service.log").read_text()
     else:
         output = run(args)
     return {"tests": tests, "command": args, "output": output}
