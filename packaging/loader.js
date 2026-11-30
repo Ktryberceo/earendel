@@ -2918,6 +2918,13 @@
   function liveStatus(answer, chat) {
     var active = window.__earendelActiveStack;
     var data = active && active.chat === chat ? active.data : null;
+    // A marked <p> Open WebUI reused for the delivery may hold no lone <em> any more: unmark it first.
+    answer.querySelectorAll(".earendel-live-status").forEach(function (paragraph) {
+      var line = paragraph.children.length === 1 && paragraph.children[0].tagName === "EM" ? paragraph.children[0] : null;
+      if (line && paragraph.textContent.trim() === line.textContent.trim()) return;
+      paragraph.classList.remove("earendel-live-status");
+      paragraph.removeAttribute("data-earendel-status");
+    });
     answer.querySelectorAll("p > em:only-child").forEach(function (line) {
       var paragraph = line.parentElement;
       var text = line.textContent;

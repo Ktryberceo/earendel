@@ -104,6 +104,26 @@ test('the paragraph Open WebUI reuses for the delivery shows again', () => {
   assert.equal(hidden(status), false, 'an italic delivery line is not the status');
 });
 
+test('a reused paragraph that no longer holds a lone <em> shows again', () => {
+  const stack = {chat: 'chat-1', data: {active: true, step: 'Project: generating the changes', detail: LINE}};
+  // Open WebUI replaced the <em> with the delivery's plain words.
+  const plain = new El('p', {dir: 'auto'}, [textEl('em', LINE)]);
+  run(answerWith([plain]).root, stack);
+  assert.equal(hidden(plain), true);
+  plain.children = [];
+  plain.text = 'Open index.html in your browser: the tasks stay after a reload.';
+  run(answerWith([plain]).root, null);
+  assert.equal(hidden(plain), false, 'plain text, no <em>: shown');
+  // The same words in italics, now with more text after them in the same paragraph.
+  const mixed = new El('p', {dir: 'auto'}, [textEl('em', LINE)]);
+  run(answerWith([mixed]).root, stack);
+  assert.equal(hidden(mixed), true);
+  mixed.text = '';
+  mixed.appendChild(textEl('span', ' and then the delivery.'));
+  run(answerWith([mixed]).root, stack);
+  assert.equal(hidden(mixed), false, 'an <em> with other text beside it: shown');
+});
+
 test('an answer with activity keeps its history link, which the window receives', () => {
   const tool = new El('div', {id: 'm1-tc'});
   const {root, chat} = answerWith([tool, new El('p', {dir: 'auto'}, [textEl('em', LINE)])]);
