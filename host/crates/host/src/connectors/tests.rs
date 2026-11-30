@@ -766,6 +766,17 @@ done
 "#;
 
 #[test]
+fn a_stdio_server_that_stops_reading_cannot_block_a_tool_call() {
+    use super::mcp_client::{McpError, Wire};
+    let dir = Scratch::new("stalled-stdio");
+    let mut wire = StdioWire::spawn(Path::new("/bin/sleep"), &["3".into()], &[], &dir.0, Duration::from_millis(150)).unwrap();
+    let start = std::time::Instant::now();
+    let error = wire.exchange(&json!({"id":1, "payload":"x".repeat(1024 * 1024)}), true).unwrap_err();
+    assert!(matches!(error, McpError::Timeout), "{error}");
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
 fn a_stdio_server_gets_only_its_token_and_a_plain_environment() {
     let scratch = Scratch::new("stdio");
     let args = vec!["-c".to_string(), STDIO_SERVER.to_string()];
