@@ -4,7 +4,8 @@ import WebKit
 
 /// The Files panel's editor (founder, 2026-11-30): the selected text file in CodeMirror 6 (the editor
 /// of the chat's code blocks, Resources/code-editor, packaging/code-editor/build.sh), with line
-/// numbers, colours, find (⌘F), go to line (⌘L), folding, soft wrap (⌥Z) and save (⌘S or Save).
+/// numbers, colours, find (⌘F, ⌘G, ⇧⌘G), go to line (⌘L), folding, soft wrap (⌥⌘Z) and save (⌘S or Save).
+/// Find, go to line and wrap are also items of the Edit and View menus (EditorCommands).
 /// The rules are here, without WebKit, so ProjectPanelCheck runs them headless: what a file is
 /// (text, binary, too large, an image for Quick Look), where a save may write, what an edit does
 /// when the file is left or changes on disk, and the page's messages.
@@ -496,10 +497,72 @@ extension FileEditor {
     }
 }
 
+// MARK: - The menus' commands
+
+/// The editor's items in the app's menus (installMenus builds them here, so the checks press the same
+/// items): Edit › Trova…, Trova successivo, Trova precedente, Vai alla riga…; View › A capo automatico.
+/// Their keys are AppShortcuts' (remappable). They act on the editor while it or the rest of the
+/// Files panel has the focus, and are off elsewhere (the chat keeps its keys). Their target finds the
+/// editor from the window the key was pressed in, so they work whether or not the window is key
+/// (a key sent to Earendel in the background reaches the menu before the page).
+enum EditorCommands {
+    /// The wrap key as the tooltip shows it ("" when turned off); the window sets it from AppShortcuts
+    /// whenever the menus take their keys.
+    static var wrapKeys = "⌥⌘Z"
+
+    static func editItems() -> [NSMenuItem] {
+        [item(L("Trova…"), #selector(CodeEditorView.findInFile(_:)), "f", [.command], "find"),
+         item(L("Trova successivo"), #selector(CodeEditorView.findNextInFile(_:)), "g", [.command], "findNext"),
+         item(L("Trova precedente"), #selector(CodeEditorView.findPreviousInFile(_:)), "G", [.command], "findPrevious"),
+         item(L("Vai alla riga…"), #selector(CodeEditorView.goToLineInFile(_:)), "l", [.command], "goToLine")]
+    }
+
+    static func wrapItem() -> NSMenuItem {
+        item(L("A capo automatico"), #selector(CodeEditorView.toggleLineWrap(_:)), "z", [.command, .option], "toggleWrap")
+    }
+
+    /// The items' target.
+    static let router = Router()
+
+    final class Router: NSObject, NSMenuItemValidation {
+        @objc func findInFile(_ sender: Any?) { editor()?.findInFile(sender) }
+        @objc func findNextInFile(_ sender: Any?) { editor()?.findNextInFile(sender) }
+        @objc func findPreviousInFile(_ sender: Any?) { editor()?.findPreviousInFile(sender) }
+        @objc func goToLineInFile(_ sender: Any?) { editor()?.goToLineInFile(sender) }
+        @objc func toggleLineWrap(_ sender: Any?) { editor()?.toggleLineWrap(sender) }
+
+        func validateMenuItem(_ item: NSMenuItem) -> Bool { editor()?.validateMenuItem(item) ?? false }
+
+        /// The editor with the focus (its page, or the Files panel around it) in the window of the key
+        /// being pressed, else of the key, main or front window.
+        func editor() -> CodeEditorView? {
+            let windows = [NSApp.currentEvent?.window, NSApp.keyWindow, NSApp.mainWindow, NSApp.orderedWindows.first]
+            for window in windows.compactMap({ $0 }) {
+                var responder = window.firstResponder
+                while let current = responder {
+                    if let editor = current as? CodeEditorView ?? current.supplementalTarget(forAction: #selector(findInFile(_:)), sender: nil) as? CodeEditorView {
+                        return editor.showsFile ? editor : nil
+                    }
+                    responder = current.nextResponder
+                }
+            }
+            return nil
+        }
+    }
+
+    private static func item(_ title: String, _ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags, _ id: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = router
+        item.keyEquivalentModifierMask = modifiers
+        item.identifier = NSUserInterfaceItemIdentifier(id)
+        return item
+    }
+}
+
 // MARK: - The view
 
 /// The editor's bar (file name with the unsaved dot, the read-only line, wrap, Save) over the page.
-final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
+final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate, NSMenuItemValidation {
     static let messageName = "earendelEditor"
     let name = NSTextField(labelWithString: "")
     let status = NSTextField(wrappingLabelWithString: "")
@@ -532,7 +595,6 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         wrapButton.setButtonType(.pushOnPushOff)
         wrapButton.isBordered = false
         wrapButton.imagePosition = .imageOnly
-        wrapButton.toolTip = L("A capo automatico (⌥Z)")
         wrapButton.setAccessibilityLabel(L("A capo automatico"))
         wrapButton.target = self
         wrapButton.action = #selector(wrapPressed(_:))
@@ -594,6 +656,7 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
         status.textColor = editor.problem != nil && !editor.arcWorking ? .systemRed : .secondaryLabelColor
         saveButton.isEnabled = editor.file != nil && editor.dirty && !editor.locked
         wrapButton.state = editor.wrap ? .on : .off
+        wrapButton.toolTip = EditorCommands.wrapKeys.isEmpty ? L("A capo automatico") : L("A capo automatico") + " (" + EditorCommands.wrapKeys + ")"
         wrapButton.contentTintColor = editor.wrap ? EarendelPalette.accent : SidebarPalette.quiet
     }
 
@@ -657,6 +720,24 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate {
     }
 
     func find() { run("EarendelEditor.find()") }
+
+    // MARK: Edit and View menu commands (EditorCommands.Router calls them)
+
+    @objc func findInFile(_ sender: Any?) { focusPage(); find() }
+    @objc func findNextInFile(_ sender: Any?) { focusPage(); run("EarendelEditor.findNext()") }
+    @objc func findPreviousInFile(_ sender: Any?) { focusPage(); run("EarendelEditor.findPrevious()") }
+    @objc func goToLineInFile(_ sender: Any?) { focusPage(); run("EarendelEditor.gotoLine()") }
+    @objc func toggleLineWrap(_ sender: Any?) { editor.wrap.toggle(); describe() }
+
+    /// A file is in the editor and shown.
+    var showsFile: Bool { editor.file != nil && !isHiddenOrHasHiddenAncestor }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleLineWrap(_:)) { item.state = editor.wrap ? .on : .off }
+        return showsFile
+    }
+
+    private func focusPage() { if let web, window?.firstResponder !== web { window?.makeFirstResponder(web) } }
 
     // MARK: Appearance
 

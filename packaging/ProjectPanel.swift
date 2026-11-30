@@ -400,6 +400,13 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         previewEmpty.isHidden = !(file == nil || kind == .binary || kind == .tooLarge || (kind == .quickLook && preview == nil))
     }
 
+    /// Edit › Trova…, Trova successivo/precedente, Vai alla riga… and View › A capo automatico with the
+    /// focus on the tree or the filter: the open file's editor answers them (EditorCommands.Router).
+    override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+        if action == #selector(CodeEditorView.findInFile(_:)) { return editor }
+        return super.supplementalTarget(forAction: action, sender: sender)
+    }
+
     /// Before the open file leaves (another file, the Files tab closing): an edit is saved,
     /// dropped or (Cancel) kept, and `proceed` runs only when the file may leave.
     func confirmLeave(_ proceed: @escaping () -> Void) {

@@ -24,11 +24,11 @@ class ProjectPanel(unittest.TestCase):
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift', 'Avatars.swift',
                     'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift',
                     'TerminalPage.swift', 'MemoryPage.swift', 'ArcSettings.swift', 'DeveloperWindow.swift', 'VerificationWindow.swift', 'UndoJob.swift',
-                    'EngineAddress.swift', 'ChatPanelHost.swift', *NEW, 'L10n.swift', 'ProjectPanelCheck.swift')]
+                    'EngineAddress.swift', 'ChatPanelHost.swift', *NEW, 'QuickEntry.swift', 'AppShortcuts.swift', 'L10n.swift', 'ProjectPanelCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'project-panel-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary),
-                                    *sources, '-framework', 'Cocoa', '-framework', 'WebKit'],
+                                    *sources, '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'Carbon'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
             # Run the released page action and its window-header wrapper in the panel's fake chat.

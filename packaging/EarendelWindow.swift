@@ -174,6 +174,9 @@ private func installMenus() {
     edit.items.last?.identifier = NSUserInterfaceItemIdentifier("paste")
     edit.addItem(withTitle: L("Seleziona tutto"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     edit.items.last?.identifier = NSUserInterfaceItemIdentifier("selectAll")
+    // The Files editor's find and go to line (CodeEditor.swift); off while the editor has no focus.
+    edit.addItem(NSMenuItem.separator())
+    EditorCommands.editItems().forEach(edit.addItem)
     editItem.submenu = edit
 
     let viewItem = NSMenuItem()
@@ -244,6 +247,8 @@ private func installMenus() {
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("zoomReset")
     view.addItem(NSMenuItem.separator())
     view.addItem(withTitle: L("Usa la barra laterale di Open WebUI"), action: #selector(ChatWindow.toggleWebSidebar(_:)), keyEquivalent: "").target = target
+    view.addItem(NSMenuItem.separator())
+    view.addItem(EditorCommands.wrapItem())
     viewItem.submenu = view
 
     // Finestra and Aiuto, as every Mac app has them (final26); macOS lists the open windows in
@@ -271,6 +276,7 @@ private func installMenus() {
 
     // Impostazioni › Scorciatoie: the person's keys in place of the defaults above.
     AppShortcuts.apply(to: main)
+    EditorCommands.wrapKeys = AppShortcuts.keycaps("toggleWrap").joined()
     NSApp.mainMenu = main
 }
 
@@ -483,6 +489,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         }
         settings.onShortcutsChanged = { [weak self] in
             AppShortcuts.apply(to: NSApp.mainMenu)
+            EditorCommands.wrapKeys = AppShortcuts.keycaps("toggleWrap").joined()
+            self?.rightColumn.editor.describe()
             self?.showShortcutKeys()
         }
         settings.onVoiceChanged = { [weak self] in self?.webView?.evaluateJavaScript(VoiceSettings.chatScript()) }

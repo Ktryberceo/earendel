@@ -20,9 +20,15 @@ function classOf(text, name, word) {
 }
 
 test('the bundle loads without a DOM and offers its API', () => {
-  for (const name of ['open', 'replace', 'text', 'setReadOnly', 'setWrap', 'theme', 'markSaved', 'find', 'gotoLine', 'tokens', 'languageOf']) {
+  for (const name of ['open', 'replace', 'text', 'setReadOnly', 'setWrap', 'theme', 'markSaved', 'find', 'findNext', 'findPrevious',
+                      'gotoLine', 'tokens', 'languageOf']) {
     assert.equal(typeof editor[name], 'function', name);
   }
+});
+
+test('no ⌥-letter key in the page: on macOS CodeMirror never runs one (⌥Z typed «Ω»); wrap is View › ⌥⌘Z', () => {
+  const page = fs.readFileSync('packaging/code-editor/editor.src.js', 'utf8');
+  assert.doesNotMatch(page, /key: 'Alt-[a-z]'/);
 });
 
 test('Swift, Python and JSON: keyword, string and comment each coloured', () => {

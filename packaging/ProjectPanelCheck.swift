@@ -44,6 +44,7 @@ enum ProjectPanelCheck {
         tabDot()
         editorPanel(folder)
         chatSwitch(folder)
+        editorKeys(folder)
         dock(folder)
         limits()
         print("PASS")
@@ -721,6 +722,161 @@ enum ProjectPanelCheck {
         expect(sheet.buttons.map(\.title) == [L("Salva"), L("Non salvare"), L("Annulla")] && sheet.messageText.contains("merge_pdf.py")
                && FileEditor.leaveChoice(.alertFirstButtonReturn) == .save && FileEditor.leaveChoice(.alertSecondButtonReturn) == .discard
                && FileEditor.leaveChoice(.alertThirdButtonReturn) == .cancel, "the sheet's buttons")
+        withExtendedLifetime(window) {}
+    }
+
+    /// Key events posted to the queue as the keyboard sends them, and run through the app's own path
+    /// (NSApp.sendEvent, the local monitors) for `seconds`.
+    static func press(_ window: NSWindow, _ code: UInt16, _ characters: String, _ plain: String, _ flags: NSEvent.ModifierFlags) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, characters: characters,
+                                         charactersIgnoringModifiers: plain, isARepeat: false, keyCode: code)!
+            NSApp.postEvent(event, atStart: false)
+            let end = Date().addingTimeInterval(0.35)
+            while Date() < end {
+                if let next = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) { NSApp.sendEvent(next) }
+            }
+        }
+    }
+
+    /// The Files editor in a window beside a chat page, the app's Edit and View items (EditorCommands,
+    /// with AppShortcuts' keys) and its menu-first monitor; real key events on the real editor page.
+    /// Tester 2026-11-30 (C3): ⌘F and ⌘L showed nothing, ⌥Z typed «Ω» into the file instead of
+    /// wrapping (CodeMirror never runs an ⌥-letter binding on macOS), and the Edit menu had no Find.
+    static func editorKeys(_ folder: URL) {
+        let main = NSMenu()
+        let editItem = NSMenuItem(), viewItem = NSMenuItem()
+        main.addItem(editItem)
+        main.addItem(viewItem)
+        let edit = NSMenu(title: "Modifica"), viewMenu = NSMenu(title: "Vista")
+        editItem.submenu = edit
+        viewItem.submenu = viewMenu
+        edit.addItem(withTitle: "Annulla", action: Selector(("undo:")), keyEquivalent: "z").identifier = NSUserInterfaceItemIdentifier("undo")
+        EditorCommands.editItems().forEach(edit.addItem)  // as installMenus adds them
+        viewMenu.addItem(EditorCommands.wrapItem())
+        AppShortcuts.apply(to: main, UserDefaults(suiteName: "earendel-panel-check-\(getpid())")!)
+        let previousMenu = NSApp.mainMenu
+        NSApp.mainMenu = main
+        defer { NSApp.mainMenu = previousMenu }
+        func item(_ id: String) -> NSMenuItem? { (edit.items + viewMenu.items).first { $0.identifier?.rawValue == id } }
+        let keys = ["find", "findNext", "findPrevious", "goToLine", "toggleWrap"].map { id in
+            item(id).map { item in
+                let shift = item.keyEquivalentModifierMask.contains(.shift) || item.keyEquivalent != item.keyEquivalent.lowercased()
+                return [item.keyEquivalentModifierMask.contains(.option) ? "⌥" : "", shift ? "⇧" : "", item.keyEquivalentModifierMask.contains(.command) ? "⌘" : "", item.keyEquivalent.lowercased()].joined()
+            } ?? "-"
+        }
+        expect(keys == ["⌘f", "⌘g", "⇧⌘g", "⌘l", "⌥⌘z"], "Edit › Trova…, Trova successivo, Trova precedente, Vai alla riga…, View › A capo automatico with their keys: \(keys)")
+        expect(item("find")?.title == L("Trova…") && item("toggleWrap")?.title == L("A capo automatico"), "the items' titles")
+        expect(AppShortcuts.routedMenus(main).contains(viewMenu) && !AppShortcuts.routedMenus(main).contains(edit),
+               "View's wrap is taken before the page (it types nothing); Edit's find lets the page take ⌘F first")
+        let checkDefaults = UserDefaults(suiteName: "earendel-panel-check-\(getpid())")!
+        expect(AppShortcuts.duplicates(checkDefaults).isEmpty && ["find", "findNext", "findPrevious", "goToLine", "toggleWrap"].allSatisfy { AppShortcuts.item($0) != nil },
+               "the new keys are listed in Impostazioni › Scorciatoie and clash with none")
+
+        let project = folder.appendingPathComponent("progetto-tasti", isDirectory: true)
+        try! FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let file = project.appendingPathComponent("lungo.py")
+        let text = (1...30).map { "riga_\($0) = \($0)" }.joined(separator: "\n") + "\n" + String(repeating: "x = 1; ", count: 60) + "\n"
+        try! Data(text.utf8).write(to: file)
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1100, height: 500))
+        let chat = WKWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 500))
+        chat.loadHTMLString("<html><body contenteditable>chat<script>window.__keys=0;document.addEventListener('keydown',()=>window.__keys++,true)</script></body></html>", baseURL: nil)
+        let panel = ProjectPanelView(frame: .zero)
+        panel.translatesAutoresizingMaskIntoConstraints = true
+        panel.frame = NSRect(x: 300, y: 0, width: 800, height: 500)
+        root.addSubview(chat)
+        root.addSubview(panel)
+        let window = NSWindow(contentRect: root.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = root
+        // Key events go only to a window on screen: this one is ordered in fully transparent, without
+        // activating the check or taking the keyboard from the app in front.
+        NSApp.setActivationPolicy(.accessory)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        let monitor = AppShortcuts.routeMenuFirst(in: window, menus: { AppShortcuts.routedMenus(NSApp.mainMenu) }, focusIsWeb: { responder in
+            var view = responder as? NSView
+            while let current = view { if current is WKWebView { return true }; view = current.superview }
+            return false
+        })
+        defer { monitor.map(NSEvent.removeMonitor) }
+        panel.show(folder: project, name: "progetto-tasti")
+        panel.layoutSubtreeIfNeeded()
+        panel.outline.selectRowIndexes([rows(panel.outline).firstIndex(of: "lungo.py")!], byExtendingSelection: false)
+        let editor = panel.editor
+        func js(_ script: String) -> Any? {
+            var result: Any?
+            var done = false
+            editor.web!.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { value in
+                if case .success(let v) = value { result = v }
+                done = true
+            }
+            wait(10) { done }
+            return result
+        }
+        func count(_ selector: String) -> Int { js("return document.querySelectorAll('\(selector)').length") as? Int ?? -1 }
+        func wrapped() -> Bool { js("return document.querySelector('.cm-content').classList.contains('cm-lineWrapping')") as? Bool == true }
+        wait(20) { editor.isReady && count(".cm-line") >= 30 }
+        expect(editor.isReady && count(".cm-line") >= 30, "the editor page shows the file")
+        window.makeFirstResponder(editor.web)
+        _ = js("EarendelEditor.focus(); return 1")
+        press(window, 3, "f", "f", [.command])
+        wait(3) { count(".cm-search") == 1 }
+        expect(count(".cm-search") == 1, "⌘F in the editor opens the find bar")
+        press(window, 53, "\u{1b}", "\u{1b}", [])
+        wait(3) { count(".cm-search") == 0 }
+        _ = js("EarendelEditor.focus(); return 1")
+        press(window, 37, "l", "l", [.command])
+        wait(3) { count("input[name=line]") == 1 }
+        expect(count("input[name=line]") == 1, "⌘L in the editor opens go to line")
+        press(window, 53, "\u{1b}", "\u{1b}", [])
+        _ = js("EarendelEditor.focus(); return 1")
+        press(window, 6, "Ω", "z", [.command, .option])
+        wait(3) { wrapped() }
+        expect(wrapped() && editor.editor.wrap && js("return EarendelEditor.text()") as? String == text && !editor.editor.dirty,
+               "⌥⌘Z wraps the long line and types nothing into the file")
+        press(window, 6, "Ω", "z", [.command, .option])
+        wait(3) { !wrapped() }
+        expect(!wrapped() && !editor.editor.wrap, "⌥⌘Z again unwraps it")
+        // The items from the menu bar: validated and sent as AppKit does for a click on them.
+        func perform(_ id: String) -> Bool {
+            guard let item = item(id), let action = item.action, let target = item.target as? NSMenuItemValidation,
+                  target.validateMenuItem(item) else { return false }
+            return NSApp.sendAction(action, to: target, from: item)
+        }
+        expect(perform("toggleWrap"), "View › A capo automatico reaches the editor")
+        wait(3) { wrapped() }
+        expect(wrapped() && editor.editor.wrap && editor.wrapButton.state == .on && js("return EarendelEditor.text()") as? String == text,
+               "View › A capo automatico wraps the long line; the text is unchanged")
+        expect(perform("toggleWrap"), "again")
+        wait(3) { !wrapped() }
+        expect(!wrapped() && !editor.editor.wrap, "and unwraps it")
+        expect(perform("goToLine"), "Edit › Vai alla riga… reaches the editor")
+        wait(3) { count("input[name=line]") == 1 }
+        expect(count("input[name=line]") == 1, "Edit › Vai alla riga… opens go to line")
+        press(window, 53, "\u{1b}", "\u{1b}", [])
+        // From the file tree: the editor answers (the Files panel's supplemental target).
+        window.makeFirstResponder(panel.outline)
+        expect(perform("find"), "Edit › Trova… from the file tree reaches the editor")
+        wait(3) { count(".cm-search") == 1 }
+        expect(count(".cm-search") == 1, "Edit › Trova… from the file tree opens the editor's find bar")
+        _ = js("const i = document.querySelector('.cm-search input[name=search]'); i.value = 'riga_2'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); return 1")
+        func matchLine() -> Int { js("const s = document.querySelector('.cm-searchMatch-selected'); return s ? [...document.querySelectorAll('.cm-line')].indexOf(s.closest('.cm-line')) : -1") as? Int ?? -2 }
+        expect(perform("findNext"), "Edit › Trova successivo reaches the editor")
+        wait(1) { false }
+        let first = matchLine()
+        expect(perform("findNext"), "again")
+        wait(1) { false }
+        let second = matchLine()
+        expect(perform("findPrevious"), "Edit › Trova precedente reaches the editor")
+        wait(1) { false }
+        let back = matchLine()
+        expect(first == 1 && second == 19 && back == 1, "next and previous match move through «riga_2»: lines \(first) \(second) \(back)")
+        // Elsewhere (the chat page): the items are off and the chat keeps its own keys.
+        window.makeFirstResponder(chat)
+        expect(!perform("find") && !perform("toggleWrap"), "with the focus in the chat the editor's items are off")
         withExtendedLifetime(window) {}
     }
 

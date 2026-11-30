@@ -1284,3 +1284,9 @@ def h095(ctx):
     raise NotRun("needs the operator: edit a project file in Files, then switch chat by the sidebar, a session tab, ⌃Tab, ⌘N "
                  "and a link in the chat; Cancel stays (chat, tab, edit), Don't Save and Save go, and Files then shows the "
                  "new chat's project")
+
+
+@row("H-096", "Files: Edit › Find…, Find Next, Find Previous, Go to Line… and View › Wrap lines act on the editor")
+def h096(ctx):
+    raise NotRun("needs the operator: open a file in Files; press ⌘F, ⌘G, ⇧⌘G, ⌘L and ⌥⌘Z with the focus in the editor and "
+                 "in the tree, and pick the same items from the menu bar; with the focus in the chat they are greyed out")

@@ -2131,7 +2131,10 @@
 "Questo file non si può salvare da qui: è fuori dal progetto o è un collegamento." = "This file can’t be saved from here: it is outside the project or it is a link.";
 "Salvataggio non riuscito: %@" = "Couldn’t save: %@";
 "A capo automatico" = "Wrap lines";
-"A capo automatico (⌥Z)" = "Wrap lines (⌥Z)";
+"Trova…" = "Find…";
+"Trova successivo" = "Find Next";
+"Trova precedente" = "Find Previous";
+"Vai alla riga…" = "Go to Line…";
 "Salva il file (⌘S)" = "Save the file (⌘S)";
 "Editor del file" = "File editor";
 "Modifiche non salvate" = "Unsaved changes";

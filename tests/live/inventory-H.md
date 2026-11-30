@@ -18,7 +18,7 @@ Status rules: PASS / FAIL as usual; NOT_RUN «needs the operator» for a real vo
 write on a connected service; NOT_RUN «not exercised» when the model reached the goal without the row's tool
 (no verdict on the tool); BLOCKED when the suite could not drive the app.
 
-Rows needing the operator: H-031, H-032, H-033, H-034, H-049, H-062, H-095 (and H-030 outside a `--foreground` night run).
+Rows needing the operator: H-031, H-032, H-033, H-034, H-049, H-062, H-095, H-096 (and H-030 outside a `--foreground` night run).
 
 ## H.1 Tables (query_table)
 
@@ -115,3 +115,4 @@ Rows needing the operator: H-031, H-032, H-033, H-034, H-049, H-062, H-095 (and 
 | ID | Where | Control / feature | Action | Expected effect | Code |
 |---|---|---|---|---|---|
 | H-095 | Files › editor, then sidebar / session tab / ⌃Tab / ⌘N / a link in the chat | Switch chat with an unsaved file | Edit a file (● on Files), then switch chat each way; answer Cancel, then Don't Save, then Save | One sheet on Earendel's window «Save the changes to “name”?» [Save] [Don't Save] [Cancel]; Cancel keeps chat, tab and edit; after Don't Save or Save the chat changes and Files shows that chat's project (or its empty state), never the other file; Save wrote the file — **needs the operator** | packaging/EarendelWindow.swift (leaveShownChat); packaging/CodeEditor.swift (confirmSwitch) |
+| H-096 | Files › editor; menu bar | Edit › Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G, Go to Line… ⌘L; View › Wrap lines ⌥⌘Z | With the focus in the editor, then in the file tree, press each key and pick each item; then with the focus in the chat | Editor or tree: the find bar, the next and previous match, the go-to-line bar, the long line wrapped and unwrapped; no character typed into the file (⌥Z alone still types «Ω», as in any Mac editor). Chat: the five items greyed out — **needs the operator** | packaging/CodeEditor.swift (EditorCommands); packaging/AppShortcuts.swift |
