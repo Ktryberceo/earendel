@@ -2367,7 +2367,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
             // The cloud's copy: a fallback to the local model below starts from the request as sent.
             let mut sent = body.clone();
             if mode == Mode::Chat && answer_now(&mut sent, true) {
-                eprintln!("[earendel-engine] {MAX_TOOL_ROUNDS} tool rounds in this turn: {name} answers without another call");
+                eprintln!("[earendel-engine] {name} answers without another tool round");
             }
             cloud.start(&name, &sent, mode)
         }
@@ -2387,9 +2387,9 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
     }
 }
 
-/// Tool rounds the model may make in one turn before it must answer (Open WebUI stops at six with
-/// an error and no answer: live test final15, six web searches in a row).
-pub const MAX_TOOL_ROUNDS: usize = 4;
+/// Tool rounds of one chat turn before the model must answer, whatever they bring: only the guard
+/// against a runaway. A model going round in circles is stopped long before ([`answer_now`]).
+pub const MAX_TOOL_ROUNDS: usize = earendel_host::chat_server::CHAT_TOOL_ROUNDS_BACKSTOP;
 
 /// A request of a developer job's tool loop (the job crate's [`earendel_job::ollama::JOB_MARK`]):
 /// one long turn of tool calls, whose tools are never taken away. The mark stays in the engine:
@@ -2398,34 +2398,109 @@ fn job_request(body: &Value) -> bool {
     body[earendel_job::ollama::JOB_MARK] == json!(true)
 }
 
-/// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of tool calls since the person's last
-/// message is asked to answer from what it found, so it never reaches Open WebUI's stop at six
-/// («Tool-call limit reached», no text: live test final15, collaudo-finale g4 and h1, LEARNINGS
-/// final27y). Every round counts, whatever its tools. A job's request ([`job_request`], live test
-/// final20: seventeen job requests went out without tools) keeps its tools.
+/// The rounds of tool calls since the person's last message: each round's calls (name and arguments)
+/// and the results that answered them.
+fn tool_rounds(messages: &[Value]) -> Vec<(Vec<(String, Value)>, Vec<String>)> {
+    let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
+    let mut rounds: Vec<(Vec<(String, Value)>, Vec<String>)> = vec![];
+    for m in &messages[start..] {
+        if m["role"] == "assistant" {
+            if let Some(calls) = m["tool_calls"].as_array().filter(|c| !c.is_empty()) {
+                let calls = calls.iter().map(|c| {
+                    let args = &c["function"]["arguments"];
+                    // Arguments come as a JSON object or as its text: compared as values either way.
+                    let args = args.as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).unwrap_or_else(|| args.clone());
+                    (c["function"]["name"].as_str().unwrap_or("").to_string(), args)
+                }).collect();
+                rounds.push((calls, vec![]));
+            }
+        } else if m["role"] == "tool" {
+            if let Some(round) = rounds.last_mut() {
+                let text = m["content"].as_str().map(str::to_string).unwrap_or_else(|| m["content"].to_string());
+                round.1.push(text);
+            }
+        }
+    }
+    rounds
+}
+
+/// Why a chat turn's tool use ends now, if it does: the model goes round in circles (its latest round
+/// only repeats calls it already made, or its last two rounds brought no result it had not seen), or the
+/// turn reached the [`MAX_TOOL_ROUNDS`] backstop. A model that keeps finding new things goes on.
+fn circling(rounds: &[(Vec<(String, Value)>, Vec<String>)]) -> Option<&'static str> {
+    if rounds.len() >= MAX_TOOL_ROUNDS {
+        return Some("backstop");
+    }
+    let Some((latest, earlier)) = rounds.split_last() else { return None };
+    if latest.0.iter().all(|call| earlier.iter().any(|r| r.0.contains(call))) {
+        return Some("repeated call");
+    }
+    let nothing_new = |i: usize| {
+        let (_, results) = &rounds[i];
+        !results.is_empty() && results.iter().all(|r| rounds[..i].iter().any(|e| e.1.contains(r)))
+    };
+    let n = rounds.len();
+    if n >= 3 && nothing_new(n - 1) && nothing_new(n - 2) {
+        return Some("nothing new");
+    }
+    None
+}
+
+/// The person asked for a file in this turn, the file tool is offered and no write_file of this turn
+/// succeeded yet: the last round must still be able to write it (live 2026-11-29: research used every
+/// round of a turn that asked for a PDF, and the file never came).
+fn file_still_owed(body: &Value, messages: &[Value]) -> bool {
+    let offered = body["tools"].as_array().is_some_and(|t| t.iter().any(|t| t["function"]["name"] == "write_file"));
+    let start = messages.iter().rposition(|m| m["role"] == "user");
+    let asked = start.is_some_and(|i| {
+        let content = &messages[i]["content"];
+        let text = content.as_str().map(str::to_string).unwrap_or_else(|| {
+            content.as_array().map(|parts| parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+        });
+        earendel_host::chat_agent::asks_for_a_document(&text).is_some()
+    });
+    let written = messages[start.map_or(0, |i| i + 1)..].iter().any(|m| {
+        m["role"] == "tool" && m["content"].as_str().is_some_and(|t| t.contains("\"operation\": \"write_file\"") && t.contains("\"ok\": true"))
+    });
+    offered && asked && !written
+}
+
+/// A chat turn whose model goes round in circles ([`circling`]: the same call again, rounds that bring
+/// nothing new, or the runaway backstop) is asked to answer from what it found, so it never reaches Open
+/// WebUI's stop («Tool-call limit reached», no text: live test final15, collaudo-finale g4 and h1,
+/// LEARNINGS final27y). A model finding new things is not cut at a fixed small number of rounds (founder,
+/// 2026-11-29: tonight five rounds of research left none for the PDF asked for). When the person asked
+/// for a file not written yet, write_file stays offered alone and the model is asked to write it now. A
+/// job's request ([`job_request`], live test final20) keeps its tools.
 ///
 /// The local engine gets the request without tools. A cloud provider (`keep_tools`) gets them still
 /// defined with `tool_choice` "none": Anthropic refuses `tool_use` blocks without their tools, and
 /// every provider's translation turns "none" into its own form (audit 2026-11-29: cloud requests
 /// skipped this stop, and a chat with web search off was not recognised as a chat).
 fn answer_now(body: &mut Value, keep_tools: bool) -> bool {
-    if job_request(body) {
+    if job_request(body) || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
         return false;
     }
     let Some(messages) = body["messages"].as_array() else { return false };
-    let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
-    let rounds = messages[start..].iter().filter(|m| m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty())).count();
-    if rounds < MAX_TOOL_ROUNDS || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
-        return false;
-    }
-    if keep_tools {
-        body["tool_choice"] = json!("none");
-    } else if let Some(o) = body.as_object_mut() {
-        o.remove("tools");
-    }
+    let Some(why) = circling(&tool_rounds(messages)) else { return false };
+    let owed = file_still_owed(body, messages);
+    eprintln!("[earendel-engine] tool use ends in this turn ({why}){}", if owed { ": the file asked for is written now" } else { "" });
+    let note = if owed {
+        if let Some(tools) = body["tools"].as_array_mut() {
+            tools.retain(|t| t["function"]["name"] == "write_file");
+        }
+        "No more searching in this turn: call write_file now with the complete file the person asked for, made from the results above."
+    } else {
+        if keep_tools {
+            body["tool_choice"] = json!("none");
+        } else if let Some(o) = body.as_object_mut() {
+            o.remove("tools");
+        }
+        "No more tool calls in this turn: answer now from the results above, name the sources or tools you used and say what remains uncertain."
+    };
     if let Some(messages) = body["messages"].as_array_mut() {
         // A user message: the chat templates refuse a system message anywhere but first.
-        messages.push(json!({"role": "user", "content": "No more tool calls in this turn: answer now from the results above, name the sources or tools you used and say what remains uncertain."}));
+        messages.push(json!({"role": "user", "content": note}));
     }
     true
 }
@@ -2555,7 +2630,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
     }
     if mode == Mode::Chat && answer_now(&mut body, false) {
-        eprintln!("[earendel-engine] {} tool rounds in this turn: answering without tools", MAX_TOOL_ROUNDS);
+        eprintln!("[earendel-engine] answering without another tool round");
     }
     let mut name = body["model"].as_str().unwrap_or("").to_string();
     let mut note: Option<String> = None;
