@@ -1785,7 +1785,7 @@ fn engine_jobs() -> std::sync::MutexGuard<'static, Vec<String>> {
     ENGINE_JOBS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn engine_jobs_open() -> usize {
+pub(crate) fn engine_jobs_open() -> usize {
     engine_jobs().len()
 }
 

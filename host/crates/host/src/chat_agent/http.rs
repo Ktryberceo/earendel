@@ -31,13 +31,14 @@ pub struct OllamaHttp {
     base: String,
     reader: Option<(BufReader<TcpStream>, Body)>,
     probe_router: bool,
+    tags: Option<Value>,
     turn: Option<String>,
 }
 
 impl OllamaHttp {
     /// `OLLAMA_URL` with trailing slashes removed (the module constant).
     pub fn new(base: &str) -> OllamaHttp {
-        OllamaHttp { base: base.trim_end_matches('/').to_string(), reader: None, probe_router: false, turn: None }
+        OllamaHttp { base: base.trim_end_matches('/').to_string(), reader: None, probe_router: false, tags: None, turn: None }
     }
 
     /// [`ModelStream::router_away`] and [`ModelStream::router_thinks`] ask the engine's `/api/ps`
@@ -45,6 +46,14 @@ impl OllamaHttp {
     pub fn probing_router(mut self) -> OllamaHttp {
         self.probe_router = true;
         self
+    }
+
+    fn engine_tags(&mut self) -> &Value {
+        self.tags.get_or_insert_with(|| {
+            let request = crate::resident_model::io::HttpRequest::get(format!("{}/api/tags", self.base), 1.0);
+            crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request)
+                .ok().and_then(|reply| serde_json::from_slice(&reply).ok()).unwrap_or(Value::Null)
+        })
     }
 
     /// Identify the queued classifier as part of this answer when the host polls the engine.
@@ -314,11 +323,14 @@ impl ModelStream for OllamaHttp {
         self.open(payload, timeout)
     }
 
+    fn compact_router(&mut self) -> bool {
+        self.probe_router && self.engine_tags()["compact_router"] == true
+    }
+
     /// The engine's `/api/tags` within a second says one model is in memory (it says so there, not in
     /// `/api/ps`); no answer is two.
     fn one_model(&mut self) -> bool {
-        let request = crate::resident_model::io::HttpRequest::get(format!("{}/api/tags", self.base), 1.0);
-        crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| super::one_model_in_tags(&r))
+        self.engine_tags()["memory_mode"] == "one"
     }
 
     /// The engine answers `/api/version` within 3 s: alive (working or loading), so a busy route call
