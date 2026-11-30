@@ -223,6 +223,25 @@ enum WorkspaceCheck {
         for index in 0..<(SessionTabs.limit + 3) { tabs.follow("c\(index)") }
         expect(tabs.chats.count == SessionTabs.limit && tabs.activeChat == "c\(SessionTabs.limit + 2)" && !tabs.chats.contains("c0"),
                "beyond the limit the oldest tab closes: \(tabs.chats)")
+        // Live 2026-11-30 (dist-alpha-ac85df72): quit and reopen brought back only «New session». The
+        // open tabs, a new session's among them, and the shown one are remembered across launches.
+        let suite = "earendel-session-tabs-\(getpid())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        expect(SessionTabs(defaults) == SessionTabs(), "nothing saved: one new-session tab")
+        var saved = SessionTabs()
+        for chat in ["a", "b", "c"] { saved.follow(chat) }
+        saved.openNew()
+        saved.select(1)
+        saved.save(defaults)
+        let back = SessionTabs(defaults)
+        expect(back == saved && back.chats == ["a", "b", "c", nil] && back.activeChat == "b", "read back as saved: \(back.chats) \(back.active)")
+        defaults.set(["a", "", "a", "b"], forKey: SessionTabs.openKey)
+        defaults.set(9, forKey: SessionTabs.selectedKey)
+        let odd = SessionTabs(defaults)
+        expect(odd.chats == ["a", nil, "b"] && odd.active == 0, "duplicates once, a selection out of range shows the first: \(odd.chats) \(odd.active)")
+        defaults.set(42, forKey: SessionTabs.openKey)
+        expect(SessionTabs(defaults) == SessionTabs(), "a malformed value: one new-session tab, no crash")
     }
 
     /// The draggable column widths.

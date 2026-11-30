@@ -322,8 +322,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var activitySelection = 0
     /// Arc's commands again, embedded as the panel's first terminal tab (TerminalPage.swift).
     private let panelArc = TerminalPresenter()
-    /// The open sessions as tabs above the chat; the page's address decides the shown one.
-    private var tabs = SessionTabs()
+    /// The open sessions as tabs above the chat; the page's address decides the shown one. Remembered
+    /// across launches: the page opens on the shown tab's chat.
+    private var tabs = SessionTabs(.standard) { didSet { if tabs != oldValue { tabs.save(.standard) } } }
     /// The account's projects folder, once the signed-in person is known.
     private var accountFolder: URL?
     private var resizeObserver: NSObjectProtocol?
@@ -941,8 +942,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         // The first meeting with Arc, once after the installation; Impostazioni › Generale redoes it.
         if OnboardingStore.app().showAtLaunch() { startOnboarding() }
         // Fetch the local entry page so its versioned input assets cannot stay
-        // on a previous application revision. Keep cookies and chat storage.
-        view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
+        // on a previous application revision. Keep cookies and chat storage. The tabs saved at the last
+        // launch come back with the shown one's chat.
+        let start = tabs.activeChat.flatMap { URL(string: "/c/\($0)", relativeTo: chatURL) } ?? chatURL
+        view.load(URLRequest(url: start, cachePolicy: .reloadIgnoringLocalCacheData))
         // No session (client.token is set above): the one the person makes on the page is taken.
         if client.token.isEmpty { startTokenRecovery() }
         DispatchQueue.main.async { [weak self] in self?.offerDockerChats() }
@@ -1223,7 +1226,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 controller.addUserScript(startupScript(session: session))
                 controller.addUserScript(self.workspaceScript())
                 if let token = session?.token { self.setToken(token) }
-                view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
+                let start = self.tabs.activeChat.flatMap { URL(string: "/c/\($0)", relativeTo: chatURL) } ?? chatURL
+                view.load(URLRequest(url: start, cachePolicy: .reloadIgnoringLocalCacheData))
             }
         }
     }
