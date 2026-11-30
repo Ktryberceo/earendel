@@ -299,6 +299,10 @@ const VISION_INSTEAD: &str = "No vision model can look at images in this job: do
 /// answered `repeated_call`).
 pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_shown_run", "background_running", "edit_required", "run_only"];
 
+/// The opening's line for a request to make a picture, a chart, a GIF, a sound or a video (live test
+/// 2026-11-30, item 8): the file is what the person wants; the delivery hands it to the chat.
+pub const MEDIA_NOTE: &str = "<deliverable>The person wants the file itself (a picture, a chart, a GIF, a sound or a video). Write one short script, run it so it writes that file in the project folder, look at the result, and call finish naming the file. No tests unless the request asks for them. The host gives the file to the person in the chat.</deliverable>";
+
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
 
@@ -1855,6 +1859,9 @@ impl Job {
         ];
         if contract["static_format"] == "html" {
             parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
+        }
+        if earendel_core::developer_intent::asks_for_media_file(&py::str_of(&request)) {
+            parts.push(MEDIA_NOTE.to_owned());
         }
         let brief = self.st().tl.brief.clone();
         if py::truthy(&brief) {

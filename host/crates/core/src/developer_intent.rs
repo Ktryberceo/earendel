@@ -556,6 +556,29 @@ pub fn asks_for_window(request: &str) -> bool {
                           r"command[- ]line|cli|python|node(?:\.js)?|javascript|typescript|react)\b"), I).is_search(&intent)
 }
 
+/// A request to make a picture, a chart, a GIF, an animation, a sound or a video as a file (live test
+/// 2026-11-30, item 8: «Make a JPEG chart of these numbers…» went to a one-off command that could only
+/// print matplotlib's version). Such a file needs a short script written and run: the project job, by
+/// rule, and never an HTML page or a one-off command. A question («how do I make a chart?»), a page or
+/// an interactive thing is not one.
+pub fn asks_for_media_file(request: &str) -> bool {
+    let intent = selection_str(request);
+    if intent.trim_end().ends_with('?') {
+        return false;
+    }
+    let make = pyre!(concat!(
+        r"\b(?:make|create|generate|draw|render|plot|produce|build|write|give\s+me|i\s+(?:want|need)|",
+        r"fammi|fai|crea|creami|genera|generami|disegna|disegnami|prepara|preparami|realizza|realizzami|produci|voglio|vorrei)\b"), I);
+    let format = pyre!(r"\b(?:jpe?g|png|gif|webp|svg|bmp|tiff?|mp4|mov|webm|avi|mkv|wav|mp3|ogg|flac|m4a|aiff)\b", I);
+    let noun = pyre!(concat!(
+        r"\b(?:image|images|immagin[ei]|picture|pictures|chart|charts|grafic[oi]|plot|istogramma|histogram|bar\s+chart|",
+        r"video|videos|audio|clip|sound\s+file|file\s+audio|suono|jingle|ringtone|suoneria|",
+        r"(?:animated|animat[ao])\s+(?:gif|image|immagine)|(?:animation|animazione)\s+(?:as|in|come)\s+(?:a\s+|un\s+)?(?:gif|video|file))\b"), I);
+    let interface = pyre!(concat!(r"\b(?:interactive|interattiv\w*|html|web|page|pagina|app|dashboard|sito|website|",
+                                  r"script|programm\w*|program|tool|strumento)\b"), I);
+    make.is_search(&intent) && (format.is_search(&intent) || noun.is_search(&intent)) && !interface.is_search(&intent)
+}
+
 /// A visual or interactive request that names no language, no technology and no native window.
 ///
 /// Coordinator, 2026-11-26 (founder rule of 2026-11-25, «the delivery is what the person can open at
@@ -564,6 +587,9 @@ pub fn asks_for_window(request: &str) -> bool {
 /// clicked, drawn, played or charted; a program, tool, script or converter that names none of that,
 /// and anything that works on files, folders, a terminal, a server or a library, keeps a script.
 fn visual_without_technology(request: &str, route: &Value) -> bool {
+    if asks_for_media_file(request) {
+        return false;
+    }
     let intent = selection_str(request);
     if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
         return false;
@@ -1257,6 +1283,19 @@ mod tests {
         // A drawing with no data to read is still what opens at once.
         let c = routed("Disegnami un albero frattale che cresce piano piano", develop(Value::Null, false));
         assert_eq!(c["static_format"], "html", "{c}");
+    }
+
+    /// Live test 2026-11-30, item 8: a picture, a chart, a GIF, a sound or a video asked for as a file
+    /// is a short Python script that writes it, never one HTML page («chart», «animated» read as
+    /// something that opens at once).
+    #[test]
+    fn a_media_file_is_a_script_that_writes_it_not_a_page() {
+        for text in ["Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.", "Make an animated GIF of a bouncing ball.",
+                     "Crea una GIF animata di una palla che rimbalza", "Generami un file audio con un la a 440 Hz"] {
+            assert!(asks_for_media_file(text), "{text}");
+            let c = routed(text, develop(Value::Null, false));
+            assert_eq!((c["static_format"].clone(), c["runtime"].clone()), (Value::Null, json!("python")), "{text}: {c}");
+        }
     }
 
     /// collaudo b3c3e7b4 i4 (and f72833bb e4): a Python project «con i dati salvati in un file JSON» was

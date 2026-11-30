@@ -670,11 +670,35 @@ impl<'e> Rt<'e> {
             // A target no code can guarantee is said again with the result (live test 2026-10-30).
             text = super::with_target_notes(&text, &earendel_job::developer_brief::target_notes(&brief));
         }
+        // The pictures, videos and sounds the job's run made go to the chat as files of their own,
+        // before the archive (live test 2026-11-30, item 8 follow-up: only the ZIP was handed over).
+        let mut made: Vec<Value> = Vec::new();
+        let root = self.attr_or_none(workspace, "root")?;
+        if py::truthy(&root) {
+            let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
+            let since = std::time::SystemTime::now() - std::time::Duration::from_secs_f64((monotonic() - started).max(0.0));
+            for (relative, path, kind) in super::produced_media(std::path::Path::new(&self.str(&root)?), since) {
+                let Ok(data) = std::fs::read(&path) else { continue };
+                let name = relative.rsplit('/').next().unwrap_or(&relative).to_string();
+                let remaining = self.publication_remaining(turn)?;
+                if let Ok(card) = self.with_timeout(remaining, || self.upload_bytes(lp, turn, &name, kind, &data)) {
+                    made.push(card);
+                }
+            }
+        }
+        if !made.is_empty() {
+            let names: Vec<String> = made.iter().map(|c| py::str_of(&c["name"])).collect();
+            text = format!("{}\n\n{}", trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", names.join(", ")), text);
+        }
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {
             let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
             // A run-only answer carries no archive in the chat; the receipt keeps it (replays, Artefatti).
-            let files = if run_only { json!([]) } else { json!([card]) };
+            let mut files: Vec<Value> = made.clone();
+            if !run_only {
+                files.push(card.clone());
+            }
+            let files = Value::Array(files);
             self.declare(lp, args, vec![("files", files), ("guard", turn.clone()), ("file_event", json!(true))])
         })?;
         self.cancelled_check(turn)?;

@@ -1812,3 +1812,32 @@ fn without_the_question_card_a_missing_tool_keeps_its_error() {
     let kept = rt.offer_missing_tools(&json!({}), &json!({}), &json!({}), &json!("node"), missing).unwrap_err();
     assert_eq!((kept.is("ValueError"), kept.message()), (true, "project_prerequisite_missing: node".to_string()));
 }
+
+/// Live test 2026-11-30, item 8 follow-up: a job asked for a chart, a GIF or a sound delivered only the
+/// ZIP of its sources; the file the program made was nowhere in the chat. The files the job's run made
+/// (pictures, videos, sounds, in the project folder or build/, written during the job) are handed to the
+/// chat as files with their own type; older files, links, host folders and sources are not.
+#[test]
+fn the_pictures_sounds_and_videos_a_job_made_are_handed_to_the_chat() {
+    let root = std::env::temp_dir().join(format!("earendel-media-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["build/web-check", "node_modules/x", ".earendel", "out"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("old.png"), b"\x89PNG old").unwrap();
+    let since = std::time::SystemTime::now();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for (name, bytes) in [("chart.jpg", &b"\xff\xd8\xff\xe0"[..]), ("build/ball.gif", b"GIF89a"), ("out/tone.wav", b"RIFF"), ("clip.mp4", b"\0\0\0 ftyp"),
+                          ("main.py", b"print(1)"), ("build/web-check/screenshot.png", b"\x89PNG"), ("node_modules/x/logo.png", b"\x89PNG"), (".earendel/a.png", b"\x89PNG")] {
+        std::fs::write(root.join(name), bytes).unwrap();
+    }
+    std::os::unix::fs::symlink("/etc/hosts", root.join("link.png")).unwrap();
+    let found: Vec<(String, &str)> = super::produced_media(&root, since).into_iter().map(|(rel, _, kind)| (rel, kind)).collect();
+    assert_eq!(found, vec![
+        ("build/ball.gif".to_string(), "image/gif"),
+        ("chart.jpg".to_string(), "image/jpeg"),
+        ("clip.mp4".to_string(), "video/mp4"),
+        ("out/tone.wav".to_string(), "audio/wav"),
+    ]);
+    let _ = std::fs::remove_dir_all(&root);
+}

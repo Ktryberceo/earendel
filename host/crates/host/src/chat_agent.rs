@@ -1635,7 +1635,10 @@ pub fn route_request(
         // to copy, and a follow-up «non funziona…» changed a copy the person never saw).
         // With attachments the classifier still decides (a script on the person's file may be a command).
         if !carries_images(body, history) && crate::chat_commands::attachments(body)?.is_empty() {
-            let make = asks_to_make(&current);
+            // A picture, chart, GIF, sound or video to make is a short script run once: the project job
+            // (live test 2026-11-30, item 8: a one-off command could only print a library's version).
+            let media = di::asks_for_media_file(&current);
+            let make = asks_to_make(&current) || media;
             let followup = if make { None } else { project_followup(body, &current, history, routes)? };
             if make || followup.is_some() {
                 let mut route = empty_action("develop");
@@ -1647,7 +1650,7 @@ pub fn route_request(
                     }
                 }
                 route.insert("task".into(), json!(text::head(&current, 300)));
-                route.insert("rescued".into(), json!(if followup.is_some() { "project_followup" } else { "make_request" }));
+                route.insert("rescued".into(), json!(if followup.is_some() { "project_followup" } else if media { "media_file" } else { "make_request" }));
                 route.insert("source".into(), json!("rule"));
                 route.insert("model".into(), json!(""));
                 route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));

@@ -7440,3 +7440,13 @@ fn the_model_is_told_that_passing_checks_are_enough_to_finish() {
     let check = guarded(&job, &h, "run_check", json!({"profile": "python_check", "path": "main.py"}), 2);
     assert!(check.get("passed").is_none(), "{check}");
 }
+
+/// Live test 2026-11-30, item 8: the job made for «Make a JPEG chart…» is told the file is the delivery:
+/// one short script, run it, finish naming the file, no tests unless asked. Other requests are not.
+#[test]
+fn a_media_request_is_told_the_file_is_the_delivery() {
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.");
+    assert!(user.contains(crate::tool_loop::MEDIA_NOTE), "{user}");
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+    assert!(!user.contains("<deliverable>"), "{user}");
+}
