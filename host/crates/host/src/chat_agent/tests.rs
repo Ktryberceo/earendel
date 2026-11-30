@@ -351,7 +351,7 @@ fn chat_agent_http_transport_against_a_fake_ollama() {
 
     let (port, server) = serve(chunk);
     let mut http = OllamaHttp::new(&format!("http://127.0.0.1:{port}")).probing_router().for_turn(Some("person-turn"));
-    first_action(&messages, &json!("x"), false, 10.0, &mut http).unwrap();
+    first_action_with(&messages, &json!("x"), false, 10.0, &mut http, false).unwrap();
     let request = server.join().unwrap();
     let start = request.windows(4).position(|s| s == b"\r\n\r\n").unwrap() + 4;
     let classifier: Value = serde_json::from_slice(&request[start..]).unwrap();
