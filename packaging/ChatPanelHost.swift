@@ -37,6 +37,8 @@ struct ChatPanelCounts: Equatable {
     var added = 0
     var removed = 0
     var running = 0
+    /// The open chat has a project: its changes have a total, +0 −0 included.
+    var project = false
 }
 
 /// The open tabs, in order, and the shown one; remembered across launches.
@@ -227,13 +229,15 @@ final class ChatPanelHost: NSView {
             let title = NSMutableAttributedString(string: panel.title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
             let small: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize)]
             switch panel {
-            case .changes where counts.added > 0 || counts.removed > 0:
+            case .changes where counts.project:
                 title.append(NSAttributedString(string: "   +\(counts.added)", attributes: small.merging([.foregroundColor: undoAddedColor]) { $1 }))
                 title.append(NSAttributedString(string: " −\(counts.removed)", attributes: small.merging([.foregroundColor: undoRemovedColor]) { $1 }))
-            case .activity where counts.running > 0:
+            case .activity:
                 title.append(NSAttributedString(string: "   " + L("\(counts.running) in corso"), attributes: small.merging([.foregroundColor: NSColor.secondaryLabelColor]) { $1 }))
             default: break
             }
+            // What accessibility and VoiceOver read (the plain title): the same words.
+            item.title = title.string
             item.attributedTitle = title
             menu.addItem(item)
         }

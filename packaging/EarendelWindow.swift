@@ -2681,12 +2681,25 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// The panel's «+»: every section with its keys and live counts (the changes' lines, the open
     /// chat's running jobs); a choice opens its tab, or shows it when already open.
+    /// The changes' total is read again as it opens (live 2026-11-30: it was known only once the Changes
+    /// tab had loaded, so the menu showed none); the row updates when the answer lands.
     private func showPanelMenu(_ sender: NSView) {
-        let totals = changesView.totals
-        let counts = ChatPanelCounts(added: totals.added, removed: totals.removed, running: panelActivity.running(in: shownChat))
-        let menu = ChatPanelHost.menu(counts: counts, open: panelTabs.open) { [weak self] panel in self?.openPanel(panel) }
+        let menu = ChatPanelHost.menu(counts: panelCounts(), open: panelTabs.open) { [weak self] panel in self?.openPanel(panel) }
         AppShortcuts.apply(to: menu)
+        refreshChanges { [weak self, weak menu] in
+            guard let self, let menu, let row = menu.items.first else { return }
+            let fresh = ChatPanelHost.menu(counts: self.panelCounts(), open: self.panelTabs.open) { _ in }.items[0]
+            row.title = fresh.title
+            row.attributedTitle = fresh.attributedTitle
+        }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    /// The «+» menu's counts for the open chat.
+    private func panelCounts() -> ChatPanelCounts {
+        let totals = changesView.totals
+        return ChatPanelCounts(added: totals.added, removed: totals.removed, running: panelActivity.running(in: shownChat),
+                               project: changesView.review != nil)
     }
 
     /// View › a section (⌥⌘1…⌥⌘5): its tab opens and shows.
@@ -2756,18 +2769,20 @@ extension ChatWindow: NSMenuItemValidation {
         applyLayout()
     }
 
-    private func refreshChanges() {
+    private func refreshChanges(then done: (() -> Void)? = nil) {
         changesGeneration += 1
         let generation = changesGeneration
         guard let project = projectOfShownChat() else {
             changesProject = nil
             changesView.showMessage(L("Nessun progetto"))
+            done?()
             return
         }
         // Another project: its old list (and the «+» menu's total) goes at once.
         if changesView.review == nil || changesProject != project { changesView.showMessage(L("Caricamento…")) }
         changesProject = project
         projectsRequest("/review", body: ["project_id": project], token: client.token, windowID: windowSessionID) { [weak self] code, value in
+            defer { done?() }
             guard let self, self.changesGeneration == generation else { return }
             if code == 200, let review = UndoReview(value, projectID: project) {
                 self.changesView.show(review)
