@@ -2731,11 +2731,11 @@ fn the_texts_say_the_real_limits_and_the_open_terminal_installs_from_the_interne
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(20);
+    // Founder decision 2026-11-30: the open terminal installs with pip, npm and cargo as typed;
+    // install_package is not offered there, and a call to it is answered as any tool that is not.
     let installed = guarded(&job, &h, "install_package", json!({"name": "pyyaml", "ecosystem": "pip"}), 1);
-    assert_eq!(installed["ok"], json!(true), "{installed}");
-    assert_eq!(installed["from"], json!("internet"), "{installed}");
-    let ran = ws.opened.lock().unwrap().clone();
-    assert!(ran.iter().any(|line| line.contains("pip install") && line.contains("pyyaml")), "{ran:?}");
+    assert_eq!(installed["reason"], json!("unknown_tool"), "{installed}");
+    assert!(!py::list(&installed["tools"]).iter().any(|t| t == "install_package"), "{installed}");
 }
 
 /// A question card the person answers after `delay` seconds (never, when None).
@@ -7293,10 +7293,19 @@ fn the_open_terminal_is_told_only_the_ordinary_commands() {
     let table = serde_json::to_string(&tools).unwrap();
     let mut texts = vec![("system", system.clone()), ("user", user.clone()), ("tools", table.clone())];
     texts.extend(guides.iter().map(|(name, body)| (name.as_str(), body.clone())));
+    let mut found = Vec::new();
     for (what, text) in &texts {
         for term in FENCE_TERMS {
-            assert!(!text.contains(term), "the open level's {what} mentions «{term}»:\n{text}");
+            for line in text.lines().filter(|l| l.contains(term)) {
+                found.push(format!("{what} «{term}»: {line}"));
+            }
         }
+    }
+    assert!(found.is_empty(), "the open level mentions the fence:\n{}", found.join("\n"));
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-skills");
+    for (skill, fenced, _) in crate::developer_tools::OPEN_SKILL_PASSAGES {
+        let text = std::fs::read_to_string(skills.join(format!("{skill}.md"))).unwrap();
+        assert!(text.contains(fenced), "{skill}: the passage the open level swaps is no longer there: {fenced}");
     }
     assert!(!py::list(&tools).iter().any(|t| t["function"]["name"] == "install_package"), "install_package is not offered");
     for command in ["npm install", "npm test", "pip install", "cargo add", "cargo test"] {
@@ -7315,4 +7324,34 @@ fn the_default_terminal_is_the_open_one() {
     assert_eq!(earendel_sandbox::terminal::Terminal::of_setting(""), earendel_sandbox::terminal::Terminal::Open);
     assert_eq!(MemWs::with(&[]).terminal(), "open");
     assert_eq!(crate::job_runner::bench_level(None), "open");
+}
+
+/// At the open level an install that finds no network is told of the local copy, with its real path
+/// (the open terminal has no EARENDEL_* variable) and the flags that read it; nothing else is.
+#[test]
+fn an_install_without_network_is_told_of_the_local_copy() {
+    let dir = std::env::temp_dir().join(format!("earendel-copy-{}", std::process::id()));
+    for sub in ["python/cp312", "npm/cache", "cargo/vendor"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+    let run = |level: &str, stderr: &str, command: &str| {
+        let ws = MemWs::with(&[("main.js", "\n")]);
+        let job = level_job(&ws, level, "node");
+        *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": stderr, "backend": level}));
+        *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true}, "mirror_manifest": dir.join("manifest.json").to_string_lossy()}));
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(12);
+        block(job.run_command(&h, command, 1, &Value::Null, true)).unwrap()
+    };
+    let offline = "npm ERR! code ENOTFOUND\nnpm ERR! request to https://registry.npmjs.org/express failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org";
+    let told = run("open", offline, "npm install express");
+    let note = told["host_note"].as_str().unwrap_or_else(|| panic!("{told}"));
+    assert!(note.contains(&dir.join("npm/cache").display().to_string()) && note.contains("--offline") && note.contains("--find-links"), "{note}");
+    assert!(!note.contains("EARENDEL_"), "{note}");
+    assert!(run("open", "npm ERR! code E404\nnpm ERR! 404 Not Found - GET https://registry.npmjs.org/expresss", "npm install expresss").get("host_note").is_none(), "online, a wrong name is npm's own answer");
+    assert!(run("open", offline, "node main.js").get("host_note").is_none(), "not an install");
+    let _ = std::fs::remove_dir_all(&dir);
 }

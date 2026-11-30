@@ -176,16 +176,19 @@ pub const TOOL_INSTRUCTION: &str = include_str!("jobs_texts/tools_tool_instructi
 /// The sentence of [`TOOL_INSTRUCTION`] that states the protected terminal's wall, and what an
 /// open terminal's job reads in its place (Settings › Security › Arc's terminal).
 pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
-pub const TERMINAL_OPEN: &str = "This terminal is the person's own on this Mac: their PATH and programs, the network, every folder their account reaches; libraries can be downloaded. Work in the project folder unless the request needs something outside it: what a command changes outside the project the person cannot undo from the app.";
-/// What the open terminal's job reads in place of «one Python, the project's own» (founder decision
-/// 2026-11-29: python3 is the Mac's own there, as in the person's Terminal).
-pub const PYTHON_OPEN: &str = "python3 is the Mac's own. For libraries make the project's venv once (python3 -m venv build/venv) and use build/venv/bin/python and build/venv/bin/pip; run_check uses build/venv.";
-/// The (closed, opened) passages the open terminal's opening swaps ([`instruction_with`]). A sixth,
-/// about the no-shell instruction's mirror sentence, matched no text any more and was dropped.
+/// The open terminal (founder decisions 2026-11-29 and 2026-11-30: the job's terminal is the Mac's
+/// own, and installing a package is what a developer types): what its job reads in place of the
+/// whole terminal passage of [`TOOL_INSTRUCTION`] ([`TERMINAL_PASSAGE`]).
+pub const TERMINAL_OPEN: &str = "- Paths are relative to the project folder. run_command is the Mac's own terminal, the person's: their shell, PATH, programs and network, in the project folder. Install what the project needs with the ordinary commands (npm install NAME; pip install NAME in a venv you make, python3 -m venv .venv; cargo add NAME) and run its own tests (npm test, pytest or python3 -m unittest, cargo test); run_check runs them the same way. What a command changes outside the project folder the person cannot undo from the app.\n";
+/// The passage of [`TOOL_INSTRUCTION`] about the fenced terminal: its wall, its one Python and where
+/// its libraries come from. Only the fenced levels read it.
+pub const TERMINAL_PASSAGE: &str = "- Paths are relative to the project workspace. run_check builds and tests the project.\n  run_command is a normal terminal in the project folder: a POSIX shell (pipes, redirects,\n  globs) with the Mac's usual programs (python3, pip, pytest, node, npm, npx, cargo, git, the\n  Unix tools) and your built program. Commands may create and change files anywhere in the project.\n  Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).\n  python3, pip and pytest are one Python, the project's own (build/venv).\n  Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).\n  Programs and tests may call the installed programs as child processes.\n";
+/// The (fenced, open) passages the open terminal's opening swaps ([`instruction_with`]): the terminal
+/// passage, Rust's and Python's libraries, and two of the no-shell instruction (the bench's).
 pub const OPEN_PASSAGES: [(&str, &str); 5] = [
-    (TERMINAL_WALL, TERMINAL_OPEN),
-    ("python3, pip and pytest are one Python, the project's own (build/venv).", PYTHON_OPEN),
-    ("They download from the official registries;", "They download from the internet (pypi.org, registry.npmjs.org, crates.io);"),
+    (TERMINAL_PASSAGE, TERMINAL_OPEN),
+    ("A Cargo.toml works too, with dependencies from where the\n  libraries sentence above says (run_check cargo_build and cargo_test).", "A Cargo.toml works too\n  (cargo add NAME; run_check cargo_build and cargo_test)."),
+    ("- Python: standard library, or libraries installed in build/venv.", "- Python: standard library, or libraries in the project's venv."),
     ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
     ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
 ];
@@ -290,6 +293,61 @@ pub fn tools() -> &'static Value {
         }
         table
     })
+}
+
+/// The tool table at the open level (founder decision 2026-11-30): the Mac's own terminal installs
+/// with npm, pip and cargo, so install_package is not offered, and no description speaks of a
+/// sandbox or of limits the terminal does not have.
+pub fn open_tools() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    CELL.get_or_init(|| {
+        let mut table = tools().clone();
+        if let Value::Array(list) = &mut table {
+            list.retain(|t| t["function"]["name"] != "install_package");
+            for tool in list.iter_mut() {
+                let description = tool["function"]["description"].as_str().unwrap_or("").to_string();
+                let open = OPEN_TOOL_WORDS.iter().fold(description, |text, (fenced, open)| text.replace(fenced, open));
+                tool["function"]["description"] = json!(open);
+            }
+        }
+        table
+    })
+}
+
+/// The (fenced, open) words of the tool descriptions ([`open_tools`]).
+pub const OPEN_TOOL_WORDS: [(&str, &str); 3] = [
+    (" Outside the project it reaches only what the instructions say (network, folders).", ""),
+    ("Build or test the project in the host sandbox and return the real output.", "Build or test the project with its own commands and return the real output."),
+    ("how to test in this sandbox", "how to test"),
+];
+
+/// The guides only a fenced terminal has (the local package copy, the wall): not offered at the open level.
+pub const FENCED_SKILLS: [&str; 2] = ["offline-packages", "sandbox-rules"];
+
+/// The (guide, fenced passage, open passage) swaps of the shared guides at the open level: the
+/// fenced levels read them as they are.
+pub const OPEN_SKILL_PASSAGES: &[(&str, &str, &str)] = &[
+    ("node-http-server", "node:test tests that start the real server on the run's leased ports.", "node:test tests that start the real server on a free port."),
+    ("node-http-server", "install it from the offline mirror instead (skill offline-packages).", "install it instead (npm install express)."),
+    ("node-http-server", "Each test run and `run_command` gets 3 loopback ports in `process.env.EARENDEL_TEST_PORTS`\n(`\"51107,51108,51109\"`). Listen on one on `127.0.0.1`; port 0, other ports, `0.0.0.0` and\n`localhost` fail. A server", "A test listens on `127.0.0.1` port 0 (any free port) and reads the port it got. A server"),
+    ("node-http-server", "const PORTS = (process.env.EARENDEL_TEST_PORTS ?? '').split(',').filter(Boolean).map(Number);\n", ""),
+    ("node-http-server", "await listen(server, PORTS[0] ?? 0);          // 0 only outside Earendel: any free port", "await listen(server, 0);                      // any free port"),
+    ("node-http-server", "const port = PORTS[1] ?? 8091;", "const port = 8091;"),
+    ("node-http-server", "(verified in the sandbox: 4 pass)", "(verified: 4 pass)"),
+    ("debugging", "not in `EARENDEL_TEST_PORTS`, a child server", "already in use, a child server"),
+    ("debugging", "an environment limit (the terminal is closed outside the project: no network beyond the leased loopback ports, no /tmp, only the libraries of the offline mirror);", "an environment limit (a program that is not installed, a port already in use, no network);"),
+    ("python-cli", "pandas, click, requests work from `build/venv` (skill offline-packages).", "for pandas, click or requests make a venv (`python3 -m venv .venv`, then `.venv/bin/pip install pandas`)."),
+    ("rust-cli", "use a Cargo.toml with crates from the offline mirror instead (skill offline-packages).", "use a Cargo.toml instead (`cargo add clap`)."),
+    ("rust-tests", "# Rust unit tests that pass in the sandbox", "# Rust unit tests that pass"),
+    ("verify-like-the-user", "on a port from `EARENDEL_TEST_PORTS`\n  and sends it the request's example requests (sandbox-rules, \"Testing a server\").", "on a free port\n  and sends it the request's example requests."),
+];
+
+/// A guide as the job at `level` reads it.
+pub fn skill_for(name: &str, content: &str, level: &str) -> String {
+    if level != "open" {
+        return content.to_string();
+    }
+    OPEN_SKILL_PASSAGES.iter().filter(|(skill, _, _)| *skill == name).fold(content.to_string(), |text, (_, fenced, open)| text.replace(fenced, open))
 }
 
 pub const VIEW_IMAGE: &str = "view_image";
@@ -1319,7 +1377,8 @@ mod environment_gap_tests {
         assert_eq!(instruction_with(TOOL_INSTRUCTION, "protected", false), TOOL_INSTRUCTION, "no web tools: as before");
         let open = instruction_with(TOOL_INSTRUCTION, "open", true);
         assert!(open.contains(WEB_LINE_OPEN) && !open.contains("offline project workspace"), "{open}");
-        assert!(open.contains("from the internet") && open.contains("crates.io"), "the libraries as they are: {open}");
+        // Founder decision 2026-11-30: the ordinary commands, no registry or mirror to explain.
+        assert!(open.contains("npm install NAME") && open.contains("cargo add NAME"), "the libraries as they are: {open}");
         assert!(!open.contains("dependencies only from"), "{open}");
         // The brief of an open terminal says downloads work.
         let brief = crate::developer_brief::brief_messages_for(&json!("Write a CSV parser."), &json!("python"), &Value::Null, None, true).unwrap();
@@ -1360,8 +1419,9 @@ mod environment_gap_tests {
             assert!(TOOL_INSTRUCTION.contains(closed) || NO_SHELL_INSTRUCTION.contains(closed), "{closed}");
         }
         let open = instruction_for(TOOL_INSTRUCTION, "open");
-        assert!(open.contains(PYTHON_OPEN) && !open.contains("one Python, the project's own"), "{open}");
-        assert!(open.contains("the person's own on this Mac") && !open.contains("The person opened this terminal"), "{open}");
+        // 2026-11-30: the venv is one the model makes, as a developer would.
+        assert!(open.contains("python3 -m venv .venv") && !open.contains("one Python, the project's own"), "{open}");
+        assert!(open.contains("the Mac's own terminal, the person's") && !open.contains("The person opened this terminal"), "{open}");
         assert_eq!(instruction_for(TOOL_INSTRUCTION, "protected"), TOOL_INSTRUCTION, "protected unchanged");
     }
 
