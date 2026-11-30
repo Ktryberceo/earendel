@@ -99,21 +99,42 @@ pub fn never_ran(acceptance: &Value) -> bool {
 pub fn without_verified_claims(summary: &str) -> String {
     const CLAIMS: [&str; 8] = ["verificat", "verified", "funziona correttamente", "funzionano correttamente", "tutto funziona",
                                 "funzionante", "works correctly", "pronto all"];
+    // A line that opens with one of these labels is Arc's account of its checks: it goes whole, with the
+    // list under it when the label stands alone.
+    const LABELS: [&str; 5] = ["verified:", "verification:", "verificato:", "verifica:", "verifiche:"];
+    let claims = |text: &str| {
+        let lowered = text.to_lowercase();
+        CLAIMS.iter().any(|w| lowered.contains(w))
+    };
     let mut kept = String::new();
-    let mut sentence = String::new();
-    for c in summary.chars() {
-        sentence.push(c);
-        if matches!(c, '.' | '!' | '\n') {
-            let lowered = sentence.to_lowercase();
-            if !CLAIMS.iter().any(|w| lowered.contains(w)) {
-                kept.push_str(&sentence);
-            }
-            sentence.clear();
+    let mut in_label = false;
+    for line in summary.split_inclusive('\n') {
+        let head = line.trim_start().trim_start_matches(['-', '*', '•', '#', ' ']).to_lowercase();
+        let listed = line.trim_start().starts_with(['-', '*', '•']) || line.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit());
+        if let Some(label) = LABELS.iter().find(|l| head.starts_with(*l)) {
+            in_label = head[label.len()..].trim().is_empty();
+            continue;
         }
-    }
-    let lowered = sentence.to_lowercase();
-    if !CLAIMS.iter().any(|w| lowered.contains(w)) {
-        kept.push_str(&sentence);
+        if in_label && listed {
+            continue;
+        }
+        in_label = false;
+        // A sentence ends at «.», «!» or «?» before a space or the line's end, never inside a name
+        // (live 2026-11-30: the dot of `main.js` cut «…life-cycle test.js` confirmed…»).
+        let chars: Vec<char> = line.chars().collect();
+        let mut sentence = String::new();
+        for (i, c) in chars.iter().enumerate() {
+            sentence.push(*c);
+            if matches!(c, '.' | '!' | '?') && chars.get(i + 1).is_none_or(|n| n.is_whitespace()) {
+                if !claims(&sentence) {
+                    kept.push_str(&sentence);
+                }
+                sentence.clear();
+            }
+        }
+        if !claims(&sentence) {
+            kept.push_str(&sentence);
+        }
     }
     kept.trim().to_string()
 }
@@ -519,5 +540,17 @@ mod tests {
         let kept = without_verified_claims("Ho scritto main.py. Tutto funziona correttamente. I test passano.");
         assert_eq!(kept, "Ho scritto main.py. I test passano.");
         assert!(never_ran(&json!({"state": "facts"})));
+    }
+
+    /// Live 2026-11-30 (R7, the Node service): «… life-cycle test. Verified: … a live `node main.js`
+    /// confirmed …» was saved as «… life-cycle test.js` confirmed …»: the dot of `main.js` ended a sentence.
+    #[test]
+    fn a_claim_is_left_out_as_a_whole_sentence_never_at_a_file_name_s_dot() {
+        let summary = "Jest tests call the real routes, including a life-cycle test. Verified: npm test passes (13/13), \
+                       and curl against a live `node main.js` confirmed add/lend/list/return. No persistence was implemented.";
+        assert_eq!(without_verified_claims(summary), "Jest tests call the real routes, including a life-cycle test. No persistence was implemented.");
+        // A labelled line goes whole, whatever its sentences say.
+        let labelled = "Wrote app.py.\nVerified: ran it. Output was right.\nRun with python3 app.py.";
+        assert_eq!(without_verified_claims(labelled), "Wrote app.py.\nRun with python3 app.py.");
     }
 }
