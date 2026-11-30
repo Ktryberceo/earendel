@@ -9,6 +9,17 @@ if ! security find-identity -v -p codesigning | grep -F -q "$IDENTITY"; then
   echo "Developer ID signing identity missing; no distributable package was created." >&2
   exit 1
 fi
+# Never package an unfinished merge (live 2026-11-30: a loader.js with «<<<<<<< HEAD» did not parse and
+# none of Earendel's page sections ran). Checked before anything is built.
+UNMERGED="$(git diff --name-only --diff-filter=U 2>/dev/null || true)"
+if [ -n "$UNMERGED" ] || [ -f "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null || echo /nonexistent)" ]; then
+  echo "A merge is not finished (${UNMERGED:-MERGE_HEAD present}); finish or abort it before building." >&2
+  exit 1
+fi
+if ! node --check packaging/loader.js || ! node --check packaging/chat-cards.js; then
+  echo "The chat page's script does not parse (above); no package was created." >&2
+  exit 1
+fi
 DIST="${EARENDEL_DIST_DIR:-dist}"
 mkdir -p "$DIST"
 BUILD="$(mktemp -d "${DIST}/.build-XXXXXX")"

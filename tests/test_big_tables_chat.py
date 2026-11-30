@@ -358,7 +358,35 @@ class RowGuard(unittest.TestCase):
         self.assertEqual(self.wrong('Tecno Srl deve 73.538,96 € oltre 90 giorni.'), ['73.538,96'])
         self.assertEqual(self.wrong('Tecno Srl deve 77.628,96 € oltre 90 giorni.'), [])
         self.assertEqual(self.wrong('Ritmo Srl deve 77.628,96 €.'), ['77.628,96'], 'another client\'s figure')
+        self.assertEqual(self.wrong('Ritmo Srl deve 55.693,26 € oltre 90 giorni.'), ['55.693,26'],
+                         'one invoice quoted as a total while a grouping gives the client\'s total')
         self.assertEqual(self.wrong('La fattura più grande è di Tecno Srl, 73.538,96 €.'), [], 'a single invoice said as such')
+
+    def test_an_items_own_row_supports_its_figure(self):
+        """Live 2026-11-30 (item 12c): «There are 120 oak dowels in stock, and the linseed oil is on shelf
+        C2.» got «these figures do not come from a query…: 120» although 120 is the Oak dowel row of the
+        query shown above it. The plural «dowels» did not name the label, the figure was tied to «linseed
+        oil» further on, and a row-level result never supported a labelled figure. A label that names one
+        row of a row-level result is that row's own figure; written after the figure, the nearest label
+        is its own."""
+        chat = f'stock-{id(self)}'
+        tabular.table_turn(chat, True)
+        tabular.remember_figures(chat, 'x', result=True)
+        tabular.remember_result(chat, 'SELECT "Item", "Shelf", "Quantity" FROM t', ['Item', 'Shelf', 'Quantity'],
+                                [['Brass hinge', 'A3', '48'], ['Oak dowel', 'B1', '120'], ['Linseed oil', 'C2', '9'], ['Cabinet key', 'A1', '15']])
+        wrong = lambda answer: tabular.unverified(chat, answer)[1]
+        self.assertEqual(wrong('There are 120 oak dowels in stock, and the linseed oil is on shelf C2.'), [])
+        self.assertEqual(wrong('The linseed oil is on shelf C2, and there are 120 oak dowels.'), [])
+        self.assertEqual(wrong('Oak dowel: 120 in stock.'), [])
+        self.assertEqual(wrong('There are 120 brass hinges in stock.'), ['120'], 'another item\'s figure')
+        answer = 'There are 120 oak dowels in stock, and the linseed oil is on shelf C2.'
+        self.assertEqual(tabular.guarded_answer(chat, answer), answer)
+        # A result a LIMIT cut short may hide the item's other rows: no proof there.
+        cut = f'stock-cut-{id(self)}'
+        tabular.table_turn(cut, True)
+        tabular.remember_figures(cut, 'x', result=True)
+        tabular.remember_result(cut, 'SELECT "Item", "Quantity" FROM t LIMIT 2', ['Item', 'Quantity'], [['Oak dowel', '120'], ['Brass hinge', '48']])
+        self.assertEqual(tabular.unverified(cut, 'There are 120 oak dowels in stock.')[1], ['120'])
 
     def test_the_currency_written_must_be_the_rows(self):
         self.assertEqual(self.wrong('Il residuo in dollari è di 1.650.000,00 €.'), ['1.650.000,00'])
