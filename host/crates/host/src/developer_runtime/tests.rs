@@ -2111,6 +2111,33 @@ fn after_stop_or_an_error_why_and_what_next_are_above_the_line() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Tester 2026-11-30 (B1): «Vai avanti e finiscilo.» after an English request was answered in English. A
+/// continued request speaks the newest message's language when its words show one, else the conversation's.
+#[test]
+fn a_continuation_answers_in_its_own_language_or_the_conversations() {
+    use earendel_core::developer_intent::{FOLLOW_LABEL, FOLLOW_LABEL_EN};
+    let english = "Write a small Python command-line tool that renames photos by the date they were taken, with pytest tests.";
+    let italian = "Scrivimi un piccolo programma Python da riga di comando che unisce più file PDF in uno solo, con i test pytest.";
+    let said = |request: &str| answer::in_request_language(request, || earendel_i18n::pick("Hai fermato il lavoro.", "You stopped the work.").to_string());
+    for label in [FOLLOW_LABEL, FOLLOW_LABEL_EN] {
+        for (first, next, expected) in [
+            (english, "Vai avanti e finiscilo.", "Hai fermato il lavoro."),
+            (english, "Continua pure, grazie.", "Hai fermato il lavoro."),
+            (italian, "Go on and finish it, please.", "You stopped the work."),
+            (english, "Ok!", "You stopped the work."),
+            (italian, "Ok!", "Hai fermato il lavoro."),
+            (english, "Please carry on and finish it.", "You stopped the work."),
+        ] {
+            for app_english in [false, true] {
+                let got = earendel_i18n::in_language(app_english, || said(&format!("{first}{label}{next}")));
+                assert_eq!(got, expected, "«{next}» after «{first}» (app English: {app_english})");
+            }
+        }
+    }
+    // A request with no continuation keeps its own reading.
+    assert_eq!(earendel_i18n::in_language(true, || said(italian)), "Hai fermato il lavoro.");
+}
+
 /// Tester 2026-11-30 (B1, B2): a Stop before any file was written had no «what to do next», and quitting
 /// Earendel mid-job left only «Request cancelled.». Both close like a Stop, in both languages: why it ended
 /// (the quit named as such), what is in the project folder and what to do next above the closed line.
