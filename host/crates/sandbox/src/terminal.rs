@@ -1,8 +1,9 @@
 //! How open a job's terminal is (founder decision 2026-11-26, ROADMAP Now 9).
 //!
 //! `Strict` is the workspace as it was: commands write only in build/, start only the listed
-//! programs, and a project file changed by a command is a failure. The chat's sandbox, the bench
-//! and the tests keep it. A job runs in one of the other two, chosen by the person in
+//! programs, and a project file changed by a command is a failure. The chat's sandbox and this
+//! crate's own tests keep it as their default; a job, the bench and the job tests run `Open` unless
+//! they name a level (2026-11-30). A job runs in one of the other two, chosen by the person in
 //! Settings › Security:
 //!
 //! - `Protected`: a normal terminal inside the project folder. Commands write
@@ -37,6 +38,9 @@ pub enum Terminal {
 /// The level of a job whose person never chose one (`terminal_level` absent or unknown in
 /// arc-settings.json): the open terminal (founder decision 2026-11-29, after a day of bugs caused by
 /// the fence; it was "protected"). The Settings page (packaging/ArcSettings.swift) uses the same word.
+/// 2026-11-30, founder: the terminal is the Mac's; the fenced levels are opt-in only. The app, the
+/// bench runner and every test that names no level run here (guarded by
+/// `job_tests::the_default_terminal_is_the_open_one`).
 pub const DEFAULT_LEVEL: &str = "open";
 
 impl Terminal {

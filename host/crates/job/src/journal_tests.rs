@@ -204,7 +204,8 @@ fn commands_record_cwd_exit_code_and_a_stream_with_the_same_exit() {
 fn a_background_command_gets_its_own_stream_under_the_call_that_started_it() {
     let t = Temp::new("background");
     write(&t.0, "main.py", "print('ok')\n");
-    let ws = RustWs::open(&t.0, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    // About the fenced workspace's leased ports: named strict (2026-11-30).
+    let ws = RustWs::open_at(&t.0, &config(), None, earendel_sandbox::exec::Event::new(), "strict").unwrap();
     let opened = journal::begin(&ws, json!({"model": "m", "request": "r", "route": "developer"})).unwrap();
     let journaled = journal::Journaled::new(&ws, opened.clone());
     let first = opened.intent(1, "run_command", &json!({"command": "ls"}));

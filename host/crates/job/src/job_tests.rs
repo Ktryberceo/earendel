@@ -240,7 +240,8 @@ impl Workspace for MemWs {
     }
     fn terminal(&self) -> String {
         let level = self.level.lock().unwrap().clone();
-        if level.is_empty() { "strict".to_string() } else { level }
+        // A test that names no level runs as the app does, at the open level (2026-11-30).
+        if level.is_empty() { earendel_sandbox::terminal::DEFAULT_LEVEL.to_string() } else { level }
     }
     fn run_shell_open<'a>(&'a self, l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
@@ -1929,10 +1930,10 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     };
     let (answer, edited) = edit_on("protected");
     assert!(edited && answer["ok"] != json!(false), "{answer}");
-    let (answer, edited) = edit_on("");
+    let (answer, edited) = edit_on("strict");
     assert!(!edited && answer["reason"] == json!("file_too_large"), "{answer}");
     assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 KiB")), "{answer}");
-    let (answer, written) = call_on("");
+    let (answer, written) = call_on("strict");
     assert!(!written, "{answer}");
     assert_eq!(answer["reason"], json!("source_limit"), "{answer}");
     assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 files")), "{answer}");
@@ -1991,7 +1992,7 @@ fn a_plan_job_on_a_project_past_its_frame_frames_a_selection_and_is_never_refuse
     let (framed, left) = dj::frame_selection(snapshot, &["Add a column c to t"], &cfg());
     assert!(framed.contains_key("migration.sql") && framed.len() == 128 && left.len() == 1, "{left:?}");
     // The strict level the person chose keeps the workspace's limits.
-    *ws.level.lock().unwrap() = String::new();
+    *ws.level.lock().unwrap() = "strict".to_string();
     let plan = json!({"files": [{"path": "new.py", "content": "x = 1\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
     let apply = dj::Apply { support: &Value::Null, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: false };
     let refused = dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap_err();
@@ -2380,6 +2381,7 @@ fn check_web_opens_the_page_a_background_command_serves() {
 #[test]
 fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     let run = Arc::new(FakeRun { ports: vec![40001, 40002, 40003], ..FakeRun::default() });
     *ws.background.lock().unwrap() = Some(run.clone());
     *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "pong\n", "stderr": ""}));
@@ -2495,10 +2497,11 @@ fn notebook_edit_changes_a_notebook_past_one_messages_size() {
         assert_eq!(source, json!(["# Notes"]), "{bytes}");
     }
     // At the strict level one file holds 128 KiB: refused with words about a notebook, not apply_edit.
-    let (answer, source) = edit_on("", 126 * 1024);
+    let (answer, source) = edit_on("strict", 126 * 1024);
     assert_eq!(answer["ok"], json!(true), "{answer}");
     assert_eq!(source, json!(["# Notes"]));
     let ws = MemWs::with(&[("big.ipynb", notebook_of(126 * 1024).as_str())]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = tool_job(contract("python"));
@@ -2731,11 +2734,11 @@ fn the_texts_say_the_real_limits_and_the_open_terminal_installs_from_the_interne
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(20);
+    // Founder decision 2026-11-30: the open terminal installs with pip, npm and cargo as typed;
+    // install_package is not offered there, and a call to it is answered as any tool that is not.
     let installed = guarded(&job, &h, "install_package", json!({"name": "pyyaml", "ecosystem": "pip"}), 1);
-    assert_eq!(installed["ok"], json!(true), "{installed}");
-    assert_eq!(installed["from"], json!("internet"), "{installed}");
-    let ran = ws.opened.lock().unwrap().clone();
-    assert!(ran.iter().any(|line| line.contains("pip install") && line.contains("pyyaml")), "{ran:?}");
+    assert_eq!(installed["reason"], json!("unknown_tool"), "{installed}");
+    assert!(!py::list(&installed["tools"]).iter().any(|t| t == "install_package"), "{installed}");
 }
 
 /// A question card the person answers after `delay` seconds (never, when None).
@@ -3075,6 +3078,7 @@ fn tool_names(tools: &Value) -> Vec<String> {
 #[test]
 fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     let ws = MemWs::with(&[]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "page_errors", "status": 200, "title": "Contatore",
         "text": "Contatore\nClic: 0", "controls": [{"role": "button", "name": "Azzera"}],
         "console": [{"kind": "exception", "text": "ReferenceError: Can't find variable: resetCounter (line 10)"}],
@@ -3110,6 +3114,7 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     // A command-line job on a project without a page: the table the model has always seen. (On the
     // same workspace it is offered now: the project has index.html, revisione 2026-11-29.)
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.web.lock().unwrap() = Some(json!({"ok": true}));
     let chat = Script::new(vec![turn(vec![call("check_web", json!({}))])]);
     let h = host(&ws, &cancel, Some(&chat), None, None);
@@ -4379,6 +4384,7 @@ fn the_served_window_is_read_again_when_the_engine_comes_back() {
 #[test]
 fn the_tool_in_flight_is_readable_while_it_runs() {
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     let (release, wait) = std::sync::mpsc::channel();
     *ws.install_wait.lock().unwrap() = Some(wait);
     let cancel = Flag::default();
@@ -4489,6 +4495,7 @@ fn a_write_the_sandbox_refused_says_where_commands_write_and_how_to_copy_a_binar
     // bytes, and the job spent 29 minutes base64-encoding the picture. Plain commands get the note
     // too, and it says that a binary file is copied inside build/, where commands may write.
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "mkdir: targhette: Operation not permitted\n"}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -4888,6 +4895,7 @@ fn cargo_in_run_command_runs_as_the_cargo_check() {
     assert_eq!(cargo_verb("cargo add rand"), None);
     assert_eq!(cargo_verb("python3 main.py"), None);
     let ws = MemWs::with(&[("Cargo.toml", "[package]\nname = \"x\"\n"), ("src/main.rs", "fn main() {}\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     let cancel = Flag::default();
     let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
     let mut h = host(&ws, &cancel, None, None, None);
@@ -5404,6 +5412,7 @@ fn two_edits_that_miss_the_file_open_the_whole_rewrite() {
 #[test]
 fn a_pip_install_typed_as_a_command_is_sent_to_install_package() {
     let ws = MemWs::with(&[("main.py", "import pandas\n")]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -5810,6 +5819,7 @@ fn the_opening_carries_what_the_first_turns_probed_for() {
     std::fs::write(&manifest, json!({"npm": [{"name": "@jest/core", "version": "30.5.2", "ok": true}, {"name": "express", "version": "5.3.0", "ok": true},
         {"name": "jest", "version": "30.5.2", "ok": true}, {"name": "supertest", "version": "7.3.2", "ok": true}]}).to_string()).unwrap();
     let ws = MemWs::with(&[]);
+    *ws.level.lock().unwrap() = "strict".into(); // about the fenced workspace
     *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true, "python3": true, "rustc": true, "ffmpeg": false},
         "versions": {"node": "v26.13.1", "npm": "11.20.0", "python3": "Python 3.12.12"},
         "mirror_manifest": manifest.to_string_lossy()}));
@@ -7209,4 +7219,182 @@ fn output_that_is_not_utf8_is_read_to_its_end() {
     }
     assert!(ended && read.ends_with("DONE marker\n"), "the end is reached: {}", &read[read.len().saturating_sub(200)..]);
     assert_eq!(read, String::from_utf8_lossy(&raw), "every byte was read once");
+}
+
+// -- The open terminal is the Mac's own (founder decision 2026-11-30) ---------------------------
+
+/// Everything a job is told and offered at `level`, for the board-games request with a mirror that
+/// holds express and jest: the system text, the first user message, the offered tool table, and each
+/// guide the opening lists, as read_skill serves it.
+fn what_the_model_reads(level: &str) -> (String, String, Value, Vec<(String, String)>) {
+    what_the_model_reads_for(level, "node", BOARD_GAMES_REQUEST)
+}
+
+fn what_the_model_reads_for(level: &str, runtime: &str, request: &str) -> (String, String, Value, Vec<(String, String)>) {
+    let dir = std::env::temp_dir().join(format!("earendel-reads-{level}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("manifest.json");
+    std::fs::write(&manifest, json!({"npm": [{"name": "express", "version": "5.3.0", "ok": true}, {"name": "jest", "version": "30.5.2", "ok": true}]}).to_string()).unwrap();
+    let ws = MemWs::with(&[]);
+    *ws.level.lock().unwrap() = level.to_string();
+    *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true, "python3": true, "cargo": true, "ffmpeg": false},
+        "versions": {"node": "v26.13.1", "npm": "11.20.0", "python3": "Python 3.12.12", "cargo": "cargo 1.95.0"},
+        "mirror_manifest": manifest.to_string_lossy()}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut board_games = contract(runtime);
+    board_games["request"] = s(request);
+    let job = tool_job(board_games);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let opening = job.opening(&h).unwrap();
+    let system = opening[0]["content"].as_str().unwrap().to_string();
+    let user = opening[1]["content"].as_str().unwrap().to_string();
+    let tools = crate::tool_loop::offered_tools(&job, &h);
+    let listed: Vec<String> = user
+        .split("<skills>\n").nth(1).map(|rest| rest.split("\n</skills>").next().unwrap_or("").lines().filter_map(|l| l.strip_prefix("- ")?.split(':').next().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let guides = listed.into_iter().map(|name| {
+        let read = guarded(&job, &h, "read_skill", json!({"name": name}), 1);
+        (name, read["content"].as_str().unwrap_or("").to_string())
+    }).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    (system, user, tools, guides)
+}
+
+/// Rule 3 of the 2026-11-30 change: the fenced levels keep what they were told. Pinned byte for byte
+/// on 2026-11-30, before the open level was cleaned (EARENDEL_PIN_WRITE=1 writes the pins again).
+#[test]
+fn the_fenced_levels_read_what_they_read_before() {
+    let pins = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fixtures/fenced");
+    let write = std::env::var_os("EARENDEL_PIN_WRITE").is_some();
+    std::fs::create_dir_all(&pins).unwrap();
+    for level in ["protected", "ask", "strict"] {
+        let (system, user, tools, guides) = what_the_model_reads(level);
+        let mut texts = vec![
+            ("system".to_string(), system),
+            ("system-web".to_string(), crate::developer_tools::instruction_with(crate::developer_tools::TOOL_INSTRUCTION, level, true)),
+            ("user".to_string(), user),
+            ("tools".to_string(), serde_json::to_string_pretty(&tools).unwrap()),
+        ];
+        texts.extend(guides.into_iter().map(|(name, body)| (format!("guide-{name}"), body)));
+        for (what, text) in texts {
+            let pin = pins.join(format!("{level}-{what}.txt"));
+            if write {
+                std::fs::write(&pin, &text).unwrap();
+            }
+            let pinned = std::fs::read_to_string(&pin).unwrap_or_else(|_| panic!("no pin {}", pin.display()));
+            assert!(pinned == text, "{level} {what} changed:\n{text}");
+        }
+    }
+}
+
+/// What only the fence has (founder, 2026-11-30): the local package copy, install_package, the
+/// host-made venv, leased ports, `--prefix build`, restricted paths, «offline», the proxy.
+pub(crate) const FENCE_TERMS: &[&str] = &[
+    "offline", "mirror", "install_package", "build/venv", "build/node_modules", "--prefix build", "EARENDEL_OFFLINE_PACKAGES",
+    "EARENDEL_TEST_PORTS", "leased", "proxy", "sandbox", "read-only for commands", "outside the project it reaches only", "is closed",
+    "offline-packages", "sandbox-rules",
+];
+
+/// The founder's question of 2026-11-30: at the open level, why is installing a package more than
+/// `npm install express`? The open level's opening, tool table and guides mention nothing of the
+/// fence, name the ordinary commands, and are shorter than they were (system 7,440 bytes and user
+/// 3,849 bytes on 2026-11-30, before this change).
+#[test]
+fn the_open_terminal_is_told_only_the_ordinary_commands() {
+    let (system, user, tools, guides) = what_the_model_reads("open");
+    let table = serde_json::to_string(&tools).unwrap();
+    let mut texts = vec![("system".to_string(), system.clone()), ("user".to_string(), user.clone()), ("tools".to_string(), table.clone())];
+    texts.extend(guides.iter().map(|(name, body)| (name.clone(), body.clone())));
+    for (fenced, _) in crate::developer_brief::OPEN_BRIEF_PASSAGES {
+        assert!(crate::developer_brief::BRIEF_INSTRUCTION.contains(fenced), "the brief's passage is gone: {fenced}");
+    }
+    // What the brief (a model call before the job) reads at the open level.
+    for runtime in ["node", "python", "rust", "shell"] {
+        let brief = crate::developer_brief::brief_messages_for(&json!("Write the program the person asked for."), &json!(runtime), &Value::Null, None, true).unwrap();
+        texts.push((format!("{runtime} brief"), brief.to_string()));
+    }
+    // The other runtimes' openings too (their checks, Rust's and Python's passages, the shell rules).
+    for (runtime, request) in [("python", "Read sales.csv with pandas and print the total per month, with tests."), ("rust", "A Rust CLI with clap that counts words, with tests."), ("shell", "A shell script that renames photos by date.")] {
+        let (system, user, tools, _) = what_the_model_reads_for("open", runtime, request);
+        texts.push((format!("{runtime} system"), system));
+        texts.push((format!("{runtime} user"), user));
+        texts.push((format!("{runtime} tools"), serde_json::to_string(&tools).unwrap()));
+    }
+    let mut found = Vec::new();
+    for (what, text) in &texts {
+        for term in FENCE_TERMS {
+            for line in text.lines().filter(|l| l.contains(term)) {
+                found.push(format!("{what} «{term}»: {line}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "the open level mentions the fence:\n{}", found.join("\n"));
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-skills");
+    for (skill, fenced, _) in crate::developer_tools::OPEN_SKILL_PASSAGES {
+        let text = std::fs::read_to_string(skills.join(format!("{skill}.md"))).unwrap();
+        assert!(text.contains(fenced), "{skill}: the passage the open level swaps is no longer there: {fenced}");
+    }
+    assert!(!py::list(&tools).iter().any(|t| t["function"]["name"] == "install_package"), "install_package is not offered");
+    for command in ["npm install", "npm test", "pip install", "cargo add", "cargo test"] {
+        assert!(system.contains(command), "the opening names `{command}`: {system}");
+    }
+    assert!(user.contains("node v26.13.1") && user.contains("npm 11.20.0"), "the tools with their versions: {user}");
+    assert!(system.len() < 7440 && user.len() < 3849, "shorter than before: system {} user {}", system.len(), user.len());
+}
+
+/// The default level is the open one (founder decision 2026-11-30: the terminal is the Mac's own;
+/// a fenced level is an option the person turns on in Settings), and so is a test workspace that
+/// names no level.
+#[test]
+fn the_default_terminal_is_the_open_one() {
+    assert_eq!(earendel_sandbox::terminal::DEFAULT_LEVEL, "open");
+    assert_eq!(earendel_sandbox::terminal::Terminal::of_setting(""), earendel_sandbox::terminal::Terminal::Open);
+    assert_eq!(MemWs::with(&[]).terminal(), "open");
+    assert_eq!(crate::job_runner::bench_level(None), "open");
+}
+
+/// At the open level an install that finds no network is told of the local copy, with its real path
+/// (the open terminal has no EARENDEL_* variable) and the flags that read it; nothing else is.
+#[test]
+fn an_install_without_network_is_told_of_the_local_copy() {
+    let dir = std::env::temp_dir().join(format!("earendel-copy-{}", std::process::id()));
+    for sub in ["python/cp312", "npm/cache", "cargo/vendor"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+    let run = |level: &str, stderr: &str, command: &str| {
+        let ws = MemWs::with(&[("main.js", "\n")]);
+        let job = level_job(&ws, level, "node");
+        *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": stderr, "backend": level}));
+        *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true}, "versions": {"python3": "Python 3.12.12"}, "mirror_manifest": dir.join("manifest.json").to_string_lossy()}));
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(12);
+        block(job.run_command(&h, command, 1, &Value::Null, true)).unwrap()
+    };
+    let offline = "npm ERR! code ENOTFOUND\nnpm ERR! request to https://registry.npmjs.org/express failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org";
+    let told = run("open", offline, "npm install express");
+    let note = told["host_note"].as_str().unwrap_or_else(|| panic!("{told}"));
+    assert!(note.contains(&dir.join("npm/cache").display().to_string()) && note.contains("--offline") && note.contains("--find-links"), "{note}");
+    assert!(!note.contains("EARENDEL_"), "{note}");
+    assert!(run("open", "npm ERR! code E404\nnpm ERR! 404 Not Found - GET https://registry.npmjs.org/expresss", "npm install expresss").get("host_note").is_none(), "online, a wrong name is npm's own answer");
+    assert!(run("open", offline, "node main.js").get("host_note").is_none(), "not an install");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `npm test` at the open level prints its runner's own summary: jest's, vitest's or mocha's is read
+/// as node --test's is, so a passing run passes and a failing one fails.
+#[test]
+fn npm_test_summaries_are_read() {
+    use crate::developer_jobs::test_evidence;
+    assert_eq!(test_evidence("node_test", "PASS tests/a.test.js\nTests:       3 passed, 3 total\nTime: 0.4 s"), Some((3, 0)));
+    assert_eq!(test_evidence("node_test", "Tests:       1 failed, 2 passed, 3 total"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "      Tests  1 failed | 2 passed (3)\n"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "      Tests  4 passed (4)\n"), Some((4, 0)));
+    assert_eq!(test_evidence("node_test", "  2 passing (5ms)\n  1 failing\n"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "\u{2139} tests 2\n\u{2139} fail 0\n"), Some((2, 0)));
+    assert_eq!(test_evidence("node_test", "nothing here"), None);
 }

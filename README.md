@@ -47,8 +47,8 @@ You look at the result, and if something is off you say so in the same chat and 
 | **Documents** | Drop a PDF, a spreadsheet or a Word file on the chat and ask about it. |
 | **Voice** | Dictation, reading aloud and a spoken conversation, all on the Mac. |
 | **Web search** | Built in, for when the answer is out there. Building and running never need it. |
-| **Offline libraries** | Python, Node and Rust packages that projects use most, mirrored on the Mac at first start and used when there is no network. |
-| **Your own terminal** | In a project Arc's commands run in your Mac's own terminal: your programs and PATH (Homebrew, rustup, nvm), the network, your folders. Arc's commands can do what your own terminal can. When a tool a job needs is missing (Node.js, Rust, Apple's command line tools), Arc asks in the chat whether to download it. Settings › Security has a protected level, closed outside the project, for whoever wants it. |
+| **Offline libraries** | Python, Node and Rust packages that projects use most, mirrored on the Mac at first start; when an install finds no network, Arc is told where the copy is. |
+| **Your own terminal** | In a project Arc's commands run in your Mac's own terminal: your programs and PATH (Homebrew, rustup, nvm), the network, your folders. Arc's commands can do what your own terminal can. When a tool a job needs is missing (Node.js, Rust, Apple's command line tools), Arc asks in the chat whether to download it. Installing a package is what you would type yourself (`npm install`, `pip install` in a venv, `cargo add`), and the checks run the project's own `npm test`, `pytest` or `cargo test`. A fenced level, closed outside the project, is an option in Settings › Security for whoever wants it. |
 | **Cloud models, if you want them** | Off until you turn them on, with a daily budget, and a per-project consent before anything leaves the Mac. |
 
 ## Quick start

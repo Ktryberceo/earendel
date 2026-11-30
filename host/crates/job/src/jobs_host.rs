@@ -224,10 +224,11 @@ pub trait Workspace {
         Box::pin(async { Ok(serde_json::json!({"ok": false, "reason": "cwd_unavailable", "exit_code": null, "stdout": "", "stderr": ""})) })
     }
     fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>>;
-    /// How open this workspace's terminal is (Settings › Security): "strict" (the workspace as
-    /// it was: bench fakes, the bridge), "protected", "ask" or "open".
+    /// How open this workspace's terminal is (Settings › Security): "open" (the default, the Mac's
+    /// own terminal, founder decision 2026-11-30), or a fenced level a workspace names: "protected",
+    /// "ask" or "strict".
     fn terminal(&self) -> String {
-        "strict".to_string()
+        earendel_sandbox::terminal::DEFAULT_LEVEL.to_string()
     }
     /// One command line run in the open terminal whatever the level: the person said yes to this
     /// one command in «ask». A workspace without levels runs it as any other.

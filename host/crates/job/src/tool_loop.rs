@@ -307,8 +307,16 @@ pub const NO_PROGRESS_TURNS: usize = 8;
 pub const QUIET_TURNS_AFTER_PASS: usize = 4;
 
 /// What a test profile runs, as the sandbox runs it (crates/sandbox/src/runs.rs `commands_for_with`),
-/// for the opening's `<check_commands>`.
-pub fn check_runs(profile: &str) -> Option<&'static str> {
+/// for the opening's `<check_commands>`; `open`: at the open level, where a check runs the project's
+/// own commands.
+pub fn check_runs(profile: &str, open: bool) -> Option<&'static str> {
+    if open {
+        match profile {
+            "node_test" => return Some("node_test runs `npm test` when package.json has a test script, else jest or vitest when installed, else `node --test` on every *.test.js, *.test.cjs, *.test.mjs; at least 1 test must run, none fail."),
+            "python_test" => return Some("python_test runs pytest -q on tests/ with the project's venv (.venv or venv) when it has pytest, else python3 -m unittest discovery in tests/; at least 1 test must run, none fail."),
+            _ => {}
+        }
+    }
     Some(match profile {
         "node_test" => "node_test runs jest (or vitest) from the project root when it is installed in node_modules/ or build/node_modules/ and the tests use it (any *.test.js or *.spec.js, tests/), else `node --test` on every *.test.js, *.test.cjs, *.test.mjs; it passes when at least 1 test ran and none failed.",
         "python_test" => "python_test runs pytest -q on tests/ when build/venv has pytest, else unittest discovery in tests/; the project root is on sys.path; at least 1 test must run, none fail.",
@@ -369,17 +377,6 @@ pub fn pip_install(command: &str) -> bool {
         let program = w[0].rsplit('/').next().unwrap_or(w[0]);
         (program == "pip" || program == "pip3") && w[1] == "install"
     }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
-}
-
-/// The command that installs `name` from the internet in the open terminal: pip (into the project's
-/// build/venv, the terminal's python3) or npm (into build/node_modules); None for a crate.
-pub fn open_install_line(name: &str, ecosystem: &str) -> Option<String> {
-    let quoted = format!("'{}'", name.replace('\'', ""));
-    match ecosystem {
-        "npm" => Some(format!("npm install --prefix build --no-audit --no-fund {quoted}")),
-        "cargo" => None,
-        _ => Some(format!("python3 -m pip install {quoted}")),
-    }
 }
 
 /// A pip install that would put the library somewhere the project's Python does not look.
@@ -955,9 +952,13 @@ impl ActorGenerator<'_> {
 
 /// The tools the actor is offered on a turn that may call tools: the table for the job's terminal,
 /// then what this job and this host add (delegate, the web, check_web, connectors, ask_person).
-fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
+pub(crate) fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
     let attrs = job.a();
-    let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+    let mut tools = match (attrs.shell, h.workspace.terminal() == "open") {
+        (true, true) => dt::open_tools().clone(),
+        (true, false) => dt::tools().clone(),
+        (false, _) => dt::no_shell_tools().clone(),
+    };
     if !attrs.vision {
         if let Value::Array(list) = &mut tools {
             list.retain(|t| t["function"]["name"] != dt::VIEW_IMAGE);
@@ -1918,7 +1919,10 @@ impl Job {
         }
         let or_none = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
         parts.push(format!("<commands>installed: {}; not installed: {}</commands>", or_none(installed), or_none(missing)));
-        if let Some(note) = mirror_note(&facts, py::str_of(py::idx(&contract, "runtime")?).as_str(), &py::str_of(&request)) {
+        // The local package copy is the fenced levels' only source offline; the open terminal installs
+        // as the Mac does, and hears of the copy only when a command finds no network.
+        let open = h.workspace.terminal() == "open";
+        if let Some(note) = mirror_note(&facts, py::str_of(py::idx(&contract, "runtime")?).as_str(), &py::str_of(&request)).filter(|_| !open) {
             parts.push(note);
         }
         if let Some(today) = &h.today {
@@ -1953,7 +1957,7 @@ impl Job {
         if !self.st().tl.inputs.is_empty() {
             parts.push(self.person_files_block());
         }
-        let skills = self.skills();
+        let skills = self.skills_at(&h.workspace.terminal());
         if !skills.is_empty() {
             let lines: Vec<String> = skills.iter().map(|(name, t)| format!("- {name}: {t}")).collect();
             parts.push(format!("<skills>\n{}\n</skills>", lines.join("\n")));
@@ -1977,7 +1981,7 @@ impl Job {
         let runs: Vec<&str> = {
             let mut seen = Vec::new();
             for c in &mandatory {
-                if let Some(t) = check_runs(&py::str_or_empty(get(c, "profile"))) {
+                if let Some(t) = check_runs(&py::str_or_empty(get(c, "profile")), open) {
                     if !seen.contains(&t) {
                         seen.push(t);
                     }
@@ -2033,6 +2037,19 @@ impl Job {
     fn skills(&self) -> Vec<(String, String)> {
         let dir = self.cfg().scripts_dir.join("developer-skills");
         earendel_core::developer_skills::index(&dir).unwrap_or_default()
+    }
+
+    /// The guides offered at `level`: at the open level not the fenced terminal's own
+    /// ([`dt::FENCED_SKILLS`]).
+    fn skills_at(&self, level: &str) -> Vec<(String, String)> {
+        let mut skills = self.skills();
+        if level == "open" {
+            skills.retain(|(name, _)| !dt::FENCED_SKILLS.contains(&name.as_str()));
+        }
+        skills.into_iter().map(|(name, about)| {
+            let about = dt::skill_for(&name, &about, level);
+            (name, about)
+        }).collect()
     }
 
     /// pairs: [(full_message, elided_message)] appended as one sticky unit.
@@ -2239,12 +2256,18 @@ impl Job {
             if get(result, "reason").as_str().is_some_and(|r| ["no_test_summary", "no_tests_executed", "tests_failed_despite_exit_0"].contains(&r)) {
                 py::set(&mut feedback, "detail", s(dj::TEST_EVIDENCE_NOTE));
             }
-            if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
+            if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") && h.workspace.terminal() == "open" {
+                // At the open level cargo builds the project as it is: this reason means no cargo.
+                py::set(&mut feedback, "detail", s("cargo is not installed on this Mac: install Rust (rustup), or write one main.rs and use run_check rust_build and rust_test."));
+            } else if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
                 // A refusal that names a way that works (coordinator, 2026-11-25).
                 py::set(&mut feedback, "detail", s("Cargo runs here for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates: from crates.io where the terminal reaches the registries, else from the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
             }
         }
-        if let Some(name) = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string)) {
+        let missing_crate = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string));
+        if let Some(name) = missing_crate.as_ref().filter(|_| h.workspace.terminal() == "open") {
+            py::set(&mut feedback, "detail", s(&format!("{name} was not found on crates.io under that name and version. Fix the name, use another crate, or the standard library.")));
+        } else if let Some(name) = missing_crate {
             py::set(&mut feedback, "detail", s(&format!("{name} was not found: not on crates.io under that name and version where the terminal reaches the registries, and not among the offline libraries otherwise (the skill offline-packages lists them). Fix the name, use another crate, or the standard library.")));
         }
         if py::truthy(get(result, "working_directory_writes")) {
@@ -3231,50 +3254,30 @@ impl Job {
             }
             "read_skill" => {
                 let dir = self.cfg().scripts_dir.join("developer-skills");
-                match earendel_core::developer_skills::read(&dir, &arg("name")) {
-                    Ok(content) => {
+                let level = h.workspace.terminal();
+                let name = py::str_or_empty(&arg("name"));
+                let offered = level != "open" || !dt::FENCED_SKILLS.contains(&name.as_str());
+                match earendel_core::developer_skills::read(&dir, &arg("name")).ok().filter(|_| offered) {
+                    Some(content) => {
+                        let content = dt::skill_for(&name, &content, &level);
                         // Which skills a job read, for its outcome per skill (M1.24, skill_usage).
                         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("skill_read")), ("name", arg("name"))]));
                         Ok((Some(dict(vec![("ok", json!(true)), ("name", arg("name")), ("content", s(&content))])), None))
                     }
-                    Err(_) => {
-                        let names: Vec<Value> = self.skills().into_iter().map(|(n, _)| s(&n)).collect();
+                    None => {
+                        let names: Vec<Value> = self.skills_at(&level).into_iter().map(|(n, _)| s(&n)).collect();
                         Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("unknown_skill")), ("skills", Value::Array(names))])), None))
                     }
                 }
             }
             "install_package" => {
-                let ecosystem = if py::has(arguments, "ecosystem") { arg("ecosystem") } else { s("") };
-                let result = h.workspace.install_package(&arg("name"), &ecosystem)?;
-                // The open terminal reaches the internet (audit 2026-11-29: it answered «nothing can be
-                // downloaded here»): a library missing from the mirror comes from pip or npm there.
-                if h.workspace.terminal() == "open" && matches!(get(&result, "reason").as_str(), Some("not_available_offline" | "python_not_in_mirror")) {
-                    let name = py::str_or_empty(&arg("name"));
-                    let eco = py::str_or_empty(&ecosystem);
-                    let eco = if eco.is_empty() { py::str_or_empty(get(&result, "ecosystem")) } else { eco };
-                    if let Some(line) = open_install_line(&name, &eco) {
-                        let argv = vec![s(dt::SHELL_ARGV[0]), s(dt::SHELL_ARGV[1]), s(&line)];
-                        if let Some(denied) = self.approve(h, &argv, &line, turn).await? {
-                            return Ok((Some(denied), None));
-                        }
-                        let ran = self.run_argv_open(h, &argv, py::float(self.remaining(h)?), Value::Null).await?;
-                        self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
-                        let tail = |k: &str| s(&tail(&without_root(get(&ran, k), &self.root_prefix(h).unwrap_or_default()), 1500));
-                        return Ok((Some(dict(vec![
-                            ("ok", json!(py::truthy(get(&ran, "ok")))),
-                            ("from", s("internet")),
-                            ("command", s(&line)),
-                            ("exit_code", get(&ran, "exit_code").clone()),
-                            ("stdout", tail("stdout")),
-                            ("stderr", tail("stderr")),
-                            ("detail", s("Not in the offline mirror, so it was installed from the internet in this open terminal (pip into build/venv, npm into build/node_modules).")),
-                        ])), None));
-                    }
-                    let mut result = result;
-                    py::set(&mut result, "detail", s("This terminal is open: cargo downloads a crate from crates.io when it builds. Add it to Cargo.toml [dependencies] and build."));
-                    return Ok((Some(result), None));
+                // The open terminal installs as the Mac does (founder decision 2026-11-30): the tool is
+                // not offered there, and a call to it is answered as any tool that is not.
+                if h.workspace.terminal() == "open" {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))])), None));
                 }
-                Ok((Some(result), None))
+                let ecosystem = if py::has(arguments, "ecosystem") { arg("ecosystem") } else { s("") };
+                Ok((Some(h.workspace.install_package(&arg("name"), &ecosystem)?), None))
             }
             "delegate" => {
                 // Boxed: the subagent runs its tools through this method again.
@@ -4096,6 +4099,41 @@ impl Job {
         self.run_command_with(h, command, turn, stdin, true, own).await
     }
 
+    /// The open terminal installs as the Mac does; only when an install found no network (the Mac is
+    /// offline) is it told of the local copy of common packages, where it is and how npm, pip and cargo
+    /// read it (founder decision 2026-11-30). None otherwise, or without the copy.
+    pub fn offline_copy_note(&self, h: &Host<'_>, command: &str, output: &str) -> Option<String> {
+        let installs = command.split(|c: char| c.is_whitespace() || ";&|()".contains(c)).any(|w| matches!(w.rsplit('/').next().unwrap_or(w), "npm" | "npx" | "pip" | "pip3" | "cargo" | "pnpm" | "yarn") || w == "pip");
+        let lower = output.to_lowercase();
+        let offline = ["enotfound", "eai_again", "could not resolve host", "couldn't resolve host", "temporary failure in name resolution",
+            "nodename nor servname", "failed to establish a new connection", "network is unreachable", "getaddrinfo"].iter().any(|sign| lower.contains(sign));
+        if !installs || !offline || !h.workspace.has("commands") {
+            return None;
+        }
+        let facts = h.workspace.commands().ok()?;
+        let manifest = std::path::PathBuf::from(facts["mirror_manifest"].as_str()?);
+        let root = manifest.parent()?;
+        let mut ways = Vec::new();
+        // The wheels of the Python this terminal runs (python3 3.12 reads python/cp312).
+        let tag = facts["versions"]["python3"].as_str().and_then(|v| v.split_whitespace().last()).and_then(|v| {
+            let mut parts = v.split('.');
+            Some(format!("cp{}{}", parts.next()?, parts.next()?))
+        });
+        if let Some(wheels) = tag.map(|tag| root.join("python").join(tag)).filter(|dir| dir.is_dir()) {
+            ways.push(format!("pip install --no-index --find-links '{}' NAME", wheels.display()));
+        }
+        if root.join("npm/cache").is_dir() {
+            ways.push(format!("cp -Rc '{}' .npm-copy && npm install --offline --cache .npm-copy NAME", root.join("npm/cache").display()));
+        }
+        if root.join("cargo/vendor").is_dir() {
+            ways.push(format!("cargo build --offline --config 'source.crates-io.replace-with=\"copy\"' --config 'source.copy.directory=\"{}\"'", root.join("cargo/vendor").display()));
+        }
+        (!ways.is_empty()).then(|| format!(
+            "The Mac has no network now. Earendel keeps a local copy of common packages at {} (the list with versions: {}). Install from it: {}. A package not in it cannot be installed until the network is back: do without it and say so.",
+            root.display(), manifest.display(), ways.join("; ")
+        ))
+    }
+
     /// A command that could not reach a port a running background server asked for: in the
     /// protected terminal that server is served on a leased port and said which in its output
     /// (`earendel: port N is served on 127.0.0.1:X`, the sandbox's preloads). The note names it, so
@@ -4204,6 +4242,8 @@ impl Job {
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
         let mut detail = format!("Started. Read its output with command_status id=\"{id}\". It runs until it ends, until finish, or until you stop it with command_status stop=\"true\"; run_command and file edits can go on beside it.");
+        // The open terminal is the Mac's: a server listens where it likes, and no port is leased to it.
+        let ports = if h.workspace.terminal() == "open" { Vec::new() } else { ports };
         if let Some(first) = ports.first() {
             detail.push_str(&format!(" A server it starts must listen on 127.0.0.1 at one of ports (its $EARENDEL_TEST_PORTS); a Node or Python server that asks for another port is served on one of them and prints which (read it with command_status). While it runs, run_command can connect to these numbers, e.g. http://127.0.0.1:{first}/ (a later command's own $EARENDEL_TEST_PORTS are other ports)."));
         }
@@ -4435,7 +4475,7 @@ impl Job {
         if h.workspace.terminal() == "open" {
             self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
         }
-        let ports = handle.ports();
+        let ports = if h.workspace.terminal() == "open" { Vec::new() } else { handle.ports() };
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
@@ -4479,7 +4519,7 @@ impl Job {
         // In a normal terminal there is one Python (build/venv, first on the PATH): a plain
         // `pip install x` installs there, as the model expects. Only an install somewhere else
         // (--target, --user) would leave python3 and the person without the library.
-        if level != "strict" && pip_install(command) && pip_elsewhere(command) {
+        if matches!(level.as_str(), "protected" | "ask") && pip_install(command) && pip_elsewhere(command) {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("pip_install_elsewhere")), ("command", s(text::head(command, 200)))]));
             return Ok(dict(vec![
                 ("ok", json!(false)),
@@ -4609,6 +4649,8 @@ impl Job {
         };
         let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
         if let Some(note) = self.stray_note(h)? {
+            py::set(&mut feedback, "host_note", s(&note));
+        } else if let Some(note) = (opened && !py::truthy(get(&result, "ok"))).then(|| self.offline_copy_note(h, command, &output)).flatten() {
             py::set(&mut feedback, "host_note", s(&note));
         } else if let Some(note) = (!py::truthy(get(&result, "ok"))).then(|| self.served_port_note(&output)).flatten() {
             py::set(&mut feedback, "host_note", s(&note));

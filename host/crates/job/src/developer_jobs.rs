@@ -1300,7 +1300,9 @@ pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
         "node_test" => {
             let runs = pyre!("^[\u{2139}#] tests (\\d+)$", pycompat::re::M).findall(output);
             if runs.is_empty() {
-                return None;
+                // `npm test` at the open level runs the project's own runner: jest's «Tests: 1 failed,
+                // 2 passed, 3 total», vitest's «Tests  1 failed | 2 passed (3)», mocha's «2 passing».
+                return runner_evidence(output);
             }
             let total: i128 = runs.iter().map(|r| py_int(r.one())).sum();
             let fails = pyre!("^[\u{2139}#] fail (\\d+)$", pycompat::re::M).findall(output);
@@ -1316,6 +1318,22 @@ pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
         }
         _ => None,
     }
+}
+
+/// The summary of jest, vitest or mocha as `npm test` prints it: (tests, failed).
+fn runner_evidence(output: &str) -> Option<(i128, i128)> {
+    let failed = |line: &str| pyre!(r"(\d+) fail").findall(line).iter().map(|f| py_int(f.one())).sum::<i128>();
+    if let Some(line) = pyre!(r"^Tests:\s+(.*\d+ total)", pycompat::re::M).findall(output).last() {
+        let total = pyre!(r"(\d+) total").findall(line.one()).last().map(|f| py_int(f.one()))?;
+        return Some((total, failed(line.one())));
+    }
+    if let Some(line) = pyre!(r"^\s*Tests\s+(.*\(\d+\))\s*$", pycompat::re::M).findall(output).last() {
+        let total = pyre!(r"\((\d+)\)").findall(line.one()).last().map(|f| py_int(f.one()))?;
+        return Some((total, failed(line.one())));
+    }
+    let passing: i128 = pyre!(r"^\s*(\d+) passing\b", pycompat::re::M).findall(output).iter().map(|f| py_int(f.one())).sum();
+    let failing: i128 = pyre!(r"^\s*(\d+) failing\b", pycompat::re::M).findall(output).iter().map(|f| py_int(f.one())).sum();
+    (passing + failing > 0).then_some((passing + failing, failing))
 }
 
 /// A passing test check must show the runner's summary: tests ran, none failed.

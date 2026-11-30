@@ -135,6 +135,9 @@ python3 -B bench/report.py
 python3 -B bench/report.py --results docs/rust-migration/bench/rust-results.jsonl
 ```
 
+Bench jobs run at the open level, the Mac's own terminal, as the app does (2026-11-30); set
+`EARENDEL_TERMINAL=protected` to measure a fenced level.
+
 To run a new measurement, prepare the local engine and requested model first. The [Rust entry point](../tests/rust_port/bench/run_rust.py) takes `--task` (a task ID, comma-separated IDs, quick or all), `--model` (the installed engine tag), `--loop` and `--offline`. It builds the job runner and migration helper, or uses an existing binary supplied in `EARENDEL_JOB_RUNNER`. A model benchmark must run alone, against committed code unless the dirty override is explicitly recorded. The offline option rejects a non-loopback inference endpoint.
 
 The [benchmark harness](run.py) controls task selection, locking, verifier execution and classification. The Rust entry point skips chat tasks. A verifier may run on surviving sources after a failed job for diagnosis. The result still records the job failure. Evidence goes into the primary checkout's ignored output directory. New Rust rows go to [rust-results.jsonl](../docs/rust-migration/bench/rust-results.jsonl). The [reporter](report.py) reads [results.jsonl](results.jsonl) by default.

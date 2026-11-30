@@ -454,7 +454,52 @@ impl Workspace {
     /// terminal, whose commands fetch from crates.io) the registries through the proxy while the Mac
     /// is online, so the checks at finish build what the terminal built; else the offline mirror.
     pub(crate) fn cargo_registries(&self, profile: &str) -> Option<u16> {
-        (matches!(profile, "cargo_build" | "cargo_test") && self.terminal.tolerant()).then(|| self.registries.resolve()).flatten()
+        let fenced = self.terminal.tolerant() && !self.open();
+        (matches!(profile, "cargo_build" | "cargo_test") && fenced).then(|| self.registries.resolve()).flatten()
+    }
+
+    /// The open level: the Mac's own terminal, whose checks run the project's own commands.
+    fn open(&self) -> bool {
+        self.terminal == crate::terminal::Terminal::Open
+    }
+
+    /// A check at the open level (founder decision 2026-11-30): the project's own command, as a
+    /// developer types it in the project folder: `cargo test` / `cargo build`, `npm test` when
+    /// package.json has a test script, pytest or unittest with the project's own venv. None for a
+    /// profile that runs as at every level.
+    fn open_commands(&self, profile: &str, path: &str) -> Result<Option<Vec<Vec<String>>>> {
+        match profile {
+            "cargo_build" | "cargo_test" => {
+                let cargo = self.tool_path("cargo").ok_or(WorkspaceError::CargoDisabledUntrustedBuildScripts)?;
+                let mut command = vec![cargo, if profile == "cargo_test" { "test" } else { "build" }.to_string(), "--quiet".into()];
+                if profile == "cargo_build" {
+                    command.push("--bins".into());
+                }
+                Ok(Some(vec![command]))
+            }
+            "node_test" if path.is_empty() => {
+                let script = self.root.read("package.json", false).ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    .and_then(|v| v.pointer("/scripts/test").and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_default();
+                // npm's own placeholder («Error: no test specified») is no test script.
+                if script.trim().is_empty() || script.contains("no test specified") {
+                    return Ok(None);
+                }
+                let npm = self.tool_path("node")
+                    .and_then(|node| Path::new(&node).parent().map(|dir| dir.join("npm")))
+                    .filter(|npm| npm.is_file())
+                    .map(|npm| npm.to_string_lossy().into_owned())
+                    .or_else(|| crate::workspace::which_in("npm", &crate::terminal::open_path()));
+                Ok(npm.map(|npm| vec![vec![npm, "test".into()]]))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The project's own venv at the open level, as a developer makes it: `.venv`, `venv` or `build/venv`.
+    fn open_venv_python(&self) -> Option<String> {
+        [".venv", "venv", "build/venv"].iter().map(|dir| format!("{}/{dir}/bin/python", self.root_text)).find(|python| Path::new(python).is_file())
     }
 
     /// [`Workspace::commands_for`] with the registry proxy's port for a cargo check (`None`: the
@@ -465,6 +510,11 @@ impl Workspace {
         path: &str,
         registries: Option<u16>,
     ) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
+        if self.open() {
+            if let Some(commands) = self.open_commands(profile, path)? {
+                return Ok((commands, vec![]));
+            }
+        }
         let build = self.path_of("build");
         let tool = |name: &str| self.tool_path(name);
         match profile {
@@ -587,7 +637,8 @@ if importlib.util.find_spec('pytest'): import pytest; sys.exit(int(pytest.main([
 suite=unittest.defaultTestLoader.discover(sys.argv[2]); \
 count=suite.countTestCases(); result=unittest.TextTestRunner(verbosity=2).run(suite); \
 sys.exit(0 if count and result.wasSuccessful() else 1)";
-                let python = crate::offline::venv_python(&self.root_text, &self.tools.python).unwrap_or_else(|| self.tools.python.clone());
+                let venv = if self.open() { self.open_venv_python() } else { crate::offline::venv_python(&self.root_text, &self.tools.python) };
+                let python = venv.unwrap_or_else(|| self.tools.python.clone());
                 Ok((
                     vec![vec![
                         python,
@@ -848,14 +899,15 @@ except (SyntaxError, ValueError) as e:
         if !state.running {
             state.running = true;
             if self.live.is_some() {
-                state.background = Some((Vec::new(), None));
+                state.background = Some((Vec::new(), None, false));
                 state.host_written = Some(HashSet::new());
                 return Some(Slot::Background);
             }
             return Some(Slot::Alone);
         }
-        // Only while the background run holds its ports: none yet, or no longer (it is ending).
-        let leased = state.background.as_ref().is_some_and(|(ports, _)| !ports.is_empty());
+        // Only while the background run holds its place (and its ports): not before it started, nor
+        // once it is ending.
+        let leased = state.background.as_ref().is_some_and(|(_, _, holding)| *holding);
         if self.live.is_none() && leased && state.beside.is_none() {
             state.beside = Some(None);
             state.beside_stop = Some(Event::new());
@@ -890,8 +942,9 @@ except (SyntaxError, ValueError) as e:
         // runs is stopped.
         let stop = {
             let mut state = self.shared();
-            if let Some((ports, _)) = state.background.as_mut() {
+            if let Some((ports, _, holding)) = state.background.as_mut() {
                 ports.clear();
+                *holding = false;
             }
             state.beside_stop.clone()
         };
@@ -1033,7 +1086,8 @@ except (SyntaxError, ValueError) as e:
         }
         let before = self.source_hashes()?;
         let cargo = profile == "cargo_build" || profile == "cargo_test";
-        if cargo {
+        // The fenced levels build a checked copy; the open level builds the project as it is.
+        if cargo && !self.open() {
             self.stage_cargo_package()?;
         }
         let registries = self.cargo_registries(profile);
@@ -1062,7 +1116,7 @@ except (SyntaxError, ValueError) as e:
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
         let mut result = base.clone();
-        if loopback {
+        if loopback && !open {
             let lease = TestPorts::lease()?;
             self.last_test_ports = lease.ports.clone();
             *ports = Some(lease);
@@ -1211,7 +1265,7 @@ except (SyntaxError, ValueError) as e:
         let manifest = self.source_bytes("Cargo.toml").ok()?;
         let manifest = String::from_utf8_lossy(&manifest).into_owned();
         let name = cargo_names(&manifest).into_iter().last()?;
-        let relative = format!("build/{CARGO_TARGET}/debug/{name}");
+        let relative = if self.open() { format!("target/debug/{name}") } else { format!("build/{CARGO_TARGET}/debug/{name}") };
         self.root.path().join(&relative).is_file().then_some(relative)
     }
 
@@ -1456,16 +1510,27 @@ except (SyntaxError, ValueError) as e:
         }
         let step = private.join("command");
         mkdir(&step)?;
-        let lease = TestPorts::lease()?;
-        self.last_test_ports = lease.ports.clone();
-        let test_ports: Vec<i64> = lease.ports.iter().map(|&p| i64::from(p)).collect();
-        *ports = Some(lease);
+        // Ports are leased only behind the fence; the open terminal's programs listen where they like.
+        let mut test_ports: Vec<i64> = Vec::new();
+        if !open {
+            let lease = TestPorts::lease()?;
+            self.last_test_ports = lease.ports.clone();
+            test_ports = lease.ports.iter().map(|&p| i64::from(p)).collect();
+            *ports = Some(lease);
+        }
         let mut env_set: Vec<(String, String)> = Vec::new();
         let mut cargo_config = None;
         // pip, npm and cargo download from the official registries through the host's proxy in the
         // protected terminal while the Mac is online; else the offline mirror (strict: always).
         let registries = (terminal == crate::terminal::Terminal::Protected && shell_bin.is_some()).then(|| self.registries.resolve()).flatten();
         let (sweep, policy) = match shell_bin {
+            // The open terminal: the person's own PATH and environment, nothing of the host's built.
+            Some(_) if open => {
+                // The person's own PATH, nothing of the host's in front of it (founder decision
+                // 2026-11-29): `node`, `python3`, `cargo` are what their Terminal finds.
+                env_set.push(("PATH".into(), crate::terminal::open_path()));
+                (Sweep::No, String::new())
+            }
             Some(shell_bin) if terminal.tolerant() => {
                 // The host's own programs first, as links in host-owned .earendel/ (a run cannot add
                 // one), with pip and pytest bound to the same Python; then the Mac's own folders.
@@ -1503,39 +1568,32 @@ except (SyntaxError, ValueError) as e:
                     }
                 }
                 let shims = shell_bin.to_string_lossy().into_owned();
-                if open {
-                    // The person's own PATH, nothing of the host's in front of it (founder decision
-                    // 2026-11-29): `node`, `python3`, `cargo` are what their Terminal finds.
-                    env_set.push(("PATH".into(), crate::terminal::open_path()));
-                    (Sweep::No, String::new())
-                } else {
-                    let rest = beside.iter().cloned().chain([crate::terminal::SYSTEM_PATH.to_owned()]).collect::<Vec<_>>().join(":");
-                    env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, Some(&shims), &rest)));
-                    // git's --global settings and identity last from one command to the next.
-                    env_set.extend(crate::terminal::git_config(&self.root).map(|config| ("GIT_CONFIG_GLOBAL".to_owned(), config)));
-                    let rustc = self.tool_path("rustc");
-                    let linker = self.tool_path("clang").filter(|_| self.sdk.as_deref().is_some_and(|s| !s.is_empty()));
-                    // Online, cargo's settings come from the environment (exec.rs, with the project's own
-                    // CARGO_HOME): no file of the host's in a folder commands may write.
-                    cargo_config = registries.is_none().then(|| {
-                        let vendor = crate::toolchains::offline_packages()
-                            .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
-                            .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
-                        crate::terminal::cargo_config(vendor.as_deref(), rustc.as_deref(), linker.as_deref())
-                    });
-                    let host = self.sandbox().host;
-                    let listed: Vec<&String> = real.iter().collect();
-                    let roots = crate::recipe::exec_roots(programs.values());
-                    let policy = crate::terminal::protected_policy(
-                        &host,
-                        &crate::policy::PyPath::new(&step.to_string_lossy()).as_string(),
-                        &listed,
-                        &roots,
-                        &test_ports,
-                        registries,
-                    )?;
-                    (Sweep::Programs(real), policy)
-                }
+                let rest = beside.iter().cloned().chain([crate::terminal::SYSTEM_PATH.to_owned()]).collect::<Vec<_>>().join(":");
+                env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, Some(&shims), &rest)));
+                // git's --global settings and identity last from one command to the next.
+                env_set.extend(crate::terminal::git_config(&self.root).map(|config| ("GIT_CONFIG_GLOBAL".to_owned(), config)));
+                let rustc = self.tool_path("rustc");
+                let linker = self.tool_path("clang").filter(|_| self.sdk.as_deref().is_some_and(|s| !s.is_empty()));
+                // Online, cargo's settings come from the environment (exec.rs, with the project's own
+                // CARGO_HOME): no file of the host's in a folder commands may write.
+                cargo_config = registries.is_none().then(|| {
+                    let vendor = crate::toolchains::offline_packages()
+                        .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
+                        .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
+                    crate::terminal::cargo_config(vendor.as_deref(), rustc.as_deref(), linker.as_deref())
+                });
+                let host = self.sandbox().host;
+                let listed: Vec<&String> = real.iter().collect();
+                let roots = crate::recipe::exec_roots(programs.values());
+                let policy = crate::terminal::protected_policy(
+                    &host,
+                    &crate::policy::PyPath::new(&step.to_string_lossy()).as_string(),
+                    &listed,
+                    &roots,
+                    &test_ports,
+                    registries,
+                )?;
+                (Sweep::Programs(real), policy)
             }
             Some(shell_bin) => {
                 let mut programs = self.shell_programs();
@@ -1593,11 +1651,11 @@ except (SyntaxError, ValueError) as e:
             match slot {
                 Slot::Alone => {}
                 Slot::Background => {
-                    state.background = Some((self.last_test_ports.clone(), marker));
+                    state.background = Some((if open { Vec::new() } else { self.last_test_ports.clone() }, marker, true));
                 }
                 Slot::Beside => {
                     // Connect only, to the background command's ports: its server holds them.
-                    for port in state.background.as_ref().map(|(p, _)| p.clone()).unwrap_or_default() {
+                    for port in state.background.as_ref().map(|(p, _, _)| p.clone()).unwrap_or_default() {
                         policy.push_str(&format!("\n(allow network-outbound (remote tcp {}))", policy::quote(&format!("localhost:{port}"))));
                     }
                     state.beside = Some(policy::policy_marker(&policy));
@@ -1612,7 +1670,7 @@ except (SyntaxError, ValueError) as e:
         request.spare = Some(Box::new(move || {
             let state = shared.lock().unwrap_or_else(|e| e.into_inner());
             let beside = state.beside.clone().flatten();
-            state.background.as_ref().and_then(|(_, m)| m.clone()).into_iter().chain(beside).collect()
+            state.background.as_ref().and_then(|(_, m, _)| m.clone()).into_iter().chain(beside).collect()
         }));
         request.cancel = self.stop_events(cancel);
         let own_stops = request.cancel.clone();

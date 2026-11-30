@@ -2259,3 +2259,37 @@ fn a_page_naming_the_pinned_library_on_a_cdn_is_delivered_with_the_file_inside()
     }
     assert!(ws.bring_libraries().unwrap().is_empty(), "once in place, nothing changes");
 }
+
+/// Founder decision 2026-11-30: at the open level a check runs the project's own command, as a
+/// developer types it in the project folder: `cargo test` on the project as it is (no checked copy,
+/// no refusal of build scripts, no proxy or offline mirror), `npm test` when package.json has a test
+/// script, the project's own venv for python_test. The fenced levels keep theirs.
+#[test]
+fn at_the_open_level_the_checks_run_the_projects_own_commands() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("open-checks"));
+    workspace.write_file("Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n").unwrap();
+    workspace.write_file("build.rs", "fn main() {}\n").unwrap();
+    workspace.write_file("package.json", "{\"scripts\": {\"test\": \"jest\"}}").unwrap();
+    workspace.set_terminal(crate::terminal::Terminal::Open);
+    if workspace.tool_path("cargo").is_some() {
+        let (commands, _) = workspace.commands_for("cargo_test", "").unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(&commands[0][1..], ["test", "--quiet"], "{commands:?}");
+        assert!(!commands[0].iter().any(|a| a.contains("offline") || a.contains("proxy") || a.contains("manifest-path")), "{commands:?}");
+        assert_eq!(&workspace.commands_for("cargo_build", "").unwrap().0[0][1..], ["build", "--quiet", "--bins"]);
+    }
+    if let Some(npm) = workspace.commands_for("node_test", "").ok().map(|c| c.0[0].clone()) {
+        assert!(npm[0].ends_with("/npm") && npm[1..] == ["test"], "{npm:?}");
+    }
+    workspace.write_file("package.json", "{\"scripts\": {\"test\": \"echo \\\"Error: no test specified\\\" && exit 1\"}}").unwrap();
+    assert!(workspace.commands_for("node_test", "").map(|c| !c.0[0].iter().any(|a| a.ends_with("/npm"))).unwrap_or(true), "npm's placeholder is no test script");
+    std::fs::create_dir_all(workspace.root.path().join(".venv/bin")).unwrap();
+    std::fs::write(workspace.root.path().join(".venv/bin/python"), "#!/bin/sh\n").unwrap();
+    std::fs::create_dir_all(workspace.root.path().join("tests")).unwrap();
+    let python = workspace.commands_for("python_test", "").unwrap().0[0][0].clone();
+    assert!(python.ends_with("/.venv/bin/python"), "the project's own venv: {python}");
+    workspace.set_terminal(crate::terminal::Terminal::Protected);
+    let python = workspace.commands_for("python_test", "").unwrap().0[0][0].clone();
+    assert!(!python.ends_with("/.venv/bin/python"), "a fenced level keeps its own: {python}");
+}

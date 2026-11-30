@@ -165,6 +165,12 @@ release builds; cleaning artifacts your own sessions created.
   alone must be correct and fast (`memory_mode` «one»); the shipped defaults are in the engine's
   role files, not here.
 
+- The job's terminal is the Mac's own (founder, 2026-11-30): the person's shell, PATH and network; the
+  model installs with `npm install`, `pip install` in its venv, `cargo add`, and run_check runs the project's
+  own `npm test`, pytest or `cargo test`. Protected and Ask are fenced levels a person turns on in Settings;
+  they alone keep the local package copy, `install_package`, the host-made venv and leased ports. The app,
+  the bench runner and every job test that names no level run at the open level (`DEFAULT_LEVEL`); the
+  sandbox crate's own tests and the chat's sandbox keep Strict as their default.
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
   Open WebUI `47322` (run by the host from the app bundle, SQLite and Chroma in Application Support;
   no Docker, [docs/chat.md](docs/chat.md)). An install from before 0.3.1 may still have Docker

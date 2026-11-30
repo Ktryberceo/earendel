@@ -2,8 +2,8 @@
 
 > **This guide is behind the app in places.** It was written for the candidate of early November 2026.
 > Since then: Arc no longer checks or grades its own work (it shows what ran, you decide); the models
-> and their sizes changed; Arc's terminal is your own Mac's by default (two closed levels in Settings ›
-> Security). The current facts are
+> and their sizes changed; Arc's terminal is your own Mac's: Arc installs packages with the ordinary commands
+> and runs the project's own tests; a fenced level is an option in Settings › Security. The current facts are
 > in [the alpha's notes](../releases/0.3.1-alpha.md). Where this guide and the app differ, the app is right.
 
 For Earendel 0.3.1. [Release notes](../releases/0.3.1.md)
