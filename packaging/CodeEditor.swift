@@ -237,6 +237,8 @@ final class FileEditor {
     var arcWorking = false { didSet { if arcWorking != oldValue { page.setReadOnly(locked) } } }
     /// The file name, and whether the person may stay (Cancel); answers Save, Don't Save or Cancel.
     var askLeave: (String, Bool) -> LeaveChoice = { _, _ in .cancel }
+    /// The same question as a sheet that answers later (the window's, before the shown chat changes).
+    var askSwitch: (String, @escaping (LeaveChoice) -> Void) -> Void = { _, answer in answer(.cancel) }
     var askConflict: (String) -> ConflictChoice = { _ in .keepMine }
     var onDirtyChange: ((Bool) -> Void)?
     /// After a save or a reload: the bar redraws.
@@ -373,6 +375,25 @@ final class FileEditor {
         }
     }
 
+    /// Before the shown chat changes (ChatWindow.leaveShownChat): with an edit the person answers on
+    /// the window's sheet (`askSwitch`) while the chat, its tabs and Files stay as they are. Save
+    /// writes first and stays when the save is refused or fails (the reason in the bar), Don't Save
+    /// drops the edit, Cancel stays. `proceed` runs only when the file may leave, `stay` otherwise.
+    func confirmSwitch(stay: @escaping () -> Void = {}, _ proceed: @escaping () -> Void) {
+        guard dirty, let name = file?.lastPathComponent else { proceed(); return }
+        askSwitch(name) { [weak self] choice in
+            guard let self else { return }
+            guard self.dirty else { return proceed() }
+            switch choice {
+            case .cancel: stay()
+            case .discard:
+                self.dropEdit()
+                proceed()
+            case .save: self.saveCurrent { saved in if saved { proceed() } else { stay() } }
+            }
+        }
+    }
+
     /// Don't Save: the page shows the file as it is on disk again, clean.
     private func dropEdit() {
         draft = nil
@@ -417,6 +438,26 @@ final class FileEditor {
 
 /// The quit sheet includes a running job in the same decision as the unsaved file.
 extension FileEditor {
+    /// «Save the changes to …?» Save, Don't Save and, when the person may stay, Cancel: the panel's
+    /// question and the window's sheet before the shown chat changes.
+    static func leaveAlert(_ name: String, cancellable: Bool) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = L("Salvare le modifiche a «\(name)»?")
+        alert.informativeText = L("Se non salvi, le modifiche vanno perse.")
+        alert.addButton(withTitle: L("Salva"))
+        alert.addButton(withTitle: L("Non salvare"))
+        if cancellable { alert.addButton(withTitle: L("Annulla")) }
+        return alert
+    }
+
+    static func leaveChoice(_ response: NSApplication.ModalResponse) -> LeaveChoice {
+        switch response {
+        case .alertFirstButtonReturn: return .save
+        case .alertSecondButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
+
     func quitAlert(running: Bool) -> NSAlert? {
         guard dirty, let file else { return nil }
         let alert = NSAlert()

@@ -335,6 +335,10 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     func show(folder: URL?, name: String?) {
         let same = folder?.standardizedFileURL == self.folder?.standardizedFileURL && root != nil
+        // Another project: an edited file is saved or dropped first, while the header, tree and
+        // editor still show the project it belongs to (no Cancel: the chat already changed; the
+        // window asks with Cancel before it changes, ChatWindow.leaveShownChat).
+        if !same { editor.editor.confirmLeave(cancellable: false) {} }
         self.folder = folder
         terminals.folder = folder
         title.attributedStringValue = NSAttributedString(string: (name ?? L("Nessun progetto")).uppercased(), attributes: [
@@ -344,9 +348,6 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         reveal.isEnabled = folder != nil
         refresh.isEnabled = folder != nil
         guard !same else { return }
-        // Another chat's project: an edited file is saved or dropped first (no Cancel: the chat
-        // already changed).
-        editor.editor.confirmLeave(cancellable: false) {}
         root = folder.map(ProjectNode.init)
         matches = nil
         filter.stringValue = ""
@@ -407,17 +408,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     /// «Salvare le modifiche a …?» Save, Don't Save and, when the person may stay, Cancel.
     static func askLeave(_ name: String, cancellable: Bool) -> LeaveChoice {
-        let alert = NSAlert()
-        alert.messageText = L("Salvare le modifiche a «\(name)»?")
-        alert.informativeText = L("Se non salvi, le modifiche vanno perse.")
-        alert.addButton(withTitle: L("Salva"))
-        alert.addButton(withTitle: L("Non salvare"))
-        if cancellable { alert.addButton(withTitle: L("Annulla")) }
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return .save
-        case .alertSecondButtonReturn: return .discard
-        default: return .cancel
-        }
+        FileEditor.leaveChoice(FileEditor.leaveAlert(name, cancellable: cancellable).runModal())
     }
 
     /// The file changed on disk under an edit: the person's text or the disk's.

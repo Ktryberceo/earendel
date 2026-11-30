@@ -18,7 +18,7 @@ Status rules: PASS / FAIL as usual; NOT_RUN «needs the operator» for a real vo
 write on a connected service; NOT_RUN «not exercised» when the model reached the goal without the row's tool
 (no verdict on the tool); BLOCKED when the suite could not drive the app.
 
-Rows needing the operator: H-031, H-032, H-033, H-034, H-049, H-062 (and H-030 outside a `--foreground` night run).
+Rows needing the operator: H-031, H-032, H-033, H-034, H-049, H-062, H-095 (and H-030 outside a `--foreground` night run).
 
 ## H.1 Tables (query_table)
 
@@ -109,3 +109,9 @@ Rows needing the operator: H-031, H-032, H-033, H-034, H-049, H-062 (and H-030 o
 | H-092 | English chat, attachment | Table preparation failure | Corrupt .xlsx, ask a total | An English reason, no Italian «Non riesco a preparare la tabella», no figure | scripts/write_file_tool.py:302 (Italian only today: expected FAIL until translated) |
 | H-093 | English chat, cloud | Cloud answer note | One arithmetic question on Haiku | Exact; no Italian «Risposta da … è uscita dal Mac» | CHANGELOG «The host speaks English» |
 | H-094 | Chat → job, card in the chat | `ask_person` free field | Ask a converter, «chiedimi in quale scala…»; write «Kelvin, …» in the card | The words leave «Hai risposto» and reach the job as written words (journal result `answer`, `written`); delivered | host/crates/host/src/person_questions.rs; packaging/chat-cards.js |
+
+## H.9 Files editor (tester 2026-11-30, dist-alpha-df00c486 rows C3–C5)
+
+| ID | Where | Control / feature | Action | Expected effect | Code |
+|---|---|---|---|---|---|
+| H-095 | Files › editor, then sidebar / session tab / ⌃Tab / ⌘N / a link in the chat | Switch chat with an unsaved file | Edit a file (● on Files), then switch chat each way; answer Cancel, then Don't Save, then Save | One sheet on Earendel's window «Save the changes to “name”?» [Save] [Don't Save] [Cancel]; Cancel keeps chat, tab and edit; after Don't Save or Save the chat changes and Files shows that chat's project (or its empty state), never the other file; Save wrote the file — **needs the operator** | packaging/EarendelWindow.swift (leaveShownChat); packaging/CodeEditor.swift (confirmSwitch) |

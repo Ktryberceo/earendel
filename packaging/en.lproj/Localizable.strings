@@ -2183,3 +2183,4 @@
 "1 modello per la tua chiave. Puoi accenderlo nel selettore della chat." = "1 model is available for your key. You can turn it on in the chat’s model picker.";
 "Ho portato nella chat una conversazione della versione con Docker." = "I imported one conversation from the Docker version into the chat.";
 "Ho portato nella chat una conversazione della versione precedente." = "I imported one conversation from the previous version into the chat.";
+"Sei rimasto nella sessione aperta per il file non salvato: il testo è ancora qui." = "You stayed in the open session because of the unsaved file: the text is still here.";

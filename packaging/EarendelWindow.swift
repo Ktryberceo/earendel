@@ -380,6 +380,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
     /// The shown chat's project as the host reads it for the turn (`/earendel/chat-files`).
     private var shownProject: String?
+    /// A link in the page moved the chat and the unsaved-file sheet is up (chatChanged).
+    private var askingSwitch = false
     /// A cloud choice made on the new chat (no id yet) and the chats that existed then: the first
     /// chat that appears and was not among them is that new chat, and the choice moves to it.
     private var pendingCloud: (model: String, known: Set<String>)?
@@ -1418,7 +1420,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private func openChat(_ id: String) {
         window.makeKeyAndOrderFront(nil)
         guard let webView, let url = URL(string: "/c/\(id)", relativeTo: chatURL) else { return }
-        webView.load(URLRequest(url: url))
+        let open = { _ = webView.load(URLRequest(url: url)) }
+        if id == shownChat { open() } else { leaveShownChat(open) }
     }
 
     /// A copy is being written: «Fai una copia ora…» waits for it (a second click started a second one).
@@ -1998,9 +2001,14 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
 
 extension ChatWindow: NSMenuItemValidation {
     fileprivate func startWorkspace(_ view: WKWebView) {
-        sidebar.onOpen = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
-        sidebar.onNew = { [weak self] in self?.navigate(to: "/") }
-        artifactsPage?.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
+        sidebar.onOpen = { [weak self] chat in self?.switchChat(to: "/c/" + chat) }
+        sidebar.onNew = { [weak self] in self?.switchChat(to: "/") }
+        artifactsPage?.onOpenChat = { [weak self] chat in self?.switchChat(to: "/c/" + chat) }
+        // The question before the shown chat changes with an unsaved file: a sheet on this window.
+        fileEditor.askSwitch = { [weak self] name, answer in
+            guard let self else { return answer(.cancel) }
+            ConfirmAction.present(FileEditor.leaveAlert(name, cancellable: true), on: self.window) { answer(FileEditor.leaveChoice($0)) }
+        }
         artifactsPage?.onLive = { [weak self] row in self?.openLivePreview(row) }
         capabilities.token = { [weak self] in self?.client.token ?? "" }
         connectors.token = { [weak self] in self?.client.token ?? "" }
@@ -2079,7 +2087,7 @@ extension ChatWindow: NSMenuItemValidation {
         _ = panelActivity.panel(token: client.token)
         panelActivity.openChat = { [weak self] in self?.shownChat }
         panelActivity.view.chatFilter = shownChat
-        terminal.view.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
+        terminal.view.onOpenChat = { [weak self] chat in self?.switchChat(to: "/c/" + chat) }
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
         statusBar.onProject = { [weak self] view in self?.showProjectMenu(view) }
         statusBar.onDownloads = { [weak self] in self?.showDownloads() }
@@ -2174,6 +2182,21 @@ extension ChatWindow: NSMenuItemValidation {
     private func chatChanged(_ url: URL?) {
         let chat = url.flatMap { chatID(fromPath: $0.path) }
         guard chat != shownChat else { return }
+        // A link inside the chat page (or its own New Chat) moved it with a file still unsaved:
+        // the question here, and Cancel takes the page back to the chat the person was in.
+        if fileEditor.dirty {
+            guard !askingSwitch else { return }
+            askingSwitch = true
+            let back = shownChat.map { "/c/" + $0 } ?? "/"
+            leaveShownChat(stay: { [weak self] in
+                self?.askingSwitch = false
+                self?.navigate(to: back)
+            }) { [weak self] in
+                self?.askingSwitch = false
+                self?.chatChanged(self?.webView?.url)
+            }
+            return
+        }
         shownChat = chat
         shownProject = nil
         rightColumn.arcWorking = sidebar.rows.first { $0.chatID == chat }?.state == "working"
@@ -2193,6 +2216,9 @@ extension ChatWindow: NSMenuItemValidation {
         tabs.follow(chat)
         renderTabs()
         markSeen()
+        // Files shows the new chat's project at once (its session row), never the last one's while
+        // the host answers; pushProjectFiles then follows the host.
+        showPanelProject(chat.flatMap { chat in statusProject(files: nil, row: sidebar.rows.first(where: { $0.chatID == chat })?.project) })
         pushProjectFiles()
         statusBar.update(status: statusBar.status, mode: prefs.mode, chat: chat, project: projectOfShownChat())
     }
@@ -2522,7 +2548,33 @@ extension ChatWindow: NSMenuItemValidation {
         }
     }
 
-    /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.
+    /// The one place the shown chat changes: the sidebar, the session tabs (a click, ⌃Tab, closing,
+    /// a deleted session), «+» and ⌘N, Artefatti, Attività di Arc, a notification, Quick Entry, and a
+    /// link inside the chat page (chatChanged). With a file still unsaved in Files the person answers
+    /// first, on a sheet: Save, Don't Save or Cancel; Cancel leaves chat, tabs and Files as they are.
+    private func leaveShownChat(stay: @escaping () -> Void = {}, _ go: @escaping () -> Void) {
+        guard fileEditor.dirty else { return go() }
+        // Another sheet is up (quit, delete): the person stays and answers that one first.
+        guard window.attachedSheet == nil else { return stay() }
+        fileEditor.confirmSwitch(stay: stay, go)
+    }
+
+    /// Goes to `path` ("/c/<id>", "/" for a new session) through leaveShownChat; `next` (the tabs as
+    /// they will be) is applied only when the person goes, then `then` runs.
+    private func switchChat(to path: String, tabs next: SessionTabs? = nil, stay: @escaping () -> Void = {},
+                            then: @escaping () -> Void = {}) {
+        let go = { [weak self] in
+            guard let self else { return }
+            if let next { self.tabs = next }
+            self.renderTabs()
+            self.navigate(to: path)
+            then()
+        }
+        if chatID(fromPath: path) == shownChat { go() } else { leaveShownChat(stay: stay, go) }
+    }
+
+    /// Client-side navigation: Open WebUI's router takes a click on a same-origin link. Only
+    /// switchChat and chatChanged's way back call it.
     private func navigate(to path: String) {
         capabilities.hide()
         memory.hide()
@@ -2540,9 +2592,13 @@ extension ChatWindow: NSMenuItemValidation {
     }
 
     @objc func newConversation(_ sender: Any?) {
-        tabs.openNew()
-        renderTabs()
-        navigate(to: "/")
+        openNewSession()
+    }
+
+    private func openNewSession(stay: @escaping () -> Void = {}, then: @escaping () -> Void = {}) {
+        var next = tabs
+        next.openNew()
+        switchChat(to: "/", tabs: next, stay: stay, then: then)
     }
 
     // MARK: Tabs
@@ -2560,15 +2616,24 @@ extension ChatWindow: NSMenuItemValidation {
     }
 
     private func showTab(_ index: Int) {
-        tabs.select(index)
-        renderTabs()
-        navigate(to: tabs.activeChat.map { "/c/" + $0 } ?? "/")
+        var next = tabs
+        next.select(index)
+        showTabs(next)
+    }
+
+    /// The tabs as they will be, shown once the person may leave the chat (switchChat).
+    private func showTabs(_ next: SessionTabs) {
+        switchChat(to: next.activeChat.map { "/c/" + $0 } ?? "/", tabs: next, stay: { [weak self] in self?.renderTabs() })
     }
 
     private func closeTab(at index: Int) {
-        let moved = tabs.close(index)
-        renderTabs()
-        if moved { navigate(to: tabs.activeChat.map { "/c/" + $0 } ?? "/") }
+        var next = tabs
+        if next.close(index) {
+            showTabs(next)
+        } else {
+            tabs = next
+            renderTabs()
+        }
     }
 
     @objc func closeTab(_ sender: Any?) {
@@ -2674,7 +2739,8 @@ extension ChatWindow: NSMenuItemValidation {
                     self.tell(L("Sessione non eliminata"), L("Il servizio della chat non ha risposto. Riprova tra poco."))
                     return
                 }
-                if self.tabs.forget(chat) { self.navigate(to: self.tabs.activeChat.map { "/c/" + $0 } ?? "/") }
+                var next = self.tabs
+                if next.forget(chat) { self.showTabs(next) } else { self.tabs = next }
                 self.renderTabs()
                 self.refreshSessions()
             }
@@ -2682,13 +2748,15 @@ extension ChatWindow: NSMenuItemValidation {
     }
 
     @objc func nextTab(_ sender: Any?) {
-        tabs.cycle(1)
-        showTab(tabs.active)
+        var next = tabs
+        next.cycle(1)
+        showTabs(next)
     }
 
     @objc func previousTab(_ sender: Any?) {
-        tabs.cycle(-1)
-        showTab(tabs.active)
+        var next = tabs
+        next.cycle(-1)
+        showTabs(next)
     }
 
     // MARK: Project panel
@@ -3565,17 +3633,21 @@ extension ChatWindow {
             return done(.failed(L("La chat non è ancora pronta. Il testo è ancora qui: riprova tra poco.")))
         }
         if let refused = QuickEntrySendResult.unavailable(servicesAnswering: services.answering) { return done(refused) }
-        switch target {
-        case .new: newConversation(nil)
-        case .chat: navigate(to: target.path)
-        }
-        webView.callAsyncJavaScript(QuickEntrySend.script, arguments: ["text": text, "chat": target.chatID ?? ""],
-                                    in: nil, in: .page) { [weak self] result in
-            switch result {
-            case .success(let answer): done(QuickEntrySendResult.from(answer, error: nil))
-            case .failure(let error): done(QuickEntrySendResult.from(nil, error: error))
+        // Sent only once the window is on the session: an unsaved file in Files asks first.
+        let send = { [weak self] in
+            webView.callAsyncJavaScript(QuickEntrySend.script, arguments: ["text": text, "chat": target.chatID ?? ""],
+                                        in: nil, in: .page) { result in
+                switch result {
+                case .success(let answer): done(QuickEntrySendResult.from(answer, error: nil))
+                case .failure(let error): done(QuickEntrySendResult.from(nil, error: error))
+                }
+                self?.refreshSessions()
             }
-            self?.refreshSessions()
+        }
+        let stay = { done(.failed(L("Sei rimasto nella sessione aperta per il file non salvato: il testo è ancora qui."))) }
+        switch target {
+        case .new: openNewSession(stay: stay, then: send)
+        case .chat: switchChat(to: target.path, stay: stay, then: send)
         }
     }
 }

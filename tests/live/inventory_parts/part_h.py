@@ -1277,3 +1277,10 @@ def h094(ctx):
     ctx.check(f"the job got «{words}» as written words", answered or ctx.d.dry, short(json.dumps(answered[:1], ensure_ascii=False), 160))
     ctx.check("job delivered", end_of(job).get("outcome") == "delivered" or ctx.d.dry, json.dumps(end_of(job).get("outcome")))
     finish(ctx, turn.question, "domanda")
+
+
+@row("H-095", "Files: switching chat with an unsaved file asks on a sheet (Save, Don't Save, Cancel)")
+def h095(ctx):
+    raise NotRun("needs the operator: edit a project file in Files, then switch chat by the sidebar, a session tab, ⌃Tab, ⌘N "
+                 "and a link in the chat; Cancel stays (chat, tab, edit), Don't Save and Save go, and Files then shows the "
+                 "new chat's project")

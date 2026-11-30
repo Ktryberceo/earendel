@@ -49,9 +49,10 @@ class QuickEntryWiring(unittest.TestCase):
         self.assertIn('QuickEntryHotKeyCenter.shared.action = { [weak self] in self?.quickEntry.toggle() }', window)
         self.assertIn('QuickEntryHotKeyCenter.shared.start()', window)
         send = window[window.index('fileprivate func quickEntrySend'):]
-        # A new session the way "+" opens it, a recent one the way a sidebar row does, then the page's script.
-        self.assertIn('case .new: newConversation(nil)', send)
-        self.assertIn('case .chat: navigate(to: target.path)', send)
+        # A new session the way "+" opens it, a recent one the way a sidebar row does, then the page's
+        # script, only once the window is on that session (an unsaved file in Files asks first).
+        self.assertIn('case .new: openNewSession(stay: stay, then: send)', send)
+        self.assertIn('case .chat: switchChat(to: target.path, stay: stay, then: send)', send)
         self.assertIn('callAsyncJavaScript(QuickEntrySend.script, arguments: ["text": text, "chat": target.chatID ?? ""]', send)
         # The routines press the same button: one send path for everything that writes to the chat.
         self.assertIn("getElementById('send-message-button')", (PACKAGING / 'RoutinesView.swift').read_text())

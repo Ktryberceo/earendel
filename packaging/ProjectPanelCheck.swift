@@ -43,6 +43,7 @@ enum ProjectPanelCheck {
         editorPage(folder)
         tabDot()
         editorPanel(folder)
+        chatSwitch(folder)
         dock(folder)
         limits()
         print("PASS")
@@ -658,6 +659,68 @@ enum ProjectPanelCheck {
         expect(panel.editor.status.stringValue == "Arc sta lavorando a questo progetto" && !panel.editor.saveButton.isEnabled, "Arc works: one line, no Save")
         panel.arcWorking = false
         expect(panel.editor.status.stringValue.isEmpty, "Arc done: the line goes")
+        withExtendedLifetime(window) {}
+    }
+
+    /// Before the shown chat changes (the window's sheet, FileEditor.confirmSwitch): Cancel stays with
+    /// the edit and its project; a refused Save stays too; Save writes and goes; Don't Save drops and
+    /// goes; the next chat's project then shows its own files. Tester 2026-11-30 (C4): the header said
+    /// «NO PROJECT» over the other project's unsaved file, with the panel's question nowhere to be seen.
+    static func chatSwitch(_ folder: URL) {
+        let manager = FileManager.default
+        let a = folder.appendingPathComponent("progetto-a", isDirectory: true), b = folder.appendingPathComponent("progetto-b", isDirectory: true)
+        try! manager.createDirectory(at: a, withIntermediateDirectories: true)
+        try! manager.createDirectory(at: b, withIntermediateDirectories: true)
+        let main = a.appendingPathComponent("merge_pdf.py"), other = b.appendingPathComponent("altro.txt")
+        try! Data("print(1)\n".utf8).write(to: main)
+        try! Data("altro\n".utf8).write(to: other)
+        let panel = ProjectPanelView(frame: .zero)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = panel
+        panel.show(folder: a, name: "progetto-a")
+        panel.layoutSubtreeIfNeeded()
+        func open(_ name: String) { panel.outline.selectRowIndexes([rows(panel.outline).firstIndex(of: name)!], byExtendingSelection: false) }
+        let editor = panel.editor.editor
+        open("merge_pdf.py")
+        editor.handle(.edit("print(2)\n"))
+        var asked: [String] = [], answer = LeaveChoice.cancel, went = 0, stayed = 0
+        editor.askSwitch = { name, reply in asked.append(name); reply(answer) }
+        func switchChat() { editor.confirmSwitch(stay: { stayed += 1 }) { went += 1 } }
+        switchChat()
+        expect(asked == ["merge_pdf.py"] && went == 0 && stayed == 1 && editor.dirty && editor.file?.lastPathComponent == "merge_pdf.py"
+               && panel.folder?.lastPathComponent == "progetto-a" && panel.title.stringValue == "PROGETTO-A", "Cancel stays in the chat, with the edit and its project")
+        panel.arcWorking = true
+        answer = .save
+        switchChat()
+        expect(went == 0 && stayed == 2 && editor.dirty && editor.problem != nil && (try? String(contentsOf: main, encoding: .utf8)) == "print(1)\n",
+               "a refused Save stays, the edit kept and the reason in the bar")
+        panel.arcWorking = false
+        switchChat()
+        expect(went == 1 && !editor.dirty && (try? String(contentsOf: main, encoding: .utf8)) == "print(2)\n", "Save writes the file on screen, then goes")
+        panel.show(folder: b, name: "progetto-b")
+        expect(editor.file == nil && panel.editor.isHidden && panel.title.stringValue == "PROGETTO-B" && rows(panel.outline) == ["altro.txt"],
+               "the next chat's project shows its own files, not the last file")
+        open("altro.txt")
+        editor.handle(.edit("mio\n"))
+        answer = .discard
+        switchChat()
+        expect(went == 2 && !editor.dirty && (try? String(contentsOf: other, encoding: .utf8)) == "altro\n", "Don't Save drops the edit, then goes")
+        let questions = asked.count
+        switchChat()
+        expect(went == 3 && asked.count == questions, "nothing unsaved: no question")
+        // The panel's own fallback (a project change the window did not ask about): asked while the
+        // header, tree and editor still show the edited file's project.
+        editor.handle(.edit("mio\n"))
+        var headerWhenAsked = ""
+        editor.askLeave = { _, _ in headerWhenAsked = panel.title.stringValue; return .discard }
+        panel.show(folder: nil, name: nil)
+        expect(headerWhenAsked == "PROGETTO-B" && editor.file == nil && panel.title.stringValue == L("Nessun progetto").uppercased(),
+               "asked under the edited file's own project header: \(headerWhenAsked)")
+        // The window's sheet: Save, Don't Save, Cancel, in this order.
+        let sheet = FileEditor.leaveAlert("merge_pdf.py", cancellable: true)
+        expect(sheet.buttons.map(\.title) == [L("Salva"), L("Non salvare"), L("Annulla")] && sheet.messageText.contains("merge_pdf.py")
+               && FileEditor.leaveChoice(.alertFirstButtonReturn) == .save && FileEditor.leaveChoice(.alertSecondButtonReturn) == .discard
+               && FileEditor.leaveChoice(.alertThirdButtonReturn) == .cancel, "the sheet's buttons")
         withExtendedLifetime(window) {}
     }
 
