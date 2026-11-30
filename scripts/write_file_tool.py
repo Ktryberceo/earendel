@@ -552,7 +552,7 @@ def prepare(path: str, content: str) -> tuple[str, bytes]:
     if len(content) > MAX_CHARS:
         raise ValueError(say("Non ho creato niente: il testo è troppo lungo."))
     suffix = name[name.rfind(".") :].lower() if "." in name else ""
-    payload = render(suffix, content)
+    payload = render(suffix, content, name)
     if not payload:
         payload = b"\n"
     if suffix == ".pdf" and not pdf_readable(payload, content):
@@ -652,13 +652,13 @@ BINARY_SUFFIXES = frozenset((
     '.bin', '.exe', '.dll', '.so', '.dylib', '.o', '.a', '.class', '.jar', '.pyc', '.wasm', '.app'))
 
 
-def render(suffix: str, content: str) -> bytes:
+def render(suffix: str, content: str, name: str = "") -> bytes:
     if suffix == ".pdf":
         return pdf_bytes(content)
     if suffix == ".docx":
         return docx_bytes(content)
     if suffix == ".xlsx":
-        return xlsx_bytes(content)
+        return xlsx_bytes(content, os.path.splitext(name)[0])
     if suffix == ".pptx":
         return pptx_bytes(content)
     if suffix == ".csv" and md_rows(content):
@@ -1603,7 +1603,7 @@ def sheet_name(text: str, taken: set) -> str:
     name = re.sub(r'[\[\]:*?/\\]', ' ', text).split(' (')[0]
     name = re.sub(r'\s+', ' ', name).strip(" '")
     if len(name) > 31:
-        name = name[:32].rsplit(' ', 1)[0].rstrip(' —–-,;') or name[:31]
+        name = (name[:32].rsplit(' ', 1)[0].rstrip(' —–-,;') or name)[:31]
     base, number = name or 'Sheet', 2
     while name.casefold() in taken:
         suffix = f' ({number})'
@@ -1630,7 +1630,7 @@ def xlsx_sheets(text: str) -> list:
     return [[None, rows, []]]
 
 
-def xlsx_bytes(text: str) -> bytes:
+def xlsx_bytes(text: str, title: str = "") -> bytes:
     styles = {(False, 0): 0}
     custom = {}
 
@@ -1644,7 +1644,10 @@ def xlsx_bytes(text: str) -> bytes:
     default = 'Sheet' if earendel_english() else 'Foglio'
     for index, (heading, rows, notes) in enumerate(xlsx_sheets(text), start=1):
         grid = xlsx_cells(rows)
-        name = sheet_name(heading or f'{default}{index}', taken)
+        # Prefer the workbook title, then a descriptive column header for anonymous workbooks.
+        header = rows[0][0] if rows and rows[0] else ''
+        label = next((s for s in (title, header) if re.search(r'[^\W\d_]{2}', s)), '')
+        name = sheet_name(heading or label or f'{default}{index}', taken)
         sheet_rows, widths = [], {}
         for r, row in enumerate(grid):
             cells = []

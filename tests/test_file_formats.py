@@ -394,6 +394,14 @@ class XlsxTests(unittest.TestCase):
         self.assertRegex(second, r'<c r="F2"[^>]*><f>C2\*B2</f><v>271.59</v></c>')
         self.assertRegex(second, r'<c r="F3"[^>]*><f>SUM\(C2:C3\)</f><v>1314.5</v></c>')
 
+    def test_headingless_budget_uses_the_workbook_title_across_app_languages(self):
+        for english, filename, content, title in [
+                (False, 'Monthly Budget.xlsx', 'Category,Amount\nRent,800', 'Monthly Budget'),
+                (True, 'Spese mensili.xlsx', 'Categoria,Importo\nAffitto,800', 'Spese mensili')]:
+            with self.subTest(title=title), patch.object(writer, 'earendel_english', lambda: english):
+                xml = sheet_xml(writer.prepare(filename, content)[1])['xl/workbook.xml']
+                self.assertIn(f'<sheet name="{title}"', xml)
+
     def test_a_sheet_without_a_heading_is_named_in_the_apps_language(self):
         with patch.object(writer, 'earendel_english', lambda: True):
             english = sheet_xml(writer.prepare('a.xlsx', 'a,b\n1,2\n')[1])['xl/workbook.xml']
