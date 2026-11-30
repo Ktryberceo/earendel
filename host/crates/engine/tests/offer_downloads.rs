@@ -171,3 +171,18 @@ fn the_found_models_never_list_a_separate_mtp_head() {
     assert_eq!(files, vec!["Some-Q8_0.gguf", "Whole-MTP-Q8_0.gguf"]);
     let _ = std::fs::remove_dir_all(&models);
 }
+
+#[test]
+fn cancelling_while_a_partial_catalog_file_is_checked_keeps_it_for_resume() {
+    let dir = scratch("stop-resume-check");
+    let path = dir.join("m.gguf");
+    let part = dir.join("m.gguf.part");
+    let data = vec![11; 2 << 20];
+    std::fs::write(&part, &data).unwrap();
+    let stop = AtomicBool::new(false);
+    let result = fetch("http://127.0.0.1:1", &path, data.len() as u64, &sha(&data), &mut |n| {
+        if n > 0 { stop.store(true, std::sync::atomic::Ordering::SeqCst); }
+    }, &stop);
+    assert_eq!(result.unwrap_err(), "annullato");
+    assert!(part.is_file() && !path.exists());
+}

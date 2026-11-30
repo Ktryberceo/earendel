@@ -44,13 +44,21 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
     let mut have = 0u64;
     if let Ok(mut f) = std::fs::File::open(&partial) {
         let mut buf = vec![0u8; 1 << 20];
+        let mut last = 0u64;
         loop {
+            if stop.load(Ordering::SeqCst) {
+                return Err(PAUSED.into());
+            }
             let n = f.read(&mut buf).map_err(|err| err.to_string())?;
             if n == 0 {
                 break;
             }
             hasher.update(&buf[..n]);
             have += n as u64;
+            if have - last >= 8 << 20 || have == l.size {
+                last = have;
+                progress(json!({"status": "verifying partial file", "digest": digest, "total": l.size, "completed": have}));
+            }
         }
         if have == l.size {
             // The whole layer is already here (stopped between the last byte and the rename):

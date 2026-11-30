@@ -293,3 +293,24 @@ fn a_partial_that_already_holds_the_whole_layer_is_finished_without_a_request() 
     pull(&entry, &store, &reg.url, &mut |_| {}).unwrap();
     assert_eq!(std::fs::read(store.resolve(&entry).unwrap().model).unwrap(), model);
 }
+
+#[test]
+fn cancelling_while_a_partial_registry_layer_is_checked_keeps_it_for_resume() {
+    use std::sync::atomic::AtomicBool;
+    let data = vec![13; 2 << 20];
+    let p = publish(&data, b"proj");
+    let reg = registry(p.files.clone());
+    let dir = scratch("stop-resume-check");
+    let store = Store::new(dir.join("own"), None);
+    let blobs = dir.join("own/blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    let part = blobs.join(format!("sha256-{}.partial", p.model_hex));
+    std::fs::write(&part, &data).unwrap();
+    let entry = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &p.manifest);
+    let stop = AtomicBool::new(false);
+    let result = earendel_engine::pull::pull_with_disk(&entry, &store, &reg.url, &mut |event| {
+        if event["status"] == "verifying partial file" { stop.store(true, std::sync::atomic::Ordering::SeqCst); }
+    }, &stop, Some(500.0));
+    assert_eq!(result.unwrap_err(), earendel_engine::pull::PAUSED);
+    assert!(part.is_file());
+}
