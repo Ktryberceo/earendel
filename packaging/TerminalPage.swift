@@ -35,6 +35,15 @@ func panelBackground(_ background: [AgentRowModel], trees: [AgentTree], jobIDs: 
     }
 }
 
+/// What a running job does now and for how long, as the host says it on the job's row (its status
+/// line: «Project: generating the changes · step 1 of 80 · Time elapsed 0:23 …»); the journal has
+/// nothing between the request and the first tool call. Nil when the job is not running.
+func runningNow(_ job: TerminalJob, trees: [AgentTree]) -> String? {
+    guard let row = trees.first(where: { $0.job.id == job.jobID })?.job,
+          row.status == "working" || row.status == "queued", !row.lastStep.isEmpty else { return nil }
+    return row.lastStep
+}
+
 /// The chat the «■ Stop» on Arc's tab stops: the open chat when Arc works in it (a job or a chat
 /// answer), else the one chat Arc works in; nil when nothing runs or the choice is not one chat.
 /// Build d3769b0d (2026-11-25): that Stop only interrupted a shell, so on Arc's tab it was disabled
@@ -397,6 +406,9 @@ final class TerminalPageView: NSView {
             views.append(quiet(L("\(steps.count - shownSteps.count) passi prima di questi"), size: 11))
         }
         for step in shownSteps { views += stepViews(step) }
+        if state == .running, let now = runningNow(job, trees: trees) {
+            views += stepViews(ActivityStep(text: now, ok: nil, command: nil))
+        }
         if !embedded, let tree = trees.first(where: { $0.job.id == job.jobID }) {
             for agent in tree.agents {
                 let row = AgentRowView(agent, child: true)

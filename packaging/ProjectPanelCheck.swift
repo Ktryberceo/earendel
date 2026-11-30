@@ -298,6 +298,15 @@ enum ProjectPanelCheck {
         expect(panelBackground(rows, trees: running.trees, jobIDs: [], openChat: open).map(\.id) == ["20261130T023920852Z-61e80b11"],
                "the open chat's running job is listed with no project yet")
         expect(panelBackground(rows, trees: running.trees, jobIDs: [], openChat: "another").isEmpty, "another chat's job is not")
+        expect(rows.first?.lastStep == line, "its row says what happens now")
+        let journal = JournalReader.parse("""
+        {"v":1,"seq":1,"t":"2026-11-30T02:39:20.852Z","kind":"job_start","job_id":"20261130T023920852Z-61e80b11","route":"developer"}
+        {"v":1,"seq":2,"t":"2026-11-30T02:39:20.852Z","kind":"request","text":"Make a simple to-do list web app in one HTML file that saves to the browser."}
+        {"v":1,"seq":3,"t":"2026-11-30T02:39:20.852Z","kind":"baseline","files":{}}
+        """, jobID: "20261130T023920852Z-61e80b11", project: "progetto-df92259e42a3", streams: nil)
+        expect(activitySteps(journal).isEmpty, "the journal alone has no step yet")
+        expect(runningNow(journal, trees: running.trees) == line, "the running job's card shows the host's step")
+        expect(runningNow(journal, trees: []) == nil, "no live row, nothing invented")
         // The session's project for the panel: chat-files says none until a delivery; the row names it.
         expect(statusProject(files: nil, row: "progetto-df92259e42a3") == "progetto-df92259e42a3", "the row's project")
         var started: [URL] = []

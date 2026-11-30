@@ -691,11 +691,7 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         });
         let Some(turn) = turn else { return writer.write(&reply(200, json!({"active": false}))).await };
         let job = host.services.runtime.job_view(&turn);
-        let data = lock(&turn.data).clone();
-        let mut live = progress_of(&data, now, host.services.runtime.progress(&turn, now));
-        if let Some(tool) = job.as_ref().map(|j| get(j, "tool")).filter(|t| t.is_object()) {
-            live["tool"] = tool.clone();
-        }
+        let live = turn_live(host, &turn, job.as_ref(), now);
         let mut payload = stack_payload(job.as_ref(), &live);
         // The turn's connector calls (connectors.rs): the chat's, by this chat's id, and the job's.
         let service = crate::connectors::shared();
@@ -735,6 +731,28 @@ fn stack_owner_remember(key: String) {
     lock(stack_owners()).insert(key, std::time::Instant::now());
 }
 
+/// A live turn's `progress_of` values with the job's tool call in flight: what the status stack and
+/// the running job's row say happens now.
+fn turn_live(host: &Host, turn: &TurnRef, job: Option<&Value>, now: f64) -> Value {
+    let data = lock(&turn.data).clone();
+    let mut live = progress_of(&data, now, host.services.runtime.progress(turn, now));
+    if let Some(tool) = job.map(|j| get(j, "tool")).filter(|t| t.is_object()) {
+        live["tool"] = tool.clone();
+    }
+    live
+}
+
+/// The running job's row says what happens now and for how long: the status line the stack shows
+/// («Project: generating the changes · step 1 of 80 · Time elapsed 0:23 …»). The board steps only on
+/// tool calls, so live on de314b63 a job generating its first turn (1 min 45 s) showed no step at all
+/// in Background activity while the chat's job line counted.
+pub fn running_step(tree: &mut Value, live: &Value) {
+    let line = status_line(live);
+    if !line.is_empty() {
+        tree["last_step"] = json!({"text": line});
+    }
+}
+
 /// The account's boards; a running one names its chat and, once briefed, its goal.
 async fn agents_route(host: &Arc<Host>, account: &Path, auth: &Headers, method: &str, route: &str, writer: &Writer) -> Res<()> {
     use earendel_job::agent_board::{boards_under, Stop};
@@ -756,6 +774,10 @@ async fn agents_route(host: &Arc<Host>, account: &Path, auth: &Headers, method: 
                     let goal = [get(brief, "summary"), get(brief, "goal")].into_iter().find_map(|v| v.as_str().filter(|s| !s.trim().is_empty())).map(str::to_string);
                     if let Some(goal) = goal {
                         tree["goal"] = json!(goal);
+                    }
+                    if board.running() {
+                        // The turn's clock, as the stack route reads it (the board has its own).
+                        running_step(&mut tree, &turn_live(host, &turn, Some(&view), monotonic()));
                     }
                 }
                 tree
@@ -1073,6 +1095,30 @@ mod tests {
         assert_eq!(plain["goal"], json!(""));
         assert_eq!(plain["step"], json!("In attesa della risposta."));
         assert_eq!(plain["checks"], Value::Null);
+    }
+
+    /// The real run of de314b63 (shot d3-job-line-1): a job generating its first turn, no tool yet.
+    #[test]
+    fn a_running_job_s_row_says_what_happens_now_before_any_tool() {
+        let live = json!({"phase": "progetto", "elapsed_ms": 23000, "route": "develop",
+            "developer_progress": {"phase": "generation", "round": 1, "round_limit": 80, "phase_elapsed_ms": 21000,
+                                   "output_bytes": 1970, "thinking_bytes": 0, "last_fragment_age_ms": 0}});
+        let mut tree = json!({"id": "20261130T023920852Z-61e80b11", "status": "working", "last_step": Value::Null});
+        crate::language::FORCED.with(|f| f.set(Some(true)));
+        running_step(&mut tree, &live);
+        crate::language::FORCED.with(|f| f.set(None));
+        assert_eq!(tree["last_step"]["text"], json!("Project: generating the changes · step 1 of 80 · Time elapsed 0:23 · Phase 0:21 · Data received 1,970 B · Last data from the model 0 s ago"));
+        // A tool call in flight leads, with its time.
+        let mut busy = live.clone();
+        busy["tool"] = json!({"name": "run_command", "subject": "npm test", "elapsed_ms": 12000, "waiting": false});
+        crate::language::FORCED.with(|f| f.set(Some(true)));
+        running_step(&mut tree, &busy);
+        crate::language::FORCED.with(|f| f.set(None));
+        assert!(tree["last_step"]["text"].as_str().unwrap().starts_with("Running npm test… 12 s"), "{}", tree["last_step"]);
+        // Nothing to say: the board's own step stays.
+        let mut quiet = json!({"last_step": {"text": "read_file · main.py"}});
+        running_step(&mut quiet, &json!({}));
+        assert_eq!(quiet["last_step"]["text"], "read_file · main.py");
     }
 
     fn ask(host: &Arc<Host>, projects: &Path, method: &str, route: &str) -> (i64, Value) {
