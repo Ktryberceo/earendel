@@ -682,8 +682,8 @@ MONTH_NAMES_EN = ('January', 'February', 'March', 'April', 'May', 'June', 'July'
                   'September', 'October', 'November', 'December')
 _EN_WEEKDAY = r'\b(' + '|'.join(WEEKDAYS_EN) + r'),?\s+'
 _EN_MONTH = '(' + '|'.join(MONTH_NAMES_EN) + ')'
-DATED_WEEKDAY_EN = re.compile(_EN_WEEKDAY + r'(\d{1,2})\s+' + _EN_MONTH + r'(?:,?\s+(\d{4}))?', re.I)
-MONTH_FIRST_WEEKDAY_EN = re.compile(_EN_WEEKDAY + _EN_MONTH + r'\s+(\d{1,2})(?:,?\s+(\d{4}))?', re.I)
+DATED_WEEKDAY_EN = re.compile(_EN_WEEKDAY + r'(\d{1,2})\s+' + _EN_MONTH + r'(?:,?\s+(\d{4}))?\b', re.I | re.ASCII)
+MONTH_FIRST_WEEKDAY_EN = re.compile(_EN_WEEKDAY + _EN_MONTH + r'\s+(\d{1,2})(?:,?\s+(\d{4}))?\b', re.I | re.ASCII)
 
 
 def weekday_note(answer, today=None):
@@ -702,9 +702,9 @@ def weekday_note(answer, today=None):
             weekday = match[1].casefold()
             if pattern is DATED_WEEKDAY and weekday.endswith('di'):
                 weekday = weekday[:-1] + 'ì'
-            said = next(i for i, name in enumerate(days) if name.casefold() == weekday)
-            month = next(i for i, name in enumerate(months) if name.casefold() == match[month_group].casefold())
             try:
+                said = tuple(name.casefold() for name in days).index(weekday)
+                month = tuple(name.casefold() for name in months).index(match[month_group].casefold())
                 date = _dt.date(int(match[4] or today.year), month + 1, int(match[day_group]))
             except ValueError:
                 continue

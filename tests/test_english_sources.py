@@ -219,6 +219,9 @@ class EnglishSources(unittest.TestCase):
                 warning = earendel_tabular.weekday_note('Scade lunedì 3 novembre 2026')
                 english_warning = earendel_tabular.weekday_note('Due Monday, November 3, 2026')
                 self.assertEqual(warning, english_warning)
+                self.assertEqual(warning, earendel_tabular.weekday_note('Due Monday 3 November 2026'))
+                self.assertIsNone(earendel_tabular.weekday_note('Due Monday, November 2026'))
+                self.assertIsNone(earendel_tabular.weekday_note('Due FRİDAY 3 November 2026'))
                 table = write_file_tool.search_table('Name;Amount\nAda;12\nLin;17', 'Ada', '', True)
                 if language == 'it':
                     self.assertIn('3 novembre 2026 è martedì, non lunedì', warning)
