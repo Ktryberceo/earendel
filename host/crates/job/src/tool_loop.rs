@@ -5982,9 +5982,12 @@ impl Job {
     /// there, so the model does not write a file that would be refused (audit 2026-11-29).
     pub fn refuse_rewrite_early(&self, h: &Host<'_>, name: &str, path: &str) -> bool {
         let Some(turn) = self.st().tl.own_turn else { return false };
-        // The live line says what the model is writing now («Writing md2html.py…»), not «Thinking…».
-        let subject = in_flight_subject(name, &json!({"path": path}));
-        self.tl(|t| t.named_call = Some(InFlight { id: 0, name: name.to_string(), subject, started: monotonic(), waiting: false }));
+        // The live line says which file the model is writing now («Writing md2html.py…»), not «Thinking…»;
+        // a call named without a file (ask_person, finish) is not said before it runs.
+        if !path.is_empty() {
+            let subject = in_flight_subject(name, &json!({"path": path}));
+            self.tl(|t| t.named_call = Some(InFlight { id: 0, name: name.to_string(), subject, started: monotonic(), waiting: false }));
+        }
         if name != "write_file" || path.is_empty() {
             return false;
         }

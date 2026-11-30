@@ -5417,8 +5417,13 @@ fn a_call_the_engine_named_is_in_flight_while_the_model_writes_it() {
     assert!(!job.refuse_rewrite_early(&h, "write_file", "md2html.py"));
     let seen = job.tool_in_flight(monotonic());
     assert_eq!((seen["name"].clone(), seen["subject"].clone()), (json!("write_file"), json!("md2html.py")), "{seen}");
-    assert!(!job.refuse_rewrite_early(&h, "run_command", ""));
-    assert_eq!(job.tool_in_flight(monotonic())["name"], json!("run_command"), "the newest named call");
+    assert!(!job.refuse_rewrite_early(&h, "ask_person", ""));
+    assert_eq!(job.tool_in_flight(monotonic())["subject"], json!("md2html.py"), "a call named without a file is not said early");
+    job.end_named_call();
+    assert!(!job.refuse_rewrite_early(&h, "finish", ""));
+    assert!(job.tool_in_flight(monotonic()).is_null(), "{}", job.tool_in_flight(monotonic()));
+    assert!(!job.refuse_rewrite_early(&h, "apply_edit", "main.py"));
+    assert_eq!(job.tool_in_flight(monotonic())["subject"], json!("main.py"));
     job.end_named_call();
     assert!(job.tool_in_flight(monotonic()).is_null(), "gone once the turn's generation ended");
 }
