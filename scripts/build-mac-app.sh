@@ -4,6 +4,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 VERSION="$(tr -d '[:space:]' < VERSION)"
+# Never package an unfinished merge (live 2026-11-30: a loader.js with «<<<<<<< HEAD» did not parse and
+# none of Earendel's page sections ran). Checked before anything is built.
+UNMERGED="$(git diff --name-only --diff-filter=U 2>/dev/null || true)"
+if [ -n "$UNMERGED" ] || [ -f "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null || echo /nonexistent)" ]; then
+  echo "A merge is not finished (${UNMERGED:-MERGE_HEAD present}); finish or abort it before building." >&2
+  exit 1
+fi
+if ! node --check packaging/loader.js || ! node --check packaging/chat-cards.js; then
+  echo "The chat page's script does not parse (above); no package was created." >&2
+  exit 1
+fi
 IDENTITY="${EARENDEL_SIGNING_IDENTITY:-}"
 identities="$(security find-identity -v -p codesigning | sed -n 's/^[^"]*"\(Developer ID Application: [^"]*\)".*/\1/p')"
 if [ -z "$IDENTITY" ]; then
@@ -14,17 +25,6 @@ if [ -z "$IDENTITY" ]; then
   IDENTITY="$identities"
 elif ! grep -Fxq -- "$IDENTITY" <<< "$identities"; then
   echo "Configured Developer ID signing identity is unavailable." >&2
-  exit 1
-fi
-# Never package an unfinished merge (live 2026-11-30: a loader.js with «<<<<<<< HEAD» did not parse and
-# none of Earendel's page sections ran). Checked before anything is built.
-UNMERGED="$(git diff --name-only --diff-filter=U 2>/dev/null || true)"
-if [ -n "$UNMERGED" ] || [ -f "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null || echo /nonexistent)" ]; then
-  echo "A merge is not finished (${UNMERGED:-MERGE_HEAD present}); finish or abort it before building." >&2
-  exit 1
-fi
-if ! node --check packaging/loader.js || ! node --check packaging/chat-cards.js; then
-  echo "The chat page's script does not parse (above); no package was created." >&2
   exit 1
 fi
 DIST="${EARENDEL_DIST_DIR:-dist}"
