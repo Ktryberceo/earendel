@@ -257,6 +257,9 @@ pub fn now_text(live: &Value) -> String {
         // add up across turns, so they cannot tell reasoning from writing.
         return match get(progress, "phase").as_str() {
             Some("preparing") => say("Leggo la richiesta…", "Reading the request…"),
+            Some("brief") => say("Preparo il piano…", "Writing the plan…"),
+            Some("checking_brief") => say("Confronto il piano con la richiesta…", "Comparing the plan with the request…"),
+            Some("first_action") => say("Preparo il primo passo…", "Preparing the first step…"),
             Some("check") => say("Eseguo build e test…", "Running the build and tests…"),
             Some("review") => say("Rivedo le modifiche…", "Reviewing the changes…"),
             Some("export") => say("Controllo i file prodotti…", "Checking the files it made…"),

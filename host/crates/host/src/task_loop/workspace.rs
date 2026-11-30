@@ -1118,6 +1118,22 @@ mod tests {
         }
     }
 
+    /// The job's own start phases (codex/job-start) are said as what they are, not as «Thinking…».
+    #[test]
+    fn the_start_phases_of_a_job_are_named_in_both_languages() {
+        use crate::task_loop::handle::now_text;
+        let live = |phase: &str| json!({"phase": "progetto", "elapsed_ms": 4000, "developer_progress": {"phase": phase, "round": 0, "round_limit": 80}});
+        for (english, said) in [
+            (true, ["Writing the plan…", "Comparing the plan with the request…", "Preparing the first step…"]),
+            (false, ["Preparo il piano…", "Confronto il piano con la richiesta…", "Preparo il primo passo…"]),
+        ] {
+            crate::language::FORCED.with(|f| f.set(Some(english)));
+            let got = [now_text(&live("brief")), now_text(&live("checking_brief")), now_text(&live("first_action"))];
+            crate::language::FORCED.with(|f| f.set(None));
+            assert_eq!(got, said);
+        }
+    }
+
     /// The real run of de314b63 (shot d3-job-line-1): a job generating its first turn, no tool yet.
     #[test]
     fn a_running_job_s_row_says_what_happens_now_before_any_tool() {
