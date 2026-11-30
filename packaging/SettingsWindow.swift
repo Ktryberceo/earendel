@@ -248,6 +248,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     deinit {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let appearanceObserver { NotificationCenter.default.removeObserver(appearanceObserver) }
+        downloadsTimer?.invalidate()
     }
 
     /// Opens the window on `section` (the last one shown when nil); `pane` is its subsection.

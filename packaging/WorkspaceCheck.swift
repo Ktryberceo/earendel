@@ -11,6 +11,7 @@ enum WorkspaceCheck {
     }
 
     static func main() {
+        expect(clockText(milliseconds: 1e100) == "—", "unavailable duration is marked")
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Rome")!
         let now = calendar.date(from: DateComponents(year: 2026, month: 10, day: 29, hour: 15))!

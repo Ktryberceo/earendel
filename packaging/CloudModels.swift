@@ -226,7 +226,7 @@ func cloudPriceText(_ p: CloudPrice) -> String {
     guard let i = p.input, let o = p.output else { return L("prezzo mancante: non verrà usato") }
     let base = L("\(dollarsText(i)) / \(dollarsText(o)) per milione di token")
     guard let f = p.longFrom, let x = p.longFactor else { return base }
-    let factor = x == x.rounded() ? String(Int(x)) : L10n.number(x, digits: 1)
+    let factor = L10n.number(x, digits: x == x.rounded() ? 0 : 1)
     return L("\(base); ×\(factor) da \(f.formatted(.number.locale(L10n.locale))) token di prompt")
 }
 

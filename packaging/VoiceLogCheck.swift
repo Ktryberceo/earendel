@@ -14,6 +14,7 @@ enum VoiceLogCheck {
     }
 
     static func main() {
+        expect(VoiceLog.line(["event": "level", "gain": 1e100])?.contains("gain=") == true, "large finite telemetry is logged")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("voice-log-check-\(getpid())")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("voice.log")

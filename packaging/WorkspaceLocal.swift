@@ -291,26 +291,40 @@ func activityDuration(_ job: TerminalJob, state: ActivityState, now: Date) -> St
 
 /// Tests passed and failed in a test run's output: unittest, pytest, cargo, go, swift, node.
 func testCounts(_ output: String) -> (passed: Int, failed: Int)? {
+    var invalid = false
+    func add(_ a: Int, _ b: Int) -> Int {
+        let (total, overflow) = a.addingReportingOverflow(b)
+        if overflow { invalid = true }
+        return overflow ? 0 : total
+    }
     func numbers(_ pattern: String) -> [Int] {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         return regex.matches(in: output, range: NSRange(output.startIndex..., in: output)).compactMap { match in
-            Range(match.range(at: 1), in: output).flatMap { Int(output[$0]) }
+            guard let range = Range(match.range(at: 1), in: output), let n = Int(output[range]) else {
+                invalid = true
+                return nil
+            }
+            return n
         }
     }
-    let sum = { (pattern: String) in numbers(pattern).reduce(0, +) }
-    // cargo: "test result: ok. 12 passed; 0 failed"
+    let sum = { (pattern: String) in numbers(pattern).reduce(0, add) }
+    let passed: Int, failed: Int
     if output.contains("test result:") {
-        return (sum(#"test result: \w+\. (\d+) passed"#), sum(#"(\d+) failed;"#))
+        passed = sum(#"test result: \w+\. (\d+) passed"#)
+        failed = sum(#"(\d+) failed;"#)
+    } else if let ran = numbers(#"Ran (\d+) tests?"#).last {
+        failed = add(numbers(#"failures=(\d+)"#).last ?? 0, numbers(#"errors=(\d+)"#).last ?? 0)
+        passed = max(0, ran - failed)
+    } else {
+        passed = add(sum(#"(\d+) passed"#), sum(#"# pass (\d+)"#))
+        failed = add(add(sum(#"(\d+) failed"#), sum(#"(\d+) errors?\b"#)), sum(#"# fail (\d+)"#))
+        if passed == 0 && failed == 0 && !invalid { return nil }
     }
-    // unittest: "Ran 37 tests" and "FAILED (failures=2, errors=1)"
-    if let ran = numbers(#"Ran (\d+) tests?"#).last {
-        let failed = (numbers(#"failures=(\d+)"#).last ?? 0) + (numbers(#"errors=(\d+)"#).last ?? 0)
-        return (max(0, ran - failed), failed)
+    if invalid || passed.addingReportingOverflow(failed).overflow {
+        NSLog("Earendel: test counts exceed the supported range")
+        return nil
     }
-    // pytest: "22 passed, 2 failed, 1 error"; node: "# pass 5" / "# fail 0"
-    let passed = sum(#"(\d+) passed"#) + sum(#"# pass (\d+)"#)
-    let failed = sum(#"(\d+) failed"#) + sum(#"(\d+) errors?\b"#) + sum(#"# fail (\d+)"#)
-    return passed + failed > 0 ? (passed, failed) : nil
+    return (passed, failed)
 }
 
 /// One step of a job in plain words, its raw command kept for who asks.

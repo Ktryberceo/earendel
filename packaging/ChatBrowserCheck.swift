@@ -140,7 +140,10 @@ enum ChatBrowserCheck {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         expect(browser.address.stringValue == start, "the address bar shows the page: \(browser.address.stringValue)")
         var imported = false
-        browser.importCookies(all.filter { $0.name == "session" }) { imported = true }
+        browser.loadCookies({
+            expect(!Thread.isMainThread, "import reads the profile off the main thread")
+            return all.filter { $0.name == "session" }
+        }) { imported = Thread.isMainThread }
         let until = Date().addingTimeInterval(10)
         while !imported && Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         expect(imported && browser.lastImport == "1 cookie importato.", "imported: \(browser.lastImport)")

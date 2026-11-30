@@ -23,6 +23,8 @@ enum DownloadsCheck {
     """#
 
     static func main() {
+        let badProgress = ModelDownload(["name": "model", "state": "downloading", "done_bytes": Int64.min, "total_bytes": 1, "eta_s": 1e100])!
+        expect(badProgress.percent == nil && badProgress.line.contains("—"), "invalid download readings are unavailable")
         expect(DownloadsStatus(status: nil) == nil && DownloadsStatus(status: ["line": "Arc pronto"]) == nil,
                "no downloads key (Ollama, engine down): no chip")
         guard let d = DownloadsStatus(status: status(engine)) else { return expect(false, "parsed") }

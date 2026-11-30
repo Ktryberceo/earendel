@@ -56,8 +56,8 @@ struct ModelDownload: Equatable {
 
     /// From bytes only, rounded down: 100 only when every byte is there.
     var percent: Int? {
-        guard let total, total > 0 else { return nil }
-        return Int((Double(min(done, total)) / Double(total) * 100).rounded(.down))
+        guard let total else { return nil }
+        return L10n.downloadPercent(done: done, total: total)
     }
 
     /// "Arc Heavy · 45% · 41,0 MB/s · circa 6 min", or the state in words.
@@ -154,7 +154,7 @@ func readyNotice(_ model: ModelDownload) -> (title: String, body: String) {
 /// "circa 6 min", the same words as the setup screen (SetupModel.swift has the twin for setup).
 private func downloadRemaining(_ seconds: Double) -> String {
     if seconds < 60 { return L("meno di un minuto") }
-    let minutes = Int((seconds / 60).rounded())
+    guard let minutes = L10n.measuredInteger((seconds / 60).rounded(), field: "download time remaining") else { return "—" }
     if minutes < 60 { return L("circa \(minutes) min") }
     let hours = minutes / 60, rest = minutes % 60
     return rest == 0 ? L("circa \(hours) h") : L("circa \(hours) h \(rest) min")

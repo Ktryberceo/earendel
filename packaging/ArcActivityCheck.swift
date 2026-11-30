@@ -11,6 +11,8 @@ enum ArcActivityCheck {
     }
 
     static func main() {
+        let longCountdown = CommandRequest(["id": "cmd-1", "command": "pwd", "seconds_left": Int.max])!
+        expect(longCountdown.card.text.contains("153722867280912931"), "large countdown rounds up without overflow")
         let json = { (text: String) in Data(text.utf8) }
         expect(runningArcTurns(json(#"{"turns": [{"phase": "inoltro"}, {"phase": "sviluppo"}]}"#)) == 2, "two turns")
         expect(runningArcTurns(json(#"{"turns": []}"#)) == 0, "no turns")

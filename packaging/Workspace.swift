@@ -410,9 +410,9 @@ func relativeAge(_ seconds: Double, now: Date) -> String {
 
 /// "1:05" or "1:02:03".
 func clockText(milliseconds: Double) -> String {
-    let total = Int(max(0, milliseconds) / 1000)
+    guard let total = L10n.measuredInteger((max(0, milliseconds) / 1000).rounded(.down), field: "elapsed time") else { return "—" }
     let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60)
-    return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    return h > 0 ? String(format: "%lld:%02lld:%02lld", h, m, s) : String(format: "%d:%02d", m, s)
 }
 
 /// The chat a page path shows (`/c/<id>`), or nil.
