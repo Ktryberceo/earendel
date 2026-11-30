@@ -355,8 +355,10 @@ pub fn describe(command: &str, result: &Value, cards: &[Value], seconds: f64) ->
     } else {
         detail.push_str(tr(" Non ha creato file."));
     }
+    // Never only «it succeeded and printed nothing» (live test 2026-11-30, item 19): which command ran, and
+    // that it printed nothing and made no file.
     if answer.is_empty() {
-        answer.push(tr("Il comando è riuscito e non ha stampato nulla.").to_string());
+        answer.push(trf!("Ho eseguito `{}`: è finito senza errori, senza stampare niente e senza creare file.", shown));
     }
     Ok(format!("{}\n\n<details>\n<summary>{}</summary>\n\n{detail}\n</details>", answer.join("\n\n"), tr("Comando eseguito")))
 }
@@ -999,7 +1001,9 @@ const MEDIA_WORDS: [&str; 30] = [
 
 /// The request asks for an image, a chart, a GIF, a sound or a video.
 pub fn asks_for_media(text: &str) -> bool {
+    // Or a database, an archive or a binary file to make (live test 2026-11-30, item 19: a SQLite database).
     text::lower(text).split(|c: char| !c.is_alphanumeric()).any(|w| MEDIA_WORDS.contains(&w))
+        || earendel_core::developer_intent::asks_for_data_file(text)
 }
 
 /// The delivered program the task loop found for this chat, if it is a folder of `projects` of the

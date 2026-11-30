@@ -1636,9 +1636,10 @@ pub fn route_request(
         // to copy, and a follow-up «non funziona…» changed a copy the person never saw).
         // With attachments the classifier still decides (a script on the person's file may be a command).
         if !carries_images(body, history) && crate::chat_commands::attachments(body)?.is_empty() {
-            // A picture, chart, GIF, sound or video to make is a short script run once: the project job
-            // (live test 2026-11-30, item 8: a one-off command could only print a library's version).
-            let media = di::asks_for_media_file(&current);
+            // A picture, chart, GIF, sound or video, a database, an archive or a binary file to make is a short
+            // script run once: the project job (live test 2026-11-30, item 8: a one-off command could only print
+            // a library's version; item 19: a SQLite database ended «The command succeeded and printed nothing»).
+            let media = di::asks_for_program_made_file(&current);
             let make = asks_to_make(&current) || media;
             let followup = if make { None } else { project_followup(body, &current, history, routes)? };
             if make || followup.is_some() {
