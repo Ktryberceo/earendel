@@ -98,3 +98,25 @@ for (const level of ['normal', 'reasoning', 'detailed']) {
     assert.equal(redrawn.open(), false, 'and a re-render does not open it again');
   });
 }
+
+// Native side panels (merge of codex/chat-panel): the conversation draws no tool block. Steps Open WebUI
+// streams open are closed all the same; the group is kept open (its header hidden by the view's style)
+// only so the reasoning inside it exists for the answer's one «Reasoning» switch.
+for (const level of ['normal', 'reasoning', 'detailed']) {
+  test(`${level} with native side panels: steps closed, group header and steps hidden`, () => {
+    const page = harness(level);
+    page.html['data-earendel-panels'] = 'right';
+    const explored = page.group('m1-0-detail-group', false);
+    const result = page.step('m1-0-tc', true, explored);
+    page.state.groups.push(explored);
+    page.state.steps.push(result);
+    page.view.apply();
+    assert.equal(explored.open(), true, 'the group holds the reasoning, so it is open');
+    page.view.apply();  // the steps of a group exist in the page only once it is open: the next pass sees them
+    assert.equal(result.open(), false, 'a step streamed open is closed');
+    const redrawn = page.step('m1-0-tc', true, explored);
+    page.state.steps = [redrawn];
+    page.view.apply();
+    assert.equal(redrawn.open(), false, 'a re-render does not open it');
+  });
+}
