@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import mimetypes
+import os
 import re
 import threading
 import uuid
@@ -214,6 +215,9 @@ NO_PPTX = ('Non ho creato il file: PowerPoint (.pptx) non è disponibile qui. Po
 PDF_UNREADABLE = 'Non ho creato il file: il PDF prodotto non si riapre con il suo testo.'
 CREATED_NOTE = ('Il file {name} esiste ed è allegato alla risposta: non chiamare di nuovo write_file per questo file. '
                 'Nella risposta metti questo link, che lo apre: [{name}]({link})')
+REPLACED_NOTE = ('Il file {name} ha sostituito quello con lo stesso nome già in questa chat: la chat ha un solo {name}, '
+                 'questo. Non chiamare di nuovo write_file per questo file. Nella risposta di\' che l\'hai aggiornato e '
+                 'metti questo link, che lo apre: [{name}]({link})')
 # What the tools answer the model and the person in the English app (2026-11-29), keyed by the Italian.
 ENGLISH = {
     TOTALS_NOTE: 'The sums in "totals" are exact sums over all {} rows found, the ones not shown included: use them as they are.',
@@ -238,6 +242,9 @@ ENGLISH = {
     PDF_UNREADABLE: 'I did not create the file: the PDF produced does not open again with its text.',
     CREATED_NOTE: 'The file {name} exists and is attached to the answer: do not call write_file again for this file. '
                   'Put this link, which opens it, in your answer: [{name}]({link})',
+    REPLACED_NOTE: 'The file {name} replaced the one with the same name already in this chat: the chat has one {name}, '
+                   'this one. Do not call write_file again for this file. In your answer say you updated it and '
+                   'put this link, which opens it: [{name}]({link})',
     'Non ho creato niente: serve un nome di file, per esempio nota.txt.': 'I created nothing: a file name is needed, for example note.txt.',
     'Non ho creato niente: il testo è troppo lungo.': 'I created nothing: the text is too long.',
 }
@@ -365,8 +372,8 @@ class Tools:
     ) -> str:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
-        :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
-        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e pptx scrivi il testo in Markdown (# titoli, - elenchi, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per xlsx e csv righe CSV o una tabella Markdown.
+        :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py; per cambiare un file già creato in questa chat usa lo stesso nome: lo sostituisce
+        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e pptx scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga *** per una linea, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         supplied = metadata.get('earendel_file_contract')
@@ -436,8 +443,12 @@ class Tools:
             if guarded and not matches_skill_receipt(result, skill, payload):
                 return denied('input_mismatch')
             return completed(result)
+        # The same name written again in this chat replaces the file the tool made before (live
+        # 2026-11-30: «make the total bold» gave a second invoice.pdf beside the first): one file, the latest.
+        chat_id = str(metadata.get('chat_id') or '')
         try:
-            file_id = await store(name, payload, __user__)
+            earlier = None if guarded or not chat_id else await earlier_file(chat_id, user_id, name)
+            file_id = await replace(earlier, name, payload) if earlier else await store(name, payload, __user__)
         except asyncio.CancelledError:
             fail_write(key)
             raise
@@ -454,7 +465,9 @@ class Tools:
         # The model reads that the file exists and how the person opens it, so it links it and stops
         # retrying (live 2026-11-29: three calls for one PDF). The loader opens this link in the app.
         link = f"/api/v1/files/{file_id}/content"
-        opened = {} if guarded else {'link': link, 'note': say(CREATED_NOTE).format(name=name, link=link)}
+        opened = {} if guarded else {'link': link, 'note': say(REPLACED_NOTE if earlier else CREATED_NOTE).format(name=name, link=link)}
+        if earlier:
+            opened['replaced'] = True
         result = json.dumps({'ok': True, 'operation': 'write_file', 'file': card,
                              'sha256': hashlib.sha256(payload).hexdigest(), **opened,
                              **({'skill_id': skill['skill_id'], 'skill_version': skill['skill_version']} if guarded else {})}, ensure_ascii=False)
@@ -528,6 +541,48 @@ def prepare(path: str, content: str) -> tuple[str, bytes]:
     return name, payload
 
 
+# Marks a file this tool stored, so that only its own files are ever replaced (never a person's upload).
+WRITTEN_MARK = 'earendel_written'
+
+
+async def earlier_file(chat_id: str, user_id: str, name: str):
+    """The id of the latest file named `name` this tool wrote in this chat for this person, or None.
+    Read from the saved chat: the files attached to its answers, each checked in Open WebUI's files."""
+    try:
+        from open_webui.models.chats import Chats
+        from open_webui.models.files import Files
+        chat = await Chats.get_chat_by_id(chat_id)
+        if chat is None or str(getattr(chat, 'user_id', '')) != user_id:
+            return None
+        messages = (((chat.chat or {}).get('history') or {}).get('messages') or {}).values()
+        found = sorted(((message.get('timestamp') or 0, item['id']) for message in messages
+                        if isinstance(message, dict) and message.get('role') == 'assistant'
+                        for item in message.get('files') or []
+                        if isinstance(item, dict) and item.get('type') == 'file' and item.get('name') == name and item.get('id')),
+                       reverse=True)
+        for _when, file_id in found:
+            file = await Files.get_file_by_id(file_id)
+            if file is not None and str(file.user_id) == user_id and (file.meta or {}).get(WRITTEN_MARK):
+                return file_id
+    except Exception:
+        return None
+    return None
+
+
+async def replace(file_id: str, name: str, payload: bytes) -> str:
+    """The stored bytes of the earlier file `file_id` replaced by `payload`; its id stays, so every link
+    and card of it in the chat opens the latest."""
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+
+    file = await Files.get_file_by_id(file_id)
+    if file is None:
+        raise RuntimeError("File to replace is gone")
+    Storage.upload_file(io.BytesIO(payload), os.path.basename(file.path), {"OpenWebUI-File-Id": file_id})
+    await Files.update_file_metadata_by_id(file_id, {"size": len(payload), "name": name})
+    return file_id
+
+
 async def store(name: str, payload: bytes, user) -> str:
     from open_webui.models.files import FileForm, Files
     from open_webui.storage.provider import Storage
@@ -555,6 +610,7 @@ async def store(name: str, payload: bytes, user) -> str:
                 "name": name,
                 "content_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
                 "size": len(payload),
+                WRITTEN_MARK: True,
             },
         ),
     )
@@ -629,14 +685,321 @@ def md_rows(text: str) -> list:
     return [value for kind, value in md_blocks(text) if kind == 'row']
 
 
-# Size and leading of each block in the PDF; the wrap width follows the size (Helvetica, A4, 50 pt margins).
+# Inline Markdown as runs: (text, bold, italic, code, link). Live 2026-11-30: «make the total bold» could
+# not happen because every mark was taken away before the file was written.
+INLINE = re.compile(
+    r'!\[(?P<alt>[^\]]*)\]\([^)]*\)'
+    r'|\[(?P<label>[^\]]+)\]\((?P<url>[^)\s]+)\)'
+    r'|`(?P<code>[^`]+)`'
+    r'|\*\*(?P<b1>.+?)\*\*|(?<!\w)__(?P<b2>.+?)__(?!\w)'
+    r'|(?<![\w*])\*(?=\S)(?P<i1>.+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=\S)(?P<i2>.+?)(?<=\S)_(?![\w_])')
+
+
+def md_runs(text: str, bold=False, italic=False, link=None) -> list:
+    """`text` as runs (text, bold, italic, code, link), the marks taken away; nested marks add up."""
+    runs, at = [], 0
+    for match in INLINE.finditer(text):
+        if match.start() > at:
+            runs.append((text[at:match.start()], bold, italic, False, link))
+        group = next(name for name in ('alt', 'label', 'code', 'b1', 'b2', 'i1', 'i2') if match.group(name) is not None)
+        value = match.group(group)
+        if group == 'alt':
+            if value:
+                runs.append((value, bold, italic, False, link))
+        elif group == 'label':
+            runs.extend(md_runs(value, bold, italic, match.group('url')))
+        elif group == 'code':
+            runs.append((value, bold, italic, True, link))
+        elif group in ('b1', 'b2'):
+            runs.extend(md_runs(value, True, italic, link))
+        else:
+            runs.extend(md_runs(value, bold, True, link))
+        at = match.end()
+    if at < len(text):
+        runs.append((text[at:], bold, italic, False, link))
+    return [run for run in runs if run[0]]
+
+
+def plain(runs: list) -> str:
+    return ''.join(run[0] for run in runs)
+
+
+TABLE_ROW = re.compile(r'\|.*\|')
+RULE_ROW = re.compile(r':?-{1,}:?')
+
+
+def md_document(text: str) -> list:
+    """The content as a document for PDF and Word: ('heading', level, runs), ('lines', [runs, ...]) for a
+    paragraph whose line breaks are kept, ('item', level, label or None, runs), ('table', rows, aligns)
+    with rows of Markdown cell text and aligns 'L'|'R'|'C'|None per column, ('code', text), ('rule',) for
+    a *** or ___ line, ('break',) for a --- line (a new page, as the tool's description says)."""
+    blocks, lines, para = [], text.replace('\r\n', '\n').split('\n'), []
+
+    def close():
+        if para:
+            blocks.append(('lines', list(para)))
+            para.clear()
+
+    index = 0
+    while index < len(lines):
+        raw = lines[index].rstrip()
+        bare = raw.strip()
+        index += 1
+        fence = re.match(r'(```|~~~)', bare)
+        if fence:
+            close()
+            code = []
+            while index < len(lines) and not lines[index].strip().startswith(fence.group(1)):
+                code.append(lines[index].rstrip())
+                index += 1
+            index += 1
+            blocks.append(('code', '\n'.join(code)))
+            continue
+        if not bare:
+            close()
+            continue
+        if re.fullmatch(r'-{3,}', bare):
+            close()
+            blocks.append(('break',))
+            continue
+        if re.fullmatch(r'(\*\s*){3,}|(_\s*){3,}', bare):
+            close()
+            blocks.append(('rule',))
+            continue
+        heading = re.match(r'(#{1,6})\s+(.*)', bare)
+        if heading:
+            close()
+            blocks.append(('heading', len(heading.group(1)), md_runs(heading.group(2).rstrip('#').strip())))
+            continue
+        if TABLE_ROW.fullmatch(bare) and len(bare) > 1:
+            close()
+            rows, aligns = [], None
+            index -= 1
+            while index < len(lines) and TABLE_ROW.fullmatch(lines[index].strip()) and len(lines[index].strip()) > 1:
+                cells = [cell.strip() for cell in re.split(r'(?<!\\)\|', lines[index].strip()[1:-1])]
+                index += 1
+                if all(RULE_ROW.fullmatch(cell) for cell in cells) and any('-' in cell for cell in cells):
+                    aligns = [('C' if c.startswith(':') and c.endswith(':') else 'R' if c.endswith(':')
+                               else 'L' if c.startswith(':') else None) for c in cells]
+                    continue
+                rows.append([cell.replace('\\|', '|') for cell in cells])
+            if rows:
+                blocks.append(('table', rows, aligns))
+            continue
+        item = re.match(r'([ \t]*)([-*+]|\d{1,3}[.)])\s+(.*)', raw)
+        if item:
+            close()
+            depth = len(item.group(1).replace('\t', '    '))
+            marker = item.group(2)
+            blocks.append(('item', 1 if depth >= 2 else 0, None if marker in '-*+' else marker, md_runs(item.group(3).strip())))
+            continue
+        para.append(md_runs(bare))
+    close()
+    return blocks
+
+
+NUMBER = re.compile(r'[-+(]?\s*(?:[€$£]|EUR|USD|GBP|CHF)?\s*[-+]?\d[\d.,\' \u00a0]*\s*(?:%|[€$£]|EUR|USD|GBP|CHF)?\)?', re.I)
+
+
+def numeric(text: str) -> bool:
+    """A table cell that is an amount, a count or a percentage (right-aligned in a table)."""
+    text = text.strip()
+    return bool(text) and bool(NUMBER.fullmatch(text)) and any(c.isdigit() for c in text)
+
+
+def column_aligns(rows: list, aligns) -> list:
+    """Each column's alignment: the Markdown separator row's when it gives one, right for numbers."""
+    width = max(len(row) for row in rows)
+    out = []
+    for column in range(width):
+        given = aligns[column] if aligns and column < len(aligns) else None
+        if given:
+            out.append(given)
+            continue
+        values = [plain(md_runs(row[column])) for row in rows[1:] if column < len(row) and row[column].strip()]
+        out.append('R' if values and all(numeric(value) for value in values) else 'L')
+    return out
+
+
+# The PDF's fonts: macOS's own TrueType Arial and Courier New (in /System/Library/Fonts/Supplemental on
+# macOS 27 on the development Mac; the core fonts stand in when missing), embedded as subsets; Arial Unicode for signs Arial lacks (arrows, ticks).
+FONT_DIR = '/System/Library/Fonts/Supplemental'
+PDF_FONTS = {'Body': {'': 'Arial.ttf', 'B': 'Arial Bold.ttf', 'I': 'Arial Italic.ttf', 'BI': 'Arial Bold Italic.ttf'},
+             'Mono': {'': 'Courier New.ttf', 'B': 'Courier New Bold.ttf', 'I': 'Courier New Italic.ttf',
+                      'BI': 'Courier New Bold Italic.ttf'}}
+PDF_SIGNS = 'Arial Unicode.ttf'
+PDF_HEADING = {1: 20, 2: 16, 3: 13.5}
+
+
+def fpdf_markdown(runs: list, base_bold=False) -> str:
+    """Runs in fpdf2's own inline marks (**bold**, __italic__, [text](link)); its other marks escaped."""
+    out = []
+    for text, bold, italic, _code, link in runs:
+        text = re.sub(r'(\*\*|__|~~|--)', r'\\\1', text)
+        if link and not re.search(r'[()\s]', link) and not re.search(r'[\[\]]', text):
+            text = f'[{text}]({link})'
+        elif link and link != text:
+            text = f'{text} ({link})'
+        if italic:
+            text = f'__{text}__'
+        if bold and not base_bold:
+            text = f'**{text}**'
+        out.append(text)
+    return ''.join(out)
+
+
+def pdf_bytes(text: str) -> bytes:
+    """A4 pages from the Markdown with the bundle's fpdf2: headings in sizes, bold and italic inside the
+    text, bullet and numbered lists (one level nested), tables drawn as tables, code in a monospaced
+    face, horizontal rules, links, page numbers; a --- line starts a new page. Without fpdf2, the plain
+    writer below (text, headings, rows)."""
+    try:
+        from fpdf import FPDF
+        from fpdf.fonts import FontFace
+    except ImportError:
+        return pdf_plain(text)
+    import logging
+    logging.getLogger('fpdf').setLevel(logging.ERROR)
+
+    class Document(FPDF):
+        def footer(self):
+            self.set_y(-12)
+            self.set_font(body, '', 8)
+            self.set_text_color(110)
+            self.cell(0, 5, f'{self.page_no()} / {{nb}}', align='C')
+            self.set_text_color(0)
+
+    pdf = Document(format='A4')
+    pdf.set_margins(20, 18, 20)
+    pdf.set_auto_page_break(True, margin=18)
+    pdf.set_title('')
+    fonts = {family: {style: f'{FONT_DIR}/{name}' for style, name in styles.items()} for family, styles in PDF_FONTS.items()}
+    if all(os.path.isfile(path) for styles in fonts.values() for path in styles.values()):
+        for family, styles in fonts.items():
+            for style, path in styles.items():
+                pdf.add_font(family, style, path)
+        body, mono = 'Body', 'Mono'
+        if os.path.isfile(f'{FONT_DIR}/{PDF_SIGNS}'):
+            pdf.add_font('Signs', '', f'{FONT_DIR}/{PDF_SIGNS}')
+            pdf.set_fallback_fonts(['Signs'], exact_match=False)
+        clean = lambda value: value
+    else:  # Not macOS: the PDF core fonts, whose WinAnsi encoding still has «€», accents and quotes.
+        body, mono = 'helvetica', 'courier'
+        pdf.core_fonts_encoding = 'windows-1252'
+        clean = lambda value: inline_signs(value).encode('cp1252', 'replace').decode('cp1252')
+    pdf.add_page()
+    width = pdf.w - pdf.l_margin - pdf.r_margin
+
+    def gap(mm):
+        if pdf.get_y() > pdf.t_margin + 0.5:
+            pdf.ln(mm)
+
+    for block in md_document(text):
+        kind = block[0]
+        pdf.set_x(pdf.l_margin)
+        if kind == 'break':
+            if pdf.get_y() > pdf.t_margin + 0.5:
+                pdf.add_page()
+        elif kind == 'heading':
+            size = PDF_HEADING.get(block[1], 12)
+            gap(size * 0.35)
+            pdf.set_font(body, 'B', size)
+            pdf.multi_cell(0, size * 0.48, clean(fpdf_markdown(block[2], base_bold=True)), markdown=True, align='L',
+                           new_x='LMARGIN', new_y='NEXT')
+            pdf.ln(size * 0.15)
+        elif kind == 'lines':
+            pdf.set_font(body, '', 11)
+            for runs in block[1]:
+                pdf.multi_cell(0, 5.6, clean(fpdf_markdown(runs)), markdown=True, align='L', new_x='LMARGIN', new_y='NEXT')
+            pdf.ln(2.2)
+        elif kind == 'item':
+            _, level, label, runs = block
+            pdf.set_font(body, '', 11)
+            left = pdf.l_margin
+            indent = 4 + 6 * level
+            mark = label or ('•' if level == 0 else '–')
+            pdf.set_x(left + indent)
+            pdf.cell(7, 5.6, clean(mark))
+            pdf.set_left_margin(left + indent + 7)
+            pdf.multi_cell(0, 5.6, clean(fpdf_markdown(runs)), markdown=True, align='L', new_x='LMARGIN', new_y='NEXT')
+            pdf.set_left_margin(left)
+            pdf.ln(0.8)
+        elif kind == 'code':
+            pdf.set_font(mono, '', 9)
+            pdf.set_fill_color(242, 242, 242)
+            pdf.multi_cell(0, 4.6, clean(block[1]) or ' ', fill=True, align='L', new_x='LMARGIN', new_y='NEXT', padding=2)
+            pdf.ln(2.2)
+        elif kind == 'rule':
+            gap(1.5)
+            y = pdf.get_y()
+            pdf.set_draw_color(170)
+            pdf.line(pdf.l_margin, y, pdf.w - pdf.r_margin, y)
+            pdf.set_draw_color(0)
+            pdf.ln(3)
+        elif kind == 'table':
+            rows, aligns = block[1], column_aligns(block[1], block[2])
+            count = len(aligns)
+            rows = [row + [''] * (count - len(row)) for row in rows]
+            pdf.set_font(body, '', 10)
+            natural = []
+            for column in range(count):
+                widest = 0
+                for number, row in enumerate(rows):
+                    pdf.set_font(body, 'B' if number == 0 else '', 10)
+                    widest = max(widest, pdf.get_string_width(clean(plain(md_runs(row[column])))))
+                natural.append(widest + 4.5)
+            sizes = fit_columns(natural, width)
+            pdf.set_font(body, '', 10)
+            gap(1)
+            with pdf.table(col_widths=sizes, width=sum(sizes), align='LEFT', text_align=tuple(aligns),
+                           markdown=True, line_height=5.4, padding=(1.2, 2.2), repeat_headings=1,
+                           headings_style=FontFace(emphasis='BOLD', fill_color=(236, 236, 236)),
+                           borders_layout='ALL') as table:
+                for number, row in enumerate(rows):
+                    cells = table.row()
+                    for cell in row:
+                        cells.cell(clean(fpdf_markdown(md_runs(cell), base_bold=number == 0)))
+            pdf.ln(3)
+    return bytes(pdf.output())
+
+
+def inline_signs(text: str) -> str:
+    for sign, plain_sign in (('→', '->'), ('←', '<-'), ('⇒', '=>'), ('✓', 'v'), ('✔', 'v'), ('✗', 'x')):
+        text = text.replace(sign, plain_sign)
+    return text
+
+
+def fit_columns(natural: list, width: float) -> list:
+    """Column widths: each column as wide as its content when the table fits the page; otherwise the
+    narrow columns keep their width and the wide ones share what is left (their cells wrap)."""
+    if sum(natural) <= width:
+        return natural
+    sizes, free = [None] * len(natural), list(range(len(natural)))
+    left = width
+    while free:
+        share = left / len(free)
+        narrow = [i for i in free if natural[i] <= share]
+        if not narrow:
+            total = sum(natural[i] for i in free)
+            for i in free:
+                sizes[i] = left * natural[i] / total
+            break
+        for i in narrow:
+            sizes[i] = natural[i]
+            left -= natural[i]
+            free.remove(i)
+    return sizes
+
+
+# Size and leading of each block in the plain PDF; the wrap width follows the size (Helvetica, A4, 50 pt margins).
 PDF_STYLE = {'h1': ('F2', 22, 30), 'h2': ('F2', 16, 24), 'h3': ('F2', 13, 19)}
 PDF_BODY = ('F1', 11, 15)
 
 
-def pdf_bytes(text: str) -> bytes:
-    """A4 pages from the content: headings in Helvetica-Bold, bullets, tables as rows; a --- line starts a
-    new page (a presentation: one page per slide). WinAnsi encoding, so «—», «€» and curly quotes stay."""
+def pdf_plain(text: str) -> bytes:
+    """A4 pages from the content without a PDF library: headings in Helvetica-Bold, bullets, tables as
+    rows; a --- line starts a new page (a presentation: one page per slide). WinAnsi encoding, so «—», «€»
+    and curly quotes stay."""
     pages, page, y = [], [], 792
     for kind, value in md_blocks(text):
         if kind == 'break':
@@ -772,108 +1135,567 @@ def assemble(objects: dict[int, bytes]) -> bytes:
     return b"".join(chunks)
 
 
-DOCX_SIZE = {'h1': 40, 'h2': 32, 'h3': 26}
+DOCX_NS = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+           'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+DOCX_HEADING = {1: 32, 2: 26, 3: 23, 4: 22, 5: 22, 6: 22}
+DOCX_STYLES = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    f'<w:styles {DOCX_NS}>'
+    '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>'
+    '<w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-GB"/></w:rPr></w:rPrDefault>'
+    '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/>'
+    '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/></w:rPr></w:style>'
+    + ''.join(
+        f'<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/>'
+        '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>'
+        f'<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="{280 if level == 1 else 200}" w:after="80"/>'
+        f'<w:outlineLvl w:val="{level - 1}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:style>'
+        for level, size in DOCX_HEADING.items())
+    + '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/>'
+    '<w:uiPriority w:val="34"/><w:qFormat/><w:pPr><w:spacing w:after="40"/><w:ind w:left="720"/><w:contextualSpacing/></w:pPr></w:style>'
+    '<w:style w:type="paragraph" w:customStyle="1" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/>'
+    '<w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+    '<w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/><w:sz w:val="19"/></w:rPr></w:style>'
+    '<w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/><w:basedOn w:val="Normal"/>'
+    '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="16"/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/>'
+    '<w:u w:val="single"/></w:rPr></w:style>'
+    '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/>'
+    '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>'
+    '<w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
+    '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/>'
+    '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:tblPr><w:tblBorders>'
+    + ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="808080"/>' for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))
+    + '</w:tblBorders><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
+    '</w:styles>')
+# A list's two levels: its own shape, then the shape of its first nested item (a bullet under a numbered
+# step stays a bullet).
+DOCX_LEVEL = {('bullet', 0): ('bullet', '\u2022'), ('bullet', 1): ('bullet', '\u2013'),
+              ('decimal', 0): ('decimal', '%1.'), ('decimal', 1): ('decimal', '%2.')}
+
+
+def docx_runs(runs: list, rels: list, base_bold=False) -> str:
+    """Word runs for Markdown runs: bold, italic, code in Courier New, links as real hyperlinks."""
+    out = []
+    for text, bold, italic, code, link in runs:
+        props = ''.join(('<w:b/>' if bold and not base_bold else '', '<w:i/>' if italic else '',
+                         '<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>' if code else '',
+                         '<w:rStyle w:val="Hyperlink"/>' if link else ''))
+        if link:
+            props = '<w:rStyle w:val="Hyperlink"/>' + props.replace('<w:rStyle w:val="Hyperlink"/>', '')
+        run = f'<w:r>{"<w:rPr>" + props + "</w:rPr>" if props else ""}<w:t xml:space="preserve">{xml_escape(text)}</w:t></w:r>'
+        if link:
+            rels.append(link)
+            run = f'<w:hyperlink r:id="rIdLink{len(rels)}" w:history="1">{run}</w:hyperlink>'
+        out.append(run)
+    return ''.join(out)
 
 
 def docx_bytes(text: str) -> bytes:
-    """Word paragraphs from the content: headings bold and larger, bullets, table rows tab-separated,
-    a --- line a page break."""
-    paragraphs = []
-    for kind, value in md_blocks(text) or [('text', '')]:
+    """A Word document from the Markdown: headings in Word's Heading styles, bold, italic and code runs,
+    links, bullet and numbered lists as Word lists (one level nested), tables as Word tables (bold
+    repeated header row, numbers right-aligned), code blocks, rules, page numbers in the footer; a ---
+    line is a page break."""
+    body, rels, lists, current = [], [], [], None
+    for block in md_document(text) or [('lines', [[]])]:
+        kind = block[0]
+        if kind != 'item':
+            current = None
         if kind == 'break':
-            paragraphs.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
-            continue
-        value = '\t'.join(value) if kind == 'row' else value
-        style = f'<w:rPr><w:b/><w:sz w:val="{DOCX_SIZE[kind]}"/></w:rPr>' if kind in DOCX_SIZE else ''
-        paragraphs.append(
-            f"<w:p><w:r>{style}<w:t xml:space=\"preserve\">{xml_escape(value)}</w:t></w:r></w:p>"
-        )
+            body.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+        elif kind == 'heading':
+            level = min(block[1], 6)
+            body.append(f'<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>{docx_runs(block[2], rels, base_bold=True)}</w:p>')
+        elif kind == 'lines':
+            lines = [docx_runs(runs, rels) for runs in block[1]]
+            body.append(f'<w:p>{"<w:r><w:br/></w:r>".join(lines)}</w:p>')
+        elif kind == 'item':
+            _, level, label, runs = block
+            shape = 'decimal' if label else 'bullet'
+            if level == 0 and (current is None or current[0] != shape):
+                start = int(re.match(r'\d+', label).group()) if label else 1
+                lists.append([shape, start, None])
+                current = (shape, len(lists))
+            elif current is None:
+                lists.append([shape, 1, None])
+                current = (shape, len(lists))
+            if level == 1 and lists[current[1] - 1][2] is None:
+                lists[current[1] - 1][2] = shape
+            body.append(f'<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="{level}"/>'
+                        f'<w:numId w:val="{current[1]}"/></w:numPr></w:pPr>{docx_runs(runs, rels)}</w:p>')
+        elif kind == 'code':
+            lines = [f'<w:t xml:space="preserve">{xml_escape(line)}</w:t>' for line in block[1].split('\n')]
+            body.append(f'<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr><w:r>{"<w:br/>".join(lines)}</w:r></w:p>')
+            body.append('<w:p/>')
+        elif kind == 'rule':
+            body.append('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="A0A0A0"/></w:pBdr></w:pPr></w:p>')
+        elif kind == 'table':
+            rows, aligns = block[1], column_aligns(block[1], block[2])
+            count = len(aligns)
+            grid = ''.join('<w:gridCol/>' for _ in range(count))
+            # Borders on the table itself too: macOS Quick Look ignores a table style's borders.
+            borders = ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="808080"/>'
+                              for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))
+            out = [f'<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>{borders}</w:tblBorders>'
+                   f'<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>'
+                   f'</w:tblPr><w:tblGrid>{grid}</w:tblGrid>']
+            for number, row in enumerate(rows):
+                header = number == 0
+                cells = []
+                for column in range(count):
+                    runs = md_runs(row[column]) if column < len(row) else []
+                    if header:
+                        runs = [(t, True, i, c, l) for t, _b, i, c, l in runs]
+                    align = {'R': 'right', 'C': 'center'}.get(aligns[column], 'left')
+                    shade = '<w:shd w:val="clear" w:color="auto" w:fill="ECECEC"/>' if header else ''
+                    cells.append(f'<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/>{shade}</w:tcPr><w:p><w:pPr><w:jc w:val="{align}"/></w:pPr>'
+                                 f'{docx_runs(runs, rels)}</w:p></w:tc>')
+                props = '<w:trPr><w:tblHeader/></w:trPr>' if header else ''
+                out.append(f'<w:tr>{props}{"".join(cells)}</w:tr>')
+            out.append('</w:tbl>')
+            body.append(''.join(out))
+            body.append('<w:p/>')
+    footer_field = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+                    '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    footer = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr {DOCX_NS}>'
+              f'<w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>{footer_field}</w:p></w:ftr>')
     document = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f"<w:body>{''.join(paragraphs)}"
-        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>'
-        "</w:body></w:document>"
-    )
+        f'<w:document {DOCX_NS}><w:body>{"".join(body)}'
+        '<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="11906" w:h="16838"/>'
+        '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/>'
+        '</w:sectPr></w:body></w:document>')
+    abstract, nums = [], []
+    for number, (shape, start, nested) in enumerate(lists, start=1):
+        levels = []
+        for level, kind in enumerate((shape, nested or shape)):
+            fmt, sign = DOCX_LEVEL[(kind, level)]
+            first = start if level == 0 else 1
+            levels.append(f'<w:lvl w:ilvl="{level}"><w:start w:val="{first}"/><w:numFmt w:val="{fmt}"/>'
+                          f'<w:lvlText w:val="{xml_escape(sign)}"/><w:lvlJc w:val="left"/>'
+                          f'<w:pPr><w:ind w:left="{720 + 360 * level}" w:hanging="360"/></w:pPr></w:lvl>')
+        abstract.append(f'<w:abstractNum w:abstractNumId="{number}"><w:multiLevelType w:val="hybridMultilevel"/>{"".join(levels)}</w:abstractNum>')
+        nums.append(f'<w:num w:numId="{number}"><w:abstractNumId w:val="{number}"/></w:num>')
+    numbering = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering {DOCX_NS}>'
+                 f'{"".join(abstract)}{"".join(nums)}</w:numbering>')
+    links = ''.join(f'<Relationship Id="rIdLink{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+                    f'Target="{xml_escape(url, {chr(34): "&quot;"})}" TargetMode="External"/>' for i, url in enumerate(rels, start=1))
+    document_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '<Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'
+        '<Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
+        f'{links}</Relationships>')
     content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
 </Types>"""
-    rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    rels_root = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>"""
-    return zip_bytes(
-        {
-            "[Content_Types].xml": content_types,
-            "_rels/.rels": rels,
-            "word/document.xml": document,
-        }
-    )
+    return zip_bytes({
+        "[Content_Types].xml": content_types,
+        "_rels/.rels": rels_root,
+        "word/document.xml": document,
+        "word/_rels/document.xml.rels": document_rels,
+        "word/styles.xml": DOCX_STYLES,
+        "word/numbering.xml": numbering,
+        "word/footer1.xml": footer,
+    })
+
+
+# Excel (live 2026-11-30, item 4: every cell was text, the totals typed values, the sheet «Foglio» in an
+# English chat). Cells are typed: numbers, percentages, amounts and dates as numbers with a format, a
+# cell starting with = as a formula (with its computed value, for viewers that do not compute), a typed
+# total row or column that is exactly the sum of the cells before it as =SUM(...). Header row bold and
+# frozen, columns as wide as their content; each Markdown table under its own heading is a sheet.
+XLSX_CURRENCY = {'€': '€', 'eur': '€', '$': '$', 'usd': '$', '£': '£', 'gbp': '£', 'chf': 'CHF'}
+XLSX_AMOUNT = re.compile(r'(?P<neg>-|\()?\s*(?P<pre>€|\$|£|EUR|USD|GBP|CHF)?\s*(?P<sign>[-+])?(?P<num>\d[\d.,\' \u00a0]*)'
+                         r'\s*(?P<post>%|€|\$|£|EUR|USD|GBP|CHF)?\s*\)?', re.I)
+XLSX_DATE = re.compile(r'(\d{4})-(\d{1,2})-(\d{1,2})|(\d{1,2})[/.](\d{1,2})[/.](\d{4})')
+TOTAL_WORDS = re.compile(r'\b(tot|total[ei]?|totals|subtotal|sum|somma|gesamt)\b', re.I)
+XLSX_FORMATS = {'int': 0, 'thousands': 3, 'decimal2': 4, 'percent': 9, 'percent2': 10}
+
+
+def xlsx_number(text: str):
+    """(value, format) when `text` is a number, an amount, a percentage or a date; None otherwise.
+    A digit string with leading zeros (a code, a postcode) stays text."""
+    import datetime
+    text = text.strip()
+    date = XLSX_DATE.fullmatch(text)
+    if date:
+        if date.group(1):
+            year, month, day, shape = int(date.group(1)), int(date.group(2)), int(date.group(3)), 'yyyy-mm-dd'
+        else:
+            first, second, year = int(date.group(4)), int(date.group(5)), int(date.group(6))
+            month_first = second > 12 or (first <= 12 and earendel_english() and '/' in text)
+            day, month = (second, first) if month_first else (first, second)
+            shape = 'mm/dd/yyyy' if month_first else 'dd/mm/yyyy'
+        try:
+            return (datetime.date(year, month, day) - datetime.date(1899, 12, 30)).days, shape
+        except ValueError:
+            return None
+    amount = XLSX_AMOUNT.fullmatch(text)
+    if not amount or (amount.group('pre') and amount.group('post') and amount.group('post') != '%'):
+        return None
+    digits = amount.group('num').strip()
+    if re.fullmatch(r'0\d+', digits) or sum(c.isdigit() for c in digits) > 15:
+        return None  # a code, or more digits than a spreadsheet number keeps (an order or card number)
+    grouped = r'\d{1,3}(?:[.,\' \u00a0]\d{3})+'
+    if re.fullmatch(grouped + r'(?:[.,]\d+)?', digits) and len(re.findall(r'[.,\' \u00a0]', digits)) > 1:
+        tail = re.search(r'([.,])\d{1,2}$', digits)
+        decimal = tail.group(1) if tail else None
+    elif re.fullmatch(r'\d{1,3}[.,\' \u00a0]\d{3}', digits):
+        decimal = None  # «1.500» or «1,500»: thousands
+    elif re.fullmatch(r'\d+(?:[.,]\d+)?', digits):
+        decimal = re.search(r'[.,]', digits).group() if re.search(r'[.,]', digits) else None
+    else:
+        return None
+    whole, _, fraction = digits.rpartition(decimal) if decimal else (digits, '', '')
+    whole = re.sub(r'[.,\' \u00a0]', '', whole if decimal else digits)
+    value = float(f'{whole}.{fraction}') if decimal else int(whole)
+    if amount.group('neg') or amount.group('sign') == '-':
+        value = -value
+    places = len(fraction)
+    if amount.group('post') == '%':
+        return value / 100, 'percent2' if places else 'percent'
+    sign = XLSX_CURRENCY.get((amount.group('pre') or amount.group('post') or '').lower())
+    if sign:
+        return value, (f'"{sign}" #,##0.00' if amount.group('pre') else f'#,##0.00 "{sign}"')
+    if places == 2:
+        return value, 'decimal2'
+    if decimal is None and re.search(r'[.,\' \u00a0]', digits):
+        return value, 'thousands'
+    return value, 'int'
+
+
+def xlsx_formula(text: str) -> str:
+    """A formula as Excel stores it: no «=», English function names and «,» between arguments."""
+    body = text.strip()[1:].strip()
+    for local, name in (('SOMMA', 'SUM'), ('MEDIA', 'AVERAGE'), ('ARROTONDA', 'ROUND'), ('SE', 'IF')):
+        body = re.sub(rf'\b{local}\s*\(', f'{name}(', body, flags=re.I)
+    return re.sub(r';(?=(?:[^"]*"[^"]*")*[^"]*$)', ',', body)
+
+
+def xlsx_reference(name: str):
+    match = re.fullmatch(r'\$?([A-Z]{1,3})\$?(\d+)', name)
+    if not match:
+        return None
+    column = 0
+    for letter in match.group(1):
+        column = column * 26 + ord(letter) - 64
+    return int(match.group(2)) - 1, column - 1
+
+
+def xlsx_evaluate(formula: str, value_of):
+    """The value of a formula made of numbers, cell references, + - * / ( ) and SUM(...); None for
+    anything else (Excel computes it on opening: fullCalcOnLoad)."""
+    tokens = re.findall(r'\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+|\$?[A-Z]{1,3}\$?\d+|SUM|\d+(?:\.\d+)?|[-+*/(),]|\S', formula.upper())
+    at = [0]
+
+    def peek():
+        return tokens[at[0]] if at[0] < len(tokens) else None
+
+    def take():
+        at[0] += 1
+        return tokens[at[0] - 1]
+
+    def cells(token):
+        if ':' in token:
+            (r1, c1), (r2, c2) = (xlsx_reference(part) for part in token.split(':'))
+            return [value_of(r, c) for r in range(min(r1, r2), max(r1, r2) + 1) for c in range(min(c1, c2), max(c1, c2) + 1)]
+        return [value_of(*xlsx_reference(token))]
+
+    def atom():
+        token = take()
+        if token == '(':
+            value = expr()
+            if take() != ')':
+                raise ValueError
+            return value
+        if token == '-':
+            return -atom()
+        if token == '+':
+            return atom()
+        if token == 'SUM':
+            if take() != '(':
+                raise ValueError
+            total = 0
+            while True:
+                part = peek()
+                if part and re.fullmatch(r'\$?[A-Z]{1,3}\$?\d+(:\$?[A-Z]{1,3}\$?\d+)?', part):
+                    take()
+                    total += sum(v for v in cells(part) if isinstance(v, (int, float)))
+                else:
+                    total += expr()
+                separator = take()
+                if separator == ')':
+                    return total
+                if separator != ',':
+                    raise ValueError
+        if re.fullmatch(r'\d+(?:\.\d+)?', token):
+            return float(token)
+        if xlsx_reference(token):
+            value = cells(token)[0]
+            if value is None:
+                return 0
+            if not isinstance(value, (int, float)):
+                raise ValueError
+            return value
+        raise ValueError
+
+    def term():
+        value = atom()
+        while peek() in ('*', '/'):
+            value = value * atom() if take() == '*' else value / atom()
+        return value
+
+    def expr():
+        value = term()
+        while peek() in ('+', '-'):
+            value = value + term() if take() == '+' else value - term()
+        return value
+
+    try:
+        value = expr()
+        return None if at[0] != len(tokens) else round(value, 10)
+    except (ValueError, ZeroDivisionError, TypeError, IndexError, RecursionError):
+        return None
+
+
+def xlsx_cells(rows: list) -> list:
+    """Each cell as {'text', 'value', 'format', 'formula', 'bold'}; typed totals become sums."""
+    grid = []
+    for row in rows:
+        out = []
+        for raw in row:
+            runs = md_runs(raw)
+            text = plain(runs).strip()
+            bold = bool(runs) and all(run[1] for run in runs if run[0].strip())
+            cell = {'text': text, 'value': None, 'format': None, 'formula': None, 'bold': bold}
+            if len(text) > 1 and text.startswith('='):
+                cell['formula'] = xlsx_formula(text)
+            else:
+                number = xlsx_number(text) if text else None
+                if number:
+                    cell['value'], cell['format'] = number
+            out.append(cell)
+        grid.append(out)
+    width = max((len(row) for row in grid), default=0)
+    for row in grid:
+        row.extend({'text': '', 'value': None, 'format': None, 'formula': None, 'bold': False} for _ in range(width - len(row)))
+
+    def number(r, c):
+        return grid[r][c]['value'] if grid[r][c]['formula'] is None else None
+
+    def same(a, b):
+        return a is not None and b is not None and abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+
+    # A total column: on every data row, the sum of the numbers from the row's first number up to it.
+    data = range(1, len(grid))
+    for c in range(width):
+        spans = []
+        for r in data:
+            if number(r, c) is None:
+                continue
+            first = next((k for k in range(c) if number(r, k) is not None), None)
+            if first is None or c - first < 2 or any(number(r, k) is None for k in range(first, c)):
+                spans = None
+                break
+            if not same(sum(number(r, k) for k in range(first, c)), number(r, c)):
+                spans = None
+                break
+            spans.append((r, first))
+        if spans and len(spans) >= 2:
+            for r, first in spans:
+                grid[r][c]['formula'] = f'SUM({column_name(first)}{r + 1}:{column_name(c - 1)}{r + 1})'
+    # A total row: the last row, named a total (or all bold), each of its numbers the sum of the
+    # numbers above it in its column.
+    last = len(grid) - 1
+    if last >= 3:
+        columns = [c for c in range(width) if grid[last][c]['value'] is not None]
+        sums = {}
+        for c in columns:
+            above = [grid[r][c]['value'] for r in range(1, last) if grid[r][c]['value'] is not None]
+            sums[c] = sum(above) if len(above) >= 2 else None
+        label = ' '.join(cell['text'] for cell in grid[last] if cell['value'] is None)
+        named = all(cell['bold'] for cell in grid[last] if cell['text']) or TOTAL_WORDS.search(label)
+        if columns and named and all(same(sums[c], grid[last][c]['value']) for c in columns):
+            for c in columns:
+                grid[last][c]['formula'] = f'SUM({column_name(c)}2:{column_name(c)}{last})'
+                grid[last][c]['format'] = grid[last][c]['format'] or next(
+                    (grid[r][c]['format'] for r in range(1, last) if grid[r][c]['format']), None)
+    # Computed values of the formulas, a formula's own references first.
+    done, busy = {}, set()
+
+    def value_of(r, c):
+        if r >= len(grid) or c >= width or r < 0 or c < 0:
+            return None
+        cell = grid[r][c]
+        if cell['formula'] is None:
+            return cell['value'] if cell['value'] is not None else (cell['text'] or None)
+        if (r, c) in busy:
+            raise ValueError
+        if (r, c) not in done:
+            busy.add((r, c))
+            done[(r, c)] = xlsx_evaluate(cell['formula'], value_of)
+            busy.discard((r, c))
+        return done[(r, c)]
+
+    for r, row in enumerate(grid):
+        for c, cell in enumerate(row):
+            if cell['formula'] is not None:
+                try:
+                    cell['value'] = value_of(r, c)
+                except ValueError:
+                    cell['value'] = None
+                if cell['format'] is None:
+                    referenced = [xlsx_reference(ref) for ref in re.findall(r'\$?[A-Z]{1,3}\$?\d+', cell['formula'])]
+                    formats = {grid[k][j]['format'] for k, j in filter(None, referenced)
+                               if k < len(grid) and j < width and grid[k][j]['format'] not in (None, 'int')}
+                    cell['format'] = formats.pop() if len(formats) == 1 else None
+    return grid
+
+
+def sheet_name(text: str, taken: set) -> str:
+    """A valid, unique Excel sheet name (31 characters, no []:*?/\\) cut at a word."""
+    name = re.sub(r'[\[\]:*?/\\]', ' ', text).split(' (')[0]
+    name = re.sub(r'\s+', ' ', name).strip(" '")
+    if len(name) > 31:
+        name = name[:32].rsplit(' ', 1)[0].rstrip(' —–-,;') or name[:31]
+    base, number = name or 'Sheet', 2
+    while name.casefold() in taken:
+        suffix = f' ({number})'
+        name, number = base[:31 - len(suffix)] + suffix, number + 1
+    taken.add(name.casefold())
+    return name
+
+
+def xlsx_sheets(text: str) -> list:
+    """[(name or None, rows, notes)]: one per Markdown table, named by the heading above it; the
+    section's other lines are kept under the table. Content with no Markdown table is CSV rows."""
+    sheets, heading, notes = [], None, []
+    for block in md_document(text):
+        if block[0] == 'heading':
+            heading = plain(block[2]).strip() or heading
+        elif block[0] == 'table':
+            sheets.append([heading, block[1], []])
+            heading = None
+        elif block[0] == 'lines' and sheets:
+            sheets[-1][2].extend(plain(runs) for runs in block[1])
+    if sheets:
+        return sheets
+    rows = list(csv.reader(io.StringIO(text if text.strip() else ''))) or [['']]
+    return [[None, rows, []]]
 
 
 def xlsx_bytes(text: str) -> bytes:
-    rows = md_rows(text) or list(csv.reader(io.StringIO(text if text.strip() else "")))
-    if not rows:
-        rows = [[""]]
-    sheet_rows = []
-    for row_index, row in enumerate(rows, start=1):
-        cells = []
-        for column_index, value in enumerate(row):
-            ref = f"{column_name(column_index)}{row_index}"
-            cells.append(
-                f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{xml_escape(value)}</t></is></c>'
-            )
-        sheet_rows.append(f'<row r="{row_index}">{"".join(cells)}</row>')
-    last_column = column_name(max(len(row) for row in rows) - 1)
-    sheet = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        f'<dimension ref="A1:{last_column}{len(rows)}"/>'
-        f"<sheetData>{''.join(sheet_rows)}</sheetData>"
-        "</worksheet>"
-    )
-    content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-<Default Extension="xml" ContentType="application/xml"/>
-<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-</Types>"""
+    styles = {(False, 0): 0}
+    custom = {}
+
+    def style(bold, shape):
+        number = XLSX_FORMATS.get(shape, 0) if shape in XLSX_FORMATS or shape is None else None
+        if number is None:
+            number = custom.setdefault(shape, 164 + len(custom))
+        return styles.setdefault((bold, number), len(styles))
+
+    taken, sheets = set(), []
+    default = 'Sheet' if earendel_english() else 'Foglio'
+    for index, (heading, rows, notes) in enumerate(xlsx_sheets(text), start=1):
+        grid = xlsx_cells(rows)
+        name = sheet_name(heading or f'{default}{index}', taken)
+        sheet_rows, widths = [], {}
+        for r, row in enumerate(grid):
+            cells = []
+            for c, cell in enumerate(row):
+                ref = f'{column_name(c)}{r + 1}'
+                bold = cell['bold'] or r == 0
+                if not cell['text']:
+                    if bold and r == 0:
+                        cells.append(f'<c r="{ref}" s="{style(True, None)}"/>')
+                    continue
+                s = style(bold, cell['format'] if r else None)
+                shown = cell['text']
+                if cell['formula'] is not None:
+                    value = '' if cell['value'] is None or isinstance(cell['value'], str) else f'<v>{format(cell["value"], ".15g")}</v>'
+                    cells.append(f'<c r="{ref}" s="{s}"><f>{xml_escape(cell["formula"])}</f>{value}</c>')
+                    shown = format(cell['value'], ',.2f') if isinstance(cell['value'], (int, float)) else shown
+                elif cell['value'] is not None and r > 0:
+                    cells.append(f'<c r="{ref}" s="{s}"><v>{format(cell["value"], ".15g")}</v></c>')
+                else:
+                    cells.append(f'<c r="{ref}" s="{s}" t="inlineStr"><is><t xml:space="preserve">{xml_escape(cell["text"])}</t></is></c>')
+                widths[c] = max(widths.get(c, 0), len(shown) * (1.1 if bold else 1.0))
+            sheet_rows.append(f'<row r="{r + 1}">{"".join(cells)}</row>')
+        for offset, note in enumerate(notes, start=len(grid) + 2):
+            sheet_rows.append(f'<row r="{offset}"><c r="A{offset}" t="inlineStr"><is><t xml:space="preserve">'
+                              f'{xml_escape(note)}</t></is></c></row>')
+        last_row = len(grid) + (len(notes) + 1 if notes else 0)
+        cols = ''.join(f'<col min="{c + 1}" max="{c + 1}" width="{min(max(w + 2.5, 8), 60):.1f}" customWidth="1"/>'
+                       for c, w in sorted(widths.items()))
+        frozen = ('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+                  'state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>'
+                  if len(grid) > 1 else '<sheetViews><sheetView workbookViewId="0"/></sheetViews>')
+        sheets.append((name, (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            f'<dimension ref="A1:{column_name(max(len(grid[0]), 1) - 1)}{max(last_row, 1)}"/>{frozen}'
+            f'<sheetFormatPr defaultRowHeight="15"/>{"<cols>" + cols + "</cols>" if cols else ""}'
+            f"<sheetData>{''.join(sheet_rows)}</sheetData>"
+            '</worksheet>')))
+    overrides = ''.join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                        for i in range(1, len(sheets) + 1))
+    content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                     f'{overrides}'
+                     '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+                     '</Types>')
     root_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>"""
-    workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="Foglio" sheetId="1" r:id="rId1"/></sheets>
-</workbook>"""
-    workbook_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>"""
-    styles = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
-<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
-<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
-<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>
-</styleSheet>"""
-    return zip_bytes(
-        {
-            "[Content_Types].xml": content_types,
-            "_rels/.rels": root_rels,
-            "xl/workbook.xml": workbook,
-            "xl/_rels/workbook.xml.rels": workbook_rels,
-            "xl/styles.xml": styles,
-            "xl/worksheets/sheet1.xml": sheet,
-        }
-    )
+    listed = ''.join(f'<sheet name="{xml_escape(name, {chr(34): "&quot;"})}" sheetId="{i}" r:id="rId{i}"/>'
+                     for i, (name, _xml) in enumerate(sheets, start=1))
+    workbook = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                f'<sheets>{listed}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>')
+    links = ''.join(f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                    for i in range(1, len(sheets) + 1))
+    workbook_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                     f'{links}<Relationship Id="rId{len(sheets) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+                     '</Relationships>')
+    formats = ''.join(f'<numFmt numFmtId="{number}" formatCode="{xml_escape(code, {chr(34): "&quot;"})}"/>'
+                      for code, number in custom.items())
+    xfs = ''.join(f'<xf numFmtId="{number}" fontId="{1 if bold else 0}" fillId="0" borderId="0" xfId="0"'
+                  f'{" applyNumberFormat=" + chr(34) + "1" + chr(34) if number else ""}{" applyFont=" + chr(34) + "1" + chr(34) if bold else ""}/>'
+                  for (bold, number), _index in sorted(styles.items(), key=lambda item: item[1]))
+    stylesheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                  '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                  f'{"<numFmts count=" + chr(34) + str(len(custom)) + chr(34) + ">" + formats + "</numFmts>" if custom else ""}'
+                  '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+                  '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+                  '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+                  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+                  f'<cellXfs count="{len(styles)}">{xfs}</cellXfs>'
+                  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+                  '</styleSheet>')
+    parts = {'[Content_Types].xml': content_types, '_rels/.rels': root_rels, 'xl/workbook.xml': workbook,
+             'xl/_rels/workbook.xml.rels': workbook_rels, 'xl/styles.xml': stylesheet}
+    for i, (_name, xml) in enumerate(sheets, start=1):
+        parts[f'xl/worksheets/sheet{i}.xml'] = xml
+    return zip_bytes(parts)
 
 
 def pptx_bytes(text: str) -> bytes:
@@ -945,8 +1767,8 @@ TOOL_DOCS_EN = {
 :param limit: Optional: how many rows to show, at most 200
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
-:param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py
-:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and pptx write the text in Markdown (# headings, - lists, a --- line for a new page or slide): the tool makes the real file. For xlsx and csv, CSV rows or a Markdown table.
+:param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py; to change a file already made in this chat use the same name: it replaces it
+:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and pptx write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a *** line for a rule, a --- line for a new page or slide): the tool makes the real file. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
 """,
 }
 if earendel_english():
@@ -958,7 +1780,7 @@ if __name__ == "__main__":
     assert name == "ciao.txt"
     assert payload == "ciao àèé\n".encode()
     _name, pdf = prepare("relazione.pdf", "Titolo\n\nUna riga con àèéìòù.")
-    assert pdf.startswith(b"%PDF-1.4") and b"%%EOF" in pdf
+    assert pdf.startswith(b"%PDF-1.") and b"%%EOF" in pdf
     _name, docx = prepare("lettera.docx", "Ciao Utente\nSeconda riga")
     with zipfile.ZipFile(io.BytesIO(docx)) as archive:
         assert "Ciao Utente" in archive.read("word/document.xml").decode()

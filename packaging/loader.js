@@ -84,6 +84,14 @@
   var cache = { id: "", files: [], at: 0, shape: "" };
   var previewRequest = 0;
   var previewController = null;
+  // Open WebUI's file dialog shows a file from its bytes only for these (PDF, images, audio, sheets,
+  // Word, PowerPoint); for any other file it shows the extracted data.content, which a file the chat
+  // made does not have («No content»). A file an answer carries that is not one of these opens in this
+  // loader's pane with its real bytes, as a .txt always does.
+  var DIALOG_PREVIEWS = /\.(pdf|png|jpe?g|gif|webp|svg|bmp|ico|mp3|wav|ogg|m4a|webm|xlsx?|csv|docx|pptx)$/i;
+  function readsItself(file) {
+    return /\.txt$/i.test(file.name) || (file.role === "assistant" && !DIALOG_PREVIEWS.test(file.name));
+  }
 
   function chatId() {
     var match = location.pathname.match(/\/c\/([^/]+)/);
@@ -98,7 +106,7 @@
       if (!files) return;
       files.forEach(function (file) {
         if (file && file.type === "file" && file.id && file.name) {
-          found.push(Object.assign({}, file, { messageId: key }));
+          found.push(Object.assign({}, file, { messageId: key, role: messages[key].role }));
         }
       });
     });
@@ -176,7 +184,7 @@
     var text = node.textContent || "";
     if (!text.includes(file.name) || text.length > file.name.length + 48) return;
     if (node.classList.contains("earendel-scarica")) return;
-    if (node.tagName === "BUTTON" && /\.txt$/i.test(file.name)) {
+    if (node.tagName === "BUTTON" && readsItself(file)) {
       // The pinned upstream opens a text card from indexed data.content, which
       // is absent for an owned writer attachment. Read its real bytes instead.
       node.dataset.earendelPreviewId = file.id;
@@ -360,6 +368,44 @@
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
+})();
+
+// The file dialog opens on its preview (live 2026-11-30: the chip of a PDF the chat made opened Open
+// WebUI's dialog on «Content», which said «No content», because the tool stores the file and no
+// extracted text; the PDF showed only under «Preview»). When an open dialog's first tab shows «No
+// content» and the dialog has the Content/Preview tab bar, the Preview tab is pressed, once per opening:
+// the person may still go back to Content. A file with extracted text keeps Open WebUI's own tab.
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  function tabBar(node) {
+    for (var depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+      var bar = node.previousElementSibling;
+      if (bar && bar.childElementCount === 2 && bar.children[0].tagName === "BUTTON" && bar.children[1].tagName === "BUTTON") return bar;
+    }
+    return null;
+  }
+  var DIALOG = 'div.modal[role="dialog"]';
+  // Only the dialogs the page just changed in, when the shared watcher says which (no document-wide
+  // scan while an answer streams, audit 2026-11-29).
+  function check(added) {
+    var hub = window.__earendelDom;
+    var dialogs = hub && hub.within && added ? hub.within(added, DIALOG) : document.querySelectorAll(DIALOG);
+    for (var i = 0; i < dialogs.length; i++) {
+      var nodes = dialogs[i].querySelectorAll("*");
+      for (var j = 0; j < nodes.length; j++) {
+        var node = nodes[j];
+        if (node.childElementCount !== 0 || (node.textContent || "").trim() !== "No content") continue;
+        var bar = tabBar(node);
+        if (!bar || bar.dataset.earendelPreviewOpened) continue;
+        bar.dataset.earendelPreviewOpened = "1";
+        bar.children[1].click();
+      }
+    }
+  }
+  if (window.__earendelDom) window.__earendelDom.on(check);
+  else if (typeof MutationObserver === "function" && document.documentElement) {
+    new MutationObserver(function () { check(null); }).observe(document.documentElement, { childList: true, subtree: true });
+  }
 })();
 
 (function () {
