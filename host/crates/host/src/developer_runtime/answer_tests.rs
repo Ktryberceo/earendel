@@ -678,3 +678,35 @@ fn the_use_line_and_the_service_hold_in_the_harder_cases() {
         });
     }
 }
+
+/// Live 2026-11-30 (00f62257, G3, the backup script): a job that stopped because its checks passed and its
+/// next turns changed no file answered «I stopped because the checks passed and my next turns changed no
+/// file…»: the host's reason for stopping, not a result. It answers like any delivery: «Done.» and what was
+/// made, then the host's sentence of the files written and the checks (Arc wrote no account), the facts, the
+/// closed line; why it stopped is inside the line.
+#[test]
+fn a_job_that_went_quiet_after_its_checks_answers_like_any_delivery() {
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let (what, how) = delivery_parts(&json!({"runtime": "shell"}), None, &Value::Null, Some(DIR)).unwrap();
+            let mut accepted = acceptance(vec![ran("bash tests/test_backup.sh", true, 0, "ok"), ran("zip -r x", false, 15, "zip error")], vec![]);
+            accepted["limit"] = json!("checks_passed_quiet");
+            accepted["summary_by_host"] = json!(true);
+            let summary = json!(earendel_i18n::pick("Ho scritto main.sh. Controlli passati: shell_check.", "I wrote main.sh. Checks that passed: shell_check."));
+            let d = Delivered {
+                headline: delivery_headline(&json!("x"), &Value::Null, &accepted).unwrap(), what, how,
+                made: vec![], file_asked: false, request: "Write a shell script that backs up my Documents folder to a dated zip on the Desktop.",
+                summary: &summary, acceptance: &accepted, more_facts: vec![], more_details: vec![], sources: None,
+            };
+            let (text, head) = answer(&d, &story());
+            let (done, line) = if english { ("Done. ", "What Arc did") } else { ("Fatto. ", "Cosa ha fatto Arc") };
+            assert!(head.starts_with(done), "what was made comes first: {head}");
+            assert!(head.contains(summary.as_str().unwrap()), "the host's sentence is the body: {head}");
+            let reason = earendel_job::developer_checker::limit_headline("checks_passed_quiet");
+            assert!(!head.contains(reason) && text[head.len()..].contains(reason), "why it stopped is inside the line: {text}");
+            let what_i_did = if english { "What I did" } else { "Cosa ho fatto" };
+            assert!(!text.contains(what_i_did), "the host's sentence is not Arc's account: {text}");
+            shaped(&text, &head, line);
+        });
+    }
+}

@@ -204,13 +204,10 @@ impl AppWatch {
     }
 }
 
-/// A process named exactly `name` runs (`pgrep -x`); an error counts as running (never stop on
-/// a failed check).
+/// The engine's own app runs (the app of its bundle, [`earendel_host::app_watch::app_running`]); an
+/// error counts as running (never stop on a failed check).
 pub fn app_running(name: &str) -> bool {
-    match std::process::Command::new("/usr/bin/pgrep").args(["-x", name]).stdout(std::process::Stdio::null()).status() {
-        Ok(s) => s.code() != Some(1),
-        Err(_) => true,
-    }
+    earendel_host::app_watch::app_running(name)
 }
 
 /// The next model of `order` to download: the first `missing` one that has not failed in the last

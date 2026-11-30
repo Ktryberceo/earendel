@@ -250,6 +250,61 @@ task_listener_is_ours() {
   return 1
 }
 
+# This user's processes, «pid parent-pid executable».
+earendel_processes() {
+  ps -ww -x -U "$(id -u)" -o pid=,ppid=,comm= 2>/dev/null || true
+}
+
+# The app of the bundle $1 runs: a process of this user named Earendel whose executable is the bundle's.
+bundle_app_running() {
+  local pid
+  for pid in $(pgrep -x -U "$(id -u)" Earendel 2>/dev/null || true); do
+    if [ "$(ps -ww -p "$pid" -o comm= 2>/dev/null || true)" -ef "$1/Contents/MacOS/Earendel" ]; then return 0; fi
+  done
+  return 1
+}
+
+# Earendel's own helpers (host, engine, resident monitor) left by an earlier run or another build: this
+# user's earendel-host or earendel-engine inside another .app bundle's Resources whose app no longer runs.
+# They follow only their own app (host/crates/host/src/app_watch.rs) and end about 10 s after it; one still
+# here (a quick restart, or a build from before 2026-11-30 that followed any app named Earendel: a resident
+# monitor lived for hours) is ended now, so this start neither reuses a helper about to stop nor waits on
+# its port or lock.
+retire_stale_helpers() {
+  local own pid ppid exe bundle i
+  local pids=() exes=()
+  own="$(cd "${SCRIPT_DIR}/../.." 2>/dev/null && pwd -P)" || return 0
+  while read -r pid ppid exe; do
+    case "$exe" in
+      */Contents/Resources/earendel-host|*/Contents/Resources/earendel-engine) ;;
+      *) continue ;;
+    esac
+    bundle="${exe%/Contents/Resources/*}"
+    case "$bundle" in *.app) ;; *) continue ;; esac
+    # A helper's own child (the engine's llama-server guard) is ended by its parent, which waits for it.
+    case "$(ps -ww -p "$ppid" -o comm= 2>/dev/null || true)" in "$bundle"/Contents/Resources/*) continue ;; esac
+    if [ "$bundle" -ef "$own" ] || bundle_app_running "$bundle"; then continue; fi
+    pids+=("$pid")
+    exes+=("$exe")
+  done < <(earendel_processes)
+  # Chosen before any is signalled, so a parent that ends first does not make its child look on its own.
+  for pid in "${pids[@]+"${pids[@]}"}"; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  # The engine stops its model servers first (up to about 10 s); then whatever is left goes.
+  for i in "${!pids[@]}"; do
+    pid="${pids[$i]}"
+    local n=0
+    while [ "$(ps -ww -p "$pid" -o comm= 2>/dev/null || true)" = "${exes[$i]}" ] && [ "$n" -lt 80 ]; do
+      n=$((n + 1))
+      sleep 0.25
+    done
+    if [ "$(ps -ww -p "$pid" -o comm= 2>/dev/null || true)" = "${exes[$i]}" ]; then
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  done
+}
+
 ensure_task_loop() {
   task_host >/dev/null || return 1
   if [ ! -x "$SETUP_BIN" ]; then
@@ -721,6 +776,7 @@ install_support_scripts() {
 }
 
 CHAT_MODE="$(chat_mode)" || exit 1
+retire_stale_helpers
 
 if [ "${1:-}" = "--install-heavy" ]; then
   if ! stack_ready; then

@@ -99,6 +99,16 @@ pub fn parts(d: &Delivered<'_>) -> Parts {
             out.result.extend(made);
         }
     }
+    // Arc wrote no account (a delivery at a limit): the host's sentence of the files written and the
+    // checks that ran is what was made, said in the body (live 2026-11-30, G3).
+    let by_host = d.acceptance["summary_by_host"] == true;
+    if by_host {
+        out.result.extend(d.summary.as_str().and_then(kept));
+    }
+    // A job that went quiet after its checks passed delivered like any other; why it stopped is a detail.
+    if d.acceptance["limit"] == "checks_passed_quiet" {
+        out.details.push(earendel_job::developer_checker::limit_headline("checks_passed_quiet").to_string());
+    }
     out.details.extend(d.how.iter().filter_map(|h| kept(h)));
     if d.made.is_empty() {
         out.facts.extend(media_notice(&[], d.request));
@@ -147,7 +157,9 @@ pub fn parts(d: &Delivered<'_>) -> Parts {
         }
     }
     out.facts.extend(d.more_facts.iter().filter_map(|f| kept(f)));
-    out.details.extend(kept(&with_summary_checked("", d.summary, d.acceptance)));
+    if !by_host {
+        out.details.extend(kept(&with_summary_checked("", d.summary, d.acceptance)));
+    }
     if facts_state {
         let facts = list(&d.acceptance["facts"]);
         let lines = earendel_job::developer_checker::facts_lines(facts);
