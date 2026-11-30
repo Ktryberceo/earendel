@@ -459,7 +459,7 @@ enum AppearanceCheck {
         // Open WebUI's streaming caret (ResponseMessage.svelte: a pulsing <span> alone in a row of the
         // content) stood on its own line above the live line (live 2026-11-30): hidden while that line shows.
         _ = run("""
-        (function(){ var m = document.createElement('div'); m.id = 'message-m9';
+        (function(){ var m = document.createElement('div'); m.id = 'caretFixture';  // not a message: the page's scan would take its live line away
           m.innerHTML = '<div class="chat-assistant"><div id="response-content-container"><p id="caretText">Hi</p><div id="caretRow" class="text-[0.9375rem] leading-relaxed"><span class="inline-block w-[0.125rem] h-3.5 bg-gray-400 ml-0.5 animate-pulse align-text-bottom"></span></div></div><a id="caretLive" class="earendel-live-line"><span class="words">Thinking…</span></a></div>';
           document.getElementById('messages-container').appendChild(m); return 'ok'; })()
         """)
