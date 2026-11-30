@@ -1869,13 +1869,49 @@ pub fn nothing_kept_text(text: &str, reason: &str, result: &Value) -> String {
     if model_not_ready(reason, result) || reason.starts_with("local_model_") && reason != "local_model_timeout" || reason == "model_output_too_large" {
         return text.to_string();
     }
-    format!("{text}{}", tr("\n\nScrivimi qui cosa cambiare, o chiedi una parte più piccola, e riprovo."))
+    format!("{text}{}", tr(NOTHING_KEPT_NEXT))
+}
+
+/// What the person can do next when nothing of a failed job could be kept ([`nothing_kept_text`]).
+const NOTHING_KEPT_NEXT: &str = "\n\nScrivimi qui cosa cambiare, o chiedi una parte più piccola, e riprovo.";
+/// What the person can do next with a failed job's project ([`incomplete_text`]).
+const KEPT_NEXT: &str = "\n\nIl progetto è conservato così com’è: usa Scarica per salvarlo, oppure scrivimi qui cosa cambiare e continuo dallo stesso progetto.";
+
+/// The text that closes a project job after Stop or an error, split for the answer: why it ended (its
+/// first paragraph, unless that is the bare «Request cancelled.» the opening already says, or only opens a
+/// list) and what the person can do next go above the closed line; the runs, the notes and the rest stay
+/// inside (live 2026-11-30: «use Download…» and the model's error were only inside the line).
+pub fn closing_in_sight(detail: &str) -> (Option<String>, Vec<String>, String) {
+    // Either language: the notice comes from the host's language, the rest from the request's.
+    let both = |italian: &'static str| [Some(italian), earendel_i18n::english_of(italian)].into_iter().flatten();
+    // stop_facts_text's last paragraph after the runs.
+    let stop = "Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.";
+    let next: Vec<&str> = both(KEPT_NEXT).chain(both(NOTHING_KEPT_NEXT)).map(str::trim)
+        .chain(both(stop).filter_map(|t| t.rsplit("\n\n").next()).map(str::trim)).collect();
+    let notice: Vec<&str> = both(earendel_core::reasoning::CANCELLED).collect();
+    let (mut why, mut then, mut rest) = (None, Vec::new(), Vec::new());
+    let mut first = true;
+    for paragraph in detail.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+        if notice.contains(&paragraph) {
+            rest.push(paragraph);
+            continue;
+        }
+        if next.contains(&paragraph) {
+            then.push(paragraph.to_string());
+        } else if first && !paragraph.ends_with(':') && !paragraph.starts_with("- ") {
+            why = Some(paragraph.to_string());
+        } else {
+            rest.push(paragraph);
+        }
+        first = false;
+    }
+    (why, then, rest.join("\n\n"))
 }
 
 /// `incomplete_text(text)`.
 pub fn incomplete_text(text: &str) -> String {
     // Facts only (coordinator, 2026-11-25): the project as it is, the full package, no «incompleto».
-    format!("{text}{}", tr("\n\nIl progetto è conservato così com’è: usa Scarica per salvarlo, oppure scrivimi qui cosa cambiare e continuo dallo stesso progetto."))
+    format!("{text}{}", tr(KEPT_NEXT))
 }
 
 /// The terminal text of a failed job (`run_owned`'s `if not result.get('ok')` branch).
@@ -2576,8 +2612,9 @@ impl<'e> Rt<'e> {
     }
 
     /// A project job's closing message after Stop or an error, in the answer's shape ([`answer::message`]):
-    /// how it ended and what is in the project folder first, then the host's `detail` inside the one closed
-    /// line «What Arc did» with the job's steps. A turn with no project keeps `detail` as its result.
+    /// how and why it ended, what is in the project folder and what the person can do next first
+    /// ([`closing_in_sight`]), then the rest of the host's `detail` inside the one closed line «What Arc
+    /// did» with the job's steps. A turn with no project keeps `detail` as its result.
     fn project_closing_text(&self, turn: &Value, detail: &str) -> R<String> {
         let root = self.get(turn, "developer_project_root")?;
         let Some(root) = root.as_str() else { return self.with_steps(turn, detail) };
@@ -2585,7 +2622,10 @@ impl<'e> Rt<'e> {
         let reason = self.get(turn, "developer_failure_reason")?;
         let opening = crate::task_loop::recall::project_ending(state, reason.as_str().unwrap_or("")).unwrap();
         let files = crate::task_loop::recall::project_entries(std::path::Path::new(root));
-        self.with_details(turn, &[format!("{opening} {files}")], &[], &[detail.to_string()])
+        let (why, next, rest) = closing_in_sight(detail);
+        let mut result = vec![why.map_or_else(|| opening.to_string(), |why| format!("{opening} {why}")), files];
+        result.extend(next);
+        self.with_details(turn, &result, &[], &[rest])
     }
 
     /// `terminal_message(loop, turn, text)`. Cleanup/error reporting needs a short independent

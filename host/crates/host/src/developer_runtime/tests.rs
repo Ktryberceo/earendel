@@ -1972,7 +1972,7 @@ fn interrupted_terminal_publisher_uses_the_stopped_jobs_own_receipt() {
                             "developer_project_root":dir,"developer_failure_reason":reason});
         let env = ChatFollowupEnv { turn: RefCell::new(fields.as_object().unwrap().clone()), ..Default::default() };
         let rt = Rt::new(&env);
-        rt.terminal_message(&obj_ref("loop"), &obj_ref("turn"), &json!("Diagnostic detail.")).unwrap();
+        rt.terminal_message(&obj_ref("loop"), &obj_ref("turn"), &json!("Diagnostic detail.\n\n- diagnostic run: exit 1")).unwrap();
         let turn = env.turn.borrow();
         let declaration = &turn["declared"];
         assert_eq!(declaration["kwargs"]["guard"], obj_ref("turn"));
@@ -1981,11 +1981,57 @@ fn interrupted_terminal_publisher_uses_the_stopped_jobs_own_receipt() {
         let text = declaration["args"][3].as_str().unwrap();
         crate::language::FORCED.with(|f| f.set(previous));
         assert!(text.contains(expected) && text.contains("script.js") && text.contains("Diagnostic detail."), "{text}");
-        // Result first, then the answer's one closed line «What Arc did» holding the host's detail.
+        // Result first (with why it ended, the detail's first paragraph), then the answer's one closed
+        // line «What Arc did» holding the rest of the host's detail.
         assert_eq!(text.matches("<details>").count(), 1, "{text}");
         let (result, closed) = text.split_once("<details>").unwrap();
-        assert!(result.contains(expected) && result.contains("script.js") && closed.contains("Diagnostic detail."), "{text}");
+        assert!(result.contains(expected) && result.contains("script.js") && result.contains("Diagnostic detail."), "{text}");
+        assert!(closed.contains("diagnostic run: exit 1") && !result.contains("diagnostic run"), "{text}");
         assert!(closed.contains(if english { "What Arc did" } else { "Cosa ha fatto Arc" }), "{text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Live 2026-11-30: after Stop or an error, why the job ended and what the person can do next («use
+/// Download…», the model's error and «Try again») were only inside the closed line. They are in sight above
+/// it, in both languages; the runs, the notes and the job's story stay inside.
+#[test]
+fn after_stop_or_an_error_why_and_what_next_are_above_the_line() {
+    let dir = crate::task_loop::testing::scratch("closing-in-sight").canonicalize().unwrap();
+    std::fs::write(dir.join("main.py"), "print(1)\n").unwrap();
+    for english in [false, true] {
+        let previous = crate::language::FORCED.with(|f| f.replace(Some(english)));
+        let failed = earendel_i18n::in_language(english, || {
+            let text = failure_text("local_model_failed", &json!({}), &[json!({"phase": "check", "profile": "python_check", "path": "main.py", "ok": false, "exit_code": 1, "excerpt": "SyntaxError"})]).unwrap();
+            incomplete_text(&text)
+        });
+        // The notice comes in the app's language, which may not be the request's.
+        let notice = earendel_i18n::in_language(!english, || tr(earendel_core::reasoning::CANCELLED));
+        let stopped = earendel_i18n::in_language(english, || {
+            format!("{notice}\n\n{}", owned::stop_facts_text(Some(&json!({"written": true, "facts": [
+                {"what": "python3 main.py", "by": "model", "ok": false, "exit_code": 1, "excerpt": "Traceback"}], "notes": []}))))
+        });
+        for (cancelled, reason, detail) in [(false, "local_model_failed", &failed), (true, "", &stopped)] {
+            let fields = json!({"chat_id": "c", "message_id": "a", "auth": {}, "cancelled": cancelled,
+                                "developer_project_root": dir, "developer_failure_reason": reason});
+            let env = ChatFollowupEnv { turn: RefCell::new(fields.as_object().unwrap().clone()), ..Default::default() };
+            let rt = Rt::new(&env);
+            earendel_i18n::in_language(english, || rt.terminal_message(&obj_ref("loop"), &obj_ref("turn"), &json!(detail)).unwrap());
+            let text = env.turn.borrow()["declared"]["args"][3].as_str().unwrap().to_string();
+            let (head, inside) = text.split_once("<details>").unwrap();
+            let paragraphs: Vec<&str> = detail.split("\n\n").collect();
+            let (why, next) = if cancelled { (None, *paragraphs.last().unwrap()) } else { (Some(paragraphs[0]), *paragraphs.last().unwrap()) };
+            if let Some(why) = why {
+                assert!(head.contains(why), "why it ended is in sight: {text}");
+            }
+            assert!(head.contains(next) && !inside.contains(next), "what to do next is in sight, once: {text}");
+            assert!(head.contains("main.py"), "{text}");
+            assert!(!head.contains(notice), "the bare notice is not why it ended: {text}");
+            for paragraph in paragraphs.iter().filter(|p| Some(**p) != why && **p != next && **p != notice) {
+                assert!(inside.contains(paragraph) && !head.contains(paragraph), "«{paragraph}» stays inside: {text}");
+            }
+        }
+        crate::language::FORCED.with(|f| f.set(previous));
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
