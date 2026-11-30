@@ -221,6 +221,17 @@ impl Workspace {
     /// [`Workspace::source_file_limit`] is a source, however many there are, and a file that is not
     /// text or is larger goes to `others` when the caller asks. Contents come from
     /// [`Workspace::hashes`] while a file's stamp is unchanged.
+    fn skipped_folder(&self, name: &str) -> bool {
+        if self.terminal == crate::terminal::Terminal::Open {
+            // The person's terminal: any folder of the project but those its tools generate.
+            let lower = name.to_lowercase();
+            return crate::paths::INTERNAL.contains(&lower.as_str())
+                || crate::paths::GENERATED_HIDDEN.contains(&lower.as_str())
+                || matches!(name, "venv" | "env" | "dist-packages" | "site-packages");
+        }
+        crate::terminal::skipped_folder(name)
+    }
+
     fn walk_tolerant(
         &self,
         base: PathBuf,
@@ -234,16 +245,16 @@ impl Workspace {
         };
         dirs.retain(|d| {
             !(relative.is_empty() && ROOT_SKIPPED.contains(&d.as_str()))
-                && !crate::terminal::skipped_folder(d)
+                && !self.skipped_folder(d)
                 && !is_symlink(&base.join(d))
-                && parts(&join(&relative, d), false).is_ok()
+                && self.named(&join(&relative, d)).is_ok()
         });
         dirs.sort();
         names.sort();
         let limit = self.source_file_limit() as u64;
         for name in names {
             let path = join(&relative, &name);
-            if parts(&path, false).is_err() || crate::offline_html::is_library_file(&path) {
+            if self.named(&path).is_err() || crate::offline_html::is_library_file(&path) {
                 continue;
             }
             let full = base.join(&name);
@@ -290,7 +301,8 @@ impl Workspace {
                 return Some((sha256.clone(), *text));
             }
         }
-        let payload = self.root.bytes(path, false, info.len() as usize + 1).ok()?;
+        let internal = self.named(path).ok()?;
+        let payload = self.root.bytes(path, internal, info.len() as usize + 1).ok()?;
         // Changed while it was read: hashed again at the next listing.
         if payload.len() as u64 != info.len() {
             return None;
@@ -321,11 +333,11 @@ impl Workspace {
         if self.writes_held() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
-        parts(relative_path, false)?;
+        let internal = self.named(relative_path)?;
         self.note_host_write(relative_path);
         match payload {
-            Some(payload) => self.root.atomic(relative_path, payload, false, 0o600)?,
-            None => self.root.parent(relative_path, false, false, |parent, name| {
+            Some(payload) => self.root.atomic(relative_path, payload, internal, 0o600)?,
+            None => self.root.parent(relative_path, false, internal, |parent, name| {
                 let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
                 if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
                     return Err(Failure::Workspace(WorkspaceError::UnsafePath));
@@ -474,12 +486,27 @@ impl Workspace {
     /// without following a link: what every reader of sources uses, so a source the listing holds is
     /// never refused by one of them (audit 2026-11-29: a 300 KB source failed the ZIP and the recipe).
     pub(crate) fn source_bytes(&self, relative: &str) -> std::result::Result<Vec<u8>, crate::fsops::FsError> {
-        self.root.bytes(relative, false, self.source_file_limit())
+        let internal = self.terminal == crate::terminal::Terminal::Open && crate::paths::open_parts(relative).is_ok();
+        self.root.bytes(relative, internal, self.source_file_limit())
+    }
+
+    /// A project path the job names, checked by its level's rule: at the open level
+    /// [`crate::paths::open_parts`] (any name inside the project but the host's and the tools'
+    /// folders), else [`parts`] (no hidden or secret names). The answer is the `internal` flag to
+    /// pass to the root's calls: true at the open level, where the name was checked here.
+    pub(crate) fn named(&self, relative: &str) -> Result<bool> {
+        if self.terminal == crate::terminal::Terminal::Open {
+            crate::paths::open_parts(relative)?;
+            return Ok(true);
+        }
+        parts(relative, false)?;
+        Ok(false)
     }
 
     /// `read_file(relative_path)`
     pub fn read_file(&self, relative_path: &str) -> Result<String> {
-        let payload = self.root.bytes(relative_path, false, self.source_file_limit())?;
+        let internal = self.named(relative_path)?;
+        let payload = self.root.bytes(relative_path, internal, self.source_file_limit())?;
         String::from_utf8(payload).map_err(|_| WorkspaceError::BinarySource.into())
     }
 
@@ -493,7 +520,7 @@ impl Workspace {
         if self.writes_held() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
-        parts(relative_path, false)?;
+        let internal = self.named(relative_path)?;
         let rows = self.sources()?;
         let old_row = rows.iter().find(|row| row.path == relative_path);
         let size = rows.iter().map(|row| row.bytes).sum::<u64>()
@@ -511,9 +538,9 @@ impl Workspace {
             && self.tolerant
             && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file());
         let previous = if old_row.is_some() {
-            Some(self.root.bytes(relative_path, false, self.source_file_limit())?)
+            Some(self.root.bytes(relative_path, internal, self.source_file_limit())?)
         } else if unlisted {
-            match self.root.bytes(relative_path, false, crate::terminal::MAX_OTHER_HASH_BYTES as usize) {
+            match self.root.bytes(relative_path, internal, crate::terminal::MAX_OTHER_HASH_BYTES as usize) {
                 Err(crate::fsops::FsError::Workspace(WorkspaceError::FileTooLarge)) => {
                     return Err(WorkspaceError::PreviousVersionTooLarge.into());
                 }
@@ -542,7 +569,7 @@ impl Workspace {
         let executable = had_previous
             && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o100 != 0);
         self.note_host_write(relative_path);
-        self.root.atomic(relative_path, payload, false, if executable { 0o700 } else { 0o600 })?;
+        self.root.atomic(relative_path, payload, internal, if executable { 0o700 } else { 0o600 })?;
         self.invalidate_artifacts();
         Ok(Written {
             path: relative_path.to_owned(),
@@ -558,16 +585,16 @@ impl Workspace {
         if self.writes_held() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
-        parts(relative_path, false)?;
+        let internal = self.named(relative_path)?;
         if !self.sources()?.iter().any(|row| row.path == relative_path) {
             return Err(WorkspaceError::FileMissing.into());
         }
-        let previous = self.root.bytes(relative_path, false, self.source_file_limit())?;
+        let previous = self.root.bytes(relative_path, internal, self.source_file_limit())?;
         let snapshot = format!(".earendel/history/{}", uuid4_hex());
         self.root.atomic(&snapshot, &previous, true, 0o600)?;
         self.note_host_write(relative_path);
         self.root
-            .parent(relative_path, false, false, |parent, name| {
+            .parent(relative_path, false, internal, |parent, name| {
                 let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
                 if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
                     return Err(Failure::Workspace(WorkspaceError::UnsafePath));
@@ -589,7 +616,7 @@ impl Workspace {
         if self.writes_held() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
-        parts(relative_path, false)?;
+        let internal = self.named(relative_path)?;
         let previous = match self
             .history
             .get(relative_path)
@@ -602,7 +629,7 @@ impl Workspace {
         match previous {
             None => self
                 .root
-                .parent(relative_path, false, false, |parent, name| {
+                .parent(relative_path, false, internal, |parent, name| {
                     let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
                     if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
                         return Err(Failure::Workspace(WorkspaceError::UnsafePath));
@@ -626,7 +653,7 @@ impl Workspace {
                 if !self.tolerant && (total > MAX_SOURCE_BYTES || (!existing && rows.len() >= MAX_FILES)) {
                     return Err(WorkspaceError::SourceLimit.into());
                 }
-                self.root.atomic(relative_path, &payload, false, 0o600)?;
+                self.root.atomic(relative_path, &payload, internal, 0o600)?;
             }
         }
         if let Some(versions) = self.history.get_mut(relative_path) {
