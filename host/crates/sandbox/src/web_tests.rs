@@ -628,13 +628,14 @@ fn page_facts_measure_the_viewport_and_printed_tail() {
         let result = ws.check_web("", &json!([]), None).unwrap();
         assert_eq!(result["flat_colour"], json!(flat), "{result}");
     }
-    std::fs::write(temp.0.join("index.html"), "<style>@media print {footer{break-before:page}}</style><main>CV</main><footer>Page two</footer><script>console.error('fixture error');fetch('missing.json')</script>").unwrap();
+    std::fs::write(temp.0.join("index.html"), "<style>@media print {footer{break-before:page}}</style><main>CV</main><footer>Page two</footer><script>console.error('fixture error');fetch('missing.json');const xhr=new XMLHttpRequest();xhr.open('GET','missing.csv');xhr.send()</script>").unwrap();
     let result = ws.check_web("", &json!([]), None).unwrap();
     assert_eq!(result["print"]["pages"], 2, "{result}");
     assert_eq!(result["print"]["last_nearly_empty"], true, "{result}");
     assert!(result["console"].to_string().contains("fixture error"), "{result}");
     assert!(result["missing"].to_string().contains("missing.json"), "{result}");
     assert!(result["console"].to_string().contains("404 missing.json"), "{result}");
+    assert!(result["console"].to_string().contains("404 missing.csv"), "{result}");
 
     // A print request also checks a page whose author omitted print CSS.
     std::fs::write(temp.0.join("index.html"), "<div>Another line on the page.</div>".repeat(30)).unwrap();
