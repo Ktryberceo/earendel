@@ -143,7 +143,6 @@ check_memory() {
     note "EARENDEL_SETUP {\"stage\":\"check\",\"phase\":\"warning\",\"message\":\"Arc Light ha bisogno di ${need} GB liberi per caricarsi; macOS ne ha liberi ${have} adesso.\",\"detail\":\"Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.\"}"
   fi
 }
-check_memory
 
 # The engine's address: one setting with one default (host/crates/address). EARENDEL_ENGINE_PORT
 # for one launch, else the port the engine recorded when it bound (it takes the next free port when
@@ -165,6 +164,8 @@ engine_port() {
 engine_url() {
   printf 'http://127.0.0.1:%s\n' "$(engine_port)"
 }
+
+check_memory
 
 # Ollama chosen in model-engine.json: its own port is the engine's address for every caller.
 record_engine_port() {
@@ -333,7 +334,7 @@ open_chat() {
 check_web_search() {
   phase search "Preparo la ricerca web."
   local code
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://127.0.0.1:47321/earendel/web/search?q=' || true)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${CHAT_URL}/earendel/web/search?q=" || true)"
   case "$code" in
     400) note 'EARENDEL_SETUP {"stage":"search","phase":"done","message":"Ricerca web pronta.","detail":"Cerca in rete solo quando lo chiedi."}' ;;
     503) note 'EARENDEL_SETUP {"stage":"search","phase":"warning","message":"Ricerca web disattivata.","detail":"La chat funziona senza ricerca in rete."}' ;;
@@ -441,8 +442,8 @@ install_heavy() {
 
 prepare_models() {
   if [ "$(model_engine)" = embedded ]; then
-    # The embedded engine: the Rust preparation downloads nothing and warms Heavy, then Light.
-    phase models "Preparo Arc Heavy e Arc Light."
+    # The engine selects the working level for this Mac and reports its name during preparation.
+    phase models "Preparo i modelli di Arc."
   else
     phase models "Preparo Light e Medium."
     # Retire the old timer before warming: older releases could reload a model while the user
@@ -526,6 +527,20 @@ EOF
   printf '%s' "$answer"
 }
 
+# An interrupted first write must leave setup free to retry. These files contain
+# credentials: keep the replacement private from creation until the atomic rename.
+write_private_lines() {
+  local dest="$1" pending
+  shift
+  umask 077
+  pending="$(mktemp "${dest}.XXXXXX")" || return 1
+  if printf '%s\n' "$@" >"$pending" && mv -f "$pending" "$dest"; then
+    return 0
+  fi
+  rm -f "$pending"
+  return 1
+}
+
 write_env() {
   local name="$1"
   local slug pw secret
@@ -537,15 +552,8 @@ write_env() {
   pw="$(openssl rand -hex 24)"
   secret="$(openssl rand -hex 32)"
   admin="$(openssl rand -hex 18)"
-  umask 077
-  cat >"${ROOT}/.env" <<EOF
-POSTGRES_PASSWORD=${pw}
-WEBUI_SECRET_KEY=${secret}
-WEBUI_ADMIN_EMAIL=${email}
-WEBUI_ADMIN_PASSWORD=${admin}
-WEBUI_ADMIN_NAME=${name}
-EOF
-  chmod 600 "${ROOT}/.env"
+  write_private_lines "${ROOT}/.env" "POSTGRES_PASSWORD=${pw}" "WEBUI_SECRET_KEY=${secret}" \
+    "WEBUI_ADMIN_EMAIL=${email}" "WEBUI_ADMIN_PASSWORD=${admin}" "WEBUI_ADMIN_NAME=${name}" || return 1
   CREATED_ENV=1
 }
 
@@ -560,12 +568,7 @@ show_login() {
   if [ "${SIGN_IN_REFUSED:-0}" -eq 1 ]; then
     return 0
   fi
-  umask 077
-  cat >"${ROOT}/primo-accesso.txt" <<EOF
-Email: ${email}
-Password: ${admin}
-EOF
-  chmod 600 "${ROOT}/primo-accesso.txt"
+  write_private_lines "${ROOT}/primo-accesso.txt" "Email: ${email}" "Password: ${admin}" || return 1
   # The app's window signs in by itself: no macOS dialog over it. Elsewhere the dialog's errors stay
   # out of the log, which must never hold a credential (final26: «password» is an AppleScript word,
   # so «set password to …» failed and its message carried the password into the diagnostics).

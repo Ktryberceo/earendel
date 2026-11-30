@@ -742,6 +742,28 @@ class MemoryCheck(unittest.TestCase):
         self.assertEqual((again.returncode, again.stdout.strip()), (0, 'went-on'), again.stderr)
         self.assertNotIn('EARENDEL_SETUP', again.stderr)
 
+    @unittest.skipUnless(platform.system() == 'Darwin' and platform.machine() == 'arm64', 'Apple Silicon setup script')
+    def test_first_run_memory_probe_uses_the_selected_engine_port(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script = root / 'mac-setup.sh'
+            script.write_text(SETUP)
+            tools = root / 'python' / 'bin'
+            tools.mkdir(parents=True)
+            (tools / 'python3').symlink_to(sys.executable)
+            engine = root / 'earendel-engine'
+            engine.write_text('#!/bin/sh\ncase "$1" in selected) echo embedded;; fits) echo "tight 11.0 6.4";; esac\n')
+            engine.chmod(0o755)
+            curl = tools / 'curl'
+            curl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/curl-args"\nexit 7\n')
+            curl.chmod(0o755)
+            port = free_port()
+            run = subprocess.run(['/bin/bash', str(script)], text=True, capture_output=True, timeout=45,
+                                 env={'HOME': temp, 'EARENDEL_ENGINE_PORT': str(port), 'PATH': '/usr/bin:/bin'})
+            self.assertNotEqual(run.returncode, 0, 'the fixture has no bundled chat')
+            self.assertIn(f'http://127.0.0.1:{port}/api/version', (root / 'curl-args').read_text().splitlines())
+            self.assertIn('6.4', run.stderr)
+
     def test_it_runs_before_the_engine_or_any_download(self):
         call = SETUP.index('\ncheck_memory\n')
         self.assertLess(SETUP.index('\ndefault_model_engine\n'), call)
