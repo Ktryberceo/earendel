@@ -636,6 +636,12 @@ pub fn named_text_kind(request: &str) -> Option<&'static str> {
     // document»), not «a LaTeX formula» or «a Jupyter kernel».
     const NAMES: [&str; 6] = ["jupyter", "icalendar", "vcard", "graphviz", "latex", "bibtex"];
     const FILE_NOUNS: [&str; 10] = ["file", "notebook", "document", "documento", "diagram", "diagramma", "graph", "grafo", "calendar", "card"];
+    // A file named by what it holds rather than by its extension («a calendar file», «un file di sottotitoli»):
+    // that kind only next to «file» (live 2026-11-30, item 36: «a calendar file I can import» became printed dates).
+    const DESCRIBED: [(&str, &str); 10] = [
+        ("calendar", "ics"), ("calendario", "ics"), ("contacts", "vcf"), ("contact", "vcf"), ("contatti", "vcf"), ("contatto", "vcf"),
+        ("subtitles", "srt"), ("subtitle", "srt"), ("sottotitoli", "srt"), ("sottotitolo", "srt"),
+    ];
     let intent = selection_str(request);
     if intent.trim_end().ends_with('?') {
         return None;
@@ -647,15 +653,20 @@ pub fn named_text_kind(request: &str) -> Option<&'static str> {
     let interface = pyre!(concat!(r"\b(?:interactive|interattiv\w*|html|web|page|pagina|app|apps|dashboard|sito|website|",
                                   r"script|programm\w*|program|tool|strumento|viewer|editor|player|converter|convertitore)\b"), I);
     let verb = make.search(&intent)?;
-    let rest = &intent[verb.end()..];
+    // «un file di calendario» names the file as «a calendar file» does: the «di» is not a clause there.
+    let rest = pyre!(r"\bfile\s+(?:di|del|dei|degli|delle)\s+", I).sub("file ", &intent[verb.end()..], 1);
+    let rest = rest.as_str();
     let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
     let words = pyre!(r"\.?[A-Za-z0-9]+", I).finditer(head);
     words.iter().enumerate().find_map(|(i, word)| {
         let text = word.as_str();
         let (dotted, name) = match text.strip_prefix('.') { Some(n) => (true, n.to_ascii_lowercase()), None => (false, text.to_ascii_lowercase()) };
-        let (_, kind) = KINDS.iter().find(|(k, _)| *k == name)?;
         let beside = |nouns: &[&str]| [i.checked_sub(1), Some(i + 1)].into_iter().flatten()
             .any(|j| words.get(j).is_some_and(|w| nouns.iter().any(|n| w.as_str().eq_ignore_ascii_case(n))));
+        if let Some((_, kind)) = DESCRIBED.iter().find(|(k, _)| *k == name).filter(|_| !dotted && beside(&["file"])) {
+            return (!interface.is_search(&head[word.end()..])).then_some(*kind);
+        }
+        let (_, kind) = KINDS.iter().find(|(k, _)| *k == name)?;
         let counts = dotted || beside(&["file"])
             || (NAMES.contains(&name.as_str()) && beside(&FILE_NOUNS))
             || (!PLAIN.contains(&name.as_str()) && !NAMES.contains(&name.as_str()));
@@ -1472,6 +1483,27 @@ mod tests {
             assert!(asks_for_media_file(text), "{text}");
         }
         assert!(!asks_for_media_file("Write an SRT subtitle file for a 30-second video with five lines."), "the video is its subject");
+    }
+
+    /// Live 2026-11-30 (f711d93c, item 36): «Make a calendar file I can import with a meeting every Monday at
+    /// 10…» was routed to a one-off command and answered with four printed dates; «Make an .ics calendar file…»
+    /// worked. A file named by what it is (a calendar, contacts, subtitles file), next to the word for a file,
+    /// is that kind, in English and Italian.
+    #[test]
+    fn a_file_named_by_what_it_is_is_that_kind() {
+        for (text, kind) in [("Make a calendar file I can import with a meeting every Monday at 10 for the next four weeks.", "ics"),
+                             ("Create a contacts file with my three colleagues", "vcf"),
+                             ("Write a subtitles file for my 30-second video", "srt"),
+                             ("Make a subtitle file for the trailer", "srt"),
+                             ("Fammi un file di calendario da importare con una riunione ogni lunedì alle 10", "ics"),
+                             ("Crea un file dei contatti con tre colleghi", "vcf"),
+                             ("Scrivimi un file di sottotitoli per il video", "srt")] {
+            assert_eq!(named_text_kind(text), Some(kind), "{text}");
+        }
+        for text in ["Make a calendar app for my team", "Make a printable PDF calendar for December 2026", "Make a contact form page",
+                     "Write a Python script that reads my contacts file", "How do I make a calendar file?", "Make a calendar page for December"] {
+            assert_eq!(named_text_kind(text), None, "{text}");
+        }
     }
 
     /// Live test 2026-11-30, item 19: a database, an archive or a binary file asked for is a short Python
