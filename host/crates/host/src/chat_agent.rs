@@ -318,7 +318,7 @@ pub trait ModelStream {
         false
     }
     /// One model in memory (the engine's `memory_mode`): the classifier is the loaded level and its
-    /// quick choice stands without a thinking call ([`one_model_in_ps`]).
+    /// quick choice stands without a thinking call ([`one_model_in_tags`]).
     fn one_model(&mut self) -> bool {
         false
     }
@@ -673,9 +673,7 @@ pub fn prime_router_in_background() {
     std::thread::spawn(|| {
         let started = monotonic();
         let base = ollama_url();
-        let request = crate::resident_model::io::HttpRequest::get(format!("{base}/api/ps"), 3.0);
-        let ready = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request);
-        if !ready.is_ok_and(|ps| router_may_prime(&ps)) {
+        if !router_may_prime_at(&base) {
             return;
         }
         let outcome = prime_router(&mut OllamaHttp::new(&base));
@@ -724,11 +722,9 @@ fn kept_forever(expires_at: &Value) -> bool {
 /// Priming [`ROUTER_MODEL`] now unloads no chat model: it is loaded, or every other chat model loaded
 /// is kept forever, which the engine never unloads for Light (a big kept model never goes for a
 /// smaller one). A chat model kept only for a while could be unloaded for it and loaded again for
-/// the answer.
+/// the answer. `reply` is `/api/ps`; whether one model only is in memory is said elsewhere
+/// ([`router_may_prime_at`]).
 pub fn router_may_prime(reply: &[u8]) -> bool {
-    if one_model_in_ps(reply) {
-        return false;
-    }
     let Some(models) = serde_json::from_slice::<Value>(reply).ok().and_then(|v| v["models"].as_array().cloned()) else { return false };
     let name = |e: &Value| e["name"].as_str().or(e["model"].as_str()).unwrap_or("").to_string();
     router_in_ps(reply)
@@ -746,9 +742,21 @@ pub fn router_in_ps(reply: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
-/// An `/api/ps` reply of the embedded engine with `memory_mode` «one» (output/memoria-modelli): only
-/// the working level is in memory. Ollama and older engines say nothing: two.
-pub fn one_model_in_ps(reply: &[u8]) -> bool {
+/// The engine at `base` lets [`ROUTER_MODEL`] be primed now: it keeps more than one model in memory
+/// (`/api/tags`; with one, Light never loads beside the working model and nothing waits for it) and its
+/// `/api/ps` says priming unloads no chat model ([`router_may_prime`]).
+pub fn router_may_prime_at(base: &str) -> bool {
+    if OllamaHttp::new(base).one_model() {
+        return false;
+    }
+    let request = crate::resident_model::io::HttpRequest::get(format!("{base}/api/ps"), 3.0);
+    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| router_may_prime(&r))
+}
+
+/// An `/api/tags` reply of the embedded engine with `memory_mode` «one» (output/memoria-modelli): only
+/// the working level is in memory. The engine says it there, never in `/api/ps` (facade.rs `tags()`).
+/// Ollama and older engines say nothing: two.
+pub fn one_model_in_tags(reply: &[u8]) -> bool {
     serde_json::from_slice::<Value>(reply).ok().is_some_and(|v| v["memory_mode"] == json!("one"))
 }
 
@@ -789,10 +797,7 @@ pub fn reprime_after_job_in_background(jobs_open: fn() -> usize) {
             REPRIMING.store(false, Ordering::SeqCst);
             return;
         }
-        let mut may_prime = || {
-            let request = crate::resident_model::io::HttpRequest::get(format!("{base}/api/ps"), 3.0);
-            crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| router_may_prime(&r))
-        };
+        let mut may_prime = || router_may_prime_at(&base);
         let mut prime = || prime_router(&mut http);
         let mut sleep = |s: f64| std::thread::sleep(std::time::Duration::from_secs_f64(s));
         let primed = reprime_after_job(&jobs_open, &mut may_prime, &mut prime, &mut sleep, REPRIME_WAIT_S, REPRIME_POLL_S);

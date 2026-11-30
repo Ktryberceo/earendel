@@ -709,10 +709,46 @@ fn light_is_found_in_the_loaded_models() {
     assert!(!router_in_ps(b"not json"));
 }
 
+/// A fake engine answering `/api/tags` and `/api/ps` with the shapes of crates/engine/src/facade.rs
+/// (`tags()` carries `memory_mode`, `ps()` never does), for `connections` requests; the base URL.
+fn fake_engine(mode: &str, connections: usize) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let tags = format!(r#"{{"models":[{{"name":"qwen3.6:35b-coding","model":"qwen3.6:35b-coding","size":1}}],"memory_mode":"{mode}"}}"#);
+    let ps = r#"{"models":[{"name":"qwen3.6:35b-coding","model":"qwen3.6:35b-coding","expires_at":"2318-01-01T00:00:00.000000000Z"}]}"#.to_string();
+    std::thread::spawn(move || {
+        for _ in 0..connections {
+            let Ok((mut client, _)) = listener.accept() else { return };
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match client.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let head = String::from_utf8_lossy(&request).to_string();
+            let body = if head.starts_with("GET /api/tags ") { &tags } else if head.starts_with("GET /api/ps ") { &ps } else { "{}" };
+            let _ = client.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+/// Live test 2026-11-30 (job-speed TIMELINES, row 5): the engine says it keeps one model in memory in
+/// `/api/tags`, and the router read `/api/ps`, which never carries it; so with one model the classifier's
+/// quick choice was confirmed by a thinking call, and Light was primed (and waited for after a job) though
+/// it never loads beside the working model. The router reads the listing that carries it.
 #[test]
-fn a_shared_working_model_keeps_its_slot_after_a_job() {
-    let ps = br#"{"memory_mode":"one","models":[{"name":"qwen3.6:35b-coding","expires_at":"2318-01-01T00:00:00Z"}]}"#;
-    assert!(!router_may_prime(ps));
+fn the_router_reads_the_memory_mode_from_the_engine_listing() {
+    assert!(OllamaHttp::new(&fake_engine("one", 1)).one_model(), "one model in memory, said in /api/tags");
+    assert!(!OllamaHttp::new(&fake_engine("two", 1)).one_model());
+    // The working model kept forever would let Light be primed beside it; with one model in memory Light
+    // never loads beside it, so nothing is primed and nothing waits for it.
+    assert!(!router_may_prime_at(&fake_engine("one", 2)), "one model: no priming, no wait");
+    assert!(router_may_prime_at(&fake_engine("two", 2)), "two models: Light loads beside the kept model");
+    assert!(one_model_in_tags(br#"{"models": [], "memory_mode": "one"}"#));
+    assert!(!one_model_in_tags(br#"{"models": []}"#), "Ollama or an older engine: two");
 }
 
 /// Live final27d: after the job Light was out (11.5 GB available beside Heavy) and the engine loaded

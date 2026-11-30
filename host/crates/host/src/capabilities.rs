@@ -140,7 +140,7 @@ pub struct Probe {
     pub engine: Option<Value>,
     /// The job's terminal level (`terminal_level` in arc-settings.json): "open", "protected" or "ask".
     pub terminal: String,
-    /// The engine keeps one model in memory (`memory_mode` «one» in `/api/ps`).
+    /// The engine keeps one model in memory (`memory_mode` «one» in `/api/tags`).
     pub one_model: bool,
 }
 
@@ -425,7 +425,7 @@ pub fn vision_installed(models: Option<&[String]>) -> bool {
 /// memory «one» holds only the job's model, so the vision model never loads: job n2, 2026-11-26, 59 s
 /// lost; live test 2026-11-30, offered again while `/api/ps` was read).
 pub fn job_vision(tags: Option<&[u8]>) -> bool {
-    vision_installed(tags.and_then(models_in).as_deref()) && !tags.is_some_and(crate::chat_agent::one_model_in_ps)
+    vision_installed(tags.and_then(models_in).as_deref()) && !tags.is_some_and(crate::chat_agent::one_model_in_tags)
 }
 
 /// The probe of this Mac: programs where the sandbox looks, Ollama's list, the support folder.
@@ -435,7 +435,7 @@ pub fn this_mac() -> Probe {
     let ollama = config.as_ref().map(|c| c.ollama_url.clone()).unwrap_or_else(earendel_address::url);
     let models = ollama_models(&ollama);
     let engine = engine_downloads(&ollama);
-    let one_model = ollama_tags(&ollama).is_some_and(|ps| crate::chat_agent::one_model_in_ps(&ps));
+    let one_model = ollama_tags(&ollama).is_some_and(|ps| crate::chat_agent::one_model_in_tags(&ps));
     let program_home = home.clone();
     Probe {
         program: Box::new(move |name| find_program(&program_home, name)),
