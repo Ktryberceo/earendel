@@ -713,7 +713,7 @@ mod tests {
 
     #[test]
     fn a_model_is_warmed_at_the_window_its_chat_asks_for() {
-        // Every chat model chats at 262144 (chat_context::Profile): warming at less would load it twice.
+        // Warming and chat use the same window for each slot.
         struct Seen(std::cell::RefCell<Vec<Value>>);
         impl System for Seen {
             fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
@@ -727,7 +727,7 @@ mod tests {
         r.touch("qwen3.6:35b-coding").unwrap();
         r.warm("qwen3.5:9b").unwrap();
         let sent: Vec<Value> = sys.0.borrow().iter().map(|b| b["options"]["num_ctx"].clone()).collect();
-        assert_eq!(sent, vec![json!(262144), json!(262144), json!(262144)]);
+        assert_eq!(sent, vec![json!(262144), json!(262144), json!(32768)]);
     }
 
     /// A slow load or a slow answer is never cut by a clock of setup's own (founder decision): warm

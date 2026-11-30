@@ -13,7 +13,7 @@
 //! as the handler's `except (ValueError, OSError, IncompleteReadError, LimitOverrunError)` and the
 //! uncaught ones (a non-dict JSON body, a non-mapping `reasoning`) do.
 
-use super::{PROXY_BODY_BYTES, PROXY_PROMPT_BYTES, PROXY_ROUTES};
+use super::{AGENT_CONTEXT_TOKENS, PROXY_BODY_BYTES, PROXY_ROUTES};
 use crate::jobs_py as py;
 use earendel_core::developer_context::pyobj;
 use pycompat::json::Dumps;
@@ -377,7 +377,8 @@ async fn exchange(client: &mut TcpStream, config: &Config) -> Result<(), Quiet> 
         if !py::eq(&model, &config.model) {
             return refuse(client, config, 403, "model").await;
         }
-        if INFERENCE.contains(&path) && length > PROXY_PROMPT_BYTES {
+        let context = crate::developer_tools::fallback_context(model.as_str().unwrap_or(""), AGENT_CONTEXT_TOKENS);
+        if INFERENCE.contains(&path) && length > i128::from(context) * 4 {
             return refuse(client, config, 413, "context_size").await;
         }
         if !config.thinking && INFERENCE.contains(&path) {

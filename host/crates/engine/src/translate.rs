@@ -7,8 +7,7 @@
 //! the template's `enable_thinking`, and `preserve_thinking` keeps earlier turns' reasoning in the
 //! prompt (so each prompt is a prefix of the next); `format` becomes `response_format`; `options` override the
 //! model's Modelfile params, which are the sampling defaults exactly as in Ollama. `num_ctx` is
-//! not a request field here: the context is fixed per model by the preset (262144 for the chat
-//! models, at least as large as any `num_ctx` Earendel sends).
+//! not a request field here: the loaded model's preset fixes the actual context window.
 //!
 //! Responses: `reasoning_content` deltas become `message.thinking`, content deltas
 //! `message.content`; tool calls are collected and sent once, complete, with object arguments

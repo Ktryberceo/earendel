@@ -473,7 +473,14 @@ impl ChatTurn {
 
     fn request_with_budget(&self, budget: Option<u32>, chat: Option<&str>) -> Vec<u8> {
         let mut options = Map::new();
-        options.insert("num_ctx".into(), if py::truthy(&self.num_ctx) { self.num_ctx.clone() } else { self.actor_num_ctx.clone() });
+        let context = if py::truthy(&self.num_ctx) {
+            self.num_ctx.clone()
+        } else if let Some(configured) = self.actor_num_ctx.as_i64() {
+            json!(crate::developer_tools::fallback_context(&self.model, configured))
+        } else {
+            self.actor_num_ctx.clone()
+        };
+        options.insert("num_ctx".into(), context);
         options.insert("num_predict".into(), self.num_predict.clone());
         if !self.model_sampling {
             options.insert("temperature".into(), json!(0));
@@ -640,7 +647,7 @@ pub async fn generate_plan(
     };
     let mut options = Map::new();
     options.insert("temperature".into(), json!(0));
-    options.insert("num_ctx".into(), json!(262144));
+    options.insert("num_ctx".into(), json!(crate::developer_tools::fallback_context(&c.model, crate::developer_tools::actor_num_ctx())));
     if !penalty.is_null() {
         options.insert("presence_penalty".into(), json!(0));
     }
@@ -1071,6 +1078,14 @@ mod tests {
             max_plan_bytes: MAX_PLAN_BYTES,
             silence_s: None,
         }
+    }
+
+    #[test]
+    fn a_light_turn_without_an_explicit_window_uses_its_shipped_window() {
+        let mut t = turn(0, 1.0);
+        t.model = "qwen3.5:9b".into();
+        let req: Value = serde_json::from_slice(&t.request()).unwrap();
+        assert_eq!(req["options"]["num_ctx"], 32768);
     }
 
     fn chunked(body: &[u8]) -> Vec<u8> {
