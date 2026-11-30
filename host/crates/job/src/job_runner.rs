@@ -691,10 +691,10 @@ impl Workspace for RustWs {
         let (keys, screen, after) = (keys.as_str().map(str::to_string), screen.as_str().map(str::to_string), screen_after.as_str().map(str::to_string));
         self.blocking(move |ws| ws.observe_app(seconds, keys.as_deref(), event.as_ref(), screen.as_deref(), after.as_deref()))
     }
-    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value) -> Fut<'a, JR<Value>> {
+    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value, print: bool) -> Fut<'a, JR<Value>> {
         let event = self.event(&cancel);
         let path = path.as_str().unwrap_or("").to_string();
-        self.blocking(move |ws| ws.check_web(&path, &steps, event.as_ref()))
+        self.blocking(move |ws| ws.check_web_with_print(&path, &steps, event.as_ref(), print))
     }
     fn remove_output(&self, path: &str) -> JR<()> {
         self.with(|ws| ws.remove_output(path))
@@ -904,10 +904,10 @@ impl Workspace for Traced<'_> {
             self.rec("observe_app", key, outcome)
         })
     }
-    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value) -> Fut<'a, JR<Value>> {
+    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value, print: bool) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             let key = path.clone();
-            let outcome = self.inner.check_web(path, steps, cancel).await;
+            let outcome = self.inner.check_web(path, steps, cancel, print).await;
             self.rec("check_web", key, outcome)
         })
     }
@@ -1546,7 +1546,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        let result = crate::bridge::block_on(ws.check_web(json!(format!("http://127.0.0.1:{port}/")), json!([]), Value::Null)).unwrap();
+        let result = crate::bridge::block_on(ws.check_web(json!(format!("http://127.0.0.1:{port}/")), json!([]), Value::Null, false)).unwrap();
         run.stop();
         let _ = std::fs::remove_dir_all(&root);
         if matches!(result["reason"].as_str(), Some("no_frames" | "web_check_unavailable")) {

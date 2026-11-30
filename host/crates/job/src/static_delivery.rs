@@ -69,3 +69,78 @@ pub(crate) fn internet_as_requested(request: &str, mut result: Value) -> Value {
     }
     result
 }
+
+pub(crate) fn print_requested(request: &str) -> bool {
+    pyre!(r"\b(?:print(?:able|ing|ed)?|stamp(?:a|are|abile|abili|ato|ata)|a4)\b", I).is_search(request)
+}
+
+/// Observations from the final pixels, the browser and its A4 print operation.
+pub(crate) fn page_facts(page: &Value) -> Vec<String> {
+    use earendel_i18n::{tr, trf};
+    let mut facts = Vec::new();
+    let observed = page["reason"] != "no_frames" && page["frames"] != 0;
+    if observed && page["flat_colour"] == true {
+        facts.push(tr("La pagina mostra un solo colore.").into());
+    }
+    for row in crate::jobs_py::list(&page["drawing"]).iter().filter(|_| observed) {
+        let number = &row["canvas"];
+        if row["context"] == "none" {
+            facts.push(trf!("Il canvas {} non ha aperto un contesto di disegno.", number));
+        } else if row["blank"] == true {
+            facts.push(trf!("I pixel campionati del canvas {} hanno un solo colore.", number));
+        }
+    }
+    for row in crate::jobs_py::list(&page["console"]) {
+        let Some(message) = row["text"].as_str() else { continue };
+        match row["kind"].as_str() {
+            Some("console" | "exception" | "rejection") => facts.push(trf!("Errore nella console: {}", message)),
+            Some("resource") => facts.push(trf!("Richiesta non riuscita: {}", message)),
+            _ => {}
+        }
+    }
+    for path in crate::jobs_py::list(&page["missing"]).iter().filter_map(Value::as_str) {
+        facts.push(trf!("Risorsa mancante: {}", path));
+    }
+    for url in crate::jobs_py::list(&page["internet"]).iter().filter_map(Value::as_str) {
+        facts.push(trf!("Risorsa online: {}", url));
+    }
+    for path in crate::jobs_py::list(&page["blocked"]).iter().filter_map(Value::as_str) {
+        facts.push(trf!("Richiesta bloccata: {}", path));
+    }
+    if let Some(count) = page["print"]["pages"].as_u64() {
+        facts.push(trf!("Pagine A4: {}.", count));
+        if page["print"]["last_nearly_empty"] == true {
+            facts.push(tr("L’ultima pagina è quasi vuota (segni visibili su al massimo il 5% delle righe campionate).").into());
+        } else if page["print"]["last_nearly_empty"] == false {
+            facts.push(tr("I segni visibili sull’ultima pagina occupano più del 5% delle righe campionate.").into());
+        } else {
+            facts.push(tr("Copertura dell’ultima pagina non misurata.").into());
+        }
+    } else if page["print"]["unavailable"] == true {
+        facts.push(tr("Numero di pagine A4 non disponibile.").into());
+    }
+    facts
+}
+
+impl crate::developer_job::Job {
+    pub(crate) fn page_notice(&self, checks: &[Value]) -> Option<Value> {
+        let mut state = self.st();
+        if state.tl.page_facts_told || state.tl.limit_reached.is_some() {
+            return None;
+        }
+        let mut observations = Vec::new();
+        for row in checks.iter().filter(|row| row["profile"] == "check_web") {
+            let facts = crate::jobs_py::list(&row["observations"]);
+            let what = format!("check_web {}", row["path"].as_str().unwrap_or(""));
+            if !state.tl.ran.iter().any(|run| run["what"] == what && run["observations"] == row["observations"]) {
+                observations.extend_from_slice(facts);
+            }
+        }
+        if observations.is_empty() {
+            return None;
+        }
+        state.tl.page_facts_told = true;
+        Some(json!({"reason":"page_facts", "observations":observations,
+            "detail":"The browser observed these facts. If you want to change the page, edit it now. Calling finish again delivers it with the latest observations."}))
+    }
+}

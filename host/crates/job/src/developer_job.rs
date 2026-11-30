@@ -1193,11 +1193,18 @@ impl Job {
         }
         match get(check, "profile").as_str() {
             Some("check_web") => {
-                let result = h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value()).await?;
                 let request = self.contract_get("request");
+                let print = crate::static_delivery::print_requested(request.as_str().unwrap_or(""));
+                let result = h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value(), print).await?;
                 let mut result = crate::static_delivery::internet_as_requested(request.as_str().unwrap_or(""), result);
-                // The browser saw no frame (the display slept): not the page's fault, so the model is
-                // not sent to fix it; the acceptance check reports it not run, never verified.
+                let observations = crate::static_delivery::page_facts(&result);
+                if result["reason"] == "page_errors" && !observations.is_empty() {
+                    // The page opened. Console and resource errors remain in the observations.
+                    result["ok"] = json!(true);
+                    result["reason"] = Value::Null;
+                }
+                result["observations"] = json!(observations);
+                // A sleeping display may render no frame. There is nothing for the model to fix.
                 if result["reason"] == "no_frames" {
                     result["ok"] = json!(true);
                     result["unobserved"] = json!(true);

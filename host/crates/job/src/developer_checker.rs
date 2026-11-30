@@ -371,6 +371,15 @@ pub fn facts_lines(facts: &[Value]) -> Vec<String> {
             line.push_str(&trf!(" — «{}»", text::head(&excerpt, 160)));
         }
         lines.push(line);
+        if profile == "check_web" {
+            let newer = fact["by"] != "host" && facts.iter().any(|other| other["by"] == "host" && other["what"] == fact["what"]);
+            if !newer {
+                for observation in py::list(&fact["observations"]).iter().filter_map(Value::as_str) {
+                    let plain = serde_json::json!(text::split_ws(observation).join(" "));
+                    lines.push(format!("  - {}", earendel_core::rea_contract::inert(&plain)));
+                }
+            }
+        }
     }
     lines
 }

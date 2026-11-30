@@ -649,7 +649,9 @@ impl<'e> Rt<'e> {
             };
             super::with_summary_checked(&text, &self.get(&result_ref, "finish_summary")?, &acceptance)
         };
-        if !run_only && acceptance["state"] == "facts" {
+        let unchanged_page = acceptance["state"] == "no_changes" && acceptance["facts"].as_array().is_some_and(|facts|
+            facts.iter().any(|fact| fact["observations"].as_array().is_some_and(|rows| !rows.is_empty())));
+        if !run_only && (acceptance["state"] == "facts" || unchanged_page) {
             text = super::with_target_notes(&text, &[earendel_job::developer_checker::facts_text(&acceptance)]);
         }
         let request = py::str_of(&py::dget(&contract, "request")?);

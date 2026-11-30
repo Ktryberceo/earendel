@@ -252,7 +252,7 @@ impl Workspace for MemWs {
     fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move { self.observed.lock().unwrap().clone().map_or_else(|| not_here("observe_app"), Ok) })
     }
-    fn check_web<'a>(&'a self, p: Value, _s: Value, _c: Value) -> Fut<'a, JR<Value>> {
+    fn check_web<'a>(&'a self, p: Value, _s: Value, _c: Value, _print: bool) -> Fut<'a, JR<Value>> {
         self.log.lock().unwrap().push(format!("web:{}", py::str_of(&p)));
         Box::pin(async move { self.web.lock().unwrap().clone().map_or_else(|| not_here("check_web"), Ok) })
     }
@@ -7643,4 +7643,57 @@ fn a_database_request_is_told_the_file_is_the_delivery_and_finishes_once_it_exis
     ws.files.lock().unwrap().insert("data.db".into(), "SQLite format 3\u{0}".into());
     let (refused, _) = block(job.finish(&h, &s("Done: chart.jpg."), 1)).unwrap();
     assert_eq!(refused.expect("a .db is not the chart")["reason"], json!("media_file_required"));
+}
+
+#[test]
+fn page_facts_are_offered_once_and_only_final_observations_are_delivered() {
+    let request = "Make a single printable HTML page with my CV.";
+    earendel_i18n::in_english(|| for fixed in [true, false] {
+        let ws = MemWs::with(&[("index.html", "<main>CV</main>")]);
+        *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors","flat_colour":true,
+            "drawing":[{"canvas":1,"context":"none"}], "console":[{"kind":"console","text":"fixture error"}],
+            "missing":["/photo.jpg"], "print":{"pages":2,"last_nearly_empty":true}}));
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(20);
+        let (feedback, _) = block(job.finish(&h, &s("CV."), 1)).unwrap();
+        let feedback = feedback.unwrap();
+        assert_eq!(feedback["reason"], "page_facts", "{feedback}");
+        for fact in ["fixture error", "/photo.jpg", "canvas", "2"] {
+            assert!(feedback["observations"].to_string().to_lowercase().contains(fact), "{feedback}");
+        }
+        if fixed {
+            *ws.web.lock().unwrap() = Some(json!({"ok":true,"print":{"pages":1,"last_nearly_empty":false}}));
+        }
+        let (again, delivery) = block(job.finish(&h, &s("CV."), 2)).unwrap();
+        assert_eq!(again.unwrap()["ok"], true);
+        let delivery = delivery.expect("the page is delivered on the next finish");
+        assert_eq!(delivery["ok"], true);
+        let text = crate::developer_checker::facts_text(&delivery["acceptance"]);
+        assert!(text.contains(if fixed {"A4 pages: 1"} else {"A4 pages: 2"}), "{text}");
+        assert_eq!(text.contains("fixture error"), !fixed, "{text}");
+        assert_eq!(text.contains("nearly empty"), !fixed, "{text}");
+    });
+}
+
+#[test]
+fn page_facts_already_observed_with_check_web_are_only_listed_at_delivery() {
+    let ws = MemWs::with(&[("index.html", "<body></body>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":true, "flat_colour":true}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(earendel_core::developer_intent::routed_contract("Make an HTML page.", &json!({"runtime":"node"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let (shown, _) = block(job.call_tool(&h, "check_web", &json!({"path":"", "steps":[]}), 1)).unwrap();
+    let observations = shown.unwrap()["observations"].clone();
+    assert_eq!(observations.as_array().map(Vec::len), Some(1));
+    let (again, delivered) = block(job.finish(&h, &s("Page."), 2)).unwrap();
+    assert_eq!(again.unwrap()["ok"], true);
+    let delivery = delivered.expect("the same observations need no extra finish turn");
+    assert_eq!(delivery["ok"], true);
+    let text = crate::developer_checker::facts_text(&delivery["acceptance"]);
+    assert_eq!(text.matches(observations[0].as_str().unwrap().trim_end_matches('.')).count(), 1, "{text}");
 }

@@ -196,7 +196,7 @@ impl Job {
     /// A reviewer can predict a fault. Only a reproducible consequence can send a verified page back.
     async fn probe_web_concern(&self, h: &Host<'_>, page: &str, evidence: &[Value], result: &mut Value, deadline: tokio::time::Instant) -> JR<()> {
         let finding = &result["judge"];
-        let run = h.workspace.check_web(s(page), finding["reproduction"].clone(), h.cancel.as_value());
+        let run = h.workspace.check_web(s(page), finding["reproduction"].clone(), h.cancel.as_value(), false);
         let response = tokio::time::timeout_at(deadline, run).await;
         if h.cancel.is_set() {
             return Err(JobError::cancelled());

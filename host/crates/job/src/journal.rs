@@ -799,8 +799,8 @@ impl Workspace for Journaled<'_> {
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>> {
         self.inner.observe_app(seconds, keys, cancel, screen, screen_after)
     }
-    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value) -> Fut<'a, JR<Value>> {
-        self.inner.check_web(path, steps, cancel)
+    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value, print: bool) -> Fut<'a, JR<Value>> {
+        self.inner.check_web(path, steps, cancel, print)
     }
     fn remove_output(&self, path: &str) -> JR<()> {
         self.inner.remove_output(path)
