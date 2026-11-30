@@ -44,7 +44,7 @@ struct UndoJobSummary: Equatable {
     /// «request» · N file, for lists.
     var title: String {
         let text = request.isEmpty ? L("Lavoro senza richiesta") : "«\(request.count > 70 ? String(request.prefix(70)) + "…" : request)»"
-        return L("\(text) · \(files.count) file")
+        return files.count == 1 ? L("\(text) · 1 file") : L("\(text) · \(files.count) file")
     }
 }
 
@@ -89,6 +89,7 @@ enum UndoPlan {
 
 private func listed(_ paths: [String]) -> String {
     let shown = paths.prefix(6).joined(separator: ", ")
+    if paths.count == 7 { return L("\(shown) e un altro") }
     return paths.count > 6 ? L("\(shown) e altri \(paths.count - 6)") : shown
 }
 
@@ -106,9 +107,14 @@ func undoPlan(_ review: UndoReview) -> UndoPlan {
     let named = request.isEmpty ? "" : L("Lavoro: «\(request)»\n\n")
     if !review.changedOutside.isEmpty, review.openIntents.isEmpty, review.restorableSkipping {
         let back = review.files.count - review.changedOutside.count
-        return .confirm(L("Annullare questo lavoro?"),
-                        L("\(named)Dopo il lavoro di Arc hai cambiato \(listed(review.changedOutside)): \(review.changedOutside.count == 1 ? "resta" : "restano") come \(review.changedOutside.count == 1 ? "è" : "sono"). Gli altri \(back) file torneranno come erano prima del lavoro; qui sotto vedi cosa cambia."),
-                        skip: true)
+        let paths = listed(review.changedOutside)
+        let kept = review.changedOutside.count == 1
+            ? L("Dopo il lavoro di Arc hai cambiato \(paths): resta come è.")
+            : L("Dopo il lavoro di Arc hai cambiato \(paths): restano come sono.")
+        let others = back == 1
+            ? L("L’altro file tornerà come era prima del lavoro; qui sotto vedi cosa cambia.")
+            : L("Gli altri \(back) file torneranno come erano prima del lavoro; qui sotto vedi cosa cambia.")
+        return .confirm(L("Annullare questo lavoro?"), named + kept + " " + others, skip: true)
     }
     if !review.changedOutside.isEmpty {
         return .blocked(title, L("Dopo il lavoro di Arc questi file sono stati cambiati fuori da Arc: \(listed(review.changedOutside)). Annullare cancellerebbe quelle modifiche, quindi non tocco niente."))
@@ -120,7 +126,9 @@ func undoPlan(_ review: UndoReview) -> UndoPlan {
         return .blocked(title, L("Manca la copia di prima di uno dei file: non posso riportarlo indietro con certezza, quindi non tocco niente."))
     }
     return .confirm(L("Annullare questo lavoro?"),
-                    L("\(named)\(review.files.count) file torneranno come erano prima del lavoro; qui sotto vedi cosa cambia. Gli altri file del progetto restano come sono."),
+                    review.files.count == 1
+                        ? L("\(named)1 file tornerà come era prima del lavoro; qui sotto vedi cosa cambia. Gli altri file del progetto restano come sono.")
+                        : L("\(named)\(review.files.count) file torneranno come erano prima del lavoro; qui sotto vedi cosa cambia. Gli altri file del progetto restano come sono."),
                     skip: false)
 }
 
@@ -148,6 +156,7 @@ func undoRefusal(code: Int, value: [String: Any]) -> String {
     if code == 0 { return L("Runtime locale non raggiungibile. Riprova quando Earendel è disponibile.") }
     if code == 401 || code == 403 { return L("Accesso nativo ai progetti non disponibile. Riapri Earendel e riprova.") }
     let paths = listed(value["paths"] as? [String] ?? [])
+    let pathOrFile = paths.isEmpty ? L("un file") : paths
     let untouched = L(" Nessun file è stato toccato.")
     switch value["reason"] as? String ?? "" {
     case "not_last_job":
@@ -155,9 +164,9 @@ func undoRefusal(code: Int, value: [String: Any]) -> String {
     case "changed_outside_arc":
         return L("Dopo il lavoro di Arc alcuni file sono stati cambiati fuori da Arc: \(paths).") + untouched
     case "job_interrupted_during_write":
-        return L("Il lavoro si è interrotto mentre scriveva \(paths.isEmpty ? "un file" : paths).") + untouched
+        return L("Il lavoro si è interrotto mentre scriveva \(pathOrFile).") + untouched
     case "snapshot_missing":
-        return L("Manca la copia di prima di \(paths.isEmpty ? "un file" : paths).") + untouched
+        return L("Manca la copia di prima di \(pathOrFile).") + untouched
     case "project_busy":
         return L("Arc sta lavorando su questo progetto: aspetta che finisca, poi riprova.")
     case "nothing_to_redo":
@@ -185,7 +194,9 @@ func undoDone(_ value: [String: Any], jobID: String, projectID: String) -> Strin
     }
     guard let rows = value["restored"] as? [[String: Any]] else { return nil }
     let paths = rows.compactMap { $0["path"] as? String }
-    var text = L("Lavoro annullato: \(paths.count) file \(paths.count == 1 ? "è" : "sono") di nuovo come prima (\(listed(paths))).")
+    var text = paths.count == 1
+        ? L("Lavoro annullato: 1 file è di nuovo come prima (\(listed(paths))).")
+        : L("Lavoro annullato: \(paths.count) file sono di nuovo come prima (\(listed(paths))).")
     if let skipped = value["skipped"] as? [String], !skipped.isEmpty {
         text += L(" Lasciati come li hai cambiati tu: \(listed(skipped)).")
     }
@@ -196,7 +207,9 @@ func undoDone(_ value: [String: Any], jobID: String, projectID: String) -> Strin
 func undoRedone(_ value: [String: Any], jobID: String, projectID: String) -> String? {
     guard value["project_id"] as? String == projectID, value["job_id"] as? String == jobID,
           let paths = value["redone"] as? [String] else { return nil }
-    return L("Lavoro rifatto: \(paths.count) file \(paths.count == 1 ? "è" : "sono") di nuovo come li aveva lasciati Arc (\(listed(paths))).")
+    return paths.count == 1
+        ? L("Lavoro rifatto: 1 file è di nuovo come lo aveva lasciato Arc (\(listed(paths))).")
+        : L("Lavoro rifatto: \(paths.count) file sono di nuovo come li aveva lasciati Arc (\(listed(paths))).")
 }
 
 let undoAddedColor = NSColor.systemGreen
@@ -798,7 +811,8 @@ final class ChangesPanelView: NSView, NSSearchFieldDelegate {
         }
         let lines = diffLines(text)
         var views: [NSView] = lines.prefix(Self.shownLines).map(DiffLineView.init)
-        if lines.count > Self.shownLines { views.append(quiet(L("Altre \(lines.count - Self.shownLines) righe non mostrate."))) }
+        let hidden = lines.count - Self.shownLines
+        if hidden > 0 { views.append(quiet(hidden == 1 ? L("Un’altra riga non mostrata.") : L("Altre \(hidden) righe non mostrate."))) }
         if file.diffTruncated { views.append(quiet(L("La differenza è tagliata: il file è cambiato molto."))) }
         return views
     }

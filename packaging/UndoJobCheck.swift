@@ -118,10 +118,21 @@ enum UndoJobCheck {
         } else { expect(false, "redo offered") }
         let redone: [String: Any] = ["project_id": "progetto-10387a89a3cc", "job_id": "j-1", "redone": ["main.py"]]
         expect(undoRedone(redone, jobID: "j-1", projectID: "progetto-10387a89a3cc")
-               == "Lavoro rifatto: 1 file è di nuovo come li aveva lasciati Arc (main.py).", "redone text")
+               == "Lavoro rifatto: 1 file è di nuovo come lo aveva lasciato Arc (main.py).", "redone text")
         expect(undoRedone(redone, jobID: "j-2", projectID: "progetto-10387a89a3cc") == nil, "another job's redo")
         expect(undoRefusal(code: 409, value: ["reason": "newer_job"]).contains("un altro lavoro"), "newer job")
         expect(undoRefusal(code: 409, value: ["reason": "nothing_to_redo"]).hasSuffix("Nessun file è stato toccato."), "nothing to redo")
+
+        L10n.language = "en"
+        expect(undoDone(restored, jobID: "j-20261031-2304-ab12", projectID: "progetto-10387a89a3cc")
+               == "Job undone: 3 files are back as they were (main.py, note.txt, vecchio.py).", "plural undo")
+        expect(undoRedone(redone, jobID: "j-1", projectID: "progetto-10387a89a3cc")
+               == "Job redone: 1 file is back as Arc left it (main.py).", "singular redo")
+        expect(undoRefusal(code: 409, value: ["reason": "snapshot_missing"]).contains("a file"), "missing path")
+        if let review = UndoReview(skipping, projectID: "progetto-10387a89a3cc"), case let .confirm(_, text, _) = undoPlan(review) {
+            expect(text.contains("You changed main.py after Arc’s job. It will stay as it is. The other 2 files"), text)
+        } else { expect(false, "English skipping confirmation") }
+        L10n.language = "it"
 
         // Earlier jobs: undone newest first, the list says which.
         var three = overwritten

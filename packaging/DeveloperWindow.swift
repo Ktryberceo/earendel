@@ -45,10 +45,13 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         var summary: String {
             var counts = tables.prefix(3).map {
                 let name = $0.name.count > 24 ? String($0.name.prefix(24)) + "…" : $0.name
-                return L("\(name): \($0.rows) righe")
+                return $0.rows == 1 ? L("\(name): 1 riga") : L("\(name): \($0.rows) righe")
             }
-            if tables.count > 3 { counts.append(L("altre \(tables.count - 3) tabelle")) }
-            return L("SQLite · versione \(version) · \(tables.count) tabelle · generazione \(generation)")
+            if tables.count > 3 { counts.append(tables.count == 4 ? L("un’altra tabella") : L("altre \(tables.count - 3) tabelle")) }
+            let summary = tables.count == 1
+                ? L("SQLite · versione \(version) · 1 tabella · generazione \(generation)")
+                : L("SQLite · versione \(version) · \(tables.count) tabelle · generazione \(generation)")
+            return summary
                 + (counts.isEmpty ? "" : "\n" + counts.joined(separator: " · "))
         }
     }
@@ -268,7 +271,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             let guidance = project.selectedData == nil
                 ? Self.suggestion(kind: project.kind, id: project.id)
                 : L("Modifica il backend del progetto chiamato \(project.id) e migra la copia SQLite selezionata …")
-            projectDetails.stringValue = L("\(project.id) · \(project.files) file copiati · \(project.excluded) esclusi\nIn chat: \(guidance)")
+            projectDetails.stringValue = L("\(project.id) · File copiati: \(project.files) · File esclusi: \(project.excluded)\nIn chat: \(guidance)")
             if let selected = project.selectedData {
                 dataDetails.stringValue = selected.summary + L("\nOriginale preservato; le migrazioni conservano la versione precedente della copia.")
             } else { dataDetails.stringValue = L("Nessuna copia SQLite selezionata. Arresta l’anteprima prima di copiare un database chiuso.") }
@@ -394,7 +397,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             if (200...201).contains(code), let project = Project(value) {
                 var list = self.projects.filter { $0.id != project.id }; list.append(project)
                 self.replaceProjects(list, selectedID: project.id)
-                self.status.stringValue = L("Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato.")
+                self.status.stringValue = L("Copia pronta. File copiati: \(project.files). File esclusi: \(project.excluded). Originale preservato.")
                 let (summary, full) = self.leftOutText(project.leftOut)
                 if !summary.isEmpty { self.status.stringValue += " " + L("Lasciati fuori: \(summary).") }
                 // Every path by name, for the person who wants the whole list.
@@ -418,7 +421,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             guard let paths = groups[reason], !paths.isEmpty else { continue }
             let label = leftOutReason(reason)
             let first = paths.prefix(5).joined(separator: ", ")
-            short.append(label + ": " + first + (paths.count > 5 ? " " + L("e altri \(paths.count - 5)") : ""))
+            short.append(label + ": " + first + (paths.count == 6 ? " " + L("e un altro") : paths.count > 6 ? " " + L("e altri \(paths.count - 5)") : ""))
             long.append(label + ":\n" + paths.map { "  " + $0 }.joined(separator: "\n"))
         }
         return (short.joined(separator: "; "), long.joined(separator: "\n"))
@@ -1020,7 +1023,12 @@ final class WebConsoleView: NSView {
     private func render() {
         let errors = entries.filter { $0.level == "error" }.count
         let warnings = entries.filter { $0.level == "warn" }.count
-        counts.stringValue = entries.isEmpty ? L("nessun messaggio") : L("\(errors) errori · \(warnings) avvisi · \(entries.count) righe")
+        let countsText = [
+            errors == 1 ? L("1 errore") : L("\(errors) errori"),
+            warnings == 1 ? L("1 avviso") : L("\(warnings) avvisi"),
+            entries.count == 1 ? L("1 riga") : L("\(entries.count) righe"),
+        ]
+        counts.stringValue = entries.isEmpty ? L("nessun messaggio") : countsText.joined(separator: " · ")
         let output = NSMutableAttributedString()
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         for entry in entries {

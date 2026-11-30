@@ -44,7 +44,7 @@ enum WebConsoleCheck {
             expect(lines.contains(expected), "\(expected) in \(lines)")
         }
         expect(lines.contains { $0.hasPrefix("errore") && $0.contains("sei") }, "an uncaught error: \(lines)")
-        expect(console.counts.stringValue.hasPrefix("3 errori · 1 avvisi"), console.counts.stringValue)
+        expect(console.counts.stringValue.hasPrefix("3 errori · 1 avviso"), console.counts.stringValue)
         expect(console.text.string.contains("[avviso] tre"), console.text.string)
 
         // Bounded: the newest lines stay.

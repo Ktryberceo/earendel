@@ -1123,6 +1123,7 @@ final class SessionTabView: NSView {
 
     /// The dot's or the icon's width, for the bar's title-fitted widths.
     let markWidth: CGFloat
+    private(set) lazy var fullTitleWidth = ceil(title.intrinsicContentSize.width)
 
     init(title text: String, state: String, symbol: String? = nil) {
         markWidth = symbol == nil ? 6 : 14
@@ -1143,7 +1144,7 @@ final class SessionTabView: NSView {
         close.isBordered = false
         close.imagePosition = .imageOnly
         close.contentTintColor = SidebarPalette.quiet
-        close.toolTip = L("Chiudi la tab (⌘W)")
+        close.toolTip = L("Chiudi la tab")
         close.target = self
         close.action = #selector(closePressed(_:))
         // A section's icon stands where a session's state dot does.
@@ -1248,6 +1249,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
         var closable = true
         /// An SF Symbol in place of the state dot (the side panel's sections).
         var symbol: String? = nil
+        var compactTitle: String? = nil
     }
 
     var onSelect: ((Int) -> Void)?
@@ -1262,6 +1264,9 @@ final class SessionTabsBar: NSView, TitlebarControl {
     static let minTab: CGFloat = 84
     var maxTab = SessionTabsBar.maxTab
     var minTab = SessionTabsBar.minTab
+    var closeShortcut = "" {
+        didSet { tabViews.forEach { $0.close.toolTip = shortcutHelp(L("Chiudi la tab"), closeShortcut) } }
+    }
     /// Each tab as wide as its title (within min and max) instead of an equal share: the terminal's
     /// tabs, whose titles differ ("Comandi di Arc", "zsh 1").
     var fitsTitles = false
@@ -1276,7 +1281,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
         newTab.isBordered = false
         newTab.imagePosition = .imageOnly
         newTab.contentTintColor = SidebarPalette.quiet
-        newTab.toolTip = L("Nuova sessione (⌘N)")
+        newTab.toolTip = L("Nuova sessione")
         newTab.target = self
         newTab.action = #selector(newPressed(_:))
         addSubview(newTab)
@@ -1294,6 +1299,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
             tabViews = tabs.enumerated().map { index, tab in
                 let view = SessionTabView(title: tab.title, state: tab.state, symbol: tab.symbol)
                 view.closable = tab.closable
+                view.close.toolTip = shortcutHelp(L("Chiudi la tab"), closeShortcut)
                 view.translatesAutoresizingMaskIntoConstraints = true
                 view.onSelect = { [weak self] in self?.onSelect?(index) }
                 view.onClose = { [weak self] in self?.onClose?(index) }
@@ -1338,6 +1344,16 @@ final class SessionTabsBar: NSView, TitlebarControl {
             let width = min(maxTab, max(minTab, room / CGFloat(tabViews.count)))
             return Array(repeating: width, count: tabViews.count)
         }
+        // Panel section names are fixed UI labels. Slide whole tabs instead of squeezing
+        // every label to an ellipsis. Use the shorter activity label only in a narrow strip.
+        if shown.tabs.allSatisfy({ $0.symbol != nil }) {
+            return zip(shown.tabs, tabViews).map { tab, view in
+                let padding = 10 + view.markWidth + 7 + 4 + 16 + 6
+                let text = view.fullTitleWidth + padding > room ? tab.compactTitle ?? tab.title : tab.title
+                if view.title.stringValue != text { view.title.stringValue = text }
+                return min(max(0, room), max(minTab, ceil(view.title.intrinsicContentSize.width) + padding))
+            }
+        }
         // Dot, gaps and the close button around the title (SessionTabView's layout).
         let wanted = tabViews.map { min(maxTab, max(minTab, ceil($0.title.intrinsicContentSize.width) + 10 + $0.markWidth + 7 + 4 + 16 + 6)) }
         let total = wanted.reduce(0, +)
@@ -1361,6 +1377,7 @@ final class PanelToggleButton: NSButton, TitlebarControl {
     enum Kind { case sessions, bottom, panel }
 
     let kind: Kind
+    var shortcut: String { didSet { describe() } }
     var shown = false { didSet { describe() } }
 
     static func symbol(_ kind: Kind) -> String {
@@ -1373,6 +1390,11 @@ final class PanelToggleButton: NSButton, TitlebarControl {
 
     init(_ kind: Kind) {
         self.kind = kind
+        switch kind {
+        case .sessions: shortcut = "⌃⌘S"
+        case .bottom: shortcut = "⌃⌘T"
+        case .panel: shortcut = "⌥⌘B"
+        }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         image = NSImage(systemSymbolName: Self.symbol(kind), accessibilityDescription: nil)
@@ -1387,16 +1409,16 @@ final class PanelToggleButton: NSButton, TitlebarControl {
 
     static func title(shown: Bool) -> String { shown ? L("Nascondi il pannello laterale") : L("Mostra il pannello laterale") }
 
-    static func bottomTitle(shown: Bool) -> String { shown ? L("Nascondi il pannello in basso") : L("Mostra il pannello in basso") }
+    static func bottomTitle(shown: Bool) -> String { shown ? L("Nascondi il terminale") : L("Mostra il terminale") }
 
     private func describe() {
-        let title: String, keys: String
+        let title: String
         switch kind {
-        case .sessions: (title, keys) = (SidebarToggleButton.title(shown: shown), "⌃⌘S")
-        case .bottom: (title, keys) = (Self.bottomTitle(shown: shown), "⌃⌘T")
-        case .panel: (title, keys) = (Self.title(shown: shown), "⌥⌘B")
+        case .sessions: title = SidebarToggleButton.title(shown: shown)
+        case .bottom: title = Self.bottomTitle(shown: shown)
+        case .panel: title = Self.title(shown: shown)
         }
-        toolTip = "\(title) (\(keys))"
+        toolTip = shortcutHelp(title, shortcut)
         setAccessibilityLabel(title)
         contentTintColor = shown ? EarendelPalette.accent : SidebarPalette.quiet
     }

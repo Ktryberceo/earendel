@@ -20,11 +20,14 @@ enum L10nCheck {
         let name = "Blender"
         let count = 3
 
+        expect(L10n.size(1) == "1 byte", "singular byte in both languages")
+        expect(L10n.size(2) == (english ? "2 bytes" : "2 byte"), "multiple bytes")
+
         // Representative texts: a menu, a button, a sentence with a value, a context, a plural.
         if english {
             expect(L("Impostazioni") == "Settings", "Settings: \(L("Impostazioni"))")
             expect(L("Chiudi") == "Close", "Close")
-            expect(L("Nuova sessione (⌘N)") == "New session (⌘N)", "New session")
+            expect(L("Nuova sessione") == "New session", "New session")
             expect(L("Scollegare \(name)?") == "Disconnect Blender?", "a value: \(L("Scollegare \(name)?"))")
             expect(L("\(count) trovati.") == "3 found.", "a number")
             expect(L("Annulla") == "Cancel" && L("Annulla", context: "undo") == "Undo", "Annulla in two meanings")

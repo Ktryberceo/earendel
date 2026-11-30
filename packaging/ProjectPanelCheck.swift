@@ -34,6 +34,12 @@ enum ProjectPanelCheck {
         }
         tree(folder)
         editorRules(folder)
+        let previousLanguage = L10n.language
+        for language in ["it", "en"] {
+            L10n.language = language
+            narrowEditor(folder)
+        }
+        L10n.language = previousLanguage
         editorPage(folder)
         tabDot()
         editorPanel(folder)
@@ -458,6 +464,28 @@ enum ProjectPanelCheck {
                "a deleted edited file is recreated with its line endings")
         try? manager.removeItem(at: inside)
         expect(editor.checkDisk() == .gone && editor.file == nil, "the file is gone: the editor closes it")
+    }
+
+    static func narrowEditor(_ folder: URL) {
+        let width: CGFloat = 120 // The Files split can leave the editor this narrow.
+        let frame = NSRect(x: 0, y: 0, width: width, height: 300)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let view = CodeEditorView(frame: frame)
+        window.contentView = view
+        view.editor.open(folder.appendingPathComponent("a-very-long-file-name.txt"), project: folder, text: "hello", ends: .lf)
+        view.editor.arcWorking = true
+        view.describe()
+        view.layoutSubtreeIfNeeded()
+        let status = view.status
+        let needed = status.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: status.bounds.width, height: 300))
+        expect(status.bounds.width >= 1 && status.bounds.height >= needed.height - 1 &&
+               (status.bounds.width >= status.intrinsicContentSize.width - 1 || status.cell!.wraps),
+               "\(L10n.language): editor status clipped at \(width) pt: \(status.frame), needs \(needed)")
+        for button in [view.saveButton, view.wrapButton] {
+            expect(!button.isHiddenOrHasHiddenAncestor && view.bounds.contains(button.convert(button.bounds, to: view))
+                   && button.frame.width >= button.intrinsicContentSize.width - 1, "\(L10n.language): editor button clipped")
+        }
+        withExtendedLifetime(window) {}
     }
 
     /// The real page (code-editor.js in a WKWebView): line numbers for every line, colours on the

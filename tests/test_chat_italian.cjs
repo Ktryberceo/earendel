@@ -32,6 +32,7 @@ test('the + menu and the chat chrome read in Italian', () => {
   assert.equal(it.say('Attach Notes'), 'Allega note');
   assert.equal(it.say('  Tool Permissions '), '  Permessi degli strumenti ');
   assert.equal(it.say('Delete Piano.md'), 'Elimina Piano.md');
+  assert.equal(it.say('Deleted 1 of 5 items'), 'Eliminato 1 elemento su 5');
   assert.equal(it.say('Deleted 2 of 5 items'), 'Eliminati 2 elementi su 5');
   assert.equal(it.say('Attach Files'), null, 'strings Open WebUI already translates are left to it');
   assert.equal(it.say('Nuova chat'), 'Nuova sessione', 'the header says session, like the sidebar');

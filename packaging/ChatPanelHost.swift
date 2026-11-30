@@ -124,7 +124,7 @@ final class ChatPanelHost: NSView {
         rule.boxType = .separator
         strip.fitsTitles = true
         strip.minTab = 64
-        strip.maxTab = 170
+        strip.maxTab = 220
         strip.setAccessibilityLabel(L("Sezioni del pannello"))
         strip.newTab.toolTip = L("Apri una sezione")
         strip.newTab.setAccessibilityLabel(L("Apri una sezione"))
@@ -190,7 +190,7 @@ final class ChatPanelHost: NSView {
     }
 
     private func render() {
-        let shown = tabs.open.map { SessionTabsBar.Tab(title: $0.title + (unsaved.contains($0) ? " ●" : ""), state: "idle", symbol: $0.symbol) }
+        let shown = tabs.open.map { SessionTabsBar.Tab(title: $0.title + (unsaved.contains($0) ? " ●" : ""), state: "idle", symbol: $0.symbol, compactTitle: $0 == .activity ? L("Attività") : nil) }
         strip.show(shown, active: tabs.selected.flatMap { tabs.open.firstIndex(of: $0) } ?? -1)
         for view in strip.tabViews {
             view.close.toolTip = L("Chiudi la sezione")

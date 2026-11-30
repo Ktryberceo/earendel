@@ -3,6 +3,7 @@
 the localisation; without the language file the lines stay Italian, as the host's do (earendel_i18n).
 No app, no model, no network."""
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ import context_budget as cb  # noqa: E402
 import earendel_tabular as tab  # noqa: E402
 import file_contract  # noqa: E402
 import frontend_prototype  # noqa: E402
+import see_image_filter as vision  # noqa: E402
 
 ITALIAN = ('Ho ', 'Cerco', 'Leggo', 'Sto ', 'Non ', 'Ricordo', "L'ho", 'Questa', 'Questo', 'Per ', 'Esportazione',
            'Prototipo', 'Attenzione', 'Query su')
@@ -58,6 +60,17 @@ def lines():
 
 
 class PluginLanguage(unittest.TestCase):
+    def test_every_plugin_template_preserves_its_fields_in_both_languages(self):
+        fields = re.compile(r'\{\w*\}')
+        for language in ('it', 'en'):
+            with Language(language):
+                for plugin in (cb, tab, vision):
+                    for key, translation in plugin.ENGLISH.items():
+                        with self.subTest(plugin=plugin.__name__, key=key, language=language):
+                            self.assertEqual(plugin.say(key), translation if language == 'en' else key)
+                            self.assertTrue(translation.strip())
+                            self.assertEqual(sorted(fields.findall(key)), sorted(fields.findall(translation)))
+
     def test_in_english_no_line_is_italian(self):
         with Language('en'):
             said = lines()

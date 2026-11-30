@@ -591,7 +591,8 @@ final class TerminalPageView: NSView {
         let steps = activitySteps(job, output: output)
         let shownSteps = embedded ? steps.suffix(8) : steps[...]
         if steps.count > shownSteps.count {
-            views.append(quiet(L("\(steps.count - shownSteps.count) passi prima di questi"), size: 11))
+            let earlier = steps.count - shownSteps.count
+            views.append(quiet(earlier == 1 ? L("1 passo prima di questi") : L("\(earlier) passi prima di questi"), size: 11))
         }
         for step in shownSteps { views += stepViews(step) }
         if state == .running, let now = runningNow(job, trees: trees) {

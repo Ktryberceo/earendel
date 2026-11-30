@@ -862,7 +862,7 @@ pub static EN: &[(&str, &str)] = &[
      "During a job it asks you to choose between two or three options when only you can decide."),
     ("Piano dei passi", "Plan of steps"),
     ("Tiene aggiornata la lista dei passi del lavoro.",
-     "Keeps the list of the work's steps up to date."),
+     "Keeps the list of job steps up to date."),
     ("Sotto-agenti", "Subagents"),
     ("Affida a un agente separato una parte del lavoro da esplorare o provare.",
      "Hands a separate agent part of the work to explore or try."),
