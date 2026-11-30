@@ -22,6 +22,13 @@ pub trait CommandWorkspace {
     fn root(&self) -> Result<PathBuf, ChatError>;
     /// `await workspace.run_command(argv, cancel_event=…, timeout=…, cwd=…, file_limit=…)`.
     fn run_command(&self, argv: &[String], cancel: Option<&Self::Cancel>, timeout: f64, cwd: &str, file_limit: u64) -> Result<Value, ChatError>;
+    /// Install one Python package for this chat's commands (`build/venv`, which `python3` then runs
+    /// in): the workspace's own `install_package`. A workspace that cannot says so.
+    fn install(&self, package: &str, cancel: Option<&Self::Cancel>, timeout: f64) -> Result<Value, ChatError> {
+        let _ = (cancel, timeout);
+        Ok(json!({"ok": false, "reason": "install_unavailable", "package": package,
+                  "detail": "packages cannot be installed for this chat's commands"}))
+    }
 }
 
 /// The host's workspace (S2). Its `run_command` needs `&mut`, so it sits behind a lock.
@@ -42,6 +49,15 @@ impl CommandWorkspace for std::sync::Mutex<earendel_sandbox::Workspace> {
                 earendel_sandbox::workspace::Error::Os(errno) => ChatError::Os(format!("[Errno {errno}]")),
                 other => ChatError::Value(other.to_string()),
             })
+    }
+
+    /// `install_package(name, "pip")`: the venv in build/ and pip, as a job installs a package.
+    fn install(&self, package: &str, cancel: Option<&Self::Cancel>, timeout: f64) -> Result<Value, ChatError> {
+        let mut workspace = self.lock().unwrap_or_else(|e| e.into_inner());
+        workspace.install_offline(package, "pip", cancel, timeout).map_err(|error| match error {
+            earendel_sandbox::workspace::Error::Os(errno) => ChatError::Os(format!("[Errno {errno}]")),
+            other => ChatError::Value(other.to_string()),
+        })
     }
 }
 
@@ -339,6 +355,11 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
     /// on out/ itself, and must be a regular file with one link and within the size limit.
     pub fn read_outputs(&self, limits: Limits) -> Result<Vec<(String, Vec<u8>)>, ChatError> {
         read_outputs(&self.outputs, limits)
+    }
+
+    /// Install `package` for this chat's commands ([`CommandWorkspace::install`]).
+    pub fn install(&self, package: &str, cancel: Option<&W::Cancel>, timeout: f64) -> Result<Value, ChatError> {
+        self.workspace.install(package, cancel, timeout)
     }
 
     /// `await sandbox.run(command, cancel_event, timeout)`.
