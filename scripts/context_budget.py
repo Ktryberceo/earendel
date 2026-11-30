@@ -287,12 +287,13 @@ def asks_whole_document(question):
     return isinstance(question, str) and bool(WHOLE_DOCUMENT.search(question))
 
 
-def fits_whole(content, model=None):
-    """Whether the whole text fits half of the model's prompt (about three bytes a token)."""
-    return len(content.encode("utf-8")) // 3 <= prompt_budget(model) // 2
+def fits_whole(content, model=None, count=1):
+    """Whether the text fits half the prompt at the same UTF-8 bound used for messages."""
+    share = prompt_budget(model) // (2 * count)
+    return len(content) <= share and estimate_text(content) <= share
 
 
-async def choose_file_context(body, lookup=None, question=None, tables=None, user=None):
+async def choose_file_context(body, lookup=None, question=None, tables=None, user=None, deferred_sizes=None):
     """Each attached file as the answer should read it: {'reading': still being indexed, answered from
     its first pages; 'partial': a question about the whole document answered from its pieces}. The
     figures of each attached table (earendel_tabular.figures) are added to `tables` when given."""
@@ -308,6 +309,8 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
             if isinstance(item, dict) and item.get("type") == "file":
                 file_id = item.get("id")
                 attachments.setdefault(file_id if isinstance(file_id, str) else None, []).append((group, index))
+    count = max(1, len(attachments))
+    share = prompt_budget(model) // (2 * count)
     for file_id, positions in attachments.items():
         record = await lookup(file_id) if file_id else None
         cards = {}
@@ -318,7 +321,7 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
             content = record.get("content", "") if isinstance(record, dict) else None
             original = record.get("original") if isinstance(record, dict) else None
             name = item.get("name") or (record.get("name") if isinstance(record, dict) else "") or ""
-            small = isinstance(original, str) and len(original) <= SMALL_FILE_CHARS
+            small = isinstance(original, str) and len(original) <= SMALL_FILE_CHARS and estimate_text(original) <= share
             if earendel_tabular is not None and earendel_tabular.is_table_name(name) and not small \
                     and isinstance(record, dict) and record.get("path"):
                 # A table of any size: the host's card (columns, types, ranges, first rows) and
@@ -355,23 +358,36 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
                 # whole (live final28f: 361,605 characters, 177,615 tokens). A small table whole; a
                 # larger one its first rows, with the exact figures and search_document for the rest.
                 # Full context: Open WebUI asks the model for search queries unless every file is.
-                text = original if len(original) <= SMALL_FILE_CHARS else earendel_tabular.sample(original, TABLE_SAMPLE_CHARS)
+                text = original if small else earendel_tabular.sample(original, TABLE_SAMPLE_CHARS)
+                text = text.encode("utf-8")[:share].decode("utf-8", "ignore")
                 group[index] = {"type": "text", "name": item.get("name") or "tabella", "content": text, "context": "full",
                                 FILE_ID_KEY: item.get("id")}
                 continue
             # Open WebUI stores the text before it indexes it (live final27y: 47 s to 14 minutes for
             # a 118.5 KB text), and a text that fits needs no index: whole whatever the status.
-            if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed" \
-                    or (len(content) <= WHOLE_FILE_CHARS and fits_whole(content, model)) \
-                    or (whole and fits_whole(content, model)):
+            fits = content is not None and fits_whole(content, model, count)
+            if content is None or (fits and (len(content) <= WHOLE_FILE_CHARS or whole or record.get("status") == "failed")):
                 item["context"] = "full"
+                if deferred_sizes is not None and content is not None:
+                    deferred_sizes[file_id] = estimate_text(content)
             elif record.get("status") == "completed":
                 item.pop("context", None)
                 found["partial"] = True
             else:
                 name = item.get("name") or "documento"
-                group[index] = {"type": "text", "name": name, "content": content[:FIRST_PAGES_CHARS]}
-                found["reading"] = True
+                piece = content[:FIRST_PAGES_CHARS].encode("utf-8")[:share].decode("utf-8", "ignore")
+                group[index] = {"type": "text", "name": name, "content": piece}
+                if record.get("status") == "failed":
+                    found["partial"] = True
+                else:
+                    found["reading"] = True
+        # Open WebUI adds top-level text after the filter. A copy in a message is
+        # already charged by estimate_messages; a top-level-only piece needs its own charge.
+        if deferred_sizes is not None:
+            texts = [group[index] for group, index in positions if group[index].get("type") == "text"]
+            message_groups = [m["files"] for m in body.get("messages", []) if isinstance(m, dict) and isinstance(m.get("files"), list)]
+            if texts and not any(group is items for group, _ in positions for items in message_groups):
+                deferred_sizes[file_id] = max(estimate_text(item.get("content")) for item in texts)
     return found
 
 
@@ -1203,7 +1219,8 @@ class Filter:
             add_system_note(body, say(NO_TOOLS_NOTE))
         question = next((_text_of(m.get("content")) for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"), "")
         tables = []
-        found = await choose_file_context(body, question=question, tables=tables, user=__user__)
+        deferred_sizes = {}
+        found = await choose_file_context(body, question=question, tables=tables, user=__user__, deferred_sizes=deferred_sizes)
         arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None, model_record=__model__)
         remind_personality(body)
         if not (contract and contract.get('skill_id')):
@@ -1245,6 +1262,7 @@ class Filter:
         messages = body['messages']
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))
+        extra += sum(deferred_sizes.values())
         budget = prompt_budget(body.get("model"))
         fitted, action = fit_messages(messages, extra, budget)
         if action != "ok":
