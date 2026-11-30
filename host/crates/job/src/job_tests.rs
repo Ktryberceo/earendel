@@ -5926,6 +5926,7 @@ fn quiet_turns_that_deliver_nothing_leave_the_job_going() {
     let _ = block(job.run_tool_loop(&h));
     let quiet: Vec<Value> = job.history().iter().filter(|r| r["phase"] == "checks_passed_quiet").map(|r| r["step"].clone()).collect();
     assert_eq!(quiet, vec![json!(7), json!(11)], "counted again after the empty delivery: {quiet:?}");
+    assert!(!py::truthy(&job.st().tl.finish_summary), "no host sentence kept from a delivery that did not happen");
     assert_eq!(chat.seen.lock().unwrap().len(), 12, "the job went on to its turn limit");
 }
 

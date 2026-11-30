@@ -5500,10 +5500,12 @@ impl Job {
         self.tl(|t| t.limit_reached = Some(limit.to_string()));
         // Arc did not call finish: the answer still says what was made, from what the host knows (live
         // 2026-11-30, E1: a quiet delivery had no «What I did» at all).
+        let mut host_made = false;
         if !py::truthy(&self.st().tl.finish_summary) {
             let made = self.made_sentence();
             if !made.is_empty() {
                 self.tl(|t| t.finish_summary = s(&made));
+                host_made = true;
             }
         }
         let (result, final_) = match self.finish(h, &s("The turns ran out; the host verifies the current source."), turn).await {
@@ -5525,6 +5527,10 @@ impl Job {
             py::set(&mut row, "stage", stage);
         }
         self.history_push(row);
+        // Nothing delivered and the job goes on: the sentence would miss what comes next.
+        if host_made && final_.is_none() {
+            self.tl(|t| t.finish_summary = Value::Null);
+        }
         Ok(final_)
     }
 
