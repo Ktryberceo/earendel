@@ -435,7 +435,7 @@ pub fn this_mac() -> Probe {
     let ollama = config.as_ref().map(|c| c.ollama_url.clone()).unwrap_or_else(earendel_address::url);
     let models = ollama_models(&ollama);
     let engine = engine_downloads(&ollama);
-    let one_model = ollama_ps(&ollama).is_some_and(|ps| crate::chat_agent::one_model_in_ps(&ps));
+    let one_model = ollama_tags(&ollama).is_some_and(|ps| crate::chat_agent::one_model_in_ps(&ps));
     let program_home = home.clone();
     Probe {
         program: Box::new(move |name| find_program(&program_home, name)),
