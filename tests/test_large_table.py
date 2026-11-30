@@ -18,7 +18,7 @@ import io
 import json
 import random
 import sys
-import time
+from unittest.mock import patch
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -85,15 +85,31 @@ class LargeTableInChat(unittest.TestCase):
                 'messages': [{'role': 'user', 'content': self.QUESTION}]}
         body['metadata']['files'] = body['files']
         tables = []
-        started = time.monotonic()
-        found = asyncio.run(cb.choose_file_context(body, lookup, self.QUESTION, tables))
-        return body, tables, found, time.monotonic() - started
+        # Count full traversals of the parsed rows during ingestion, excluding fixture setup.
+        parse = tabular.parse
+        passes = 0
+
+        class Rows(list):
+            def __iter__(self):
+                nonlocal passes
+                passes += 1
+                return super().__iter__()
+
+        def counted_parse(*args, **kwargs):
+            table = parse(*args, **kwargs)
+            table['rows'] = Rows(table['rows'])
+            return table
+
+        with patch.object(tabular, 'parse', side_effect=counted_parse) as parsed:
+            found = asyncio.run(cb.choose_file_context(body, lookup, self.QUESTION, tables))
+        self.assertLessEqual(parsed.call_count, 2, 'one parse for the figures and at most one for the sample')
+        return body, tables, found, passes
 
     def test_the_live_shape_goes_as_a_sample_with_the_figures_not_whole(self):
         text = receivables()
         self.assertGreater(len(text.encode('utf-8')), 150_000)
         self.assertGreater(len(stored(text)), cb.WHOLE_FILE_CHARS, 'the stored text is the one that went whole live')
-        body, tables, found, elapsed = self.inlet(text)
+        body, tables, found, passes = self.inlet(text)
         item = body['files'][0]
         self.assertEqual(item['type'], 'text', 'never the file item: Open WebUI would put its whole text in the prompt')
         self.assertEqual(item.get('context'), 'full')
@@ -105,7 +121,7 @@ class LargeTableInChat(unittest.TestCase):
         self.assertEqual(len(tables), 1)
         self.assertEqual(tables[0]['rows'], 874)
         self.assertFalse(found['reading'] or found['partial'])
-        self.assertLess(elapsed, 3.0)
+        self.assert_linear_passes(tables[0], passes)
 
     def test_the_figures_note_points_to_exact_filters_for_what_it_does_not_list(self):
         _, tables, _, _ = self.inlet(receivables())
@@ -115,12 +131,19 @@ class LargeTableInChat(unittest.TestCase):
         total = expected(receivables(), lambda r: True)
         self.assertIn(f'Da incassare {format(total, "f")}', note)
 
+    def assert_linear_passes(self, table, passes):
+        # Totals scan each column, candidate grouping keys scan each nonnumeric column,
+        # and each grouping partitions all rows once regardless of its number of buckets.
+        columns = len(table['columns'])
+        self.assertLessEqual(passes, columns + columns - len(table['totals']) + len(table['groups']))
+
     def test_a_few_megabytes_stay_fast(self):
         text = receivables(rows=15_000, seed=3)
         self.assertGreater(len(text.encode('utf-8')), 3_000_000)
-        _, tables, _, elapsed = self.inlet(text)
+        body, tables, _, passes = self.inlet(text)
         self.assertEqual(tables[0]['rows'], 15_000)
-        self.assertLess(elapsed, 10.0, f'{elapsed:.1f} s')
+        self.assert_linear_passes(tables[0], passes)
+        self.assertLessEqual(len(body['files'][0]['content']), cb.TABLE_SAMPLE_CHARS + 600)
 
     def test_a_small_table_still_goes_whole(self):
         text = receivables(rows=40)

@@ -1432,6 +1432,11 @@ pub async fn serve(host: Arc<Host>, address: (&str, u16)) -> Result<(), String> 
         *lock(&host.routes_file) = Some(path);
     }
     let listener = bind(address).await?;
+    // Isolated callers requesting an ephemeral port need the address the kernel chose.
+    if address.1 == 0 {
+        let local = listener.local_addr().map_err(|error| error.to_string())?;
+        println!("listening {}", local.port());
+    }
     host.record(&step_line(0, "ascolto"));
     let mut runtime = vec![("event".to_string(), crate::resident_model::io::value_to_val(&json!("runtime"))), ("session_id".to_string(), crate::resident_model::io::value_to_val(&json!(host.diagnostics.session)))];
     runtime.extend(host.diagnostics.identifiers());

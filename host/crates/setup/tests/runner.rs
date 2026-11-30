@@ -88,10 +88,18 @@ fn the_docker_chats_line_reaches_the_window_as_it_is() {
 fn an_exited_setup_script_does_not_wait_for_a_descendants_pipe() {
     let dir = scratch("runner-inherited-output");
     let script = dir.join("setup.sh");
-    std::fs::write(&script, "sleep 4 &\nprintf 'last detail'\nexit 9\n").unwrap();
-    let start = Instant::now();
-    let out = runner(&dir, &script).output().unwrap();
-    assert!(start.elapsed() < Duration::from_secs(3), "waited for a descendant after setup exited");
+    // The descendant holds the pipe until the test releases it, so waiting for EOF is observable.
+    std::fs::write(&script, "(while [ ! -f \"$HOME/release\" ]; do sleep 0.1; done) &\nprintf 'last detail'\nexit 9\n").unwrap();
+    let mut child = runner(&dir, &script).stdout(Stdio::piped()).spawn().unwrap();
+    let limit = Duration::from_secs(120);
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() && started.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let exited = child.try_wait().unwrap().is_some();
+    std::fs::write(dir.join("release"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(exited, "runner waited {limit:?} for a descendant after setup exited");
     assert_eq!(out.status.code(), Some(9));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("last detail") && text.contains("EARENDEL_DIAGNOSTIC"), "{text}");
@@ -101,14 +109,14 @@ fn an_exited_setup_script_does_not_wait_for_a_descendants_pipe() {
 fn a_silent_setup_can_still_be_cancelled_after_its_output_closes() {
     let dir = scratch("runner-closed-output");
     let script = dir.join("setup.sh");
-    std::fs::write(&script, "exec >/dev/null 2>&1\ntouch \"$HOME/ready\"\nsleep 4\n").unwrap();
+    std::fs::write(&script, "exec >/dev/null 2>&1\ntouch \"$HOME/ready\"\nexec sleep 300\n").unwrap();
     let mut child = runner(&dir, &script).stdout(Stdio::null()).spawn().unwrap();
+    let limit = Duration::from_secs(120);
     let start = Instant::now();
-    while !dir.join("ready").exists() && start.elapsed() < Duration::from_secs(3) {
+    while !dir.join("ready").exists() && start.elapsed() < limit {
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(dir.join("ready").exists());
+    assert!(dir.join("ready").exists(), "setup did not close its output within {limit:?}");
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
     assert_eq!(child.wait().unwrap().code(), Some(130));
-    assert!(start.elapsed() < Duration::from_secs(3));
 }

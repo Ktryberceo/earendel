@@ -404,12 +404,12 @@ def d011(ctx):
 # The Earendel menu entries (SettingsSections.swift settingsMenuEntries).
 d012 = menu_entry("Lingua", ["Generale", "Lingua"])
 d013 = menu_entry("Copia di sicurezza", ["Memoria e copia", "Copia di sicurezza"])
-d014 = menu_entry("Modelli di Arc…", ["Fornitori", "Arc"], gone="Scarica Arc Heavy…",
-                  change=("«Scarica Arc Heavy…» is gone; «Modelli di Arc…» opens Fornitori › Arc", "SettingsSections.swift", "L(\"Modelli di Arc…\"), english"))
+d014 = menu_entry("Modelli di Arc…", ["Modelli", "Sul Mac"], gone="Scarica Arc Heavy…",
+                  change=("«Scarica Arc Heavy…» is gone; «Modelli di Arc…» opens Modelli › Sul Mac", "SettingsSections.swift", "L(\"Modelli di Arc…\"), section: .models, pane: 0"))
 d015 = menu_entry("Esporta diagnostica runtime (24 ore)…", ["Diagnostica", "Diagnostica runtime"])
 d016 = menu_entry("Verifica Earendel…", ["Diagnostica", "Verifica"])
-d017 = menu_entry("Modelli cloud…", ["Fornitori", "Chiavi API"],
-                  change=("opens Fornitori › Chiavi API, not Modelli › Nel cloud", "SettingsSections.swift", "L(\"Modelli cloud…\"), english"))
+d017 = menu_entry("Modelli cloud…", ["Fornitori"],
+                  change=("opens the Fornitori page", "SettingsSections.swift", "L(\"Modelli cloud…\"), section: .providers, pane: 0"))
 d018 = menu_entry("Progetti locali…", ["Progetti"])
 d019 = menu_entry("App collegate…", ["Connessioni", "App collegate"])
 d020 = menu_entry("Sviluppo con un piano per giro…", ["Avanzate", "Motore dei progetti"])

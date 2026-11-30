@@ -276,9 +276,21 @@ class HostSelection(unittest.TestCase):
 
     def test_a_host_that_cannot_start_is_a_failure_naming_its_log(self):
         (self.scripts / 'die-on-start').write_text('')
-        started = time.monotonic()
+        # Record retry sleeps made after the child is gone. One can race its exit.
+        pauses = self.tmp / 'waited-after-exit'
+        sleep_probe = f'''sleep() {{
+          local pid
+          pid="$(cat "$SUPPORT/task-loop.pid" 2>/dev/null || true)"
+          if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+            echo waited >> "{pauses}"
+            return
+          fi
+          command sleep "$@"
+        }}
+'''
+        self.harness.write_text(sleep_probe + self.harness.read_text())
         result = self.run_setup(code=1)
-        self.assertLess(time.monotonic() - started, 20, 'a host that exited is not waited for')
+        self.assertLessEqual(len(pauses.read_text().splitlines()) if pauses.exists() else 0, 1)
         [failed] = [row for row in result.stderr.splitlines() if row.startswith('EARENDEL_FAILURE\t')]
         self.assertEqual(failed, 'EARENDEL_FAILURE\tIl servizio locale di Earendel non è partito. Il registro è in '
                                  'Application Support/Earendel/task-loop.log. Per riprovare, avvia di nuovo Earendel.')
@@ -633,13 +645,11 @@ class ChatPortTaken(unittest.TestCase):
         self.addCleanup(server.shutdown)
         script = '\n'.join(['set -euo pipefail', f'CHAT_URL=http://127.0.0.1:{server.server_address[1]}',
                              function('note'), function('failure'), function('chat_is_up'),
-                             function('wait_for_chat'), 'wait_for_chat'])
-        started = time.monotonic()
+                             function('wait_for_chat'), 'sleep() { exit 86; }', 'wait_for_chat'])
         result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin'},
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('occupata da com.docker.backend', result.stderr)
-        self.assertLess(time.monotonic() - started, 15)
 
 
 if __name__ == '__main__':

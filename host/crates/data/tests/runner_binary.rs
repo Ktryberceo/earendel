@@ -6,7 +6,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use earendel_data::pyjson::{self, py_eq, Val};
 use earendel_data::{hash, DataStore, Migration};
@@ -193,7 +193,20 @@ fn workspace_test_stop_during_real_runner_reaps_owned_process_group_and_first_re
     let id = data_id(&fx);
     let m = stage(&fx, SLOW_SQL);
     let mut child = command(&m).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    // The first UPDATE creates the SQLite rollback journal before the long-running SELECT.
+    let mut journal = m.database().into_os_string();
+    journal.push("-journal");
+    let limit = Duration::from_secs(120);
+    let started = Instant::now();
+    while !Path::new(&journal).is_file() {
+        assert!(child.try_wait().unwrap().is_none(), "runner exited before its transaction");
+        if started.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("runner did not start its transaction within {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(child.try_wait().unwrap().is_none(), "the runner is still executing SQL");
     child.kill().unwrap();
     let status = child.wait().unwrap();
