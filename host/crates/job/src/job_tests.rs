@@ -554,6 +554,7 @@ fn tool_results(messages: &Value) -> Vec<Value> {
 }
 
 // Keep the job_tests:: test names and their shared in-memory host fixtures.
+include!("tests/file_and_helper_refusals.rs");
 include!("tests/starting_jobs.rs");
 include!("tests/checks_and_recovery.rs");
 include!("tests/web_and_attachments.rs");
