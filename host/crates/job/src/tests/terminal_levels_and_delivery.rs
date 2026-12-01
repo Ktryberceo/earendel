@@ -444,12 +444,15 @@ fn a_change_that_leaves_a_delivered_picture_byte_identical_is_told_so() {
     let rows = ws.list_files().unwrap();
     job.with_state(|st| st.tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect());
     let (refused, _) = block(job.finish(&h, &s("Done."), 1)).unwrap();
-    assert_eq!(refused.expect("no new picture yet")["reason"], json!("media_file_required"));
+    assert_eq!(refused.expect("no new picture yet").to_string(),
+        r#"{"ok":false,"reason":"media_file_required","detail":"The file the person asked for (a picture, a sound, a video, a database, an archive…) was not made in the project folder during this job. Run the script with run_command so it writes the file, then call finish naming it."}"#);
     ws.files.lock().unwrap().insert("qr.png".into(), "\u{89}PNG new".into());
     let (told, _) = block(job.finish(&h, &s("Done: qr.png."), 2)).unwrap();
     let told = told.expect("told once that qr-code.png is as delivered before");
-    assert_eq!(told["reason"], json!("media_unchanged"), "{told}");
-    assert!(py::str_of(&told["detail"]).contains("qr-code.png") && !py::str_of(&told["detail"]).contains("qr.png,"), "{told}");
+    assert_eq!(told.to_string(),
+        r#"{"ok":false,"reason":"media_unchanged","detail":"qr-code.png is byte for byte the same as delivered before this job. If the change asks for it to change, run the script again so it writes it; then call finish. If it stays as it is, the delivery says so."}"#);
+    assert_eq!(job.history().into_iter().find(|row| row["phase"] == "media_unchanged").unwrap().to_string(),
+        r#"{"step":2,"phase":"media_unchanged","files":["qr-code.png"]}"#);
     let (again, _) = block(job.finish(&h, &s("Done: qr.png."), 3)).unwrap();
     assert!(again.as_ref().is_none_or(|r| r["reason"] != json!("media_unchanged")), "once: {again:?}");
     let notes = earendel_i18n::in_english(|| job.delivered_facts(&h)).unwrap()["notes"].clone();

@@ -1,5 +1,32 @@
 use super::*;
-use super::commands::WorkspaceReply;
+use super::commands::{display_text, WorkspaceReply};
+
+/// Window and web observations omit None, false and numeric zero. Empty text
+/// and objects still carry information; empty arrays are omitted only by check_web.
+fn omit_observation_field(value: &Value) -> bool {
+    value.is_null() || value.as_bool() == Some(false) || value.as_f64() == Some(0.0)
+}
+
+/// The native probe sends each color as [hex, percent]. Older adapters could
+/// send another iterable, and their unpacking or formatting errors are visible.
+fn capture_color(pair: &Value) -> JR<String> {
+    let legacy;
+    let items = if let Some(items) = pair.as_array() {
+        items
+    } else {
+        legacy = crate::pyshared::pyv::iter(pair).map_err(JobError::from)?;
+        &legacy
+    };
+    let [color, percent] = items.as_slice() else {
+        let n = items.len();
+        return Err(JobError::value(if n > 2 { "too many values to unpack (expected 2)".to_string() } else { format!("not enough values to unpack (expected 2, got {n})") }));
+    };
+    let percent = match percent.as_f64() {
+        Some(number) => dt::g_format(number),
+        None => dt::format_g(percent)?,
+    };
+    Ok(format!("{} {percent}%", display_text(color)))
+}
 
 impl Job {
     /// A job with a page to open: the request is a frontend, the acceptance contract expects a page,
@@ -49,7 +76,7 @@ impl Job {
             };
             s(&path)
         } else {
-            s(&py::str_of(path))
+            Value::String(display_text(path).into_owned())
         };
         let started = monotonic();
         let print = crate::static_delivery::print_requested(self.inputs.request().unwrap_or(""));
@@ -71,7 +98,7 @@ impl Job {
         feedback["observations"] = json!(crate::static_delivery::page_facts(&result));
         for key in ["reason", "detail", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
             let v = report.field(key);
-            if !(v.is_null() || py::eq(v, &json!(false)) || v.as_array().is_some_and(Vec::is_empty)) {
+            if !(omit_observation_field(v) || v.as_array().is_some_and(Vec::is_empty)) {
                 feedback[key] = v.clone();
             }
         }
@@ -112,7 +139,7 @@ impl Job {
                 if let Some(line) = line.filter(|_| step.flag("ok")) {
                     let action = step.text("action");
                     let how = if action == "wait" { format!("in {} s without input", get(r, "seconds").as_f64().unwrap_or(1.0)) } else { format!("after {action}") };
-                    changes.push(json!(format!("step {}: {line} {how}", py::str_of(get(r, "step")))));
+                    changes.push(json!(format!("step {}: {line} {how}", display_text(get(r, "step")))));
                 }
                 before = after;
             }
@@ -133,12 +160,12 @@ impl Job {
             }
             return Ok(Reason::NotAWindowApp.with_detail("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."));
         }
-        let raw = py::str_of(seconds);
+        let raw = display_text(seconds);
         let seconds = if text::strip(&raw).is_empty() {
-            py::float(6.0)
+            6.0
         } else {
             match parse_float(&raw) {
-                Some(x) => py::float(x),
+                Some(x) => x,
                 None => return Ok(Reason::InvalidSeconds.with_detail("seconds is a number, such as \"6\".")),
             }
         };
@@ -147,11 +174,13 @@ impl Job {
             return Ok(failure);
         }
         let state = self.source_state(h)?;
-        let clean = |v: &Value| s(&py::str_of(v).replace([' ', '#'], ""));
+        let keys = display_text(keys).replace(' ', "");
+        let screen_text = display_text(screen).replace([' ', '#'], "");
+        let after_text = display_text(screen_after).replace([' ', '#'], "");
         let observing = monotonic();
         let result = h
             .workspace
-            .observe_app(seconds, s(&py::str_of(keys).replace(' ', "")), h.cancel.as_value(), clean(screen), clean(screen_after))
+            .observe_app(py::float(seconds), Value::String(keys), h.cancel.as_value(), s(&screen_text), s(&after_text))
             .await?;
         self.spent("observe", observing);
         let report = WorkspaceReply::read(&result);
@@ -162,19 +191,20 @@ impl Job {
             ("frames", json!(frames.len())),
             ("reason", report.field("reason").clone()),
         ]));
-        let written = report.field("working_directory_writes").clone();
-        self.tl(|t| t.working_directory_writes = py::truthy(&written).then(|| (state.clone(), written.clone())));
+        let written = report.field("working_directory_writes");
+        let has_writes = report.flag("working_directory_writes");
+        self.tl(|t| t.working_directory_writes = has_writes.then(|| (state.clone(), written.clone())));
         if report.flag("ok") && !frames.is_empty() {
             self.tl(|t| t.observed_state = Some(state));
         }
         let mut feedback = Value::from_iter([("ok", json!(report.flag("ok"))), ("frames_recorded", json!(frames.len()))]);
-        if py::truthy(&written) {
+        if has_writes {
             feedback["working_directory_writes"] = written.clone();
             feedback["detail"] = s(dt::WORKING_DIRECTORY_NOTE);
         }
         for key in ["reason", "exit_code", "timed_out"] {
             let v = report.field(key);
-            if !(v.is_null() || py::eq(v, &json!(false))) {
+            if !(omit_observation_field(v)) {
                 feedback[key] = v.clone();
             }
         }
@@ -202,29 +232,19 @@ impl Job {
             for c in picked {
                 let t = c.get("t").cloned().unwrap_or(json!(0));
                 let t = dt::py_float(&t)?;
-                let mut colors = Vec::new();
-                for pair in c["colors"].as_array().into_iter().flatten().take(8) {
-                    let items = crate::pyshared::pyv::iter(pair).map_err(JobError::from)?;
-                    if items.len() != 2 {
-                        let n = items.len();
-                        return Err(JobError::value(if n > 2 { "too many values to unpack (expected 2)".to_string() } else { format!("not enough values to unpack (expected 2, got {n})") }));
-                    }
-                    colors.push(format!("{} {}%", py::fstr(&items[0]), dt::format_g(&items[1])?));
-                }
+                let colors = c["colors"].as_array().into_iter().flatten().take(8).map(capture_color).collect::<JR<Vec<_>>>()?;
                 shown_captures.push(Value::from_iter([
                     ("t", py::float(dt::round1(t))),
-                    ("size", Value::String(format!("{}x{}", py::fstr(get(c, "width")), py::fstr(get(c, "height"))))),
+                    ("size", Value::String(format!("{}x{}", display_text(get(c, "width")), display_text(get(c, "height"))))),
                     ("colors", s(&colors.join(", "))),
                 ]));
             }
             feedback["screen_captures"] = Value::Array(shown_captures);
         }
-        let screen_text = py::str_of(screen).replace([' ', '#'], "");
         let shown: Vec<&str> = screen_text.split(',').filter(|c| !c.is_empty()).collect();
         if !shown.is_empty() && report.flag("ok") {
             let mut phases = vec![format!("from the start: exactly {} flat colors #{}", shown.len(), shown.join(", #"))];
             if py::truthy(screen_after) {
-                let after_text = py::str_of(screen_after).replace([' ', '#'], "");
                 let Some((at, after)) = after_text.split_once(':') else {
                     return Err(JobError::value("not enough values to unpack (expected 2, got 1)"));
                 };
@@ -238,5 +258,30 @@ impl Job {
             feedback["stderr"] = s(&tail(&dt::failure_focus(&stderr), 1500));
         }
         Ok(feedback)
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use earendel_core::developer_context::pyobj::PY;
+
+    #[test]
+    fn capture_colors_accept_arrays_and_legacy_pairs_with_the_same_unpack_errors() {
+        assert_eq!(capture_color(&json!(["#fac", 12.5])).unwrap(), "#fac 12.5%");
+        assert_eq!(capture_color(&json!({(PY):"tuple","items":["#000",true]})).unwrap(), "#000 1%");
+        assert_eq!(capture_color(&json!([1])).unwrap_err().message(), "not enough values to unpack (expected 2, got 1)");
+        assert_eq!(capture_color(&json!([1, 2, 3])).unwrap_err().message(), "too many values to unpack (expected 2)");
+        assert!(capture_color(&Value::Null).unwrap_err().is("TypeError"));
+    }
+
+    #[test]
+    fn observation_optional_fields_keep_exits_and_empty_containers_distinct() {
+        for v in [Value::Null, json!(false), json!(0), json!(-0.0)] {
+            assert!(omit_observation_field(&v), "{v}");
+        }
+        for v in [json!(true), json!(1), json!(-1), json!(""), json!([]), json!({}), json!({(PY):"tuple","items":[]})] {
+            assert!(!omit_observation_field(&v), "{v}");
+        }
     }
 }

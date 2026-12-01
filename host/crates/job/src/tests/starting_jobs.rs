@@ -584,7 +584,8 @@ fn a_run_only_reading_is_a_hint_the_model_can_overrule() {
     let result = block(job.run_tool_loop(&h)).unwrap();
     let seen = chat.seen.lock().unwrap();
     let refused = last_result(&seen[1]);
-    assert_eq!(refused["reason"], json!("run_only"), "{refused}");
+    assert_eq!(refused.to_string(),
+        r#"{"ok":false,"reason":"run_only","detail":"Not done: this request reads as only running or checking the project, so files are not changed. Propose the change in finish's summary instead; if the person did ask for this change, send the same call again: it will be made, and the delivery will say that files were changed."}"#);
     assert!(py::str_of(&refused["detail"]).contains("send the same call again"), "{refused}");
     assert!(ws.files.lock().unwrap()["main.py"].contains("[^\\W\\d_]+"), "the second try was made");
     assert_eq!((result["ok"].clone(), result["run_only"].clone()), (json!(true), json!(false)), "{} {:?}", result["reason"], result["history"]);

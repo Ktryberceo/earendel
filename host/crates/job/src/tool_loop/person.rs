@@ -16,7 +16,15 @@ impl Job {
         if self.with_state(|st| st.tl.questions_asked) >= pq::PER_JOB {
             return Ok(Reason::TooManyQuestions.with_detail("You already asked the person the most questions a job may: decide yourself and say which and why in finish."));
         }
-        let question = text::strip(&py::str_or_empty(get(arguments, "question"))).to_string();
+        let raw = get(arguments, "question");
+        let legacy_question;
+        let question = text::strip(match raw.as_str() {
+            Some(text) => text,
+            None => {
+                legacy_question = py::str_or_empty(raw);
+                &legacy_question
+            }
+        });
         if question.is_empty() || question.chars().count() > pq::QUESTION_CHARS {
             return Ok(Reason::InvalidQuestion.with_detail("Ask one short question (at most 500 characters)."));
         }
@@ -29,30 +37,27 @@ impl Job {
         let left = (self.remaining(h)? - 30.0).max(0.0).min(self.tcfg().person_wait_s);
         let cancel = h.cancel;
         let asked = monotonic();
-        let chosen = pq::wait(gate, &question, &options, &chat, left, &|| cancel.is_set()).await;
+        let chosen = pq::wait(gate, question, &options, &chat, left, &|| cancel.is_set()).await;
         self.pause_clock(monotonic() - asked, "question");
         if h.cancel.is_set() {
             return Err(JobError::cancelled());
         }
         let answer = match &chosen {
-            pq::Answer::Choice(i) => Some(options[*i].clone()),
-            pq::Answer::Text(text) => Some(text.clone()),
+            pq::Answer::Choice(i) => Some(options[*i].as_str()),
+            pq::Answer::Text(text) => Some(text.as_str()),
             pq::Answer::Arc => None,
         };
-        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("question")), ("question", s(text::head(&question, 200))), ("answer", answer.clone().map_or(Value::Null, |a| s(&a)))]));
-        Ok(match (chosen, answer) {
-            (pq::Answer::Text(_), Some(answer)) => Value::from_iter([
-                ("ok", json!(true)),
-                ("answer", s(&answer)),
-                ("written", json!(true)),
-                ("detail", s("The person wrote this answer in their own words instead of choosing an option: follow it.")),
-            ]),
+        self.history_push(json!({"step": turn, "phase": "question", "question": text::head(question, 200), "answer": answer}));
+        Ok(match (&chosen, answer) {
+            (pq::Answer::Text(_), Some(answer)) => json!({
+                "ok": true, "answer": answer, "written": true,
+                "detail": "The person wrote this answer in their own words instead of choosing an option: follow it."
+            }),
             (_, Some(answer)) => json!({"ok": true, "answer": answer}),
-            (_, None) => Value::from_iter([
-                ("ok", json!(true)),
-                ("answer", Value::Null),
-                ("detail", s("The person left the choice to you or did not answer in time: choose, and say which and why in finish.")),
-            ]),
+            (_, None) => json!({
+                "ok": true, "answer": null,
+                "detail": "The person left the choice to you or did not answer in time: choose, and say which and why in finish."
+            }),
         })
     }
 }

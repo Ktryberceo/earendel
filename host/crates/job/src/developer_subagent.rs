@@ -626,7 +626,8 @@ mod tests {
         assert_eq!((out["truncated"].clone(), out["budget_reached"].clone()), (json!(true), json!("turns")));
         assert_eq!(answer(&json!("{\"result\": \" found it \"}"), None)["result"], json!("found it"));
         assert_eq!(answer(&json!("[1]"), None)["result"], json!("[1]"));
-        assert_eq!(answer(&json!({ "result": "  " }), None)["reason"], json!("subagent_empty_report"));
+        assert_eq!(answer(&json!({ "result": "  " }), None).to_string(),
+        r#"{"ok":false,"reason":"subagent_empty_report"}"#);
     }
 
     /// final6 live test (2026-10-30): "falle fare in parallelo a più aiutanti" got 0 delegate calls;

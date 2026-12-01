@@ -393,3 +393,64 @@ Swift, and Python in developer tools and the test harness is inventoried separat
 The combined workspace check, affected benchmark subset and live before/after
 delivery comparison belong to the integration session. No bench outcome is
 inferred from the deterministic job tests.
+
+### Follow-up after private integration
+
+The frozen integration received 816 passing Rust tests across the job library,
+developer runtime, task loop, cloud gate, two simulated cloud engine cases and
+the core contract. The job and runtime suites retain respectively two and one
+previously ignored tests. The candidate uses the workspace gate and live series
+owned by the central session.
+
+The separate follow-up is based on `aad2d3972`. [R1 coverage](R1-COVERAGE.md)
+maps 94 stable codes to ordered JSON, eleven to stateful or dynamic outcomes
+and one to a defensive fallback without a normal producer. On `b80ce6b3f`,
+31 strengthened entry point and state-transition tests passed after correcting
+one mistaken fixture. Both revisions had emitted the same network-specific
+`command_denied` response.
+
+R5 measurements below count cumulative allocated bytes in isolated routines.
+They do not measure app RSS or end-to-end inference time.
+
+| Input | Before | After | Output comparison |
+| --- | ---: | ---: | --- |
+| Select six bytes beside four 256 KiB attachments | 1,051,378 | 6 | Same selected bytes; 30 legacy/native shapes also exercised |
+| Encode 1,000 chat messages | 5,774,537 | 4,234,392 | 1,051,927 identical wire bytes; 220 cases covered tagged and malformed input |
+| Build full and shortened assistant history for a 1 MiB write | 5,279,677 | 3,155,110 | 1,061,283 identical wire bytes; 72 combinations including malformed calls |
+| Read a named boolean on a runtime object 10,000 times | 40,000 | 0 | 220 native/dynamic access comparisons |
+
+[Runtime value contracts and remaining boundaries](host-runtime-values.md).
+
+### R0–R8 status at the end of the follow-up
+
+Scope frozen for qualification. The second batch on `ai/r6-followup` has common
+base `aad2d3972` with the qualified candidate. Its last production commit is
+`965d2383c`. Further integration and any change to the Mac trial package are
+owned by the central session.
+
+| Milestone | Implementation and outstanding evidence |
+| --- | --- |
+| R0 — finished on main | The historical cleanup is integrated at `104bae492`. |
+| R1 — fixed replies covered, exit open | Ten writes followed by the first over-limit call are exercised for yes and no. All 106 registry rows are classified. Eleven stateful outcomes have field or transition checks and one fallback has no normal producer. The plan's universal per-row retry and byte criteria and its live comparison remain open. |
+| R2 — implemented, integration gate open | One enum names 18 profiles, including the candidate's synthetic media check. Ten public tool names retain their order. The runner, evidence, brief and sandbox dispatch use the typed names. |
+| R3 — ordered contract implemented, full migration open | Runtime and three immutable flags decode at construction. Other fields still read through the ordered wire representation and typed keys. Historical parity uses 130 regenerated contracts and 34 public bench request fixtures; the original wire objects were not archived. |
+| R4 — implemented and locally verified | Zero `self.st()` in the job crate. The nested acquisition diagnostic names both locations, and the complete job library exercises the scoped access. |
+| R5 — open | Explicit py/pyv/pyobj/jp prefixes in the tool loop and its children fell from 751 to 470; runtime 292 to 284; owned plus admission 342 to 321. These lexical counts include test code. Typed object identity, dynamic callback/error and tagged payload handling, especially HTTP uploads/replay, still require coordinated producer-and-consumer changes. |
+| R6 — named extractions finished, literal exit open | Route 28 branch tokens, admission 56 body lines, tool families split. The single remaining job file above 1,500 lines is the 2,370-line reverse-engineering job. The plan explicitly excludes it; it hashes its own source into receipts. The live comparison is pending. |
+| R7 — unused wiring removed, live gate open | Five archived ToolLoop journals have 286 actor and zero reviewer calls. The Plan engine still uses review. The requested before/after delivery-text comparison on live jobs remains with the central session. |
+| R8 — conditional, inactive | No change in this batch needs a facade split. The candidate's cloud-label change has separate engine and loader tests. |
+
+Remaining engineering effort is estimated at one to three person-weeks, excluding
+model time. R5's dynamic producers and consumers account for most of the
+uncertainty. The estimate assumes continued support for existing tagged inputs,
+error ordering, and object identity; source counts alone cannot determine it.
+The next integration gate is the full workspace check, affected bench and the
+same-model/slot n1–n8 series after the coordinator reopens integration.
+
+Final deterministic checks on production code `965d2383c` passed: all 510
+active job tests, 138 runtime tests, all three runtime-object integration
+tests and eight table end-to-end cases through the private Rust HTTP helper.
+Two job tests and one runtime test retain their original ignored status.
+The test-only baseline patch, allocator harnesses and logs are preserved locally
+in `output/refactor-private-2026-12-01/`. The tested source makes no package,
+model, dependency or schema changes beyond the private integration described above.

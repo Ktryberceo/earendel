@@ -197,6 +197,11 @@ pub trait Env {
     fn call_refs(&self, target: &Value, method: &str, args: Vec<Value>) -> R<Value>;
     /// `obj.get(key)`, `obj[key]`; `refs` returns dicts as references (turns).
     fn get(&self, obj: &Value, key: &Value, refs: bool) -> R<Value>;
+    /// Look up a Rust field name. Environments that only implement the value-based protocol
+    /// receive the same string key and reference request.
+    fn get_named(&self, obj: &Value, key: &str, refs: bool) -> R<Value> {
+        self.get(obj, &Value::String(key.to_owned()), refs)
+    }
     fn item(&self, obj: &Value, key: &str, refs: bool) -> R<Value>;
     fn set_item(&self, obj: &Value, key: &str, value: Value) -> R<()>;
     fn update(&self, obj: &Value, fields: Map<String, Value>) -> R<()>;
@@ -368,7 +373,7 @@ impl<'e> Rt<'e> {
     /// `obj.get(key)`.
     pub fn get(&self, obj: &Value, key: &str) -> R<Value> {
         if py::is_ref(obj) {
-            return self.env.get(obj, &json!(key), false);
+            return self.env.get_named(obj, key, false);
         }
         py::dget(obj, key)
     }
@@ -376,7 +381,7 @@ impl<'e> Rt<'e> {
     /// `obj.get(key)` returning a dict as a reference.
     pub fn get_ref(&self, obj: &Value, key: &str) -> R<Value> {
         if py::is_ref(obj) {
-            return self.env.get(obj, &json!(key), true);
+            return self.env.get_named(obj, key, true);
         }
         py::dget(obj, key)
     }
@@ -2959,7 +2964,7 @@ impl<'e> Rt<'e> {
                 py::quote(&self.item(turn, "message_id")?)?
             );
             let headers = self.headers_with(&self.item(turn, "auth")?, &[("content-type", "application/json")])?;
-            let body = py::dumps(&json!({"type": "chat:active", "data": {"active": false}}), &Dumps::default())?;
+            let body = Dumps::default().dumps(&json!({"type": "chat:active", "data": {"active": false}}));
             let (status, raw) = self.exchange(lp, "POST", &path, &headers, Some(body.into_bytes()), Some(3.0))?;
             let acknowledged = py::bytes_like(&raw).is_some_and(|b| bytes_strip(&b) == b"true");
             if !py::eq(&status, &json!(200)) || !acknowledged {

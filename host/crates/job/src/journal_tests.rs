@@ -1009,7 +1009,8 @@ fn read_file_of_a_file_listed_apart_says_it_exists_and_how_to_read_it() {
     crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
     let (answer, _) = crate::bridge::block_on(job.guarded_call(&h, "read_file", &json!({"path": "trace.log"}), 1)).unwrap();
-    assert_eq!(answer["reason"], json!("not_a_source"), "{answer}");
+    assert_eq!(answer.to_string(),
+        r#"{"ok":false,"reason":"not_a_source","path":"trace.log","detail":"trace.log exists (8388610 bytes) but is not a source read_file shows: it is not UTF-8 text, or larger than 8 MiB. Read parts of it with run_command: head -c 2000, sed -n '1,80p', grep -n 'word'."}"#);
     assert!(answer["detail"].as_str().is_some_and(|d| d.contains("trace.log exists") && d.contains("sed -n")), "{answer}");
     let (missing, _) = crate::bridge::block_on(job.guarded_call(&h, "read_file", &json!({"path": "nothing.txt"}), 2)).unwrap();
     assert_eq!(missing["reason"], json!("file_missing"), "{missing}");

@@ -625,6 +625,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-12-01 — Bind a refusal fixture to the policy that produced it.** Both network approval and destructive-command approval return `command_denied`. On the original Rust host and on the refactor the network branch gives its own English network-specific explanation. Copying the destructive-command template into that test produced the same failure on both builds. `57edf97ac` pins the network reply at the tool entry point.
+
 - **2026-12-01 — Track the consumers of former parity helpers.** R0 removed six binaries on its original branch. Integration kept the sandbox helper for two Rust integration suites. Current counts and consumers are in the [R1 measurements](refactor/BASELINE.md#reader-refusals--2026-12-01).
 
 - **2026-11-30 — Measure time before the first file.** A GIF job spent 881 of 892 seconds in model calls. A compulsory brief adds work even when a change names the only project file. The one-file edit path now omits it. The stopwatch repeat began with a file read and still took ten minutes. Evidence: `ce95c3b0`, `cbc1e88f` and the GIF journal and G6a in the 30 November trial.

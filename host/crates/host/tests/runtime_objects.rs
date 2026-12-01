@@ -78,3 +78,28 @@ fn an_active_turn_keeps_its_objects() {
     coroutine(&env);
     assert_eq!(settled(&env, fixed), fixed);
 }
+
+#[test]
+fn named_fields_match_dynamic_lookups_and_required_items_keep_their_errors() {
+    let (env, host, _runtime) = env();
+    let turn = Turn::new(json!({"chat_id": "c", "è": false}), true);
+    let turn_ref = env.turn_ref(&turn);
+    host.active_set("a", turn);
+    let active = env.attr(&env.loop_ref(), "ACTIVE", None, true).unwrap();
+    let dict = env.new_dict().unwrap();
+    env.set_item(&dict, "è", json!({"answer": 1})).unwrap();
+    env.set_item(&dict, "123", json!(true)).unwrap();
+
+    for object in [&turn_ref, &active, &dict, &env.loop_ref(), &json!(null)] {
+        for key in ["é", "è", "chat_id", "task", "stopped_event", "a", "", "missing"] {
+            for refs in [false, true] {
+                assert_eq!(env.get_named(object, key, refs), env.get(object, &json!(key), refs));
+            }
+        }
+    }
+    assert_eq!(env.get(&dict, &json!(123), true).unwrap(), json!(true));
+    assert_eq!(env.get_named(&dict, "absent", false).unwrap(), json!(null));
+    assert!(env.item(&dict, "absent", false).unwrap_err().is("KeyError"));
+    assert!(env.item(&env.loop_ref(), "absent", false).unwrap_err().message().contains("__getitem__"));
+    std::fs::remove_dir_all(&host.diagnostics.build.here).unwrap();
+}

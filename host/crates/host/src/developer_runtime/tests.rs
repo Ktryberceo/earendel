@@ -248,6 +248,35 @@ fn review_receipt_requires_the_current_completed_review() {
 }
 
 #[test]
+fn runtime_tuple_preserves_nested_values_and_list_tuple_membership() {
+    let wide: Value = serde_json::from_str("9999999999999999999999999999999999").unwrap();
+    let items = vec![wide, json!({"$serde_json::private::Number":"42"}), py::bytes_value("ü".as_bytes())];
+    let expected = json!({"\u{0}py": "tuple", "items": items});
+    assert_eq!(py::tuple(items.clone()).to_string(), expected.to_string());
+    assert_eq!(py::items(&expected), Some(items.clone()));
+    assert_eq!(py::items(&Value::Array(items.clone())), Some(items));
+    for malformed in [json!({"\u{0}py":"tuple","items":{}}), json!({"\u{0}py":"set","items":[]}), Value::Null] {
+        assert_eq!(py::items(&malformed), None);
+    }
+}
+
+#[test]
+fn runtime_json_preserves_wire_format_and_rejects_embedded_handles() {
+    let opts = Dumps::default().ascii(false).indent(2);
+    let native = json!({"ó": [1, null, false], "last": {"𐐷": "è"}});
+    assert_eq!(py::dumps(&native, &opts).unwrap(), opts.dumps(&native));
+    let tuple = json!({"ó": py::tuple(vec![json!(1), Value::Null, json!(false)]), "last": {"𐐷": "è"}});
+    assert_eq!(py::dumps(&tuple, &opts).unwrap(), opts.dumps(&native));
+
+    let odd_key = json!({"\u{0}py": false, "item": py::tuple(vec![json!(1)])});
+    assert_eq!(py::dumps(&odd_key, &opts).unwrap(), opts.dumps(&json!({"\u{0}py": false, "item": [1]})));
+    let invalid = json!([{"row": py::tuple(vec![py::bytes_value(b"x")])}]);
+    let err = py::dumps(&invalid, &opts).unwrap_err();
+    assert!(err.is("TypeError"));
+    assert_eq!(err.message(), "Object of type bytes is not JSON serializable");
+}
+
+#[test]
 fn legacy_tagged_receipts_keep_the_first_matching_key_and_the_wire_order() {
     fn tagged(value: &Value) -> Value {
         let pairs = value.as_object().unwrap().iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>();
@@ -1360,6 +1389,34 @@ impl Env for ChatFollowupEnv {
 }
 
 const WINDOW: &str = "0123abcd-0123-4567-89ab-0123456789ab";
+
+#[test]
+fn admission_rejects_symbolic_links_at_project_and_record_boundaries() {
+    let dir = scratch("admission-symlinks");
+    let base = std::fs::canonicalize(&dir).unwrap();
+    let owner_key = pycompat::text::sha256_hex(b"fixture-user");
+    let record_key = format!("{}.json", pycompat::text::sha256_hex(b"message"));
+    let owner = base.join("projects").join(&owner_key[..24]);
+    let records = owner.join(".earendel-jobs");
+    let target = base.join("target");
+    std::fs::create_dir(&target).unwrap();
+    for (link, error) in [
+        (base.join("projects"), "unsafe_project_directory"),
+        (owner.clone(), "unsafe_project_directory"),
+        (records.clone(), "unsafe_job_directory"),
+        (records.join(record_key), "unsafe_job_record"),
+    ] {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let projects = base.join("projects").to_str().unwrap().to_string();
+        let env = ChatFollowupEnv { projects: Some(projects), ..Default::default() };
+        let result = Rt::new(&env).admit(&obj_ref("loop"), &obj_ref("writer"), &json!({"model":"qwen3.6:35b-coding"}),
+            &json!({}), &obj_ref("trace"), &json!({}), &json!({}), &json!(WINDOW), &json!("message"), &Value::Null, &obj_ref("turn"));
+        assert_eq!(result.unwrap_err().message(), error);
+        std::fs::remove_file(link).unwrap();
+    }
+    std::fs::remove_dir_all(base).unwrap();
+}
 
 /// Live final27d (request 62ec03fd, Claude Haiku): «Ok, …» after a plain answer opens like a
 /// project continuation, so `dispatch` claimed the turn with the request's trace, found no project

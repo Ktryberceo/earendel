@@ -389,7 +389,8 @@ fn a_helpers_refusal_lists_the_tools_it_is_offered() {
                        contract("python"), s("fixture-model"), Value::Null);
     let helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
     let refused = block(helper.execute(&call("write_file", json!({"path": "a.py", "content": "x"})), true)).unwrap();
-    assert_eq!(refused["reason"], json!("not_allowed_for_subagent"), "{refused}");
+    assert_eq!(refused.to_string(),
+        r#"{"ok":false,"reason":"not_allowed_for_subagent","tools":["list_files","read_file","search_files","query_table","read_skill","report"]}"#);
     let listed: Vec<String> = py::list(&refused["tools"]).iter().map(py::str_of).collect();
     assert!(!listed.contains(&"view_image".to_string()), "{listed:?}");
     assert!(listed.contains(&"read_file".to_string()) && listed.last().map(String::as_str) == Some("report"), "{listed:?}");

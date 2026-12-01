@@ -163,7 +163,8 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
     assert!(notes[0].contains("terminale aperto") && notes[0].contains("Rivedi o annulla"), "{notes:?}");
     assert_eq!(history.iter().filter(|r| r["phase"] == "command_opened").count(), 2);
     let (named, hit, asked, protected, opened, notes, _) = run(false);
-    assert_eq!(named["reason"], json!("command_denied"), "{named}");
+    assert_eq!(named.to_string(),
+        r#"{"ok":false,"reason":"command_denied","detail":"The person did not allow this command outside the project (network). Do the work inside the project folder, without the network, or explain in your answer why it is needed."}"#);
     assert_eq!(hit["ok"], json!(false), "the protected result stands: {hit}");
     assert!(py::str_or_empty(&hit["host_note"]).contains("«torch» was not found"), "the note names the library: {hit}");
     assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
@@ -430,7 +431,8 @@ fn a_call_the_host_asked_to_send_again_is_not_a_repeated_call() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(20);
     let other = json!({"path": "tool.py", "content": "print(1)\n"});
-    assert_eq!(guarded(&job, &h, "write_file", other.clone(), 1)["reason"], json!("second_implementation"));
+    assert_eq!(guarded(&job, &h, "write_file", other.clone(), 1).to_string(),
+        r#"{"ok":false,"reason":"second_implementation","detail":"The person opens index.html: the request is delivered there, as one page. Do not write a second version of it in another language; make the change in index.html (apply_edit). If this file is really a separate part the request asks for, call write_file again."}"#);
     let written = guarded(&job, &h, "write_file", other, 2);
     assert_eq!(written["ok"], json!(true), "{written}");
 }

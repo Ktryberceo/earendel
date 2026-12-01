@@ -172,7 +172,7 @@ Next, in this order:
 7. `in_progress` — Rust host cleanup. R0 and the first 27 typed R1 reasons are on main (`104bae492`).
    Private integration `2cdd1ac75` joins candidate `8f9c89112` to the typed contracts, checks, scoped state and tool/HTTP splits.
    Next: finish R1 and R5 path coverage and run the central integration checks and live comparison.
-   [Per-stage results and open work](docs/refactor/BASELINE.md#private-integration-on-the-frozen-december-1-candidate).
+   [R0–R8 status, follow-up branch and remaining gates](docs/refactor/BASELINE.md#r0r8-status-at-the-end-of-the-follow-up).
    [Measurements](docs/refactor/BASELINE.md#reader-refusals--2026-12-01) · [Plan](docs/refactor/PLAN.md).
 8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).
 9. `done on branch claude/livelli-terminale-6290db, to review and merge` (2026-11-27) — Protected, Ask and Open are in the code with tests and in Settings ›

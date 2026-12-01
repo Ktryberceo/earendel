@@ -137,7 +137,8 @@ fn a_subagent_stopped_from_the_panel_ends_at_once_and_arc_goes_on() {
 
     let seen = chat.script.seen.lock().unwrap();
     let delegated = tool_results(&seen[2]).into_iter().filter(|r| py::has(r, "kind")).last().unwrap();
-    assert_eq!(delegated, json!({"ok": false, "reason": "stopped_by_person", "detail": "fermato dalla persona", "kind": "explore", "turns": 1}));
+    assert_eq!(delegated.to_string(),
+        r#"{"ok":false,"reason":"stopped_by_person","detail":"fermato dalla persona","kind":"explore","turns":1}"#);
     assert!(job.history().iter().any(|row| row["phase"] == "delegate" && row["reason"] == "stopped_by_person"));
     let tree = board.snapshot(monotonic());
     assert_eq!((tree["agents"][0]["status"].clone(), tree["agents"][0]["summary"].clone()), (json!("stopped"), json!("Fermato dalla persona")));

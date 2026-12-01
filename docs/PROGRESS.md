@@ -40,6 +40,13 @@ entries of the earlier Italian log, translated.
 - Automated checks passed. Python counted 903 cases with 30 skipped. All 38 Node suites, the Rust SDK and 2,782 Rust workspace tests passed.
 - Next: repeat clean first-start and full acceptance on this revision. [Release evidence](releases/0.3.1-alpha.md)
 
+## 2026-12-01 — Second Rust batch held outside the trial package
+
+- Production tip 965d2383c preserves all 31 strengthened baseline cases and passes 510 job, 138 runtime, three runtime-object and eight table end-to-end tests.
+- R1 has 94 ordered JSON examples, 11 stateful examples and one defensive fallback. The network-denial fixture was corrected against both hosts.
+- A 1 MiB write used 2,124,567 fewer allocated bytes building assistant history and produced identical bytes.
+- [R0–R8 status](refactor/BASELINE.md#r0r8-status-at-the-end-of-the-follow-up). Central session owns reopening integration, full checks, affected bench and live qualification.
+
 ## 2026-12-01 — Private Rust integration on the frozen delivery candidate
 
 - Merged candidate 8f9c89112 and refactor d9cc6b5c3 privately at 2cdd1ac75.

@@ -223,7 +223,8 @@ fn a_cut_turn_runs_its_complete_calls_and_names_the_cause() {
     let answers: Vec<Value> = py::list(&seen[1]).iter().filter(|m| m["role"] == "tool")
         .map(|m| serde_json::from_str(m["content"].as_str().unwrap().split("\n[host]").next().unwrap()).unwrap()).collect();
     assert_eq!(answers[0]["ok"], json!(true), "{answers:?}");
-    assert_eq!(answers[1]["reason"], json!("cut_off"), "{answers:?}");
+    assert_eq!(answers[1].to_string(),
+        r#"{"ok":false,"reason":"cut_off","detail":"This call was cut off by the end of your turn, so it did not run. Send it again, smaller: apply_edit for a change, or a long file in parts."}"#);
     let note = seen[1].to_string();
     assert!(note.contains("context is full") && !note.contains("262144-token output limit"), "{note}");
     assert_eq!(result["ok"], json!(true), "three cut turns in a row deliver what exists: {} {:?}", result["reason"], result["history"]);
@@ -352,7 +353,8 @@ fn view_image_asks_the_local_vision_model_about_an_image_under_build() {
     assert!(message["content"].as_str().unwrap().ends_with("(matches): three bars labelled by year"), "{message}");
     assert_eq!(message["images"].as_array().unwrap().len(), 1);
     // Refusals the model can act on; none reaches the vision model.
-    assert_eq!(call(json!({"path": "plot.py"}))["reason"], json!("not_an_image"));
+    assert_eq!(call(json!({"path": "plot.py"})).to_string(),
+        r#"{"ok":false,"reason":"not_an_image","path":"plot.py","detail":"Give a .png, .jpg, .jpeg, .gif, .webp, .bmp or .tif file."}"#);
     assert_eq!(
         call(json!({"path": "assets/logo.png"})).to_string(),
         r#"{"ok":false,"reason":"image_outside_build","path":"assets/logo.png","detail":"Only images under build/ can be viewed: write or copy the image there first."}"#
@@ -641,5 +643,6 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(chat.tools.lock().unwrap()[0], *crate::developer_tools::tools());
     let refused = tool_results(&chat.seen.lock().unwrap()[1]).last().unwrap().clone();
-    assert_eq!(refused["reason"], json!("not_a_web_page"), "{refused}");
+    assert_eq!(refused.to_string(),
+        r#"{"ok":false,"reason":"not_a_web_page","detail":"check_web is offered when the request is a page or the project had an HTML page when the job started, and this job had neither: run the program with run_command or its checks with run_check. A page written in this job can be opened with check_web from the next request on."}"#);
 }

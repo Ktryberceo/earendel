@@ -1,4 +1,14 @@
 use super::*;
+use super::commands::{display_text, WorkspaceReply};
+
+/// Rust workspaces return owned text. Legacy adapters may return a tagged
+/// string or another value whose historical text is part of the tool reply.
+pub(super) fn workspace_text(value: Value) -> String {
+    match value {
+        Value::String(text) => text,
+        legacy => display_text(&legacy).into_owned(),
+    }
+}
 
 impl Job {
     /// Remove one project source (run 1b: a sample written for try_input_variants shipped in the zip).
@@ -7,12 +17,12 @@ impl Job {
         let rows = h.workspace.list_files()?;
         let mut paths: Vec<String> = Vec::new();
         for row in rows.as_array().into_iter().flatten() {
-            paths.push(py::str_of(py::idx(row, "path")?));
+            paths.push(display_text(py::idx(row, "path")?).into_owned());
         }
         paths.sort();
         paths.dedup();
-        let support = self.with_state(|st| st.support.clone());
-        if py::truthy(&support) && py::eq(path, py::idx(&support, "path")?) {
+        // prepare_support validates imported receipts, then stores its own definition.
+        if self.with_state(|st| st.support.get("path") == Some(path)) {
             return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::ReadOnlyHostSupport.value()), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
         }
         let Some(wanted) = path.as_str().filter(|p| paths.iter().any(|q| q == *p)) else {
@@ -115,7 +125,7 @@ impl Job {
         let cargo = h.workspace.read_file(&s("Cargo.toml")).is_ok();
         let check = Value::from_iter([("profile", json!(if cargo { CheckProfile::CargoBuild } else { CheckProfile::RustBuild })), ("path", s(""))]);
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
-        if !py::truthy(get(&row, "ok")) {
+        if !WorkspaceReply::read(&row).flag("ok") {
             let mut feedback = self.check_feedback(h, &check, &row)?;
             feedback["note"] = s("build/app was older than the source, and rebuilding it failed: fix the build.");
             return Ok((None, Some(feedback)));
@@ -130,7 +140,7 @@ impl Job {
             return Ok(None);
         }
         match h.workspace.read_output(path, self.a().max_input_bytes) {
-            Ok(text) => Ok(Some(py::str_of(&text))),
+            Ok(text) => Ok(Some(workspace_text(text))),
             Err(error) if error.is("OSError") || error.is("ValueError") || error.is("UnicodeError") => Ok(None),
             Err(error) => Err(error),
         }

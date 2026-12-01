@@ -65,7 +65,8 @@ fn a_named_static_page_wins_over_index_and_an_ambiguous_single_delivery_is_refus
     assert_eq!(crate::static_delivery::entry("html", &[], "Read a single file report.html and create a fresh HTML page."), Some("index.html".into()));
     let unnamed = make("Deliver a single HTML file.");
     let check = unnamed.mandatory_checks(&h).unwrap().remove(0);
-    assert_eq!(block(unnamed.check(&h, &check, 60.0)).unwrap()["reason"], "ambiguous_static_file");
+    assert_eq!(block(unnamed.check(&h, &check, 60.0)).unwrap().to_string(),
+        r#"{"ok":false,"reason":"ambiguous_static_file"}"#);
 }
 
 #[test]
@@ -808,7 +809,8 @@ fn the_file_of_the_shown_run_is_kept_until_asked_twice() {
     job.history_push(json!({"step": 1, "phase": "command", "program": "python3", "ok": true, "exit_code": 0,
                             "command": "python3 main.py --top 3 sample.txt", "with_stdin": false, "stdout_head": "the 7\n"}));
     let first = job.delete_file(&h, &json!("sample.txt"), 2).unwrap();
-    assert_eq!(first["reason"], json!("file_of_the_shown_run"), "{first}");
+    assert_eq!(first.to_string(),
+        r#"{"ok":false,"reason":"file_of_the_shown_run","path":"sample.txt","detail":"The person will be shown your run `python3 main.py --top 3 sample.txt` as the example to repeat, and it needs sample.txt. Keep the file, or run the program on a file that stays. To delete it anyway, call delete_file again."}"#);
     assert!(first["detail"].as_str().unwrap().contains("python3 main.py --top 3 sample.txt"), "{first}");
     assert!(ws.files.lock().unwrap().contains_key("sample.txt"));
     assert_eq!(job.delete_file(&h, &json!("scratch.txt"), 2).unwrap()["ok"], json!(true), "any other file goes at once");
@@ -890,9 +892,9 @@ fn an_edit_required_refusal_says_when_a_rewrite_is_taken() {
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
     };
     let detail = |v: &Value| v["detail"].as_str().unwrap_or_default().to_string();
-    let refused = detail(&call("write_file", json!({"path": "conta.sh", "content": short.replace("line7", "riga7")}), 2));
-    assert!(!refused.contains("only when the person asks"), "{refused}");
-    assert!(refused.contains("the next write_file of this file is accepted"), "{refused}");
+    let refused = call("write_file", json!({"path": "conta.sh", "content": short.replace("line7", "riga7")}), 2);
+    assert_eq!(refused.to_string(),
+        r#"{"ok":false,"reason":"edit_required","path":"conta.sh","detail":"conta.sh already exists (60 lines) and the person asked for a change to it: change only the lines that must change with apply_edit, for example {\"path\": \"conta.sh\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}; several apply_edit calls for several places. If the whole file really must be rewritten, the next write_file of this file is accepted, at the cost of minutes of generation."}"#);
     let first = detail(&call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 5;")}), 4));
     assert!(first.contains("accepted after 2 more refusals"), "{first}");
     call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 6;")}), 5);
@@ -1008,8 +1010,8 @@ fn an_edit_already_applied_is_said_to_be_done() {
     block(job.run_tool_loop(&h)).unwrap();
     let seen = chat.seen.lock().unwrap();
     let again = tool_results(&seen[3]).last().unwrap().clone();
-    let detail = py::str_or_empty(&again["detail"]);
-    assert!(detail.contains("Already done in turn 2") && detail.contains("main.py") && !detail.contains("same result"), "{again}");
+    assert_eq!(again.to_string(),
+        r#"{"ok":false,"reason":"repeated_call","detail":"Already done in turn 2: main.py contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."}"#);
 }
 
 /// collaudo b3c3e7b4 i4: one edit missed, then the very same call came back three times.

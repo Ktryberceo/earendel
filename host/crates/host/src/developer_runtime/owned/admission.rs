@@ -9,6 +9,7 @@ use earendel_job::jobs_py as jp;
 use pycompat::json::Dumps;
 use serde_json::{json, Map, Value};
 use std::ops::ControlFlow;
+use std::path::Path;
 
 struct Admission<'a> {
     lp: &'a Value,
@@ -83,6 +84,22 @@ fn validate_saved_branch(saved: &mut Value, user_key: &str, user: &Value, messag
     Ok(())
 }
 
+/// Keep the first occurrence of each saved string ID in order, then add the current reply.
+fn reply_children(existing_user: &Value, message_id: &Value) -> Vec<Value> {
+    let ids = py::DictRef::from_value(existing_user).and_then(|fields| fields.get("childrenIds")).and_then(jp::items);
+    let mut seen = std::collections::HashSet::new();
+    let mut children = Vec::new();
+    for id in ids.into_iter().flatten().filter_map(Value::as_str) {
+        if seen.insert(id) {
+            children.push(Value::String(id.to_owned()));
+        }
+    }
+    if message_id.as_str().is_none_or(|id| !seen.contains(id)) {
+        children.push(message_id.clone());
+    }
+    children
+}
+
 impl<'e> Rt<'e> {
     /// `_admit(...)`.
     #[allow(clippy::too_many_arguments)]
@@ -144,11 +161,11 @@ impl<'e> Rt<'e> {
             );
         }
         let record = py::join(&records, &format!("{}.json", py::sha_text(message_id)?));
-        if py::is_symlink(&record) {
+        if Path::new(&record).is_symlink() {
             return Err(RtErr::value("unsafe_job_record"));
         }
         let identity = json!({"request_sha256": py::ditem(contract, Field::RequestSha256.name())?, "model": py::ditem(body, "model")?, "window": window});
-        if py::exists(&record) {
+        if Path::new(&record).exists() {
             return self.replay(lp, writer, body, &record, &identity, auth, message_id, direct, turn);
         }
         let chat = self.load_admission_chat(&request, contract)?;
@@ -185,17 +202,17 @@ impl<'e> Rt<'e> {
 
     fn admission_directories(&self, user_id: &Value) -> R<(String, String)> {
         let base = self.projects_base()?;
-        if py::with_parents(&base).iter().any(|p| py::is_symlink(p)) {
+        if Path::new(&base).ancestors().any(Path::is_symlink) {
             return Err(RtErr::value("unsafe_project_directory"));
         }
         py::mkdir(&base, 0o700, true)?;
         let owner = py::join(&base, &py::sha_text(user_id)?[..24]);
-        if py::is_symlink(&owner) {
+        if Path::new(&owner).is_symlink() {
             return Err(RtErr::value("unsafe_project_directory"));
         }
         py::mkdir(&owner, 0o700, false)?;
         let records = py::join(&owner, ".earendel-jobs");
-        if py::is_symlink(&records) {
+        if Path::new(&records).is_symlink() {
             return Err(RtErr::value("unsafe_job_directory"));
         }
         py::mkdir(&records, 0o700, false)?;
@@ -206,7 +223,7 @@ impl<'e> Rt<'e> {
         // A failed ownership cleanup survives backend restart. Never admit a new analysis
         // merely because its former coroutine/CLI disappeared.
         for stale in py::glob_json(records)? {
-            if py::is_symlink(&stale) {
+            if Path::new(&stale).is_symlink() {
                 return Err(RtErr::value("unsafe_job_record"));
             }
             if py::size(&stale)? > 1024 * 1024 {
@@ -432,26 +449,12 @@ impl<'e> Rt<'e> {
         let &Admission { lp, turn, body, message_id, .. } = request;
         let AdmissionChat { chat_id, user, user_key, json_headers, path, mut saved } = chat;
         let existing_user = &saved["history"]["messages"][&user_key];
-        let empty = json!({});
-        let existing = if py::truthy(existing_user) { existing_user } else { &empty };
-        let children_value = py::dget(existing, "childrenIds")?;
-        let mut children: Vec<Value> = match &children_value {
-            v if !py::truthy(v) => Vec::new(),
-            Value::Array(items) => items.iter().filter(|c| c.is_string()).cloned().collect(),
-            other => py::items(other).unwrap_or_default().into_iter().filter(|c| c.is_string()).collect(),
-        };
-        children.push(message_id.clone());
-        let mut unique: Vec<Value> = Vec::new();
-        for child in children {
-            if !unique.iter().any(|u| py::eq(u, &child)) {
-                unique.push(child);
-            }
-        }
-        let mut merged = jp::plain_dict(existing).cloned().unwrap_or_default();
+        let children = reply_children(existing_user, message_id);
+        let mut merged = jp::plain_dict(existing_user).cloned().unwrap_or_default();
         for (k, v) in jp::plain_dict(&user).cloned().unwrap_or_default() {
             merged.insert(k, v);
         }
-        merged.insert("childrenIds".into(), Value::Array(unique));
+        merged.insert("childrenIds".into(), Value::Array(children));
         let message_key = message_id.as_str().unwrap_or("").to_string();
         {
             let messages = saved["history"]["messages"].as_object_mut().unwrap();
@@ -473,7 +476,7 @@ impl<'e> Rt<'e> {
         if !py::eq(&status, &json!(200)) {
             return Err(RtErr::value("project_chat_unavailable"));
         }
-        let title_event = py::dumps(&json!({"type": "chat:title", "data": title}), &Dumps::default())?.into_bytes();
+        let title_event = Dumps::default().dumps(&json!({"type": "chat:title", "data": title})).into_bytes();
         let event_path = format!("{path}/messages/{}/event", py::quote(message_id)?);
         if let Err(e) = self.exchange(lp, "POST", &event_path, &json_headers, Some(title_event), Some(3.0)) {
             eprintln!("earendel: chat title event not sent: {e:?}");
@@ -529,6 +532,18 @@ impl<'e> Rt<'e> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_ids_keep_order_across_list_and_tuple_history() {
+        let ids = vec![json!("b"), json!(7), json!("a"), json!("b"), Value::Null];
+        let plain = json!({"childrenIds": ids});
+        let tagged = json!({"\u{0}py":"dict", "items":[["childrenIds", py::tuple(ids)]]});
+        for user in [plain, tagged] {
+            assert_eq!(reply_children(&user, &json!("a")), vec![json!("b"), json!("a")]);
+            assert_eq!(reply_children(&user, &json!(7)), vec![json!("b"), json!("a"), json!(7)]);
+        }
+        assert_eq!(reply_children(&Value::Null, &json!("new")), vec![json!("new")]);
+    }
 
     #[test]
     fn saved_branch_keeps_legacy_error_precedence_and_initializes_missing_history() {

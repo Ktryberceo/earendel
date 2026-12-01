@@ -90,7 +90,8 @@ fn a_job_without_the_web_is_not_offered_it() {
     assert!(!offered.iter().any(|n| n == "web_search" || n == "read_web_page"), "{offered:?}");
     let seen = chat.seen.lock().unwrap();
     let refused = tool_results(&seen[1]).last().unwrap().clone();
-    assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
+    let expected = format!(r#"{{"ok":false,"reason":"unknown_tool","tools":{}}}"#, json!(offered));
+    assert_eq!(refused.to_string(), expected);
 }
 
 /// Revisione 2026-11-29: every job read "Run the program ... and the page in check_web", though

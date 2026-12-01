@@ -85,20 +85,6 @@ pub fn with_name(path: &str, new: &str) -> R<String> {
     Ok(if parent == "." { new.to_string() } else { join(&parent, new) })
 }
 
-/// `(base, *base.parents)` of a pure path.
-pub fn with_parents(path: &str) -> Vec<String> {
-    let mut out = vec![normalize(path)];
-    loop {
-        let last = out.last().unwrap().clone();
-        let up = parent(&last);
-        if up == last {
-            break;
-        }
-        out.push(up);
-    }
-    out
-}
-
 /// `bool(v)`; host objects (tagged references) are truthy, as every object this module tests is.
 pub fn truthy(v: &Value) -> bool {
     jp::truthy(v)
@@ -239,16 +225,10 @@ pub fn contains(container: &Value, item: &Value) -> R<bool> {
 
 /// The items of a list or tuple value.
 pub fn items(v: &Value) -> Option<Vec<Value>> {
-    match v {
-        Value::Array(items) => Some(items.clone()),
-        _ if pyobj::kind(v) == Some("tuple") => v["items"].as_array().cloned(),
-        _ => None,
-    }
+    jp::items(v).cloned()
 }
 
-pub fn tuple(items: Vec<Value>) -> Value {
-    json!({"\u{0}py": "tuple", "items": items})
-}
+pub use jp::tuple;
 
 pub fn bytes_value(data: &[u8]) -> Value {
     jp::bytes_value(data)
@@ -296,6 +276,9 @@ fn json_error(e: pyobj::PyErr) -> RtErr {
 
 /// `json.dumps(value, ...)` refusing what Python cannot serialise.
 pub fn dumps(value: &Value, opts: &pycompat::json::Dumps) -> R<String> {
+    if !pyobj::has_wrapped(value) {
+        return Ok(opts.dumps(value));
+    }
     let plain = jsonable(value)?;
     Ok(opts.dumps(&plain))
 }

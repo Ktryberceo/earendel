@@ -34,6 +34,8 @@ fn r1_file_helper_notebook_refusals_preserve_the_cells_until_correction() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
+    let wrong_type = file_helper_call(&job, &h, "notebook_edit", json!({"path":"plain.txt","cell":"0","mode":"insert"}));
+    assert_eq!(wrong_type.to_string(), r#"{"ok":false,"reason":"not_a_notebook","detail":"notebook_edit changes .ipynb files; use apply_edit for other files."}"#);
     for (cell, mode, kind, expected) in [
         ("bad", "insert", "code", r#"{"ok":false,"reason":"invalid_cell","detail":"cell is a number from 1 to 0."}"#),
         ("0", "insert", "text", r#"{"ok":false,"reason":"invalid_cell_type","detail":"cell_type is code or markdown."}"#),
