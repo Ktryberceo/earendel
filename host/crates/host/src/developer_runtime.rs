@@ -1065,6 +1065,30 @@ pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> Stri
     }
 }
 
+/// A project job whose `model` is still downloading in the embedded engine runs on the chat's
+/// stand-in (Medium if on disk, else Light), as a chat answer does (first start, 2026-12-01: the
+/// engine answered with Light under Light's name, the job's stream refused the other name and the
+/// job failed `local_model_invalid` in 4.8 s). Light's 32K window holds a job's opening (11 KB) and
+/// the job sizes its view to it (`MODEL_NUM_CTX`). `(stand-in's name, the sentence the job shows from
+/// its start, the delivery's line)`; `None` when the model is there or nothing can stand in.
+pub fn job_stand_in(model: &str, downloads: &Value) -> Option<(String, String, String)> {
+    let models = downloads.get("models").and_then(Value::as_array)?;
+    let row = models.iter().find(|m| m["name"] == model && m["usable"] != json!(true))?;
+    let stand_in = ["medium", "light"]
+        .iter()
+        .filter(|r| row["role"] != **r)
+        .find_map(|r| models.iter().find(|m| m["role"] == *r && m["usable"] == json!(true)))?;
+    let (name, other, label) = (stand_in["name"].as_str()?, stand_in["label"].as_str()?, row["label"].as_str()?);
+    let sentence = match (row["state"].as_str(), row["percent"].as_f64()) {
+        (Some("downloading"), Some(p)) => trf!("{} si sta ancora scaricando ({} %): per ora lavoro con {}.", label, p.floor() as i64, other),
+        (Some("downloading"), None) => trf!("{} si sta ancora scaricando: per ora lavoro con {}.", label, other),
+        _ => trf!("{} è in coda per il download: per ora lavoro con {}.", label, other),
+    };
+    // It did the whole project, whenever the model itself arrives: the job keeps the model it started on.
+    let delivered = trf!("\n\n_{} si stava ancora scaricando: questo progetto l'ha fatto {}._", label, other);
+    Some((name.to_string(), sentence, delivered))
+}
+
 /// The media type of a picture, video or sound a job's program may make, by its extension.
 pub fn media_type(name: &str) -> Option<&'static str> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;

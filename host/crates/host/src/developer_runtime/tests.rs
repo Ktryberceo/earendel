@@ -868,6 +868,54 @@ fn the_project_card_says_when_a_stand_in_did_the_work() {
     assert_eq!(super::stand_in_notice(heavy, &json!(null), 1000.0), "", "Ollama: no downloads");
 }
 
+/// First start from zero, 2026-12-01 (tester's Z7): a project request sent while the working model
+/// (Arc Heavy) was queued failed in 4.8 s with `local_model_invalid`: the engine stood in with Light
+/// under Light's name and the job's stream refused it. The job now runs on the stand-in under its own
+/// name, says so from its start and at delivery, in the app's language; a model on disk is untouched.
+#[test]
+fn a_project_job_sent_while_its_model_downloads_runs_on_the_stand_in_and_says_so() {
+    use earendel_core::ollama_stream::{ChatStream, NoSink};
+    let rows = |state: &str, percent: Option<f64>, usable: bool| {
+        json!({"models": [
+            {"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "usable": true, "state": "loaded"},
+            {"name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "usable": false, "state": "on_request"},
+            {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "usable": usable, "state": state, "percent": percent}]})
+    };
+    let project = std::env::temp_dir().join(format!("earendel-stand-in-job-{}", std::process::id()));
+    std::fs::create_dir_all(&project).unwrap();
+    let root = project.to_string_lossy().to_string();
+    let body = json!({"model": "qwen3.6:35b-coding"});
+    let decide = |downloads: Value, english: bool| {
+        earendel_i18n::in_language(english, || {
+            let env = ChatFollowupEnv::default();
+            env.turn.borrow_mut().insert("engine_downloads".into(), downloads);
+            let rt = Rt::new(&env);
+            let model = rt.cloud_job_model(&obj_ref("turn"), &body, &root).unwrap();
+            let turn = env.turn.borrow().clone();
+            let delivered = rt.stand_in_line(&obj_ref("turn"), &body).unwrap();
+            (model, turn.get("developer_stand_in_note").cloned().unwrap_or(Value::Null), delivered)
+        })
+    };
+    let (model, note, delivered) = decide(rows("queued", None, false), true);
+    assert_eq!(model, "qwen3.5:9b", "the job runs on the model that is there");
+    assert_eq!(note, "Arc Heavy is queued for download: working with Arc Light for now.");
+    assert_eq!(delivered, "\n\n_Arc Heavy was still downloading: Arc Light did this project._");
+    let (_, note, _) = decide(rows("downloading", Some(42.7), false), true);
+    assert_eq!(note, "Arc Heavy is still downloading (42%): working with Arc Light for now.");
+    let (model, note, delivered) = decide(rows("downloading", Some(42.7), false), false);
+    assert_eq!(model, "qwen3.5:9b");
+    assert_eq!(note, "Arc Heavy si sta ancora scaricando (42 %): per ora lavoro con Arc Light.");
+    assert_eq!(delivered, "\n\n_Arc Heavy si stava ancora scaricando: questo progetto l'ha fatto Arc Light._");
+    let (model, note, _) = decide(rows("loaded", Some(100.0), true), true);
+    assert_eq!((model, note), (json!("qwen3.6:35b-coding"), Value::Null), "Heavy on disk runs its own job");
+
+    // The outcome: the stream of the model that answers is the job's own, where it was refused.
+    let light = b"{\"model\":\"qwen3.5:9b\",\"done\":false,\"message\":{\"content\":\"ok\"}}\n";
+    assert!(ChatStream::new("qwen3.6:35b-coding", None, 1 << 20).feed(light, 0.0, &mut NoSink).is_err(), "before: local_model_invalid");
+    assert!(ChatStream::new("qwen3.5:9b", None, 1 << 20).feed(light, 0.0, &mut NoSink).is_ok());
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// The delivery's helpers line for a runner result (live measurement of 2026-10-30):
 /// `EARENDEL_HELPERS_IN=<file with {"request", "result"}> cargo test -p earendel-host --lib
 /// developer_runtime::tests::helpers_line_of_a_run -- --ignored --nocapture`.
