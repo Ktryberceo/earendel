@@ -300,3 +300,20 @@ question, then a valid and an empty question after the quota. It checks that onl
 reach the simulated person, alongside the existing choice, free-text and delegated answers.
 
 Verified on `6c9994fea`: seven byte comparisons passed, and the isolated job library suite finished with 468 passed, zero failed and two already ignored.
+
+## Roadmap inventory — 2026-12-01 at 7e44de315
+
+| Stage | Verified evidence and work remaining |
+| --- | --- |
+| R0 | Main contains the removal; one sandbox helper still serves the ported integration tests (see above). |
+| R1 | 38 typed reasons before the connector family. Tool results, control signals in job history and errors originating in other components need separate treatment. Live comparison pending. |
+| R2 | Ten offered check profiles, three sandbox-internal profiles, plus job-level web, file, recipe and migration checks. Recipes can carry new names. |
+| R3 | At least 19 job/host source files read contract fields directly. Unknown keys and key order cross journals and HTTP. |
+| R4 | 263 lines contain self.st() in job/src. There are also job.st() calls, tests and external consumers in runtime_env.rs. |
+| R5 | The tool loop and the host runtime (top-level module and owned.rs) have respectively 751, 286 and 339 py::/pyv::/pyobj:: occurrences. Tagged values, floats and stringification require semantic tests. |
+| R6 | Six job files exceed 1,500 lines, including job_tests.rs. tool_loop.rs has 7,416 lines, host handle.rs 1,524, owned.rs 1,733. Split after concurrent edits to those regions settle. |
+| R7 | ToolLoop carries review_v2, yet finish builds facts then calls deliver directly. The plan engine can still call review(). Calls that read existing reports and checker facts cannot be deleted on the strength of the flag alone. Live journal comparison pending. |
+| R8 | The engine facade has 5,048 lines. The plan makes a split conditional on a change needing it. The model-slot qualification owns the live engine. |
+
+Estimate for the complete implementation and tests: 3–6 person-weeks, not a measured duration.
+R3 and R5 dominate uncertainty. The main chat owns the live comparisons, single build and final merge.
