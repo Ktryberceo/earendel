@@ -21,7 +21,14 @@ pub(crate) fn entry(format: &str, paths: &[String], request: &str) -> Option<Str
         let ext = std::path::Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or("");
         ext.eq_ignore_ascii_case(format) || (format == "html" && ext.eq_ignore_ascii_case("htm"))
     };
-    let named = pyre!(r#"\b(?:named|called|chiamat[oa]|denominat[oa]|con\s+nome|save\s+as|salva\s+come)\s+['"`]?([\w-]+(?:[./][\w-]+)*)"#, I);
+    // A filename may follow an explicit naming phrase or the delivery verb itself.
+    // Requiring the latter keeps input files mentioned elsewhere out of the choice.
+    let named = pyre!(concat!(
+        r"\b(?:named|called|chiamat[oa]|denominat[oa]|con\s+nome|save\s+as|salva\s+come|",
+        r"(?:deliver|give\s+me|send\s+me|create|write|consegna(?:mi)?|dammi|inviami|crea|scrivi)",
+        r"(?:\s+(?:a|an|the|one|un|una|il|la))?(?:\s+(?:single|standalone|unico|unica|singolo|singola))?",
+        r"(?:\s+(?:html|json|csv|text|markdown))?\s+(?:file|page|pagina)(?:\s+html)?)",
+        r#"\s+['"`]?([\w-]+(?:[./][\w-]+)*\.[\w-]+)"#), I);
     for name in named.finditer(request) {
         if let Some(path) = name.group(1).filter(|p| matches_format(p)) {
             return Some(path.to_owned());
