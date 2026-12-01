@@ -161,7 +161,7 @@ fn two_parts_build_in_real_copies_run_their_checks_and_merge() {
     let contract = json!({"request": "Statistiche di un testo.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
     let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() },
                        JobsConfig::default(), contract, s("fixture-model"), Value::Null);
-    job.st().tl.parallel = 2;
+    job.with_state(|st| st.tl.parallel = 2);
     crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(2);
     let _ = crate::bridge::block_on(job.run_tool_loop(&h));
@@ -214,7 +214,7 @@ fn tests_the_project_already_had_must_still_pass_at_finish() {
     crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(3);
     let _ = crate::bridge::block_on(job.run_tool_loop(&h));
-    assert!(job.st().tl.opening.iter().any(|m| m.to_string().contains("<existing_tests>The project already has tests that pass now: test_main.py")), "Arc is told at the start");
+    job.with_state(|st| assert!(st.tl.opening.iter().any(|m| m.to_string().contains("<existing_tests>The project already has tests that pass now: test_main.py")), "Arc is told at the start"));
     let rows: Vec<Value> = job.history().into_iter().filter(|r| r["phase"] == "existing_tests").collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!((rows[0]["ok"].clone(), rows[0]["files"].clone()), (json!(true), json!(["test_main.py"])), "measured before the job");
@@ -277,9 +277,9 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
         crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(2);
         // The contract the checker would run: the program must print the answer.
-        job.st().tl.acceptance_contract = json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
-            {"given": {"args": [], "stdin": "", "keys": "", "files": []}, "sees": "Il programma dice venerdì.", "shows": ["venerdì"]}]});
-        job.st().tl.contract_asked = true;
+        job.with_state(|st| st.tl.acceptance_contract = json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "", "keys": "", "files": []}, "sees": "Il programma dice venerdì.", "shows": ["venerdì"]}]}));
+        job.with_state(|st| st.tl.contract_asked = true);
         let _ = crate::bridge::block_on(job.run_tool_loop(&h));
         job.history()
     };
@@ -449,7 +449,7 @@ fn a_follow_up_stays_on_the_file_the_person_opens() {
     assert_eq!(refused["reason"], json!("second_implementation"), "{refused}");
     assert!(refused["detail"].as_str().unwrap().contains("index.html"), "{refused}");
     assert_eq!(write(2)["ok"], json!(true), "written again, it stays");
-    assert!(job.st().tl.delivery_notes.iter().any(|n| n.contains("main.py") && n.contains("index.html")), "{:?}", job.st().tl.delivery_notes);
+    job.with_state(|st| assert!(st.tl.delivery_notes.iter().any(|n| n.contains("main.py") && n.contains("index.html")), "{:?}", st.tl.delivery_notes));
 }
 
 /// collaudo-unica, 2026-11-25: the shell profiles through the job's workspace on the real sandbox, as

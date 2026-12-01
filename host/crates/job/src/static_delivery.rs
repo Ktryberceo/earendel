@@ -124,23 +124,24 @@ pub(crate) fn page_facts(page: &Value) -> Vec<String> {
 
 impl crate::developer_job::Job {
     pub(crate) fn page_notice(&self, checks: &[Value]) -> Option<Value> {
-        let mut state = self.st();
-        if state.tl.page_facts_told || state.tl.limit_reached.is_some() {
-            return None;
-        }
-        let mut observations = Vec::new();
-        for row in checks.iter().filter(|row| row["profile"] == "check_web") {
-            let facts = crate::jobs_py::list(&row["observations"]);
-            let what = format!("check_web {}", row["path"].as_str().unwrap_or(""));
-            if !state.tl.ran.iter().any(|run| run["what"] == what && run["observations"] == row["observations"]) {
-                observations.extend_from_slice(facts);
+        self.with_state(|state| {
+            if state.tl.page_facts_told || state.tl.limit_reached.is_some() {
+                return None;
             }
-        }
-        if observations.is_empty() {
-            return None;
-        }
-        state.tl.page_facts_told = true;
-        Some(json!({"reason":"page_facts", "observations":observations,
-            "detail":"The browser observed these facts. If you want to change the page, edit it now. Calling finish again delivers it with the latest observations."}))
+            let mut observations = Vec::new();
+            for row in checks.iter().filter(|row| row["profile"] == "check_web") {
+                let facts = crate::jobs_py::list(&row["observations"]);
+                let what = format!("check_web {}", row["path"].as_str().unwrap_or(""));
+                if !state.tl.ran.iter().any(|run| run["what"] == what && run["observations"] == row["observations"]) {
+                    observations.extend_from_slice(facts);
+                }
+            }
+            if observations.is_empty() {
+                return None;
+            }
+            state.tl.page_facts_told = true;
+            Some(json!({"reason":"page_facts", "observations":observations,
+                "detail":"The browser observed these facts. If you want to change the page, edit it now. Calling finish again delivers it with the latest observations."}))
+        })
     }
 }

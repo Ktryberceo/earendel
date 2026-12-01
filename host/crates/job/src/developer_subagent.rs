@@ -132,11 +132,10 @@ pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> 
     if text::len(&task) > TASK_CHARS {
         return Ok(refusal(Reason::TaskTooLong.as_str(), vec![("limit", json!(TASK_CHARS))]));
     }
-    let delegations = {
-        let mut st = job.st();
+    let delegations = job.with_state(|st| {
         st.tl.delegations += 1;
         st.tl.delegations
-    };
+    });
     if delegations > DELEGATIONS_PER_JOB {
         return Ok(refusal(Reason::DelegationLimit.as_str(), vec![("limit", json!(DELEGATIONS_PER_JOB))]));
     }
@@ -148,7 +147,7 @@ pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> 
         return crate::developer_builder::build(job, h, task, part, turn).await;
     }
     // The Agenti panel lists the subagent from here (agent_board.rs); the person may stop it.
-    let model = py::str_of(&job.st().model);
+    let model = job.with_state(|st| py::str_of(&st.model));
     let agent = job.board().open(&kind, &task, &model);
     job.live(h, "step", &format!("Delego ({kind}): {}", text::head(&task, 120)));
     let before = if kind == "experiment" {
@@ -263,10 +262,10 @@ impl Generator for SubagentGenerator<'_> {
     fn generate<'a>(&'a self, model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             // The window this model is served at, as Arc's own turn sends (tool_loop.rs ActorGenerator).
-            let num_ctx = self.job.st().tl.cfg.num_ctx_for(model.as_str().unwrap_or(""));
+            let num_ctx = self.job.with_state(|st| st.tl.cfg.num_ctx_for(model.as_str().unwrap_or("")));
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
-            let level = self.job.st().tl.cfg.think_level.clone();
+            let level = self.job.with_state(|st| st.tl.cfg.think_level.clone());
             // The person's level for this job reaches its subagents too, on a turn that would think.
             let chosen = level.as_deref().filter(|_| self.may_choose).and_then(crate::developer_tools::chosen_thinking);
             let think = chosen.unwrap_or_else(|| self.think.clone());
@@ -325,16 +324,17 @@ impl<'a> Subagent<'a> {
     /// exceeds Arc's own view. No wall clock (founder, 2026-11-29: no time cap cuts a slow model):
     /// turns, the conversation and the person's Stop bound every helper.
     pub(crate) fn budget(&self) -> (i64, usize) {
-        let st = self.job.st();
-        let cfg = &st.tl.cfg;
-        let view = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
-        let scaled = |base: usize| (base as u128 * view as u128 / dt::TOOL_CONTEXT_BYTES as u128) as usize;
-        match self.part {
-            // Settings › Helpers raise a builder's steps too.
-            Some(_) => (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view)),
-            // Impostazioni › Modelli › Sotto-agenti: the steps the person chose (today's by default).
-            None => (cfg.subagent_turns, scaled(CONTEXT_BYTES)),
-        }
+        self.job.with_state(|st| {
+            let cfg = &st.tl.cfg;
+            let view = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
+            let scaled = |base: usize| (base as u128 * view as u128 / dt::TOOL_CONTEXT_BYTES as u128) as usize;
+            match self.part {
+                // Settings › Helpers raise a builder's steps too.
+                Some(_) => (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view)),
+                // Impostazioni › Modelli › Sotto-agenti: the steps the person chose (today's by default).
+                None => (cfg.subagent_turns, scaled(CONTEXT_BYTES)),
+            }
+        })
     }
 
     fn tools(&self) -> Value {
@@ -399,7 +399,7 @@ impl<'a> Subagent<'a> {
         let job = self.job;
         let h = self.h;
         let mut messages = self.opening()?;
-        let model = job.st().model.clone();
+        let model = job.with_state(|st| st.model.clone());
         let thinks = match h.thinking_supported {
             Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,
             None => json!(h.transport.thinking_supported(&model).await?),
@@ -435,7 +435,7 @@ impl<'a> Subagent<'a> {
             let forced = budget.is_some();
             // thinks and not forced
             // Sotto-agenti › Ragionamento «Spento» (no budget): the subagent answers without thinking.
-            let off = job.st().tl.cfg.subagent_think_bytes == 0;
+            let off = job.with_state(|st| st.tl.cfg.subagent_think_bytes) == 0;
             let think = if py::truthy(&thinks) { json!(!forced && !off) } else { thinks.clone() };
             let tools = if forced { json!([report().clone()]) } else { self.tools() };
             // The person's level for the job applies unless this turn must report or helpers were

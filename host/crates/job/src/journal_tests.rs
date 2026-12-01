@@ -703,7 +703,7 @@ fn job_start_names_the_chat() {
     let contract = json!({"request": "Fai un gioco.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
     for chat in ["0dbed5f6-8bca-43c0-83af-ae69dade3410", ""] {
         let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract.clone(), s("m"), Value::Null);
-        job.st().tl.chat_id = chat.into();
+        job.with_state(|st| st.tl.chat_id = chat.into());
         job.defer_journal(json!({"model": "m", "request": contract["request"], "route": "developer"}));
         job.open_journal(&ws);
         let read = journal::read(job.journal().unwrap().path()).unwrap();

@@ -648,7 +648,7 @@ fn an_actor_with_a_brief_starts_work_without_repeating_the_plan() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(2);
-    job.st().tl.brief = three_part_brief();
+    job.with_state(|st| st.tl.brief = three_part_brief());
     let opening = job.opening(&h).unwrap();
     assert!(opening[1]["content"].as_str().unwrap().contains("<brief"));
     let system = opening[0]["content"].as_str().unwrap();
@@ -1053,11 +1053,11 @@ fn a_model_waiting_for_memory_is_waited_for() {
     let job = tool_job(c);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
-    job.st().tl.cfg.model_wait_poll_s = 0.01;
+    job.with_state(|st| st.tl.cfg.model_wait_poll_s = 0.01);
     let result = block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(result["ok"], json!(true), "{result}");
-    let waits = job.st().history.iter().filter(|r| r["phase"] == "model_wait").count();
-    assert_eq!(waits, 3, "{:?}", job.st().history);
+    let waits = job.with_state(|st| st.history.iter().filter(|r| r["phase"] == "model_wait").count());
+    job.with_state(|st| assert_eq!(waits, 3, "{:?}", st.history));
 }
 
 /// Audit 2026-11-29 (other fixed caps after «no cap cuts a slow model»): a model waiting for memory was
@@ -1077,13 +1077,13 @@ fn a_waiting_model_is_waited_for_as_long_as_the_job_has() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(3);
-    job.st().tl.cfg.model_wait_poll_s = 1.0;
+    job.with_state(|st| st.tl.cfg.model_wait_poll_s = 1.0);
     // About two and a half seconds of the job's time are left past the 60 s kept for what follows (and
     // the 8% reserve of the limit pass): two polls a turn, where 600 s allowed every one of the 40.
-    job.st().deadline = monotonic() + 68.0;
+    job.with_state(|st| st.deadline = monotonic() + 68.0);
     let started = std::time::Instant::now();
     let _ = block(job.run_tool_loop(&h));
-    let waits = job.st().history.iter().filter(|r| r["phase"] == "model_wait").count();
+    let waits = job.with_state(|st| st.history.iter().filter(|r| r["phase"] == "model_wait").count());
     assert!((2..=12).contains(&waits), "bounded by the job's time, not by 600 s of polls: {waits}");
     assert!(started.elapsed().as_secs_f64() < 30.0);
     // A failed check shows the part that names its error, at the excerpt's size.
@@ -1372,7 +1372,7 @@ fn outer_owner_deadline_cancels_reviewer_ignoring_inner_timeout() {
     let job = plan_job(contract("rust"));
     block(job.init(&h, Value::Null)).unwrap();
     // Python gives the job 1.02 s; a debug build needs more than 20 ms to reach the review.
-    job.st().deadline = monotonic() + 1.5;
+    job.with_state(|st| st.deadline = monotonic() + 1.5);
     let result = block(job.run_plan(&h)).unwrap();
     assert_eq!(result["reason"], json!("developer_deadline"), "{result}");
     assert_eq!(result["review_status"], json!("incomplete"));
@@ -1391,7 +1391,7 @@ fn completed_reconsideration_requires_repair_in_context() {
     let h = host(&ws, &cancel, None, Some(&reviewer), None);
     let job = plan_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
-    job.st().feedback = vec![json!({"profile": "python_check", "path": "", "ok": true, "exit_code": 0, "stdout": "", "stderr": ""})];
+    job.with_state(|st| st.feedback = vec![json!({"profile": "python_check", "path": "", "ok": true, "exit_code": 0, "stdout": "", "stderr": ""})]);
     let messages = job.review_messages(&h).unwrap();
     let identity = job.review_identity(&messages).unwrap();
     let fingerprint = earendel_core::developer_context::decode_context(&messages[1]["content"], &cfg().ws).unwrap();
@@ -1400,8 +1400,7 @@ fn completed_reconsideration_requires_repair_in_context() {
                         "review_fingerprint": fingerprint["review_fingerprint"], "source_fingerprint": fingerprint["source_fingerprint"],
                         "request_sha256": fingerprint["request_sha256"], "summary_sha256": "x"});
     let checks = job.check_identity(&h).unwrap();
-    {
-        let mut st = job.st();
+    job.with_state(|st| {
         st.review_report = report.clone();
         st.report_gen += 1;
         st.review_status = "concern".into();
@@ -1415,7 +1414,7 @@ fn completed_reconsideration_requires_repair_in_context() {
         });
         st.review_reconsidered.insert(identity.clone());
         st.review_reconsideration_completed.insert(identity);
-    }
+    });
     assert!(job.review_repair_required(&h).unwrap());
     let context: Value = serde_json::from_str(job.context(&h).unwrap()[1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(context["review_repair_required"], json!(true));
@@ -1445,7 +1444,7 @@ fn established_context_overflows_and_only_the_framed_fallback_fits() {
         let h = host(&ws, &cancel, None, Some(&reviewer), None);
         let job = plan_job(contract(runtime));
         block(job.init(&h, Value::Null)).unwrap();
-        job.st().feedback = vec![json!({"profile": "node_check", "path": path, "ok": false, "exit_code": 1, "stdout": "", "stderr": "boom"})];
+        job.with_state(|st| st.feedback = vec![json!({"profile": "node_check", "path": path, "ok": false, "exit_code": 1, "stdout": "", "stderr": "boom"})]);
         match job.context(&h) {
             Ok(messages) => {
                 assert!(fits, "{runtime} should overflow");
@@ -1454,7 +1453,7 @@ fn established_context_overflows_and_only_the_framed_fallback_fits() {
                 let decoded = earendel_core::developer_context::decode_context(&messages[1]["content"], &cfg().ws).unwrap();
                 assert_eq!((&decoded["source"][path], &decoded["source"][other]), (&json!(source), &json!(source)));
                 assert!(earendel_core::developer_context::context_size(&messages).unwrap() <= dj::CONTEXT_BYTES);
-                assert!(job.st().host_context_prerequisites.is_some());
+                job.with_state(|st| assert!(st.host_context_prerequisites.is_some()));
             }
             Err(error) => {
                 assert!(!fits, "{runtime}: {error:?}");
@@ -1483,12 +1482,12 @@ fn last_fallback_is_independent_of_executable_path_lengths() {
         let h = host(&ws, &cancel, None, Some(&reviewer), None);
         let job = plan_job(contract("node"));
         block(job.init(&h, Value::Null)).unwrap();
-        job.st().feedback = vec![json!({"profile": "node_check", "path": "main.js", "ok": false, "stderr": "boom"})];
+        job.with_state(|st| st.feedback = vec![json!({"profile": "node_check", "path": "main.js", "ok": false, "stderr": "boom"})]);
         let messages = job.context(&h).unwrap();
         let decoded = earendel_core::developer_context::decode_context(&messages[1]["content"], &cfg().ws).unwrap();
         assert_eq!(decoded["prerequisites"]["tools_available"], json!({"node": true, "python3": false, "empty_host_tool": false}));
         assert!(get(&decoded["prerequisites"], "tools").is_null());
-        assert_eq!(job.st().host_context_prerequisites.clone().unwrap()["tools"]["node"], json!(tool));
+        job.with_state(|st| assert_eq!(st.host_context_prerequisites.clone().unwrap()["tools"]["node"], json!(tool)));
         contexts.push(messages[1]["content"].clone());
     }
     assert_eq!(contexts[0], contexts[1]);
@@ -1594,23 +1593,22 @@ fn test_failed_recovery_records_observed_pointer_without_claiming_durability() {
     let stage = json!({"token": "stage-token", "proof": {"candidate": candidate}});
     let messages = job.review_messages(&h).unwrap();
     let current = earendel_core::developer_context::decode_context(&messages[1]["content"], &job.cfg().ws).unwrap();
-    {
-        let mut st = job.st();
+    job.with_state(|st| {
         st.migration_ready = true;
         st.migration_stage = stage.clone();
         st.review_report = json!({"review_fingerprint": current["review_fingerprint"].clone()});
-    }
+    });
     let error = block(job.commit_migration(&h)).unwrap_err();
     assert!(error.is("DataError") && error.message() == "receipt_publication_failed", "{error:?}");
     let observed = ws.data_inspect(&binding["data_id"]).unwrap();
     assert_eq!(observed["current"]["user_version"], json!(2));
-    let result = job.st().migration_result.clone();
+    let result = job.with_state(|st| st.migration_result.clone());
     assert_eq!(result["publication_pending"], json!(true));
     assert_eq!(result["generation"], json!(2));
     assert_eq!(result["current"], candidate);
     job.close_migration(&h).unwrap();
     assert_eq!(*ws.discarded.lock().unwrap(), [stage]);
-    assert!(!job.st().migration_ready);
+    job.with_state(|st| assert!(!st.migration_ready));
 }
 
 /// A replaced module function (the parity proxy's `patch('developer_jobs.<name>', ...)`): returns
@@ -1701,7 +1699,7 @@ fn mandatory_checks_send_work_back_only_for_an_observed_failure_once() {
     let job = tool_job(contract("node"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
-    job.st().tl.start_state = Some("before".into());
+    job.with_state(|st| st.tl.start_state = Some("before".into()));
     assert_ne!(finish_stage(&job, &h, 1), json!("mandatory_checks"), "a check of a file the delivery lacks never blocks");
     assert!(job.history().iter().any(|r| r["phase"] == "rework_declined" && r["stage"] == "mandatory_checks"), "{:?}", job.history());
 
@@ -1713,10 +1711,10 @@ fn mandatory_checks_send_work_back_only_for_an_observed_failure_once() {
     let job = tool_job(contract("node"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
-    job.st().tl.start_state = Some("before".into());
+    job.with_state(|st| st.tl.start_state = Some("before".into()));
     assert_eq!(finish_stage(&job, &h, 1), json!("mandatory_checks"), "an observed failure goes back once");
     assert_ne!(finish_stage(&job, &h, 2), json!("mandatory_checks"), "never twice with the same detail");
-    assert!(job.st().tl.declined_failure.is_some(), "the second failure is delivered with its facts, not sent back");
+    job.with_state(|st| assert!(st.tl.declined_failure.is_some(), "the second failure is delivered with its facts, not sent back"));
 }
 
 /// The end-of-job rule as it stays (2026-11-25): one rework, for an actionable failure, never with a
@@ -1843,7 +1841,7 @@ fn a_job_with_the_web_searches_reads_and_names_its_sources() {
     let read = tool_results(&seen[2]).last().unwrap().clone();
     assert_eq!(read["source"], json!(page_url), "{read}");
     assert!(read["text"].as_str().unwrap().contains("Use serde_json 1.0."));
-    assert_eq!(job.st().tl.finish_summary, json!(format!("Uses serde_json.\n\nFonti web: {page_url}")));
+    job.with_state(|st| assert_eq!(st.tl.finish_summary, json!(format!("Uses serde_json.\n\nFonti web: {page_url}"))));
 }
 
 /// Without the host's Web (bench, bridge) the tools are not offered and a call is refused.
@@ -2232,7 +2230,7 @@ fn a_plan_job_on_a_project_past_its_frame_frames_a_selection_and_is_never_refuse
         let job = plan_job(terms);
         block(job.init(&h, Value::Null)).unwrap();
         let context = crate::plan_context::context(&job, &h).unwrap().to_string();
-        let omitted = job.st().frame_omitted.clone();
+        let omitted = job.with_state(|st| st.frame_omitted.clone());
         (block(job.run_plan(&h)).unwrap(), context, omitted)
     };
     let many: Vec<(String, String)> = (0..500).map(|i| (format!("data/f{i:03}.txt"), format!("row {i}\n"))).collect();
@@ -2369,7 +2367,7 @@ fn a_project_just_inside_the_plan_frame_fits_the_plan_engines_message() {
     terms["needs_migration"] = json!(true);
     let job = plan_job(terms);
     block(job.init(&h, binding)).unwrap();
-    job.st().feedback = vec![json!({"profile": "python_test", "path": "", "ok": false, "exit_code": 1, "stdout": "", "stderr": "Traceback\n".repeat(2000)})];
+    job.with_state(|st| st.feedback = vec![json!({"profile": "python_test", "path": "", "ok": false, "exit_code": 1, "stdout": "", "stderr": "Traceback\n".repeat(2000)})]);
     let messages = job.context(&h);
     assert!(messages.is_ok(), "{:?}", messages.err());
 }
@@ -2438,9 +2436,9 @@ fn a_read_only_request_starts_no_builders() {
     let mut terms = contract("python");
     terms["source_readonly"] = json!(true);
     let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(), terms, s("fixture-model"), Value::Null);
-    job.st().tl.parallel = 3;
+    job.with_state(|st| st.tl.parallel = 3);
     block(job.init(&h, Value::Null)).unwrap();
-    job.st().tl.brief = three_part_brief();
+    job.with_state(|st| st.tl.brief = three_part_brief());
     job.init_tool_loop(4);
     let result = block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(result["ok"], json!(true), "{result}");
@@ -2481,7 +2479,7 @@ fn a_migration_on_the_tool_loop_is_staged_at_finish_and_promoted_on_the_same_sou
     let result = block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(result["ok"], json!(true), "{result}");
     assert!(script.seen.lock().unwrap()[0].to_string().contains("<sqlite_migration>"), "the model is told");
-    assert!(job.st().migration_ready, "staged at finish");
+    job.with_state(|st| assert!(st.migration_ready, "staged at finish"));
     assert_eq!(result["acceptance"]["state"], json!("facts"), "{}", result["acceptance"]);
     assert!(ws.discarded.lock().unwrap().is_empty(), "the stage is kept for the promotion");
     // A source changed after the stage: not promoted.
@@ -2499,16 +2497,15 @@ fn a_migration_on_the_tool_loop_is_staged_at_finish_and_promoted_on_the_same_sou
     let job = tool_job(terms.clone());
     block(job.init(&h, binding)).unwrap();
     job.init_tool_loop(8);
-    {
-        let mut st = job.st();
+    job.with_state(|st| {
         st.migration_stage = staged.clone();
         st.migration_sql = Some(py::sha_text(&s("ALTER TABLE contacts ADD COLUMN note TEXT;\n")).unwrap());
         st.feedback = vec![json!({"profile": "sqlite_migrate", "path": "migration.sql", "ok": true})];
-    }
+    });
     ws.files.lock().unwrap().insert("migration.sql".into(), "ALTER TABLE contacts ADD COLUMN other TEXT;\n".into());
     let (_, stopped) = block(job.deliver(&h, 1)).unwrap();
     assert_eq!(stopped.unwrap()["reason"], json!("migration_not_verified"));
-    assert!(!job.st().migration_ready);
+    job.with_state(|st| assert!(!st.migration_ready));
     // A stage that failed every time ends without a delivery, and nothing is left staged.
     let failed = json!({"ok": false, "reason": "sqlite_error", "stderr": "near \"ALTR\": syntax error"});
     let (ws, binding) = migration(failed);
@@ -2524,7 +2521,7 @@ fn a_migration_on_the_tool_loop_is_staged_at_finish_and_promoted_on_the_same_sou
     let result = block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(result["ok"], json!(false), "{result}");
     assert_eq!(result["reason"], json!("migration_not_verified"), "{result}");
-    assert!(!job.st().migration_ready);
+    job.with_state(|st| assert!(!st.migration_ready));
 }
 
 /// With up to 1024 sources in the protected terminal, list_files and a file_missing answer name at
@@ -2635,7 +2632,7 @@ fn check_web_opens_the_page_a_background_command_serves() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
-    job.st().tl.start_files.insert("index.html".into());
+    job.with_state(|st| st.tl.start_files.insert("index.html".into()));
     let call = |name: &str, arguments: Value| {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
@@ -2832,7 +2829,7 @@ fn connector_write_waits_for_the_persons_yes_and_reports_a_no() {
         let job = tool_job(contract("python"));
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(80);
-        job.st().tl.chat_id = "chat-9".into();
+        job.with_state(|st| st.tl.chat_id = "chat-9".into());
         for name in ["connector_read", "connector_write"] {
             let invalid = json!({"connector":"linear","tool":"test","arguments":"[]"});
             let failure = block(job.call_tool(&h, name, &invalid, 1)).unwrap().0.unwrap();
@@ -2848,10 +2845,10 @@ fn connector_write_waits_for_the_persons_yes_and_reports_a_no() {
             assert_eq!(calls.len(), 1);
             assert_eq!(result.to_string(), r#"{"ok":false,"reason":"write_denied","detail":"The person did not allow this change (or did not answer in time). Do not ask again for the same change; say in the summary what was not done."}"#);
         }
-        assert!(job.st().tl.connector_calls.iter().all(|c| c["write"] == json!(true)));
+        job.with_state(|st| assert!(st.tl.connector_calls.iter().all(|c| c["write"] == json!(true))));
         // The cap counts every write asked for, whatever the trimmed call history still holds.
-        job.st().tl.connector_writes = crate::connector_tool::WRITES_PER_JOB;
-        job.st().tl.connector_calls.clear();
+        job.with_state(|st| st.tl.connector_writes = crate::connector_tool::WRITES_PER_JOB);
+        job.with_state(|st| st.tl.connector_calls.clear());
         let capped = block(job.call_tool(&h, "connector_write", &arguments, 2)).unwrap().0.unwrap();
         assert_eq!(capped.to_string(), r#"{"ok":false,"reason":"too_many_writes","detail":"This job already asked for the most writes a job may: finish, and name what is left in the summary."}"#);
     }
@@ -2885,7 +2882,7 @@ fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
-    job.st().tl.chat_id = "chat-7".into();
+    job.with_state(|st| st.tl.chat_id = "chat-7".into());
     use crate::person_questions::Answer;
     let gate = AskFake { asked: Mutex::new(vec![]), answers: Mutex::new(VecDeque::from([Answer::Choice(1), Answer::Arc, Answer::Text("Kelvin, poi Celsius".into())])) };
     let ask = |arguments: Value| {
@@ -2945,16 +2942,15 @@ fn a_finish_in_the_last_minutes_is_a_finish_not_a_time_limit() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(20);
-    {
-        let mut st = job.st();
+    job.with_state(|st| {
         st.reserve_s = 60.0;
         st.deadline = monotonic() + 20.0;
-    }
+    });
     let arguments = job.tool_arguments("finish", &json!({"summary": "main.py prints 2."})).unwrap();
     let (_, delivered) = block(job.call_tool(&h, "finish", &arguments, 3)).unwrap();
     let delivered = delivered.expect("delivered by the model's own finish");
     assert_eq!(delivered["ok"], json!(true), "{delivered}");
-    assert!(job.st().tl.limit_reached.is_none(), "not a time-limit delivery");
+    job.with_state(|st| assert!(st.tl.limit_reached.is_none(), "not a time-limit delivery"));
     // A finish that sends the work back keeps the reserve for a later limit pass.
     let ws = MemWs::with(&[("main.py", "print(2)\n")]);
     let failing = Fixed { value: json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "Traceback (most recent call last):\nNameError: name 'x' is not defined\n"}) };
@@ -2964,14 +2960,13 @@ fn a_finish_in_the_last_minutes_is_a_finish_not_a_time_limit() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(20);
-    {
-        let mut st = job.st();
+    job.with_state(|st| {
         st.reserve_s = 60.0;
         st.deadline = monotonic() + 600.0;
-    }
+    });
     let (back, delivered) = block(job.call_tool(&h, "finish", &arguments, 3)).unwrap();
     assert!(delivered.is_none(), "sent back for the failing check: {back:?}");
-    assert_eq!(job.st().reserve_s, 60.0, "the reserve is kept for a later limit pass");
+    job.with_state(|st| assert_eq!(st.reserve_s, 60.0, "the reserve is kept for a later limit pass"));
 }
 
 /// Audit 2026-11-29: a turn cut by its end (`done_reason: length`) dropped every tool call, kept 512
@@ -3069,17 +3064,17 @@ fn waiting_for_the_person_is_given_back_and_has_its_own_limit() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
-    assert_eq!(job.st().tl.cfg.person_wait_s, 1800.0, "30 minutes by default");
-    let before = job.st().deadline;
+    job.with_state(|st| assert_eq!(st.tl.cfg.person_wait_s, 1800.0, "30 minutes by default"));
+    let before = job.with_state(|st| st.deadline);
     let gate = SlowAsk { asked_at: Mutex::new(None), delay: Some(1.5) };
     let arguments = job.tool_arguments("ask_person", &json!({"question": "CSV o JSON?", "options": ["CSV", "JSON"]})).unwrap();
     let answer = block(job.ask_person_with(&gate, &h, &arguments, 1)).unwrap();
     assert_eq!(answer["answer"], json!("CSV"));
-    let given = job.st().deadline - before;
+    let given = job.with_state(|st| st.deadline) - before;
     assert!((1.4..4.0).contains(&given), "the wait is given back: {given}");
     assert!(job.history().iter().any(|r| r["phase"] == "clock_paused" && r["why"] == "question"));
     // Nobody answers: after the person's wait, Arc decides.
-    job.st().tl.cfg.person_wait_s = 1.0;
+    job.with_state(|st| st.tl.cfg.person_wait_s = 1.0);
     let silent = SlowAsk { asked_at: Mutex::new(None), delay: None };
     let started = std::time::Instant::now();
     let arguments = job.tool_arguments("ask_person", &json!({"question": "Separatore?", "options": [";", ","]})).unwrap();
@@ -3747,7 +3742,7 @@ fn build_call(task: &str, files: &[&str]) -> Value {
 fn builder_job(parallel: usize) -> Job {
     let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(),
                        contract("python"), s("fixture-model"), Value::Null);
-    job.st().tl.parallel = parallel;
+    job.with_state(|st| st.tl.parallel = parallel);
     job
 }
 
@@ -3781,7 +3776,7 @@ fn build_directly_small(ws: &MemWs, chat: &Parts, task: &str, files: &[&str]) ->
     let job = builder_job(1);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(3);
-    job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;
+    job.with_state(|st| st.tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES);
     let part = crate::developer_builder::Part { files: files.iter().map(|f| f.to_string()).collect(), check: json!({"profile": "python_test", "path": ""}) };
     block(crate::developer_builder::build(&job, &h, task.to_string(), part, 1)).unwrap()
 }
@@ -4249,10 +4244,10 @@ fn the_pieces_the_brief_found_are_built_by_helpers_the_host_starts() {
     let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
     let job = builder_job(3);
     block(job.init(&h, Value::Null)).unwrap();
-    job.st().tl.brief = json!({"goal": "Tre strumenti", "requirements": ["a", "b"], "interfaces": [], "constraints": [], "acceptance": [],
+    job.with_state(|st| st.tl.brief = json!({"goal": "Tre strumenti", "requirements": ["a", "b"], "interfaces": [], "constraints": [], "acceptance": [],
         "open_questions": [], "targets": [], "parts": [
             {"goal": "Celsius e Fahrenheit", "files": ["temperature.py", "tests/test_temperature.py"], "check": "python_test on tests"},
-            {"goal": "Palindromi", "files": ["palindrome.py", "tests/test_palindrome.py"], "check": ""}]});
+            {"goal": "Palindromi", "files": ["palindrome.py", "tests/test_palindrome.py"], "check": ""}]}));
     job.init_tool_loop(2);
     let _ = block(job.run_tool_loop(&h));
     let seen = chat.seen.lock().unwrap().iter().map(|m| m.to_string()).collect::<Vec<_>>();
@@ -4281,7 +4276,7 @@ fn run_with_brief(ws: &MemWs, chat: &Parts, job: &Job, brief: Value, turns: i64)
     let reviewer = Script::new(vec![]);
     let h = host(ws, &cancel, Some(chat), Some(&reviewer), None);
     block(job.init(&h, Value::Null)).unwrap();
-    job.st().tl.brief = brief;
+    job.with_state(|st| st.tl.brief = brief);
     job.init_tool_loop(turns);
     let _ = block(job.run_tool_loop(&h));
 }
@@ -4328,7 +4323,7 @@ fn with_one_slot_the_host_started_builders_wait_in_turn() {
     let mut chat = Parts::new(vec![turn(vec![])], scripts.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
     chat.delay = 0.05;
     let job = builder_job(1);
-    job.st().tl.memory_limited = true;
+    job.with_state(|st| st.tl.memory_limited = true);
     // A large plan: three pieces of three files each.
     let mut large = three_part_brief();
     for (i, part) in large["parts"].as_array_mut().unwrap().iter_mut().enumerate() {
@@ -4352,7 +4347,7 @@ fn with_one_slot_a_small_plan_is_built_by_arc_alone() {
     let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
     let job = builder_job(1);
     block(job.init(&h, Value::Null)).unwrap();
-    job.st().tl.brief = three_part_brief();
+    job.with_state(|st| st.tl.brief = three_part_brief());
     job.init_tool_loop(1);
     let _ = block(job.run_tool_loop(&h));
     assert!(delegate_rows(&job).is_empty(), "no helper for six files on one slot");
@@ -4407,8 +4402,7 @@ fn the_plan_stays_in_the_view_after_elision_and_dropping() {
     let steps = r#"[{"step": "scrivi il lettore dei dati", "status": "done"}, {"step": "aggiungi i test del totale", "status": "doing"}, {"step": "esegui sul file vero", "status": "todo"}]"#;
     let (plan, note) = crate::tool_loop::checked_plan(&serde_json::from_str(steps).unwrap()).unwrap();
     assert_eq!(note, None);
-    {
-        let mut st = job.st();
+    job.with_state(|st| {
         st.tl.cfg.actor_num_ctx = 0;
         st.tl.opening = vec![json!({"role": "system", "content": "sys"}), json!({"role": "user", "content": "req"})];
         let call = json!({"function": {"name": "update_plan", "arguments": {"steps": steps}}});
@@ -4421,20 +4415,20 @@ fn the_plan_stays_in_the_view_after_elision_and_dropping() {
             let big = format!("{i} {}", "x".repeat(4000));
             st.tl.exchanges.push(vec![(json!({"role": "tool", "content": big}), Some(json!({"role": "tool", "content": format!("{i} {}", "y".repeat(1500))})))]);
         }
-    }
+    });
     let shown = |job: &Job| serde_json::to_string(&job.view().unwrap()).unwrap();
     // Elision alone fits: the plan call is never shortened.
-    job.st().tl.cfg.tool_context_bytes = 40_000;
+    job.with_state(|st| st.tl.cfg.tool_context_bytes = 40_000);
     let view = shown(&job);
-    assert!(job.st().tl.elided.contains(&0) && job.st().tl.dropped == 0);
+    job.with_state(|st| assert!(st.tl.elided.contains(&0) && st.tl.dropped == 0));
     assert!(view.contains("aggiungi i test del totale") && !view.contains("bytes elided"), "{view}");
     // Over the hard budget the plan's exchange is dropped: the note carries the plan.
-    job.st().tl.cfg.tool_context_bytes = 30_000;
+    job.with_state(|st| st.tl.cfg.tool_context_bytes = 30_000);
     let view = shown(&job);
-    assert!(job.st().tl.dropped > 0, "the test needs a drop");
+    job.with_state(|st| assert!(st.tl.dropped > 0, "the test needs a drop"));
     assert!(view.contains("earlier steps were omitted") && view.contains("- [doing] aggiungi i test del totale") && view.contains("- [todo] esegui sul file vero"), "{view}");
     // A newer plan still in the view: the note does not repeat an old one.
-    job.st().tl.plan_exchange = 12;
+    job.with_state(|st| st.tl.plan_exchange = 12);
     assert!(!shown(&job).contains("Your current plan"));
 }
 
@@ -4472,8 +4466,7 @@ fn a_tool_result_over_128_kib_keeps_head_and_tail() {
 fn the_newer_exchanges_give_way_before_the_context_is_too_large() {
     let job = tool_job(json!({}));
     job.init_tool_loop(80);
-    {
-        let mut st = job.st();
+    job.with_state(|st| {
         st.tl.cfg.actor_num_ctx = 0;
         st.tl.opening = vec![json!({"role": "system", "content": "sys"}), json!({"role": "user", "content": "req"})];
         for i in 0..8 {
@@ -4482,13 +4475,13 @@ fn the_newer_exchanges_give_way_before_the_context_is_too_large() {
         }
         // The 6 newest alone are 120 KB: today's soft pass and drop cannot fit them in 60,000.
         st.tl.cfg.tool_context_bytes = 60_000;
-    }
+    });
     let view = serde_json::to_string(&job.view().unwrap()).unwrap();
     assert!(view.len() <= 60_000, "{}", view.len());
     assert!(view.contains(&format!("result 7 {}", "x".repeat(20_000))), "the newest exchange is whole");
     assert!(view.contains("short 6") || view.contains("earlier steps were omitted"));
     // The newest exchange alone does not fit: the job still ends.
-    job.st().tl.cfg.tool_context_bytes = 15_000;
+    job.with_state(|st| st.tl.cfg.tool_context_bytes = 15_000);
     assert_eq!(job.view().unwrap_err().message(), "project_context_too_large");
 }
 
@@ -4509,20 +4502,20 @@ fn a_plan_has_three_states_and_one_step_doing() {
 #[test]
 fn waiting_parts_extend_the_deadline_up_to_the_turns_room() {
     let job = tool_job(contract("python"));
-    let started = job.st().started;
-    job.st().deadline = started + 3600.0;
+    let started = job.with_state(|st| st.started);
+    job.with_state(|st| st.deadline = started + 3600.0);
     job.extend_deadline(720.0);
-    assert_eq!(job.st().deadline, started + 4320.0);
-    let row = job.st().history.last().cloned().unwrap();
+    job.with_state(|st| assert_eq!(st.deadline, started + 4320.0));
+    let row = job.with_state(|st| st.history.last().cloned().unwrap());
     assert_eq!(row, json!({"phase": "deadline_extended", "waited_s": 720, "limit_s": 4320}));
     job.extend_deadline(5000.0);
-    assert_eq!(job.st().deadline, started + 5400.0, "capped at 3600 x 1.5");
-    let rows = job.st().history.len();
+    job.with_state(|st| assert_eq!(st.deadline, started + 5400.0, "capped at 3600 x 1.5"));
+    let rows = job.with_state(|st| st.history.len());
     job.extend_deadline(10.0);
-    assert_eq!(job.st().history.len(), rows, "nothing gained, nothing recorded");
-    job.st().tl.speeds = vec![8.0, 9.0];
+    job.with_state(|st| assert_eq!(st.history.len(), rows, "nothing gained, nothing recorded"));
+    job.with_state(|st| st.tl.speeds = vec![8.0, 9.0]);
     job.stretch_deadline();
-    assert_eq!(job.st().deadline, started + 5400.0, "the stretch reaches the same ceiling, not 5400 x 1.5");
+    job.with_state(|st| assert_eq!(st.deadline, started + 5400.0, "the stretch reaches the same ceiling, not 5400 x 1.5"));
 }
 
 /// Impostazioni › Chat › Fuso orario: the zone's offset from its TZif file, summer and winter, and
@@ -4556,7 +4549,7 @@ fn a_helper_takes_the_steps_the_person_chose_and_has_no_wall_clock() {
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = builder_job(1);
-    let view = job.st().tl.cfg.view_bytes_for("fixture-model");
+    let view = job.with_state(|st| st.tl.cfg.view_bytes_for("fixture-model"));
     let scaled = |base: usize| base * view / crate::developer_tools::TOOL_CONTEXT_BYTES;
     let helper = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Leggi".into(), "research", 1, job.board().open("research", "Leggi", "m")).budget();
     assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, scaled(crate::developer_subagent::CONTEXT_BYTES)));
@@ -4566,11 +4559,11 @@ fn a_helper_takes_the_steps_the_person_chose_and_has_no_wall_clock() {
     let (turns, context) = builder(&job);
     assert_eq!(turns, crate::developer_builder::BUILD_TURNS, "a builder starts from its own budget");
     assert_eq!(context, scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view), "never more than Arc's own view");
-    job.st().tl.cfg.subagent_turns = 30;
+    job.with_state(|st| st.tl.cfg.subagent_turns = 30);
     assert_eq!(helper(&job), (30, scaled(crate::developer_subagent::CONTEXT_BYTES)));
     assert_eq!(builder(&job).0, 30, "Settings raise a builder's steps too");
     // A model served with a 64K context: the bases as they were set.
-    job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;
+    job.with_state(|st| st.tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES);
     assert_eq!(helper(&job).1, crate::developer_subagent::CONTEXT_BYTES);
     assert_eq!(builder(&job).1, crate::developer_tools::TOOL_CONTEXT_BYTES, "a builder's 160 KiB is cut to Arc's 144 KiB view");
 }
@@ -4586,7 +4579,7 @@ fn a_helper_is_told_two_turns_before_its_last() {
     let job = builder_job(1);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(3);
-    job.st().tl.cfg.subagent_turns = 4;
+    job.with_state(|st| st.tl.cfg.subagent_turns = 4);
     let mut helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
     let _ = block(helper.work());
     let seen = chat.seen.lock().unwrap().clone();
@@ -4624,11 +4617,11 @@ fn the_view_and_the_helpers_follow_the_window_the_engine_serves() {
     let served = ServedAt(65536);
     h.transport = &served;
     let job = builder_job(1);
-    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144, "the fixture starts at the measured 256K");
+    job.with_state(|st| assert_eq!(st.tl.cfg.num_ctx_for("fixture-model"), 262144, "the fixture starts at the measured 256K"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(1);
     let _ = block(job.run_tool_loop(&h));
-    let cfg = job.st().tl.cfg.clone();
+    let cfg = job.with_state(|st| st.tl.cfg.clone());
     assert_eq!(cfg.num_ctx_for("fixture-model"), 65536);
     assert_eq!(cfg.view_bytes_for("fixture-model"), crate::developer_tools::TOOL_CONTEXT_BYTES, "Arc's view at 64K is 144 KiB");
     assert_eq!(chat.options.lock().unwrap()[0]["num_ctx"], json!(65536), "Arc's turn asks for the served window");
@@ -4652,10 +4645,10 @@ fn the_view_and_the_helpers_follow_the_window_the_engine_serves() {
     let mut h = host(&ws, &cancel, Some(&chat), None, None);
     h.transport = &wide;
     block(job.learn_served_context(&h));
-    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
+    job.with_state(|st| assert_eq!(st.tl.cfg.num_ctx_for("fixture-model"), 262144));
     let h = host(&ws, &cancel, Some(&chat), None, None);
     block(job.learn_served_context(&h));
-    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
+    job.with_state(|st| assert_eq!(st.tl.cfg.num_ctx_for("fixture-model"), 262144));
 }
 
 /// An engine that does not answer `/api/show` at the job's start and serves the model at 64K once
@@ -4690,7 +4683,7 @@ fn the_served_window_is_read_again_when_the_engine_comes_back() {
     job.init_tool_loop(1);
     let _ = block(job.run_tool_loop(&h));
     assert!(job.history().iter().any(|r| r["phase"] == "engine_retry" && r["engine_back"] == json!(true)), "{:?}", job.history());
-    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 65536);
+    job.with_state(|st| assert_eq!(st.tl.cfg.num_ctx_for("fixture-model"), 65536));
     let options = chat.options.lock().unwrap().clone();
     assert_eq!(options[1]["num_ctx"], json!(65536), "the turn after the engine came back asks for the served window");
 }
@@ -4772,7 +4765,7 @@ fn the_window_is_read_again_once_the_first_request_has_loaded_the_model() {
         let _ = block(job.run_tool_loop(&h));
         assert!(!job.history().iter().any(|r| r["phase"] == "engine_retry"), "no failed turn: {:?}", job.history());
         let expected = loaded.min(262144);
-        assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), expected, "{predicted} -> {loaded}");
+        job.with_state(|st| assert_eq!(st.tl.cfg.num_ctx_for("fixture-model"), expected, "{predicted} -> {loaded}"));
         let options = chat.options.lock().unwrap().clone();
         assert!(options.len() >= 2, "{options:?}");
         assert!(options[1..].iter().all(|o| o["num_ctx"] == json!(expected)), "every step after the load: {options:?}");
@@ -5041,11 +5034,11 @@ fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
     };
     // app.js and small.js were in the project when the job started.
-    job.st().tl.start_files.extend(["app.js".to_string(), "small.js".to_string()]);
+    job.with_state(|st| st.tl.start_files.extend(["app.js".to_string(), "small.js".to_string()]));
     let rewritten = long.replace("const line7 = 7;", "const line7 = 70;");
     // Final build, football: a long existing file is refused a whole rewrite every time, not once.
     assert_eq!(call("write_file", json!({"path": "app.js", "content": rewritten.clone()}), 1)["reason"], json!("edit_required"));
-    job.st().tl.rework_open = true;
+    job.with_state(|st| st.tl.rework_open = true);
     let refused = call("write_file", json!({"path": "app.js", "content": long.clone()}), 2);
     assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
     assert!(refused["detail"].as_str().unwrap().contains("apply_edit"), "{refused}");
@@ -5163,7 +5156,7 @@ fn check_finish_facts(job: Job) {
     h.overrides.insert("check".into(), &passed);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
-    job.st().tl.start_state = Some("before".into());
+    job.with_state(|st| st.tl.start_state = Some("before".into()));
     let arguments = job.tool_arguments("run_command", &json!({"command": "python3 main.py 3"})).unwrap();
     block(job.call_tool(&h, "run_command", &arguments, 1)).unwrap();
     let (tool, done) = block(job.finish(&h, &s("Saluta."), 2)).unwrap();
@@ -5201,7 +5194,7 @@ fn a_guessing_gate_is_a_note_in_the_delivery_not_a_refusal() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
-    job.st().tl.start_state = Some("before".into());
+    job.with_state(|st| st.tl.start_state = Some("before".into()));
     let (tool, done) = block(job.finish(&h, &s("Conta le parole."), 1)).unwrap();
     let done = done.unwrap_or_else(|| panic!("refused: {tool:?}"));
     let notes: Vec<String> = done["acceptance"]["notes"].as_array().unwrap().iter().map(py::str_of).collect();
@@ -5311,7 +5304,7 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     let job = tool_job(contract("node"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
-    job.st().tl.start_files.insert("app.js".into());
+    job.with_state(|st| st.tl.start_files.insert("app.js".into()));
     let call = |name: &str, arguments: Value, turn: i64| {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
@@ -5331,7 +5324,7 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
-    job.st().tl.start_files.insert("scale_generator.py".into());
+    job.with_state(|st| st.tl.start_files.insert("scale_generator.py".into()));
     let arguments = job.tool_arguments("write_file", &json!({"path": "scale_generator.py", "content": "class ScaleGenerator:\n    pass\n"})).unwrap();
     let refused = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
     assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
@@ -5351,10 +5344,10 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     let again = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 90;")}), 2);
     assert_eq!(again["ok"], json!(true), "{again}");
     // Once the work came back for a problem, its own file is changed with apply_edit too.
-    job.st().tl.rework_open = true;
+    job.with_state(|st| st.tl.rework_open = true);
     let reworked = call("write_file", json!({"path": "game.js", "content": long.replace("= 10;", "= 100;")}), 5);
     assert_eq!(reworked["reason"], json!("edit_required"), "{reworked}");
-    job.st().tl.rework_open = false;
+    job.with_state(|st| st.tl.rework_open = false);
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 1;\n"}), 3)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 4)["ok"], json!(true), "a short file may be rewritten");
 }
@@ -5456,9 +5449,9 @@ fn a_rewrite_the_rule_refuses_is_refused_before_its_content() {
     let job = tool_job(contract("node"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(10);
-    job.st().tl.start_files.insert("app.js".into());
+    job.with_state(|st| st.tl.start_files.insert("app.js".into()));
     assert!(!job.refuse_rewrite_early(&h, "write_file", "app.js"), "not during a helper's turn");
-    job.st().tl.own_turn = Some(1);
+    job.with_state(|st| st.tl.own_turn = Some(1));
     assert!(job.refuse_rewrite_early(&h, "write_file", "app.js"), "a file of the project, long");
     ws.files.lock().unwrap().insert("made.js".into(), long.clone());
     assert!(!job.refuse_rewrite_early(&h, "write_file", "made.js"), "a file the job made");
@@ -5477,7 +5470,7 @@ fn a_call_the_engine_named_is_in_flight_while_the_model_writes_it() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(4);
     assert!(job.tool_in_flight(monotonic()).is_null());
-    job.st().tl.own_turn = Some(1);
+    job.with_state(|st| st.tl.own_turn = Some(1));
     assert!(!job.refuse_rewrite_early(&h, "write_file", "md2html.py"));
     let seen = job.tool_in_flight(monotonic());
     assert_eq!((seen["name"].clone(), seen["subject"].clone()), (json!("write_file"), json!("md2html.py")), "{seen}");
@@ -5626,7 +5619,7 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
     // Files of the project from before the job (a file the job made itself may be rewritten).
-    job.st().tl.start_files.extend(["conta.sh".to_string(), "game.js".to_string()]);
+    job.with_state(|st| st.tl.start_files.extend(["conta.sh".to_string(), "game.js".to_string()]));
     let call = |name: &str, arguments: Value, turn: i64| {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
@@ -5644,7 +5637,7 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     }
     let fourth = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 99;")}), 8);
     assert_eq!(fourth["ok"], json!(true), "after three refusals the rewrite is taken: {fourth}");
-    assert!(job.st().history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why");
+    job.with_state(|st| assert!(st.history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why"));
 }
 
 /// Revisione 2026-11-29: a command-line job read "The host runs it on real input again at finish"
@@ -5677,7 +5670,7 @@ fn an_edit_required_refusal_says_when_a_rewrite_is_taken() {
     let job = tool_job(contract("shell"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
-    job.st().tl.start_files.extend(["conta.sh".to_string(), "game.js".to_string()]);
+    job.with_state(|st| st.tl.start_files.extend(["conta.sh".to_string(), "game.js".to_string()]));
     let call = |name: &str, arguments: Value, turn: i64| {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
@@ -5877,7 +5870,7 @@ fn the_hosts_own_data_helper_does_not_make_a_project_runnable() {
     let job = tool_job(only);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(1);
-    job.st().tl.data_helper = s("leggi_dati.py");
+    job.with_state(|st| st.tl.data_helper = s("leggi_dati.py"));
     let _ = block(job.run_tool_loop(&h));
     assert!(!job.run_only());
 }
@@ -5921,10 +5914,7 @@ fn a_job_at_its_time_limit_delivers_the_files_with_the_facts() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(50);
-    {
-        let mut st = job.st();
-        st.deadline = monotonic() + 6.0;
-    }
+    job.with_state(|st| st.deadline = monotonic() + 6.0);
     let result = block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(result["ok"], json!(true), "delivered, not failed: {}", result["reason"]);
     let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
@@ -5945,7 +5935,7 @@ fn a_summary_over_the_limit_is_cut_not_refused() {
     let long = "word ".repeat(crate::developer_tools::SUMMARY_MAX_CHARS);
     let (refusal, done) = block(job.finish(&h, &s(&long), 1)).unwrap();
     assert!(done.as_ref().is_some_and(|d| d["ok"] == json!(true)), "delivered: {refusal:?}");
-    let kept = py::str_of(&job.st().tl.finish_summary);
+    let kept = job.with_state(|st| py::str_of(&st.tl.finish_summary));
     assert!(kept.chars().count() <= crate::developer_tools::SUMMARY_MAX_CHARS && kept.starts_with("word word"), "{}", kept.len());
 }
 
@@ -6187,7 +6177,7 @@ fn quiet_turns_that_deliver_nothing_leave_the_job_going() {
     let _ = block(job.run_tool_loop(&h));
     let quiet: Vec<Value> = job.history().iter().filter(|r| r["phase"] == "checks_passed_quiet").map(|r| r["step"].clone()).collect();
     assert_eq!(quiet, vec![json!(7), json!(11)], "counted again after the empty delivery: {quiet:?}");
-    assert!(!py::truthy(&job.st().tl.finish_summary), "no host sentence kept from a delivery that did not happen");
+    job.with_state(|st| assert!(!py::truthy(&st.tl.finish_summary), "no host sentence kept from a delivery that did not happen"));
     assert_eq!(chat.seen.lock().unwrap().len(), 12, "the job went on to its turn limit");
 }
 
@@ -6320,8 +6310,8 @@ fn an_unused_data_helper_is_removed_and_never_noted() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
-    job.st().tl.start_state = Some("before".into());
-    job.st().tl.data_helper = s("leggi_dati.py");
+    job.with_state(|st| st.tl.start_state = Some("before".into()));
+    job.with_state(|st| st.tl.data_helper = s("leggi_dati.py"));
     let (tool, done) = block(job.finish(&h, &s("Done."), 1)).unwrap();
     let done = done.unwrap_or_else(|| panic!("refused: {tool:?}"));
     assert!(!ws.files.lock().unwrap().contains_key("leggi_dati.py"), "the unused helper is not delivered");
@@ -6499,7 +6489,7 @@ fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
         let out = block(job.run_command(&h, "python3 fetch.py", 3 + turn as i64, &Value::Null, true)).unwrap();
         assert!(py::str_or_empty(&out["host_note"]).contains("only the official package registries"), "{stderr}: {out}");
     }
-    assert!(ws.opened.lock().unwrap().is_empty() && job.st().tl.delivery_notes.is_empty(), "protected never runs open");
+    job.with_state(|st| assert!(ws.opened.lock().unwrap().is_empty() && st.tl.delivery_notes.is_empty(), "protected never runs open"));
 }
 
 /// A gate that answers every outside question the same way, and keeps what it was asked.
@@ -6544,8 +6534,8 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
         let hit = block(job.run_command(&h, "pip install torch", 3, &Value::Null, true)).unwrap();
         crate::command_approval::TEST_GATE.with(|g| g.set(None));
         let (asked, shells, opened) = (gate.asked.lock().unwrap().clone(), ws.shells.lock().unwrap().clone(), ws.opened.lock().unwrap().clone());
-        // Two statements: `job.st()` and `job.history()` lock the same mutex.
-        let notes = job.st().tl.delivery_notes.clone();
+        // Read the notes separately from the full job history.
+        let notes = job.with_state(|st| st.tl.delivery_notes.clone());
         let history = job.history();
         (named, hit, asked, shells, opened, notes, history)
     };
@@ -6579,7 +6569,7 @@ fn a_check_that_ran_open_says_so_in_the_delivery() {
     job.init_tool_loop(12);
     let arguments = job.tool_arguments("run_check", &json!({"profile": "python_test", "path": "tests"})).unwrap();
     let _ = block(job.call_tool(&h, "run_check", &arguments, 1)).unwrap();
-    let notes = job.st().tl.delivery_notes.clone();
+    let notes = job.with_state(|st| st.tl.delivery_notes.clone());
     assert!(notes.len() == 1 && notes[0].contains("terminale aperto"), "{notes:?}");
 }
 
@@ -6621,7 +6611,7 @@ fn a_job_in_the_open_terminal_says_so_in_the_delivery() {
     let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv && cp data.csv ~/Desktop/", 1, &Value::Null, true)).unwrap();
     assert_eq!(out["ok"], json!(true), "{out}");
     assert_eq!(ws.shells.lock().unwrap().len(), 1, "it ran through the workspace, whose level is open");
-    let notes = job.st().tl.delivery_notes.clone();
+    let notes = job.with_state(|st| st.tl.delivery_notes.clone());
     assert!(notes.len() == 1 && notes[0].contains("terminale aperto"), "{notes:?}");
     let system = job.opening(&h).ok().and_then(|m| m[0]["content"].as_str().map(str::to_string));
     if let Some(system) = system {
@@ -6670,7 +6660,7 @@ fn a_plan_left_untouched_is_brought_back_to_the_model() {
     assert_eq!(plan_reminder(&Value::Null, 9), None, "no plan, no reminder");
     let job = tool_job(json!({}));
     job.init_tool_loop(80);
-    job.st().tl.plan = plan.clone();
+    job.with_state(|st| st.tl.plan = plan.clone());
     let shown: Vec<bool> = (0..7).map(|_| {
         let mut result = json!({"ok": true});
         job.remind_plan("list_files", &mut result);
@@ -6693,7 +6683,7 @@ fn the_facts_and_the_result_name_the_model_and_the_level_that_ran() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
     assert!(job.facts().iter().all(|f| f["by"] != "engine"), "no turn yet, nothing said");
-    job.st().tl.reasoning = Some(json!({"model": "Gemma 4 26B-A4B", "level": "acceso", "tokens": null, "effort": null}));
+    job.with_state(|st| st.tl.reasoning = Some(json!({"model": "Gemma 4 26B-A4B", "level": "acceso", "tokens": null, "effort": null})));
     let facts = job.facts();
     assert_eq!((facts[0]["by"].clone(), facts[0]["model"].clone(), facts[0]["level"].clone()), (json!("engine"), json!("Gemma 4 26B-A4B"), json!("acceso")));
     let summary: serde_json::Map<String, Value> = job.summary_fields().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
@@ -6727,7 +6717,7 @@ fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
         let job = tool_job(contract("shell"));
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(2);
-        job.st().tl.cfg.think_level = level.map(str::to_string);
+        job.with_state(|st| st.tl.cfg.think_level = level.map(str::to_string));
         let _ = block(job.run_tool_loop(&h));
         let sent = actor.options.lock().unwrap()[0].clone();
         assert_eq!(sent["think"], think, "{level:?}: {sent:?}");
@@ -6810,7 +6800,7 @@ fn a_call_the_host_asked_to_send_again_is_not_a_repeated_call() {
     assert_eq!(second["ok"], json!(true), "the model's second word stands: {second}");
 
     // A short file of the project: its whole rewrite is refused once, then the same call is taken.
-    job.st().tl.start_files.insert("conta.sh".into());
+    job.with_state(|st| st.tl.start_files.insert("conta.sh".into()));
     let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
     assert_eq!(guarded(&job, &h, "write_file", json!({"path": "conta.sh", "content": short.clone()}), 4)["ok"], json!(true));
     let rewrite = json!({"path": "conta.sh", "content": short.replace("line7", "riga7")});
@@ -6888,7 +6878,7 @@ fn a_command_has_no_wall_clock_limit_and_an_idle_stop_says_so() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(20);
-    job.st().deadline = monotonic() + 3600.0;
+    job.with_state(|st| st.deadline = monotonic() + 3600.0);
     let train = json!({"command": "python3 main.py"});
     let first = guarded(&job, &h, "run_command", train.clone(), 1);
     let given = *ws.shell_timeouts.lock().unwrap().last().unwrap();
@@ -6903,7 +6893,7 @@ fn a_command_has_no_wall_clock_limit_and_an_idle_stop_says_so() {
     let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 4);
     assert_eq!((check["timed_out"].clone(), check["limit_s"].clone()), (json!(true), Value::Null), "an idle stop names no limit: {check}");
     ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "", "stderr": ""}));
-    job.st().deadline = monotonic() + 200.0;
+    job.with_state(|st| st.deadline = monotonic() + 200.0);
     let short = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": "tests"}), 5);
     assert!(short["limit_s"].as_i64().is_some_and(|l| (150..=200).contains(&l)), "the job's time it had: {short}");
 }
@@ -6926,8 +6916,8 @@ fn a_long_command_is_moved_to_the_background_not_stopped() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
-    job.st().deadline = monotonic() + 3600.0;
-    job.st().tl.cfg.command_wait_s = 0.2;
+    job.with_state(|st| st.deadline = monotonic() + 3600.0);
+    job.with_state(|st| st.tl.cfg.command_wait_s = 0.2);
     let moved = guarded(&job, &h, "run_command", json!({"command": "python3 train.py"}), 1);
     assert_eq!((moved["moved_to_background"].clone(), moved["running"].clone(), moved["id"].clone()), (json!(true), json!(true), json!(1)), "{moved}");
     let detail = py::str_of(&moved["detail"]);
@@ -6937,7 +6927,7 @@ fn a_long_command_is_moved_to_the_background_not_stopped() {
     assert!(timeout > 3000.0 && idle == Some(earendel_sandbox::runs::IDLE_STOP_S), "{timeout} {idle:?}");
     assert!(!run.stopped.load(Ordering::SeqCst), "never stopped");
     assert!(job.history().iter().any(|r| r["phase"] == "background" && r["moved"] == json!(true)));
-    assert!(job.st().tl.ran.is_empty(), "a run still going is no fact yet");
+    job.with_state(|st| assert!(st.tl.ran.is_empty(), "a run still going is no fact yet"));
     // It is a background command now: command_status reads it to its end.
     *run.printed.lock().unwrap() = "Epoch 1/50 loss 0.9\nEpoch 50/50 loss 0.1\n".into();
     *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
@@ -6959,10 +6949,10 @@ fn a_long_command_is_moved_to_the_background_not_stopped() {
     *edge.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "edge\n", "stderr": ""}));
     edge.unfinished_reads.store(1, Ordering::SeqCst);
     *ws.background.lock().unwrap() = Some(edge);
-    job.st().tl.cfg.command_wait_s = 0.0;
+    job.with_state(|st| st.tl.cfg.command_wait_s = 0.0);
     let ended = guarded(&job, &h, "run_command", json!({"command": "python3 edge.py"}), 9);
     assert_eq!((ended["stdout"].clone(), ended["moved_to_background"].clone()), (json!("edge\n"), Value::Null), "{ended}");
-    job.st().tl.cfg.command_wait_s = 0.2;
+    job.with_state(|st| st.tl.cfg.command_wait_s = 0.2);
     // A command that ends within the window answers with its result, as before.
     let quick = Arc::new(FakeRun::default());
     *quick.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "ok\n", "stderr": ""}));
@@ -7351,7 +7341,7 @@ fn a_turns_own_timeout_is_not_the_jobs_deadline() {
     job.init_tool_loop(20);
     let result = block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
-    assert!(job.st().tl.limit_reached.is_none(), "not a time-limit delivery");
+    job.with_state(|st| assert!(st.tl.limit_reached.is_none(), "not a time-limit delivery"));
     assert!(job.history().iter().any(|r| r["reason"] == "turn_timeout"));
 }
 
@@ -7367,7 +7357,7 @@ fn the_hosts_preview_after_an_edit_says_it_is_a_preview() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(20);
-    job.st().tl.program_run = Some(json!({"argv": ["python3", "main.py"], "stdin": null}));
+    job.with_state(|st| st.tl.program_run = Some(json!({"argv": ["python3", "main.py"], "stdin": null})));
     let edited = guarded(&job, &h, "apply_edit", json!({"path": "main.py", "old": "print(1)", "new": "print(2)"}), 1);
     let preview = &edited["program_after_edit"];
     assert_eq!(preview["timed_out"], json!(true), "{edited}");
@@ -7420,7 +7410,7 @@ fn a_request_for_tests_keeps_the_test_check_and_drops_the_ban() {
         c["request"] = json!(request);
         let job = tool_job(c);
         block(job.init(&h, Value::Null)).unwrap();
-        job.st().tl.start_files = start.iter().map(|p| p.to_string()).collect();
+        job.with_state(|st| st.tl.start_files = start.iter().map(|p| p.to_string()).collect());
         let checks: Vec<String> = job.mandatory_checks(&h).unwrap().iter().map(|c| py::str_of(&c["profile"])).collect();
         let opening = job.opening(&h).unwrap().to_string();
         (checks, opening)
@@ -7449,7 +7439,7 @@ fn long_output_can_be_read_in_full() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
     // The paging itself, at a small part size (the default is 16 KiB since the audit of 2026-11-29).
-    job.st().tl.cfg.output_excerpt_bytes = 3072;
+    job.with_state(|st| st.tl.cfg.output_excerpt_bytes = 3072);
     assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
     *run.printed.lock().unwrap() = printed.clone();
     *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
@@ -7525,20 +7515,19 @@ fn a_failed_command_shows_its_error_and_all_its_output_can_be_read() {
     let server = Arc::new(FakeRun::default());
     *server.printed.lock().unwrap() = "served\n".into();
     *server.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
-    let server_id = {
-        let mut st = job.st();
+    let server_id = job.with_state(|st| {
         st.tl.background_ids += 1;
         let id = st.tl.background_ids;
         st.tl.background.push(crate::tool_loop::BackgroundRun { id, command: "python3 serve.py".into(), handle: server.clone(), read: 0, tail_shown: false, kept: false, moved: false, noted: false });
         id
-    };
+    });
     let ids: Vec<u64> = (0..4).map(|_| {
         let run = Arc::new(FakeRun::default());
         *run.printed.lock().unwrap() = printed.clone();
         *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0}));
         job.keep_output("make", run)
     }).collect();
-    let kept: Vec<u64> = job.st().tl.background.iter().map(|r| r.id).collect();
+    let kept: Vec<u64> = job.with_state(|st| st.tl.background.iter().map(|r| r.id).collect());
     assert!(kept.contains(&server_id) && !kept.contains(&ids[0]) && ids[1..].iter().all(|i| kept.contains(i)), "{kept:?}");
 }
 
@@ -7558,7 +7547,7 @@ fn an_ended_command_shows_its_last_lines_with_the_first_part() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
     // The paging itself, at a small part size (the default is 16 KiB since the audit of 2026-11-29).
-    job.st().tl.cfg.output_excerpt_bytes = 3072;
+    job.with_state(|st| st.tl.cfg.output_excerpt_bytes = 3072);
     assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
     *run.printed.lock().unwrap() = printed.clone();
     *run.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": 101, "timed_out": false, "cancelled": false}));
@@ -8060,7 +8049,7 @@ fn a_change_that_leaves_a_delivered_picture_byte_identical_is_told_so() {
     job.init_tool_loop(20);
     // What run_turns records when the job starts.
     let rows = ws.list_files().unwrap();
-    job.st().tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect();
+    job.with_state(|st| st.tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect());
     let (refused, _) = block(job.finish(&h, &s("Done."), 1)).unwrap();
     assert_eq!(refused.expect("no new picture yet")["reason"], json!("media_file_required"));
     ws.files.lock().unwrap().insert("qr.png".into(), "\u{89}PNG new".into());
@@ -8087,7 +8076,7 @@ fn a_change_that_leaves_a_delivered_picture_byte_identical_is_told_so() {
     job.init_tool_loop(20);
     // What run_turns records when the job starts.
     let rows = ws.list_files().unwrap();
-    job.st().tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect();
+    job.with_state(|st| st.tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect());
     ws.files.lock().unwrap().insert("qr.png".into(), "\u{89}PNG new".into());
     let (first, _) = block(job.finish(&h, &s("Done: qr.png."), 1)).unwrap();
     assert!(first.as_ref().is_none_or(|r| r["reason"] != json!("media_unchanged")), "{first:?}");
@@ -8195,7 +8184,7 @@ fn finish_says_what_was_not_run() {
             let job = tool_job(contract("shell"));
             block(job.init(&h, Value::Null)).unwrap();
             job.init_tool_loop(8);
-            job.st().tl.start_state = Some("before".into());
+            job.with_state(|st| st.tl.start_state = Some("before".into()));
             let finish = |not_run: &str| {
                 let arguments = job.tool_arguments("finish", &json!({"summary": "Backs up Documents.", "not_run": not_run})).unwrap();
                 block(job.call_tool(&h, "finish", &arguments, 1)).unwrap()
@@ -8286,7 +8275,7 @@ fn finish_says_how_to_use_it() {
             let job = tool_job(contract("node"));
             block(job.init(&h, Value::Null)).unwrap();
             job.init_tool_loop(8);
-            job.st().tl.start_state = Some("before".into());
+            job.with_state(|st| st.tl.start_state = Some("before".into()));
             let finish = |how: &str| {
                 let arguments = job.tool_arguments("finish", &json!({"summary": "A lending service.", "how_to_use": how})).unwrap();
                 block(job.call_tool(&h, "finish", &arguments, 1)).unwrap()

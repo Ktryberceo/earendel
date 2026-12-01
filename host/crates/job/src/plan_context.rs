@@ -80,16 +80,13 @@ fn compact_migration_feedback(h: &Host<'_>, item: &Value, bounded: &Value, bindi
 }
 
 pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
-    job.st().host_context_prerequisites = None;
+    job.with_state(|st| st.host_context_prerequisites = None);
     let cfg = job.cfg();
     let snapshot = job.source_snapshot(h)?;
     let report = job.current_review(h)?;
     let review_repair_required = job.review_repair_required(h)?;
     let actual_prerequisites = h.workspace.prerequisites()?;
-    let (history, feedback_rows, support, prepared, binding, readonly) = {
-        let st = job.st();
-        (st.history.clone(), st.feedback.clone(), st.support.clone(), st.prepared_support.clone(), st.migration_binding.clone(), st.source_readonly)
-    };
+    let (history, feedback_rows, support, prepared, binding, readonly) = job.with_state(|st| (st.history.clone(), st.feedback.clone(), st.support.clone(), st.prepared_support.clone(), st.migration_binding.clone(), st.source_readonly));
     let contract = job.contract();
     let runtime = py::idx(&contract, "runtime")?.clone();
     // Only this job's observed consecutive source failures count. A resume
@@ -333,7 +330,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         c.insert("source".into(), Value::Object(snapshot.clone()));
         // A project larger than this message: the sources left out are named, so the plan neither
         // recreates nor deletes them by mistake (coordinator, 2026-11-29).
-        let omitted = job.st().frame_omitted.clone();
+        let omitted = job.with_state(|st| st.frame_omitted.clone());
         if !omitted.is_empty() {
             let shown: Vec<&String> = omitted.iter().take(200).collect();
             c.insert("sources_not_shown".into(), json!({
@@ -377,7 +374,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         ]);
         if py::dumps_len_utf8(&messages)? <= cfg.context_bytes {
             if compact_feedback {
-                job.st().host_context_prerequisites = Some(actual_prerequisites.clone());
+                job.with_state(|st| st.host_context_prerequisites = Some(actual_prerequisites.clone()));
             }
             return Ok(messages);
         }
@@ -521,7 +518,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         // role/template allowance. Outer HTTP JSON escape bytes are transport,
         // not prompt text. This is not a tokenizer or a token-fit claim.
         if dc::context_size(&messages)? <= cfg.context_bytes {
-            job.st().host_context_prerequisites = Some(actual_prerequisites);
+            job.with_state(|st| st.host_context_prerequisites = Some(actual_prerequisites));
             return Ok(messages);
         }
     }

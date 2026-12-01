@@ -441,7 +441,7 @@ pub const BUDGET_REASON: &str = "subagent_thinking_budget";
 
 async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64, retry: bool) -> JR<Value> {
     let Some(root) = h.workspace.root()? else { return Ok(refusal(Reason::BuilderUnavailable.as_str(), vec![])) };
-    let model = py::str_of(&job.st().model);
+    let model = job.with_state(|st| py::str_of(&st.model));
     let agent = job.board().open("build", &task, &model);
     let copy_root = PathBuf::from(&root).join(PARTS_DIR).join(&agent.id);
     let started_at = crate::journal::now_s();

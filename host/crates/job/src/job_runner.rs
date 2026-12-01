@@ -1173,7 +1173,7 @@ impl Callable for ChatFn<'_> {
             // The person's Stop ends the model turn in progress, not only the next one (motore-difetti,
             // 2026-11-25: job 16cba03b generated 53 s after the Stop before it saw the cancel).
             let cancelled = on_cancel(observers.map(|o| o.cancel));
-            let chat = observers.map(|o| o.job.st().tl.chat_id.clone());
+            let chat = observers.map(|o| o.job.with_state(|st| st.tl.chat_id.clone()));
             match crate::ollama::chat_turn_with_budget(&turn, &mut sink, cancelled, budget, chat.as_deref()).await {
                 Ok((reply, metrics)) => Ok(py::tuple(vec![reply, Value::Object(metrics)])),
                 Err(crate::ollama::Raised(raised)) => Err(raised_error(&raised)),
@@ -1305,12 +1305,13 @@ impl Outcome {
 
 /// `job.messages`: the complete transcript (None when empty, as `if transcript:`).
 fn transcript(job: &Job) -> Option<Value> {
-    let st = job.st();
-    let mut out = st.tl.opening.clone();
-    for exchange in &st.tl.exchanges {
-        out.extend(exchange.iter().map(|(full, _)| full.clone()));
-    }
-    (!out.is_empty()).then_some(Value::Array(out))
+    job.with_state(|st| {
+        let mut out = st.tl.opening.clone();
+        for exchange in &st.tl.exchanges {
+            out.extend(exchange.iter().map(|(full, _)| full.clone()));
+        }
+        (!out.is_empty()).then_some(Value::Array(out))
+    })
 }
 
 /// `run_job` without the evidence writes (the wrapper writes transcript and payload).
@@ -1391,9 +1392,9 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     }
     let review_name = class.review_v2_model();
     let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract.clone(), s(&spec.model), Value::Null);
-    job.st().tl.parallel = spec.parallel;
+    job.with_state(|st| st.tl.parallel = spec.parallel);
     let _board = spec.board_log.clone().map(|path| BoardLog::start(job.board(), path));
-    job.st().tl.cfg = tools_cfg;
+    job.with_state(|st| st.tl.cfg = tools_cfg);
     out.send(&json!({"event": "log", "text": format!("job class {}, runtime {}, review model {}", class.name, runtime, review_name.clone().unwrap_or_else(|| spec.model.clone()))}));
 
     let cancel = RunnerCancel(cancel_event);

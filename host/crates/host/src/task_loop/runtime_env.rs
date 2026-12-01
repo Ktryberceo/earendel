@@ -702,12 +702,13 @@ impl NativeEnv {
         // The engine may unload Light while the job runs (it serves only the chat), so Heavy gets back
         // the slots Light's memory held; its slots are read again after (final22).
         let _engine_job = job.job.kind.tool_loop.then(|| {
-            let model = earendel_job::jobs_py::str_of(&job.job.st().model);
+            let model = job.job.with_state(|st| earendel_job::jobs_py::str_of(&st.model));
             let (engine_job, reply) = EngineJob::open();
             if reply.is_some() {
-                let mut st = job.job.st();
-                st.tl.parallel = slots_in(reply.as_deref(), &model).min(crate::arc_settings::ArcSettings::current().max_helpers.max(1));
-                st.tl.memory_limited = memory_limited_in(reply.as_deref(), &model);
+                job.job.with_state(|st| {
+                    st.tl.parallel = slots_in(reply.as_deref(), &model).min(crate::arc_settings::ArcSettings::current().max_helpers.max(1));
+                    st.tl.memory_limited = memory_limited_in(reply.as_deref(), &model);
+                })
             }
             engine_job
         });
@@ -770,7 +771,7 @@ impl NativeEnv {
             "assistant_message_id":contract["assistant_message_id"]}));
         let model_name = earendel_job::jobs_py::str_of(&model);
         let job = choice.construct(cfg, contract, model, prepared);
-        job.st().tl.cfg = tools_cfg;
+        job.with_state(|st| st.tl.cfg = tools_cfg);
         if let Ok(settings) = crate::developer_settings::current_path() {
             configure_job(&job, &settings);
         }
@@ -783,16 +784,17 @@ impl NativeEnv {
         }
         // Impostazioni › Avanzate › Limiti di Arc (today's values when nothing was chosen).
         let arc = crate::arc_settings::ArcSettings::current();
-        apply_limits(&mut job.st().tl.cfg, &arc);
+        job.with_state(|st| apply_limits(&mut st.tl.cfg, &arc));
         // How much Arc thinks while it works: the chat's choice for this job, else the model's
         // (Impostazioni › Modelli), else the measured rules (earendel_core::thinking).
         let chosen = earendel_job::jobs_py::get(&job.contract(), "thinking").as_str().map(str::to_string);
-        job.st().tl.cfg.think_level = arc.job_level(chosen.as_deref(), &model_name, engine_job_default(&model_name).as_deref());
+        let think_level = arc.job_level(chosen.as_deref(), &model_name, engine_job_default(&model_name).as_deref());
+        job.with_state(|st| st.tl.cfg.think_level = think_level);
         // Builder parts at once: as many as the engine's slots for this model (1 with Ollama), and
         // never more than the person allows (Modelli › Sotto-agenti in parallelo).
         let (parallel, memory_limited) = engine_slots(&model_name);
-        job.st().tl.parallel = parallel.min(arc.max_helpers.max(1));
-        job.st().tl.memory_limited = memory_limited;
+        job.with_state(|st| st.tl.parallel = parallel.min(arc.max_helpers.max(1)));
+        job.with_state(|st| st.tl.memory_limited = memory_limited);
         if let Some(fields) = fields {
             // Opened by run_job: the job built only to validate the request leaves no journal.
             job.defer_journal(fields);
@@ -820,40 +822,26 @@ impl NativeEnv {
 
     fn job_attr(&self, job: &Arc<NativeJob>, id: u64, name: &str) -> Option<Value> {
         let tool = job.job.kind.tool_loop;
-        let st = job.job.st();
         Some(match name {
-            "deadline" => pycompat::json::float(st.deadline),
-            "support" => st.support.clone(),
-            "migration_result" => st.migration_result.clone(),
-            "review_report" => st.review_report.clone(),
+            "deadline" => job.job.with_state(|st| pycompat::json::float(st.deadline)),
+            "support" => job.job.with_state(|st| st.support.clone()),
+            "migration_result" => job.job.with_state(|st| st.migration_result.clone()),
+            "review_report" => job.job.with_state(|st| st.review_report.clone()),
             "cancel" => {
-                drop(st);
                 let event = job.workspace.cancel.clone();
-                return Some(self.keyed(Arc::as_ptr(job) as usize ^ 2, || Obj::CancelEvent(event)));
+                self.keyed(Arc::as_ptr(job) as usize ^ 2, || Obj::CancelEvent(event))
             }
             "progress_observer" => lock(&job.observer).clone(),
-            "run" | "context" | "close_migration" | "commit_migration" | "progress_snapshot" => {
-                drop(st);
-                return Some(self.put(Obj::Bound(id, static_name(name))));
-            }
+            "run" | "context" | "close_migration" | "commit_migration" | "progress_snapshot" => self.put(Obj::Bound(id, static_name(name))),
             "live_sink" if tool => lock(&job.live_sink).clone(),
-            "tool_in_flight" if tool => {
-                drop(st);
-                return Some(job.job.tool_in_flight(earendel_job::jobs_host::monotonic()));
-            }
-            "brief" if tool => st.tl.brief.clone(),
+            "tool_in_flight" if tool => job.job.tool_in_flight(earendel_job::jobs_host::monotonic()),
+            "brief" if tool => job.job.with_state(|st| st.tl.brief.clone()),
             "review_v2_model" if tool => job.job.a().review_v2_model.clone(),
             // The id lessons.rs keeps for the job: the learned skill waits under the same one.
-            "journal_id" if tool => {
-                drop(st);
-                return Some(job.job.journal().map_or(Value::Null, |j| json!(j.job_id())));
-            }
-            "preferences_path" if tool => st.tl.preferences_path.clone(),
+            "journal_id" if tool => job.job.journal().map_or(Value::Null, |j| json!(j.job_id())),
+            "preferences_path" if tool => job.job.with_state(|st| st.tl.preferences_path.clone()),
             "MAX_INPUT_FILES" if tool => json!(job.job.a().max_input_files),
-            "add_inputs" if tool => {
-                drop(st);
-                return Some(self.put(Obj::Bound(id, "add_inputs")));
-            }
+            "add_inputs" if tool => self.put(Obj::Bound(id, "add_inputs")),
             _ => return None,
         })
     }
@@ -1276,11 +1264,11 @@ impl Env for NativeEnv {
         match self.obj_or(obj, name)?.as_ref() {
             Obj::Job(job) => {
                 match name {
-                    "deadline" => job.job.st().deadline = py::number(&value).unwrap_or(f64::NAN),
-                    "chat_id" => job.job.st().tl.chat_id = value.as_str().unwrap_or("").to_string(),
+                    "deadline" => job.job.with_state(|st| st.deadline = py::number(&value).unwrap_or(f64::NAN)),
+                    "chat_id" => job.job.with_state(|st| st.tl.chat_id = value.as_str().unwrap_or("").to_string()),
                     "progress_observer" => *lock(&job.observer) = value,
                     "live_sink" => *lock(&job.live_sink) = value,
-                    "preferences_path" => job.job.st().tl.preferences_path = value,
+                    "preferences_path" => job.job.with_state(|st| st.tl.preferences_path = value),
                     other => return Err(attribute_error("Job", other)),
                 }
                 Ok(())
@@ -1635,9 +1623,10 @@ impl DeveloperRuntime for NativeRuntime {
         let env = self.env.get()?;
         let job = env.job_of(turn)?;
         let tool = job.job.tool_in_flight(earendel_job::jobs_host::monotonic());
-        let st = job.job.st();
-        let request = earendel_job::jobs_py::get(&st.contract, "request").clone();
-        Some(json!({"request": request, "connector_calls": st.tl.connector_calls, "brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict, "tool": tool}))
+        job.job.with_state(|st| {
+            let request = earendel_job::jobs_py::get(&st.contract, "request").clone();
+            Some(json!({"request": request, "connector_calls": st.tl.connector_calls, "brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict, "tool": tool}))
+        })
     }
 }
 
@@ -1648,10 +1637,7 @@ fn begin_board(job: &Arc<NativeJob>) {
     let board = job.job.board();
     let root = job.workspace.rust.root().ok().flatten().map(std::path::PathBuf::from);
     let journal = job.job.journal();
-    let (model, request) = {
-        let st = job.job.st();
-        (earendel_job::jobs_py::str_of(&st.model), earendel_job::jobs_py::str_of(earendel_job::jobs_py::get(&st.contract, "request")))
-    };
+    let (model, request) = job.job.with_state(|st| (earendel_job::jobs_py::str_of(&st.model), earendel_job::jobs_py::str_of(earendel_job::jobs_py::get(&st.contract, "request"))));
     board.begin(root.as_deref(), None, journal.as_ref().map(|j| j.job_id()), &model, &request);
     earendel_job::agent_board::remember(&board);
 }
@@ -1884,7 +1870,7 @@ mod delegate_tests {
         // The tool loop counts its rounds from what init_tool_loop gets.
         let job = job(true);
         job.init_tool_loop(chosen.max_turns);
-        assert_eq!(job.st().tl.max_turns, 150);
+        job.with_state(|st| assert_eq!(st.tl.max_turns, 150));
         assert_eq!(super::slots_in(Some(br#"{"models": {"m": 4}}"#), "m").min(chosen.max_helpers), 1, "never more helpers than chosen");
     }
 
@@ -2049,7 +2035,7 @@ fn today_and_person(job: &NativeJob) -> String {
 /// What the job's chat taught earlier jobs of its owner (lessons.rs): its `<learned>` block, or "".
 fn learned_block(job: &NativeJob) -> String {
     let root = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten();
-    let chat = job.job.st().tl.chat_id.clone();
+    let chat = job.job.with_state(|st| st.tl.chat_id.clone());
     let contract = job.job.contract();
     let text = |k: &str| contract.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let scripts = crate::task_loop::app::scripts_dir();
@@ -2059,7 +2045,7 @@ fn learned_block(job: &NativeJob) -> String {
 /// The job's record for lessons.rs, once it ended (a native chat job only; never fails the job).
 fn record_lesson_job(host: &Arc<Host>, job: &NativeJob, ran: &R<Value>) {
     let Some(root) = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten() else { return };
-    let chat_id = job.job.st().tl.chat_id.clone();
+    let chat_id = job.job.with_state(|st| st.tl.chat_id.clone());
     if chat_id.is_empty() {
         return;
     }
