@@ -21,6 +21,15 @@ PROJECT_REPLY_PATCH = (
     'register_project_reply(router)\n\n\nclass MessageForm(BaseModel):\n    content: str\n',
 )
 PATCHES = [
+    # FileResponse already handles byte ranges. Let a player open the stored MIME type inline;
+    # Open WebUI's explicit ?attachment=true download branch above this still takes precedence.
+    ('open_webui/routers/files.py',
+     "                        content_type = 'application/pdf'\n"
+     "                    elif content_type != 'text/plain':\n",
+     "                        content_type = 'application/pdf'\n"
+     "                    elif (content_type or '').startswith(('video/', 'audio/')):\n"
+     """                        headers['Content-Disposition'] = f"inline; filename*=UTF-8''{encoded_filename}"\n"""
+     "                    elif content_type != 'text/plain':\n"),
     # A tool call ends the preceding streamed reasoning just as answer text does.
     (MIDDLEWARE, "                                    if delta_tool_calls:\n                                        for delta_tool_call in delta_tool_calls:",
      "                                    if delta_tool_calls:\n"

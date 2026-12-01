@@ -172,7 +172,7 @@ fn project(name: &str) -> std::path::PathBuf {
 /// Open WebUI 0.11.4's ResponseMessage draws a file whose `content_type` is `image/…` as a picture with
 /// `src = file.url`, and the card had no `url`: the picture fell back to the placeholder and no chip was
 /// drawn. A picture now reaches the message as the picture itself (its content URL) and as a chip the
-/// person clicks and downloads; a sound or a video as a chip with its own type; a refused upload is left
+/// person clicks and downloads; a sound or video with its player source and chip; a refused upload is left
 /// out without sinking the others; the files come before the archive.
 #[test]
 fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_archive() {
@@ -195,6 +195,7 @@ fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_arch
     assert_eq!(made, vec![
         json!({"type": "image", "id": "f1", "name": "chart.jpg", "size": 10, "content_type": "image/jpeg", "url": "/api/v1/files/f1/content"}),
         json!({"type": "file", "id": "f1", "name": "chart.jpg", "size": 10}),
+        json!({"type": "audio", "id": "f2", "name": "tone.wav", "size": 9, "content_type": "audio/wav", "url": "/api/v1/files/f2/content"}),
         json!({"type": "file", "id": "f2", "name": "tone.wav", "size": 9, "content_type": "audio/wav"}),
     ]);
     assert_eq!(facts, vec!["chart.jpg (JPEG, 10 B)", "tone.wav (WAV, 9 B)"], "each file named once in «Files created», with what its bytes are");
@@ -203,12 +204,24 @@ fn a_chart_the_job_made_reaches_the_chat_as_a_picture_and_a_chip_before_the_arch
     let files = message_files(&made, true, &[], &archive, false);
     // Founder, 2026-11-30: the files made are the result; the ZIP is linked in the answer's details.
     assert_eq!(files.as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(),
-               vec!["chart.jpg", "chart.jpg", "tone.wav"], "the produced files, no ZIP beside them");
-    assert_eq!(message_files(&made, true, &[], &archive, true).as_array().unwrap().len(), 3, "a run-only answer carries no archive");
+               vec!["chart.jpg", "chart.jpg", "tone.wav", "tone.wav"], "the produced files, no ZIP beside them");
+    assert_eq!(message_files(&made, true, &[], &archive, true).as_array().unwrap().len(), 4, "a run-only answer carries no archive");
     assert_eq!(message_files(&[], false, &[], &archive, false), json!([archive]), "a project with no file made is its ZIP");
-    assert_eq!(message_files(&made[2..], false, &[], &archive, false), json!([made[2], archive]),
+    assert_eq!(message_files(&made[2..], false, &[], &archive, false), json!([made[2], made[3], archive]),
                "a project that also made a sound (not what was asked): the sound and the project's ZIP");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn video_and_audio_deliveries_include_an_inline_source_and_a_downloadable_chip() {
+    for (name, kind, player) in [("circle_animation.mp4", "video/mp4", "video"), ("tone.wav", "audio/wav", "audio")] {
+        let card = json!({"type": "file", "id": "stored", "name": name, "size": 91_558, "content_type": kind});
+        assert_eq!(media_entries(&card), vec![
+            json!({"type": player, "id": "stored", "name": name, "size": 91_558, "content_type": kind,
+                   "url": "/api/v1/files/stored/content"}),
+            card,
+        ]);
+    }
 }
 
 /// The checks at finish for a produced file are facts, not a test suite: it exists, what its bytes are

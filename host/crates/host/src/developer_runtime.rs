@@ -1178,24 +1178,21 @@ pub fn produced_media(root: &std::path::Path, since: std::time::SystemTime) -> V
     out
 }
 
-/// How one uploaded picture, sound or video sits in the answer's `files`, as Open WebUI 0.11.4's
-/// ResponseMessage draws them: an entry whose `content_type` is `image/…` is drawn as a picture from its
-/// `url` (with no `url`, the placeholder and no chip: live test 2026-11-30, item 8 «redo»), any other as a
-/// chip. So a picture is the picture itself and also a chip without the image type, which the person
-/// clicks and downloads; a sound or a video is a chip with its own type.
+/// A stored media file supplies both an inline source and a downloadable chip. Open WebUI
+/// renders image MIME types directly, so its image chip must omit the picture's content type.
 pub fn media_entries(card: &Value) -> Vec<Value> {
-    let kind = card["content_type"].as_str().unwrap_or_default();
-    if !kind.starts_with("image/") {
-        return vec![card.clone()];
-    }
-    let mut picture = card.clone();
-    picture["type"] = json!("image");
-    picture["url"] = json!(format!("/api/v1/files/{}/content", card["id"].as_str().unwrap_or_default()));
+    let kind = card["content_type"].as_str().and_then(|mime| mime.split_once('/')).map(|(kind, _)| kind);
+    let Some(kind @ ("image" | "audio" | "video")) = kind else { return vec![card.clone()] };
+    let mut source = card.clone();
+    source["type"] = json!(kind);
+    source["url"] = json!(format!("/api/v1/files/{}/content", card["id"].as_str().unwrap_or_default()));
     let mut chip = card.clone();
-    if let Some(map) = chip.as_object_mut() {
-        map.remove("content_type");
+    if kind == "image" {
+        if let Some(map) = chip.as_object_mut() {
+            map.remove("content_type");
+        }
     }
-    vec![picture, chip]
+    vec![source, chip]
 }
 
 /// What a produced file's bytes are, for «Files created»: the format its first bytes show (not its

@@ -105,7 +105,7 @@
       var files = messages[key] && messages[key].files;
       if (!files) return;
       files.forEach(function (file) {
-        if (file && file.type === "file" && file.id && file.name) {
+        if (file && ["file", "audio", "video"].includes(file.type) && file.id && file.name) {
           found.push(Object.assign({}, file, { messageId: key, role: messages[key].role }));
         }
       });
@@ -176,6 +176,63 @@
     return link;
   }
 
+  function playerKind(file) {
+    if (file.type === "video" || file.type === "audio") return file.type;
+    var mime = typeof file.content_type === "string" && file.content_type.split("/")[0];
+    return mime === "video" || mime === "audio" ? mime : "";
+  }
+
+  function contentUrl(id) {
+    return "/api/v1/files/" + encodeURIComponent(id) + "/content";
+  }
+
+  function mediaPlayer(kind, url, name) {
+    var player = document.createElement(kind);
+    player.controls = true;
+    player.preload = "metadata";
+    player.setAttribute("aria-label", name);
+    player.style.width = "100%";
+    if (kind === "video") {
+      player.playsInline = true;
+      player.style.height = "auto";
+      // WebKit decodes the first frame for a paused video when the URL selects a media time.
+      url += "#t=0.001";
+    }
+    player.src = url;
+    return player;
+  }
+
+  var inlinePlayers = new Map();
+  function placePlayers(files) {
+    var visible = new Set();
+    files.forEach(function (file) {
+      var kind = playerKind(file);
+      if (!kind || file.role !== "assistant") return;
+      var key = file.messageId + "/" + file.id;
+      if (visible.has(key)) return;
+      var message = document.getElementById("message-" + file.messageId);
+      var content = message && message.querySelector("#response-content-container");
+      if (!content) return;
+      var url = contentUrl(file.id);
+      // A new delivery has a typed source and a chip. Older answers only have the chip and MIME.
+      if (file.type !== "file" && file.url !== url) return;
+      var player = inlinePlayers.get(key);
+      if (!player || player.parentElement !== content.parentElement) {
+        if (player) player.remove();
+        player = mediaPlayer(kind, url, file.name);
+        content.before(player);
+        inlinePlayers.set(key, player);
+      }
+      visible.add(key);
+    });
+    inlinePlayers.forEach(function (player, key) {
+      if (!visible.has(key)) {
+        player.remove();
+        inlinePlayers.delete(key);
+      }
+    });
+  }
+
   function place(node, file, latest) {
     // Equal names in different turns/branches are different artifacts. Bind
     // the control to the saved message, never to filename alone.
@@ -184,11 +241,13 @@
     var text = node.textContent || "";
     if (!text.includes(file.name) || text.length > file.name.length + 48) return;
     if (node.classList.contains("earendel-scarica")) return;
-    if (node.tagName === "BUTTON" && readsItself(file)) {
+    var kind = file.role === "assistant" && playerKind(file);
+    if (node.tagName === "BUTTON" && (kind || readsItself(file))) {
       // The pinned upstream opens a text card from indexed data.content, which
       // is absent for an owned writer attachment. Read its real bytes instead.
       node.dataset.earendelPreviewId = file.id;
       node.dataset.earendelPreviewName = file.name;
+      node.dataset.earendelPreviewKind = kind || "";
     }
     var host = node.tagName === "BUTTON" && node.parentElement ? node.parentElement : node;
     var next = host.nextElementSibling;
@@ -212,11 +271,13 @@
   }
 
   function attach(files) {
+    placePlayers(files);
     if (!files.length) return;
+    var cards = files.filter(function (file) { return file.type === "file"; });
     var nodes = document.querySelectorAll("button, a[href='#']");
     var latest = new Map();
     Array.from(nodes).reverse().forEach(function (node) {
-      files.forEach(function (file) {
+      cards.forEach(function (file) {
         place(node, file, latest);
       });
     });
@@ -237,7 +298,8 @@
     if (!node || !node.closest) return null;
     var card = node.closest("button[data-earendel-preview-id]");
     if (card) return {
-      url: "/api/v1/files/" + encodeURIComponent(card.dataset.earendelPreviewId) + "/content",
+      url: contentUrl(card.dataset.earendelPreviewId),
+      kind: card.dataset.earendelPreviewKind,
       name: card.dataset.earendelPreviewName,
     };
     var link = node.closest("a");
@@ -253,7 +315,7 @@
     if (!target) return;
     event.preventDefault();
     event.stopPropagation();
-    showFile(target.url, target.name);
+    showFile(target.url, target.name, target.kind);
   }
 
   function textType(type) {
@@ -268,7 +330,7 @@
     return head.length > 0 && bad / head.length > 0.1;
   }
 
-  function showFile(url, name) {
+  function showFile(url, name, kind) {
     var pane = document.getElementById("earendel-file");
     if (!pane) {
       pane = document.createElement("aside");
@@ -316,6 +378,14 @@
       return request === previewRequest && document.getElementById("earendel-file-body") === body;
     }
     if (previewController) previewController.abort();
+    function showPlayer(kind) {
+      body.textContent = "";
+      body.appendChild(mediaPlayer(kind, url, name));
+    }
+    if (kind === "video" || kind === "audio") {
+      showPlayer(kind);
+      return;
+    }
     var controller = new AbortController();
     previewController = controller;
     var timer;
@@ -334,6 +404,12 @@
           throw failure;
         }
         var type = response.headers.get("content-type") || "";
+        var kind = playerKind({ content_type: type });
+        if (kind) {
+          controller.abort();
+          showPlayer(kind);
+          return;
+        }
         if (response.body) {
           received();
           var stream = response.body.pipeThrough(new TransformStream({
