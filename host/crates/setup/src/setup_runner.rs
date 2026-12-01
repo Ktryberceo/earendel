@@ -36,6 +36,63 @@ fn strip(s: &str) -> &str {
     pycompat::text::strip(s)
 }
 
+/// mac-setup.sh's steps, notes and failures without values, and prepare-models' detail: the lines
+/// [`shown`] hands to `tr` (their English in earendel-i18n's table).
+const SETUP_LINES: [&str; 36] = [
+    "Apri la chat prima di installare Arc Heavy.",
+    "Aspetto che la chat sia pronta.",
+    "Avvio Ollama.",
+    "Avvio il motore integrato.",
+    "Avvio la chat.",
+    "Ciao.",
+    "Configuro la chat e verifico i collegamenti.",
+    "Controllo questo Mac.",
+    "Earendel è già acceso. Apro la chat.",
+    "Earendel è pronto.",
+    "Earendel, in questa versione, si installa su un Mac.",
+    "Email e password sono in questo file:",
+    "Ho aperto la chat nel browser. Puoi chiudere questa finestra.",
+    "Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi.",
+    "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.",
+    "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato.",
+    "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.",
+    "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.",
+    "La chat è pronta.",
+    "La configurazione della chat non è completa. Riapri Earendel per riprovare.",
+    "Lascia questa finestra aperta.",
+    "Manca Python 3. La chat su questo Mac ne ha bisogno.",
+    "Manca earendel-host nel pacchetto.",
+    "Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.",
+    "Motore dei modelli disponibile.",
+    "Preparo Earendel su questo Mac. La prima volta può volerci un po'.",
+    "Preparo Light e Medium.",
+    "Preparo i modelli di Arc.",
+    "Preparo il motore dei modelli.",
+    "Preparo la ricerca web.",
+    "Questa versione di Earendel richiede un Mac con chip Apple Silicon.",
+    "Questa versione richiede macOS 14 o successivo.",
+    "Servizi locali disponibili.",
+    "Servizi locali nel pacchetto: nessun Docker.",
+    "Uso un modello alla volta per contenere la memoria.",
+    "La prima preparazione richiede Internet. Il tempo dipende dalla connessione.",
+];
+
+/// A line of the setup (mac-setup.sh's steps, notes and failures, prepare-models' «Scarico X…») in
+/// the app's language, for the setup log and the window alike (first start 2026-12-01: an English
+/// first run logged «Controllo questo Mac.»). A line the table does not know stays as it came.
+pub fn shown(line: &str) -> String {
+    if !earendel_i18n::english() {
+        return line.to_string();
+    }
+    if let Some(known) = SETUP_LINES.iter().find(|l| **l == line) {
+        return earendel_i18n::tr(known).to_string();
+    }
+    match line.strip_prefix("Scarico ").and_then(|rest| rest.strip_suffix('\u{2026}')) {
+        Some(what) => earendel_i18n::trf!("Scarico {}\u{2026}", what),
+        None => line.to_string(),
+    }
+}
+
 struct Runner {
     diagnostics: Diagnostics,
 }
@@ -53,11 +110,11 @@ impl Runner {
             let Some(message) = parts.next() else {
                 return Err(PyExc::new("ValueError", "not enough values to unpack (expected 3, got 2)"));
             };
-            let body = self.diagnostics.event(&py::dict(vec![("stage", py::s(stage)), ("phase", py::s("active")), ("message", py::s(message)), ("detail", py::s(""))]))?;
+            let body = self.diagnostics.event(&py::dict(vec![("stage", py::s(stage)), ("phase", py::s("active")), ("message", py::s(&shown(message))), ("detail", py::s(""))]))?;
             emit("EARENDEL_SETUP", &body);
         } else if let Some(message) = line.strip_prefix("EARENDEL_FAILURE\t") {
             let stage = self.diagnostics.stage.clone();
-            let body = self.diagnostics.event(&py::dict(vec![("stage", stage), ("phase", py::s("error")), ("message", py::s(message)), ("detail", py::s(""))]))?;
+            let body = self.diagnostics.event(&py::dict(vec![("stage", stage), ("phase", py::s("error")), ("message", py::s(&shown(message))), ("detail", py::s(""))]))?;
             emit("EARENDEL_SETUP", &body);
         } else if line.starts_with("EARENDEL_MODEL ") || line.starts_with("EARENDEL_SETUP ") {
             let data = line.split_once(' ').map(|(_, d)| d).unwrap_or("");
@@ -65,6 +122,11 @@ impl Runner {
                 Ok(mut body @ Val::Dict(_)) => {
                     if body.get("stage").is_none() {
                         body.set("stage", py::s("models"));
+                    }
+                    for key in ["message", "detail"] {
+                        if let Some(text) = body.get(key).and_then(|v| v.as_str()).map(str::to_string) {
+                            body.set(key, py::s(&shown(&text)));
+                        }
                     }
                     let body = self.diagnostics.event(&body)?;
                     emit("EARENDEL_SETUP", &body);
@@ -85,6 +147,7 @@ impl Runner {
             let _ = writeln!(out, "{line}");
             let _ = out.flush();
         } else {
+            let line = shown(&line);
             self.diagnostics.event(&py::dict(vec![("kind", py::s("output")), ("text", py::s(&line))]))?;
             emit("EARENDEL_DETAIL", &py::dict(vec![("text", py::s(&line))]));
         }
@@ -296,6 +359,30 @@ mod tests {
 
     /// `test_runner_failure_exports_and_streams_heartbeat` / `test_cancel_setup_stops_its_child_processes`
     /// run the real binary (stdout is the protocol); see `tests/runner.rs`.
+    /// First start 2026-12-01: an English first run's setup log said «Controllo questo Mac.»,
+    /// «Preparo il motore dei modelli.», «Scarico Arc Light…». Every step line follows the app's
+    /// language; Italian stays byte for byte.
+    #[test]
+    fn the_setup_lines_follow_the_app_s_language() {
+        let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/mac-setup.sh")).unwrap();
+        let steps: Vec<&str> = script.lines().filter_map(|l| l.trim().strip_prefix("phase ")).filter_map(|l| l.split_once(" \"")).map(|(_, m)| m.trim_end_matches('"')).filter(|m| !m.contains('$')).collect();
+        assert!(steps.len() >= 8, "{steps:?}");
+        earendel_i18n::in_language(true, || {
+            for step in &steps {
+                assert_ne!(shown(step), *step, "no English for the step «{step}»");
+            }
+            assert_eq!(shown("Controllo questo Mac."), "Checking this Mac.");
+            assert_eq!(shown("Ciao."), "Hello.");
+            assert_eq!(shown("Scarico Arc Light\u{2026}"), "Downloading Arc Light\u{2026}");
+            assert_eq!(shown("a line no table knows"), "a line no table knows");
+        });
+        earendel_i18n::in_language(false, || {
+            for step in &steps {
+                assert_eq!(shown(step), *step);
+            }
+        });
+    }
+
     #[test]
     fn stage_lines_need_three_fields() {
         let temp = TempDir::new("runner");

@@ -275,6 +275,7 @@ const TABLES: &[(&str, &str, usize)] = &[
     ("host/src/capabilities.rs", "ENTRIES", 0),
     ("host/src/connectors.rs", "DESCRIPTIONS", 2),
     ("host/src/external/acp.rs", "STEPS", 1),
+    ("setup/src/setup_runner.rs", "SETUP_LINES", 1),
 ];
 
 /// A key handed to `tr` / `trf!` and where.
