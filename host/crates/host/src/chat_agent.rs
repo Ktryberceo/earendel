@@ -1361,6 +1361,11 @@ const HAND_OVER_VERBS: &[&str] = &[
     "scaricarla", "scaricabile", "dove", "dov", "trovo", "give", "send", "share", "download", "downloadable", "attach", "pass", "hand",
     "get", "have", "where", "voglio", "vorrei", "want", "need", "serve", "avere",
 ];
+/// Explicit requests to send the same item again, including Italian clitics for the recipient and file.
+const RESEND_VERBS: &[&str] = &[
+    "resend", "rimanda", "rimandami", "rimandarmi", "rimandamelo", "rimandamela", "rimandameli", "rimandarmelo", "rimandarmela",
+    "reinvia", "reinviami", "reinviarmi", "reinviamelo", "reinviamela", "reinviameli", "reinviarmelo", "reinviarmela",
+];
 /// Words that name the thing already delivered: the file, its archive, the project as a whole.
 const HAND_OVER_OBJECTS: &[&str] = &["file", "files", "zip", "archivio", "archive", "progetto", "project", "sorgenti"];
 /// Of [`HAND_OVER_OBJECTS`], the ones that ask for the whole project as one ZIP.
@@ -1369,7 +1374,7 @@ const HAND_OVER_ZIP: &[&str] = &["files", "zip", "archivio", "archive", "progett
 const HAND_OVER_FILLER: &[&str] = &[
     "no", "ok", "okay", "il", "lo", "la", "l", "i", "gli", "un", "uno", "una", "mi", "me", "da", "di", "del", "per", "favore", "grazie",
     "mille", "e", "ed", "poi", "solo", "soltanto", "solamente", "ora", "adesso", "subito", "così", "quindi", "allora", "è", "sta", "tutti", "tutto", "all",
-    "posso", "provo", "provarlo", "the", "a", "an", "my", "it", "please", "pls", "thanks", "thank", "you", "can", "could",
+    "puoi", "posso", "provo", "provarlo", "the", "a", "an", "my", "it", "please", "pls", "thanks", "thank", "you", "can", "could",
     "would", "will", "ll", "to", "so", "and", "then", "just", "only", "try", "test", "now", "is", "s",
 ];
 /// Italian words of the hand-over vocabulary that English never uses, and English ones Italian never uses.
@@ -1411,8 +1416,17 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     // A naming phrase qualifies one actual filename in this chat's receipt.
     // By itself it cannot identify a file or select the archive.
     let qualifier = |w: &str| named.len() == 1 && matches!(w, "single" | "named" | "called" | "unico" | "singolo" | "chiamato" | "denominato");
-    let known = |w: &str| HAND_OVER_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w) || qualifier(w);
-    if !words.iter().zip(&is_name).all(|(w, named)| *named || known(w)) {
+    let known = |w: &str| HAND_OVER_VERBS.contains(&w) || RESEND_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w) || qualifier(w);
+    // A repeat modifier qualifies delivery. Keep its words paired: “un nuovo file” and “one more file”
+    // ask for another file. Resolve real filenames first so matching a name still selects that file.
+    let repeat = |i: usize| match words[i].as_str() {
+        "again" => true,
+        "nuovo" => i > 0 && words[i - 1] == "di",
+        "once" => words.get(i + 1).is_some_and(|w| w == "more"),
+        "more" => i > 0 && words[i - 1] == "once",
+        _ => false,
+    };
+    if !words.iter().enumerate().all(|(i, w)| is_name[i] || known(w) || repeat(i)) {
         return None;
     }
     // «test the file» asks for work; «and I'll try it» only says what comes next.
@@ -1428,7 +1442,11 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     // «fammelo scaricare»: the clitic names what is there, the verb says to download it.
     let clitic = words.iter().any(|w| w.ends_with("melo") || w.ends_with("mela") || w.ends_with("meli"))
         && words.iter().any(|w| w.starts_with("scaric") || w.starts_with("download"));
-    if !object && !clitic {
+    let names_it = words.iter().any(|w| w == "it")
+        && words.iter().any(|w| matches!(w.as_str(), "send" | "resend" | "give" | "share" | "attach" | "pass" | "download"));
+    let resend_clitic = words.iter().any(|w| RESEND_VERBS.contains(&w.as_str())
+        && (w.ends_with("melo") || w.ends_with("mela") || w.ends_with("meli")));
+    if !object && !clitic && !names_it && !resend_clitic {
         return None;
     }
     let zip = words.iter().zip(&is_name).any(|(w, named)| !named && HAND_OVER_ZIP.contains(&w.as_str()));
@@ -1437,8 +1455,8 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
         (false, [], [one]) => Some(one.clone()),
         _ => None,
     };
-    let italian = words.iter().any(|w| HAND_OVER_ITALIAN.contains(&w.as_str()));
-    let english = words.iter().any(|w| HAND_OVER_ENGLISH.contains(&w.as_str()));
+    let italian = words.iter().any(|w| HAND_OVER_ITALIAN.contains(&w.as_str()) || (w != "resend" && RESEND_VERBS.contains(&w.as_str())));
+    let english = words.iter().any(|w| HAND_OVER_ENGLISH.contains(&w.as_str()) || w == "resend");
     Some((file, if italian == english { None } else { Some(english) }, zip))
 }
 

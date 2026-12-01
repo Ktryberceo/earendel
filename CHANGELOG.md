@@ -7,6 +7,8 @@
 - When a model has a measured reasoning floor at Off, a direct page uses its native effort setting. An implicit zero-token sampler budget could consume the whole turn before returning any content.
 - File tools identify the bundled browser dependencies that Earendel can supply before project files exist. A direct HTML response can preserve a literal document supplied in the request with optional closing tags.
 
+- English and Italian requests to send a delivered file again reuse its saved attachment in the same chat.
+
 - Developer jobs can search the tools available in the current workspace and open a newly generated HTML report in the built-in browser during the same job. The journal records which tool names the actor actually received before each generation.
 - Chat file delivery embeds supported pinned scripts into standalone HTML attachments. Downloading a page with the bundled Three.js library works outside the project folder. Existing attachment links continue to return their original bytes.
 

@@ -1415,6 +1415,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-12-01 — Identical download bytes can hide a second developer job.** On private build `5dafd579d`, “Just give me the file again.” returned the same 821,181 bytes after 139 seconds, under a new file ID. Its job journal recorded four model turns and two browser checks. The receipt and original card were present. The hand-over vocabulary rejected the repeat modifier. A regression must check the attachment ID, calls to the classifier, job dispatch and the project journal alongside the bytes.
+
 - **2026-12-01 — An existing attachment and its visible Download control have different lifetimes.** Multiple answers may reference the same uploaded file. Bind Download to the current rendered attachment. On `981d533bd` the host finished at 422 ms and the button became visible between 0.665 and 3.128 s. Verify the newest message, open the downloaded bytes and compare project and journal snapshots.
 - **2026-12-01 — Measure delivery and content independently.** A searchable HTML guide opened and matched the project's bytes, yet missed both requested count and size and gave inappropriate food advice. Record the observed interactions, quantitative requirements and substantive errors. [Trial](releases/0.3.1-alpha.md)
 

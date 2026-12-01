@@ -12,6 +12,11 @@ entries of the earlier Italian log, translated.
 - Table calculations reject missing and ambiguous attachment names. A no-query preview can still return the first table with the list of available attachments.
 - The native candidate delivered the self-contained flight game on its first answer in 541 seconds. The downloaded copy reached 300 points offline. Redelivery returned identical bytes but opened a new job, which remains a release blocker.
 
+## 2026-12-01 — Repeat delivery of an existing attachment
+
+- Reproduced the flight follow-up on the previous host using the native completion endpoint and saved branch structure. Seven English and Italian variants reopened work in the routing test.
+- Kept the authenticated original-card path for repeat requests. The release check compares the card ID, classifier calls, dispatched jobs and the project tree. Signed-app replay remains pending.
+
 ## 2026-12-01 — Tool discovery and standalone attachments on the private candidate
 
 - The Rust job records its offered tool names before inference and can discover eligible tools after initial routing.

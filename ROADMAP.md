@@ -93,6 +93,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ### First public alpha · 0.3.1-alpha · 2026-12-01
 
+The flight replay on the later private candidate `5dafd579d` returned identical bytes after 139 seconds and opened a developer job. The follow-up corrects the repeat-delivery route. The release gate includes repeating this operation in the signed app and comparing the attachment ID and project journal.
+
 **Current candidate.** The signed and notarized app from `981d533bd` passed the local automated checks and was exercised in the native app on a 64 GB M2 Max. The founder decides whether to publish the repository and archive.
 
 | Work | Evidence on this revision | Remaining |

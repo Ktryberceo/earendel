@@ -374,7 +374,7 @@ fn interrupted_host_restart() {
 /// `DELIVERED_KEY` for `root` (as `delivered_program` sets it), then the real `route_request`, whose
 /// classifier answers develop (as it did live) and counts how often it was asked.
 struct DeliveredRouting {
-    root: std::path::PathBuf,
+    root: Option<std::path::PathBuf>,
     asked: Arc<Mutex<usize>>,
     archived: bool,
 }
@@ -392,7 +392,9 @@ impl crate::chat_agent::ModelStream for NoModel {
 
 impl super::services::RouteModel for DeliveredRouting {
     fn route_request(&self, _host: &Host, body: &mut Value, project_mode: bool, history: Option<&Value>) -> Res<Option<Value>> {
-        body[crate::chat_agent::DELIVERED_KEY] = json!({"root": self.root, "files": crate::chat_commands::delivered_sources(&self.root)});
+        if let Some(root) = &self.root {
+            body[crate::chat_agent::DELIVERED_KEY] = json!({"root":root,"files":crate::chat_commands::delivered_sources(root)});
+        }
         if self.archived {
             let delivered = &mut body[crate::chat_agent::DELIVERED_KEY];
             delivered["cards"] = json!([{"id":"archived-1","name":"report.pdf","type":"file","size":9,"content_type":"application/pdf"}]);
@@ -457,7 +459,7 @@ fn check_file_hand_over(unavailable: bool, archived: bool) {
     let dispatched = runtime.dispatched.clone();
     let mut services = quiet_services();
     services.runtime = Box::new(runtime);
-    services.route_model = Box::new(DeliveredRouting { root: root.clone(), asked: asked.clone(), archived });
+    services.route_model = Box::new(DeliveredRouting { root: Some(root.clone()), asked: asked.clone(), archived });
     let stored = Arc::new(Mutex::new(Vec::<u8>::new()));
     let kept = stored.clone();
     let answer = move |call: &super::testing::Call| -> Res<Exchanged> {
@@ -515,6 +517,76 @@ fn check_file_hand_over(unavailable: bool, archived: bool) {
     }
     assert_eq!(folder_state(&root), before, "the project folder is not touched");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Replay the native follow-up after the flight demo. Its authenticated project's receipt and
+/// original file card are read by the host. A subprocess gives this test its own projects directory.
+#[test]
+fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
+    const TEST: &str = "asking_for_the_same_file_again_uses_the_saved_branch_and_original_card";
+    if std::env::var("EARENDEL_TEST_NATIVE_REDELIVERY").is_err() {
+        let dir = scratch("native-redelivery");
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([TEST, "--nocapture"]).env("EARENDEL_TEST_NATIVE_REDELIVERY", "1")
+            .env("EARENDEL_PROJECTS_DIR", dir.join("Projects")).env("HOME", &dir).output().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+        return;
+    }
+    let initial = "Make me a small 3D flying game I can download as a single file called flight.html and play offline.";
+    let owner = super::services::projects_dir().join(&pycompat::text::sha256_hex(b"test-pilot")[..24]);
+    let root = owner.join("progetto-flight");
+    let records = owner.join(".earendel-jobs");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("flight.html"), b"workspace source").unwrap();
+    let receipt = json!({"state":"verified_build","workspace_slug":"progetto-flight","chat_id":"chat-a",
+        "assistant_message_id":"a1","user_message_id":"u1","user_message_sha256":pycompat::text::sha256_hex(initial.as_bytes()),
+        "user_parent_id":null});
+    std::fs::write(records.join(format!("{}.json", pycompat::text::sha256_hex(b"a1"))), serde_json::to_vec(&receipt).unwrap()).unwrap();
+    let before = folder_state(&owner);
+    for text in ["Just give me the file again.", "Mandami di nuovo il file, grazie."] {
+        let asked = Arc::new(Mutex::new(0));
+        let runtime = Taking::default();
+        let dispatched = runtime.dispatched.clone();
+        let mut services = quiet_services();
+        services.runtime = Box::new(runtime);
+        services.route_model = Box::new(DeliveredRouting { root: None, asked: asked.clone(), archived: false });
+        let page = b"<!doctype html><title>Standalone flight</title>";
+        let card = json!({"type":"file","name":"flight.html","id":"original-flight","size":page.len(),"content_type":"text/html"});
+        let chat = json!({"chat":{"history":{"currentId":"a2","messages":{
+            "u1":{"id":"u1","role":"user","parentId":null,"content":initial},
+            "a1":{"id":"a1","role":"assistant","parentId":"u1","done":true,"files":[card]},
+            "u2":{"id":"u2","role":"user","parentId":"a1","content":text},
+            "a2":{"id":"a2","role":"assistant","parentId":"u2","done":false,"content":""}
+        }}}});
+        let (host, calls) = host_with(&owner.parent().unwrap().join("redelivery-host"), services, Box::new(move |call| match (call.method.as_str(),call.path.as_str()) {
+            ("GET","/api/v1/auths/") => ok(200, br#"{"id":"test-pilot"}"#),
+            ("GET","/api/v1/chats/chat-a") => ok(200, &super::view::dumps(&chat)),
+            ("GET","/api/v1/files/original-flight/content") => ok(200, page),
+            ("POST", path) if path.ends_with("/event") => ok(200, b"true"),
+            _ => ok(200, b"{}"),
+        }));
+        let headers = Headers::from_iter([("authorization".to_string(), json!("Bearer test"))]);
+        let written = run(&host, async {
+            let writer = Writer::buffer();
+            handle_completion(&host, &writer, "/api/chat/completions", &headers, follow_up("a2", "chat-a", text)).await.unwrap();
+            writer.written().await
+        });
+        assert_eq!(*asked.lock().unwrap(), 0, "{text}: no classifier");
+        assert!(dispatched.lock().unwrap().is_empty(), "{text}: no job");
+        let response = String::from_utf8_lossy(&written);
+        assert!(response.starts_with("HTTP/1.1 200") && response.contains("\"task_ids\": []"), "{response}");
+        let calls = calls.lock().unwrap();
+        assert!(calls.iter().any(|c| c.method == "GET" && c.path == "/api/v1/files/original-flight/content"));
+        assert!(!calls.iter().any(|c| c.method == "POST" && c.path.starts_with("/api/v1/files/")));
+        let saved = calls.iter().filter(|c| c.method == "POST" && c.path == "/api/v1/chats/chat-a")
+            .filter_map(|c| serde_json::from_slice::<Value>(c.body.as_deref()?).ok())
+            .find_map(|c| c["chat"]["history"]["messages"]["a2"]["files"].as_array().cloned()).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["id"], "original-flight");
+        assert_eq!(folder_state(&owner), before);
+    }
 }
 
 #[test]
