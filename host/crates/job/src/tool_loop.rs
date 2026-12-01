@@ -1359,12 +1359,12 @@ impl Job {
                 // A .zip up to max_input_bytes is copied into build/in/ like any file.
                 let reason = format!("more than {} files in one request; ask the person to put them in one .zip archive of at most {} MB and attach it",
                     a.max_input_files, a.max_input_bytes / (1024 * 1024));
-                inputs.push(dict(vec![("name", s(&safe)), ("path", s(&path)), ("bytes", json!(0)), ("skipped", s(&reason))]));
+                inputs.push(json!({"name": safe, "path": path, "bytes": 0, "skipped": reason}));
                 continue;
             }
             let bytes = py::bytes_of(&data);
             let size = if data.is_null() { 0 } else { bytes.as_ref().map(|b| b.len()).unwrap_or_else(|| py::str_of(&data).chars().count()) };
-            let mut item = dict(vec![("name", s(&safe)), ("path", s(&path)), ("bytes", json!(size))]);
+            let mut item = json!({"name": safe, "path": path, "bytes": size});
             let document = earendel_documents::Kind::of(&safe);
             let media = earendel_media::Kind::of(&safe);
             let reference = document.is_some_and(|k| k.is_reference());
@@ -1510,7 +1510,7 @@ impl Job {
                 });
             }
             let Some(t) = get(&item, "text").as_str() else {
-                return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::BinaryFile.value()), ("detail", s("read_file returns text; this attached file is binary."))]));
+                return Some(json!({"ok": false, "path": path, "reason": Reason::BinaryFile.as_str(), "detail": "read_file returns text; this attached file is binary."}));
             };
             let limit = self.tcfg().read_limit_bytes;
             let mut out = dict(vec![("ok", json!(true)), ("path", s(path)), ("sha256", s(&sha)), ("content", s(&dt::excerpt(t, limit)))]);
@@ -1521,7 +1521,7 @@ impl Job {
         };
         let start = if page.is_null() { Some(1) } else { text::strip(&py::str_of(page)).parse::<usize>().ok() };
         let Some(start) = start else {
-            return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::InvalidPage.value()), ("detail", s("page is a page number, such as \"2\"."))]));
+            return Some(json!({"ok": false, "path": path, "reason": Reason::InvalidPage.as_str(), "detail": "page is a page number, such as \"2\"."}));
         };
         let cached = self.with_state(|st| st.tl.documents.get(&sha).cloned());
         let doc = match cached.map(Ok).unwrap_or_else(|| earendel_documents::extract(kind, &bytes)) {
@@ -1860,7 +1860,7 @@ impl Job {
                         ("gone", n("gone")),
                         ("new", n("new")),
                     ]));
-                    let mut refusal = dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("output_changed"))]);
+                    let mut refusal = json!({"ok": false, "verified": false, "stage": "output_changed"});
                     for (k, v) in change.as_object().expect("dict") {
                         refusal[k] = v.clone();
                     }
@@ -2464,7 +2464,7 @@ impl Job {
         self.spent("checks", checking);
         let mut result = dj::guard_test_result(get(check, "profile"), &raw?);
         if let Some(note) = self.stray_note(h)? {
-            result = py::merge(&result, &dict(vec![("host_note", s(&note))]));
+            result = py::merge(&result, &json!({"host_note": note}));
         }
         let row = py::merge(&dict(vec![("profile", get(check, "profile").clone()), ("path", get(check, "path").clone())]), &result);
         // cargo_build writes build/app too: a Cargo package is not rebuilt before every run of it.
@@ -2472,7 +2472,7 @@ impl Job {
             let state = self.source_state(h)?;
             self.tl(|t| t.app_state = Some(state));
         }
-        let mut history_row = dict(vec![("step", json!(turn)), ("phase", s("check")), ("origin", s(origin))]);
+        let mut history_row = json!({"step": turn, "phase": "check", "origin": origin});
         for (k, v) in py::plain_dict(&row).expect("dict") {
             if k != "artifacts" {
                 history_row[k] = v.clone();
@@ -2769,19 +2769,19 @@ impl Job {
             // the job works as a project from then on, and the delivery says files were changed.
             if self.tl(|t| t.run_only_refused) {
                 self.tl(|t| t.run_only_lifted = true);
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only_lifted")), ("tool", s(name))]));
+                self.history_push(json!({"step": turn, "phase": "run_only_lifted", "tool": name}));
                 self.delivery_note(earendel_i18n::pick(
                     "la richiesta sembrava solo da eseguire o controllare, ma Arc ha cambiato dei file del progetto: sono elencati qui",
                     "the request read as only running or checking the project, but Arc changed files of it: they are listed here",
                 ).to_string());
             } else {
                 self.tl(|t| t.run_only_refused = true);
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
+                self.history_push(json!({"step": turn, "phase": "run_only", "tool": name, "ok": false}));
                 return Ok((Reason::RunOnly.with_detail(dt::RUN_ONLY_REFUSAL), None));
             }
         }
         if self.with_state(|st| st.source_readonly) && (crate::journal::effect(name) == "files" || name == "delegate") {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source_readonly")), ("tool", s(name)), ("ok", json!(false))]));
+            self.history_push(json!({"step": turn, "phase": "source_readonly", "tool": name, "ok": false}));
             return Ok((Reason::SourcePreservationRequired.with_detail(SOURCE_READONLY_REFUSAL), None));
         }
         let key = (name.to_string(), arguments_key(arguments)?);
@@ -2804,7 +2804,7 @@ impl Job {
         if name != "finish" && name != dt::COMMAND_STATUS {
             if let Some((seen_state, seen_turn, short)) = &seen {
                 if *seen_state == state_met {
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
+                    self.history_push(json!({"step": turn, "phase": "repeat", "tool": name, "of_turn": seen_turn}));
                     if name == "update_plan" {
                         // e5: 39 identical plans answered `repeated_call`, which reads as an error to fix
                         // by calling again. The plan is simply unchanged.
@@ -2908,15 +2908,15 @@ impl Job {
         }
         let short = py::dumps_default(&Value::Object(short_map))?;
         if let Some(note) = self.note_same_failure(name, &key, &result, turn) {
-            result = py::merge(&result, &dict(vec![("same_failure", s(&note))]));
+            result = py::merge(&result, &json!({"same_failure": note}));
         }
         if matches!(name, "run_check" | "run_command") && !py::truthy(get(&result, "ok")) {
             let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
             if let Some(note) = (h.workspace.terminal() != "open").then(|| listen_note(&output)).flatten() {
-                result = py::merge(&result, &dict(vec![("sandbox", s(note))]));
+                result = py::merge(&result, &json!({"sandbox": note}));
             }
             if let Some(note) = still_open_note(&output, py::truthy(get(&result, "timed_out")), get(&result, "reason").as_str()) {
-                result = py::merge(&result, &dict(vec![("still_open", s(&note))]));
+                result = py::merge(&result, &json!({"still_open": note}));
             }
         }
         let earlier = earlier_of(&result);
@@ -3241,7 +3241,7 @@ impl Job {
                 let id = earendel_sandbox::exec::uuid4_hex();
                 let changed = match crate::notebook_edit::edit(&current, &py::str_or_empty(&arg("cell")), &py::str_or_empty(&arg("mode")), opt("source").as_deref(), opt("cell_type").as_deref(), &id[..8]) {
                     Ok(text) => text,
-                    Err((reason, detail)) => return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s(reason)), ("detail", s(&detail))])), None)),
+                    Err((reason, detail)) => return Ok((Some(json!({"ok": false, "reason": reason, "detail": detail})), None)),
                 };
                 if dt::elided_marker(&changed) {
                     return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::PlaceholderContent.value()), ("path", path)])), None));
@@ -3289,7 +3289,7 @@ impl Job {
                     let profile = py::str_of(&arg("profile"));
                     if !(profile.ends_with("_test") || profile.ends_with("_check")) {
                         // A build on the old files would leave build/app older than the source.
-                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::PreviousOnlyForTestsAndCommands.value())])), None));
+                        return Ok((Some(json!({"ok": false, "reason": Reason::PreviousOnlyForTestsAndCommands.as_str()})), None));
                     }
                     let shown = self
                         .on_previous(h, turn, || self.run_one_check(h, &check, turn, "previous"), |row| self.check_feedback(h, &check, &row))
@@ -3495,7 +3495,7 @@ impl Job {
                 ("written", json!(true)),
                 ("detail", s("The person wrote this answer in their own words instead of choosing an option: follow it.")),
             ]),
-            (_, Some(answer)) => dict(vec![("ok", json!(true)), ("answer", s(&answer))]),
+            (_, Some(answer)) => json!({"ok": true, "answer": answer}),
             (_, None) => dict(vec![
                 ("ok", json!(true)),
                 ("answer", Value::Null),
@@ -3725,7 +3725,7 @@ impl Job {
             Ok(parsed) => parsed,
             Err(reason) => return Ok(reason.without_detail()),
         };
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("connector_read")), ("connector", s(&connector)), ("tool", s(&tool))]));
+        self.history_push(json!({"step": turn, "phase": "connector_read", "connector": connector, "tool": tool}));
         let (service, action) = (connector.clone(), if tool.is_empty() { "elenco strumenti".to_string() } else { tool.clone() });
         let result = tokio::task::spawn_blocking(move || connectors.read(&connector, &tool, &parsed))
             .await
@@ -3761,7 +3761,7 @@ impl Job {
             return Ok(Reason::TooManyWrites.with_detail("This job already asked for the most writes a job may: finish, and name what is left in the summary."));
         }
         let chat = self.with_state(|st| st.tl.chat_id.clone());
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("connector_write")), ("connector", s(&connector)), ("tool", s(&tool))]));
+        self.history_push(json!({"step": turn, "phase": "connector_write", "connector": connector, "tool": tool}));
         let attempt = |connector: String, tool: String, parsed: Value, chat: String| {
             tokio::task::spawn_blocking(move || connectors.write(&connector, &tool, &parsed, &chat))
         };
@@ -3829,7 +3829,7 @@ impl Job {
             return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::ReadOnlyHostSupport.value()), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
         }
         if !path.as_str().is_some_and(|p| paths.iter().any(|q| q == p)) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::FileMissing.value()), ("files", json!(paths))]));
+            return Ok(json!({"ok": false, "reason": Reason::FileMissing.as_str(), "files": paths}));
         }
         // The file of the run the person will be shown (the last clean run of the program): said
         // once before it goes, because the delivery repeats that command and it would fail for them
@@ -3878,14 +3878,14 @@ impl Job {
         let current = self.source_snapshot(h)?;
         let mut files: Vec<&String> = previous.keys().collect();
         files.sort();
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("previous_source")), ("files", json!(files))]));
+        self.history_push(json!({"step": turn, "phase": "previous_source", "files": files}));
         let ran = match self.replace_sources(h, &previous) {
             Ok(()) => run().await,
             Err(error) => Err(error),
         };
         let restored = self.replace_sources(h, &current);
         if restored.is_err() {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("previous_source")), ("ok", json!(false)), ("reason", Reason::RestoreFailed.value())]));
+            self.history_push(json!({"step": turn, "phase": "previous_source", "ok": false, "reason": Reason::RestoreFailed.as_str()}));
         }
         restored?;
         let result = shown(ran?)?;
@@ -3926,7 +3926,7 @@ impl Job {
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
         if !py::truthy(get(&row, "ok")) {
             let feedback = self.check_feedback(h, &check, &row)?;
-            return Ok((None, Some(py::merge(&feedback, &dict(vec![("note", s("build/app was older than the source, and rebuilding it failed: fix the build."))])))));
+            return Ok((None, Some(py::merge(&feedback, &json!({"note": "build/app was older than the source, and rebuilding it failed: fix the build."})))));
         }
         Ok((Some("build/app was older than the source: the host ran rust_build first.".to_string()), None))
     }
@@ -4211,7 +4211,7 @@ impl Job {
         let strict = h.workspace.terminal() == "strict";
         if let Some((verb, rest)) = cargo_verb(command).filter(|_| strict) {
             let profile = if verb == "test" { "cargo_test" } else { "cargo_build" };
-            let check = dict(vec![("profile", s(profile)), ("path", s(""))]);
+            let check = json!({"profile": profile, "path": ""});
             self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
             let row = self.run_one_check(h, &check, turn, "actor").await?;
             let mut feedback = self.check_feedback(h, &check, &row)?;
@@ -4372,7 +4372,7 @@ impl Job {
         if let Some(first) = ports.first() {
             detail.push_str(&format!(" A server it starts must listen on 127.0.0.1 at one of ports (its $EARENDEL_TEST_PORTS); a Node or Python server that asks for another port is served on one of them and prints which (read it with command_status). While it runs, run_command can connect to these numbers, e.g. http://127.0.0.1:{first}/ (a later command's own $EARENDEL_TEST_PORTS are other ports)."));
         }
-        let mut out = dict(vec![("ok", json!(true)), ("id", json!(id)), ("running", json!(true)), ("detail", s(&detail))]);
+        let mut out = json!({"ok": true, "id": id, "running": true, "detail": detail});
         if !ports.is_empty() {
             out["ports"] = json!(ports);
         }
@@ -4385,7 +4385,7 @@ impl Job {
         let found = id.trim().parse::<u64>().ok().and_then(|n| self.with_state(|st| st.tl.background.iter().find(|r| r.id == n).cloned()));
         let Some(run) = found else {
             let ids: Vec<u64> = self.with_state(|st| st.tl.background.iter().map(|r| r.id).collect());
-            return dict(vec![("ok", json!(false)), ("reason", Reason::UnknownCommandId.value()), ("running", json!(ids))]);
+            return json!({"ok": false, "reason": Reason::UnknownCommandId.as_str(), "running": ids});
         };
         if stop {
             run.handle.stop();
@@ -4864,7 +4864,7 @@ impl Job {
             Ok(Some(t)) => t,
             // str(None) of a build/ file that went away between the two reads, as Python would use it.
             Ok(None) => "None".to_string(),
-            Err(e) if e.is("OSError") || e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnreadableInput.value())])),
+            Err(e) if e.is("OSError") || e.is("ValueError") => return Ok(json!({"ok": false, "reason": Reason::UnreadableInput.as_str()})),
             Err(e) => return Err(e),
         };
         if argv.iter().any(|a| a == "build/app") {
@@ -5031,7 +5031,7 @@ impl Job {
         if passed {
             return Ok(None);
         }
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("existing_tests")), ("ok", json!(false)), ("output", s(&output))]));
+        self.history_push(json!({"step": turn, "phase": "existing_tests", "ok": false, "output": output}));
         Ok(Some(dict(vec![
             ("ok", json!(false)),
             ("verified", json!(false)),
@@ -5047,7 +5047,7 @@ impl Job {
         let chars = pyobj::py_str(summary).map(|t| t.units().len()).unwrap_or(0);
         if chars > dt::SUMMARY_MAX_CHARS {
             let cut = cut_summary(&py::str_of(summary), dt::SUMMARY_MAX_CHARS);
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("summary_cut")), ("chars", json!(chars))]));
+            self.history_push(json!({"step": turn, "phase": "summary_cut", "chars": chars}));
             self.tl(|t| t.finish_summary = s(&cut));
         }
         // A run-only request reports what ran: it needs no source of its own.
@@ -5068,7 +5068,7 @@ impl Job {
                 changed.join(", ")
             );
             if self.rework_allowed(turn, "source_preservation", &changed.join(","), true) {
-                return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::SourcePreservationRequired.value()), ("files", json!(changed)), ("detail", s(&detail))])), None));
+                return Ok((Some(json!({"ok": false, "reason": Reason::SourcePreservationRequired.as_str(), "files": changed, "detail": detail})), None));
             }
         }
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
@@ -5079,7 +5079,7 @@ impl Job {
                 t.source_refusals
             });
             if refusals >= SOURCE_REFUSALS {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source")), ("ok", json!(false)), ("reason", Reason::SourceCreationRequired.value())]));
+                self.history_push(json!({"step": turn, "phase": "source", "ok": false, "reason": Reason::SourceCreationRequired.as_str()}));
                 return Ok((None, Some(self.stop_result(Reason::CorrectionLimit.as_str()))));
             }
             return Ok((Some(dict(vec![
@@ -5111,7 +5111,7 @@ impl Job {
             let unchanged = self.unchanged_media(h)?;
             if !unchanged.is_empty() && self.with_state(|st| !st.tl.unchanged_told && st.tl.limit_reached.is_none()) {
                 self.tl(|t| t.unchanged_told = true);
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("media_unchanged")), ("files", json!(unchanged))]));
+                self.history_push(json!({"step": turn, "phase": "media_unchanged", "files": unchanged}));
                 return Ok((Some(dict(vec![
                     ("ok", json!(false)),
                     ("reason", Reason::MediaUnchanged.value()),
@@ -5210,12 +5210,12 @@ impl Job {
         let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
         let foreign = foreign_script_files(&sources, &request);
         if !foreign.is_empty() {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("foreign_script")), ("ok", json!(false)), ("files", json!(foreign)), ("noted", json!(true))]));
+            self.history_push(json!({"step": turn, "phase": "foreign_script", "ok": false, "files": foreign, "noted": true}));
             self.delivery_note(trf!("{} contiene testo in cinese, giapponese o coreano che la richiesta non ha", foreign.join(", ")));
         }
         let ascii = ascii_word_files(&sources);
         if !ascii.is_empty() {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("ascii_words")), ("ok", json!(false)), ("files", json!(ascii)), ("noted", json!(true))]));
+            self.history_push(json!({"step": turn, "phase": "ascii_words", "ok": false, "files": ascii, "noted": true}));
             self.delivery_note(trf!("{} riconosce le parole con sole lettere ASCII: se legge testo di persone, le lettere accentate («città») possono essere tagliate", ascii.join(", ")));
         }
         // The data helper (rc1 trial rows 34-35): "5,5" was dropped by a hand-written float(), and
@@ -5238,7 +5238,7 @@ impl Job {
         let observed = self.with_state(|st| st.tl.observed_state.clone());
         if py::truthy(&self.contract_get("needs_launch")) && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
             // Not seeing the window is not an observed defect: said to the person, not refused.
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("observe_required")), ("ok", json!(false)), ("noted", json!(true))]));
+            self.history_push(json!({"step": turn, "phase": "observe_required", "ok": false, "noted": true}));
             self.delivery_note(tr("non ho visto aprirsi la finestra dell\u{2019}app su questo codice").to_string());
         }
         // Data the observed app saved into its working directory is lost for every later run.
@@ -5255,7 +5255,7 @@ impl Job {
         // output or a changed output is a note.
         if let Some(gate) = self.real_input_gate(h)? {
             let files: Vec<String> = py::list(&gate["files"]).iter().map(|f| py::str_of(f).rsplit('/').next().unwrap_or("").to_string()).collect();
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("real_input_required")), ("ok", json!(false)), ("noted", json!(true))]));
+            self.history_push(json!({"step": turn, "phase": "real_input_required", "ok": false, "noted": true}));
             self.delivery_note(trf!("non ho eseguito il programma sul tuo file ({})", files.join(", ")));
         } else if let Some(refusal) = self.real_input_check(h, turn).await?.filter(py::truthy) {
             let failed = refusal["stage"] == "real_input" && refusal["reason"] != "no_output";
@@ -5284,7 +5284,7 @@ impl Job {
         let by_design = self.with_state(|st| st.source_readonly || !st.migration_binding.is_null());
         let unchanged = !at_limit && !by_design && self.with_state(|st| st.tl.start_state.as_deref() == Some(now_state.as_str()));
         if unchanged {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("unchanged")), ("ok", json!(true))]));
+            self.history_push(json!({"step": turn, "phase": "unchanged", "ok": true}));
             // Never verified, and said first: if the request asked for a change, it was not made.
             // What ran is a fact here too (a job stopped at its limit on unchanged files still says it).
             let facts = self.facts();
@@ -5352,7 +5352,7 @@ impl Job {
     async fn run_only_report(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         let now_state = self.source_state(h)?;
         let changed = self.with_state(|st| st.tl.start_state.as_deref() != Some(now_state.as_str()));
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("ok", json!(true)), ("changed", json!(changed))]));
+        self.history_push(json!({"step": turn, "phase": "run_only", "ok": true, "changed": changed}));
         let detail = if changed { "a command changed files of the project" } else { "" };
         self.tl(|t| t.checker_verdict = json!({"state": "run_only", "reason": Reason::RunOnly.as_str(), "detail": detail, "checks": 0, "ran": 0, "changed": changed, "source_state": now_state}));
         self.deliver(h, turn).await
@@ -5364,7 +5364,7 @@ impl Job {
         // did not run on the final sources (it would then be promoted unverified).
         let changed = self.readonly_changes(h)?;
         if !changed.is_empty() {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source")), ("ok", json!(false)), ("reason", Reason::SourcePreservationRequired.value()), ("files", json!(changed))]));
+            self.history_push(json!({"step": turn, "phase": "source", "ok": false, "reason": Reason::SourcePreservationRequired.as_str(), "files": changed}));
             return Ok((None, Some(self.stop_result(Reason::SourcePreservationRequired.as_str()))));
         }
         let migrating = !self.with_state(|st| st.migration_binding.is_null());
@@ -5374,7 +5374,7 @@ impl Job {
             let checked = self.with_state(|st| st.feedback.iter().any(|row| get(row, "profile").as_str() == Some("sqlite_migrate") && py::truthy(get(row, "ok"))));
             let staged = checked && self.migration_sql_current(h)?;
             if !staged {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("migration")), ("ok", json!(false)), ("reason", Reason::MigrationNotVerified.value())]));
+                self.history_push(json!({"step": turn, "phase": "migration", "ok": false, "reason": Reason::MigrationNotVerified.as_str()}));
                 return Ok((None, Some(self.stop_result(Reason::MigrationNotVerified.as_str()))));
             }
         }
@@ -5421,7 +5421,7 @@ impl Job {
                 final_["finish_summary"] = st.tl.finish_summary.clone();
             }
             // No verdict: `verified` stays in the shape the loop reads, always false (nobody judged it).
-            Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(false))])), Some(final_)))
+            Ok((Some(json!({"ok": true, "verified": false})), Some(final_)))
         })
     }
 
@@ -5498,7 +5498,7 @@ impl Job {
         let facts = self.facts();
         let state = self.source_state(h)?;
         let (notes, limit) = self.with_state(|st| (st.tl.delivery_notes.clone(), st.tl.limit_reached.clone()));
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("limit_finish")), ("ok", json!(true)), ("stage", s("checks_unfinished"))]));
+        self.history_push(json!({"step": turn, "phase": "limit_finish", "ok": true, "stage": "checks_unfinished"}));
         self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state, "limit": limit}));
         let (_, final_) = self.deliver(h, turn).await?;
         final_.ok_or_else(|| JobError::value("delivery_failed"))
@@ -5538,7 +5538,7 @@ impl Job {
             Err(error) => return Err(error),
         };
         let ok = final_.as_ref().is_some_and(|f| py::truthy(get(f, "ok")));
-        let mut row = dict(vec![("step", json!(turn)), ("phase", s("limit_finish")), ("ok", json!(ok))]);
+        let mut row = json!({"step": turn, "phase": "limit_finish", "ok": ok});
         if let Some(result) = result.filter(py::truthy) {
             let stage = if py::truthy(get(&result, "stage")) { get(&result, "stage").clone() } else { get(&result, "reason").clone() };
             row["stage"] = stage;
@@ -5793,7 +5793,7 @@ impl Job {
                     return Err(error);
                 }
                 let reason = py::or(error.message(), &error.type_name()).to_string();
-                self.history_push(dict(vec![("phase", s("brief")), ("ok", json!(false)), ("reason", s(&reason))]));
+                self.history_push(json!({"phase": "brief", "ok": false, "reason": reason}));
                 self.tl(|t| t.brief = Value::Null);
                 self.spent("brief", briefing);
                 return Ok(None);
@@ -5914,7 +5914,7 @@ impl Job {
             limit = if current.len() < LONG_REWRITE_BYTES { SHORT_REWRITE_REFUSALS } else { LONG_REWRITE_REFUSALS };
             let refused = self.with_state(|st| st.tl.edit_refusals.get(path).copied().unwrap_or(0));
             if refused >= limit {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_after_refusals")), ("path", s(path)), ("refused", json!(refused))]));
+                self.history_push(json!({"step": turn, "phase": "rewrite_after_refusals", "path": path, "refused": refused}));
                 return None;
             }
         } else if !(iteration && !rework && !current.trim().is_empty() && !self.with_state(|st| st.tl.edit_refused.contains(path))) {
@@ -5926,7 +5926,7 @@ impl Job {
             t.edit_refused.insert(path.to_string());
             *t.edit_refusals.entry(path.to_string()).or_insert(0) += 1;
         });
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(path))]));
+        self.history_push(json!({"step": turn, "phase": "edit_required", "path": path}));
         let refused = self.with_state(|st| st.tl.edit_refusals.get(path).copied().unwrap_or(1));
         let left = limit.saturating_sub(refused);
         let after = match left {
@@ -6044,7 +6044,7 @@ impl Job {
                 .map_err(JobError::value)
                 .and_then(|text_value| h.workspace.write_memory(&text_value));
             match written {
-                Ok(()) => self.history_push(dict(vec![("phase", s("memory")), ("ok", json!(true)), ("wrote", s("correction"))])),
+                Ok(()) => self.history_push(json!({"phase": "memory", "ok": true, "wrote": "correction"})),
                 Err(error) if error.is("OSError") || error.is("ValueError") => {
                     self.history_push(dict(vec![("phase", s("memory")), ("ok", json!(false)), ("reason", s(error.message()))]))
                 }
@@ -6095,7 +6095,7 @@ impl Job {
         self.tl(|t| {
             t.second_refused.insert(path.clone());
         });
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("second_implementation")), ("path", s(&path)), ("entry", s(&entry))]));
+        self.history_push(json!({"step": turn, "phase": "second_implementation", "path": path, "entry": entry}));
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", Reason::SecondImplementation.value()),
@@ -6126,7 +6126,7 @@ impl Job {
             let corrections = if py::has(&previous, "corrections") { py::list(&previous["corrections"]).to_vec() } else { Vec::new() };
             let rendered = earendel_core::developer_memory::render(&Value::Object(fields), &corrections).map_err(JobError::value)?;
             h.workspace.write_memory(&rendered)?;
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("memory")), ("ok", json!(true)), ("wrote", s("delivery"))]));
+            self.history_push(json!({"step": turn, "phase": "memory", "ok": true, "wrote": "delivery"}));
             Ok(())
         })();
         match outcome {
@@ -6511,7 +6511,7 @@ impl Job {
                         // A write_file refused when the engine named it, before its content: the
                         // model reads the refusal as the answer to that call, and the turn goes on.
                         if let Some((path, refusal)) = self.tl(|t| t.early_refusal.take()) {
-                            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s(EARLY_REFUSAL)), ("path", s(&path))]));
+                            self.history_push(json!({"step": turn, "phase": "turn", "ok": false, "reason": EARLY_REFUSAL, "path": path}));
                             let placeholder = "[not written: the call was refused when it began]";
                             let assistant = json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": path, "content": placeholder}}}]});
                             let mut shown = refusal.clone();
@@ -6519,9 +6519,9 @@ impl Job {
                             let text_value = dt::model_tool_result("write_file", &shown)?;
                             self.add_exchange(vec![
                                 (assistant.clone(), Some(assistant)),
-                                (dict(vec![("role", s("tool")), ("tool_name", s("write_file")), ("content", s(&text_value))]), None),
+                                (json!({"role": "tool", "tool_name": "write_file", "content": text_value}), None),
                             ]);
-                            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("tool")), ("tool", s("write_file")), ("ok", json!(false)), ("reason", Reason::EditRequired.value()), ("path", s(&path))]));
+                            self.history_push(json!({"step": turn, "phase": "tool", "tool": "write_file", "ok": false, "reason": Reason::EditRequired.as_str(), "path": path}));
                             continue;
                         }
                     }
@@ -6690,7 +6690,7 @@ impl Job {
                     "it filled the model's context before it ended".to_string()
                 };
                 if cut_streak >= 3 && !run_only {
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("cut_off")), ("turns", json!(cut_streak))]));
+                    self.history_push(json!({"step": turn, "phase": "cut_off", "turns": cut_streak}));
                     if let Some(final_) = self.finish_at_limit(h, turn + 1, "cut_off").await? {
                         return Ok(self.with_summary(final_));
                     }
@@ -6734,7 +6734,7 @@ impl Job {
                     // job failed with the files in the folder. They go out with the facts, as at the
                     // turn limit, with the model's last words as the summary; a run-only request's
                     // report is what ran and those words.
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("no_tool_calls")), ("turns", json!(no_tool_streak))]));
+                    self.history_push(json!({"step": turn, "phase": "no_tool_calls", "turns": no_tool_streak}));
                     let words = self.tl(|t| {
                         if let Some(words) = t.last_prose.clone() {
                             t.finish_summary = s(&words);
@@ -6838,7 +6838,7 @@ impl Job {
                 }
                 let short = py::dumps_utf8(&Value::Object(short))?;
                 pairs.push((
-                    dict(vec![("role", s("tool")), ("tool_name", s(&name)), ("content", s(&text_value))]),
+                    json!({"role": "tool", "tool_name": name, "content": text_value}),
                     Some(dict(vec![("role", s("tool")), ("tool_name", s(&name)), ("content", Value::String(format!("{short} [earlier result shortened]")))])),
                 ));
             }
@@ -6866,7 +6866,7 @@ impl Job {
                     (t.quiet_turns, std::mem::replace(&mut t.quiet_told, true))
                 });
                 if quiet >= QUIET_TURNS_AFTER_PASS {
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("checks_passed_quiet")), ("turns", json!(quiet))]));
+                    self.history_push(json!({"step": turn, "phase": "checks_passed_quiet", "turns": quiet}));
                     if let Some(final_) = self.finish_at_limit(h, turn + 1, "checks_passed_quiet").await? {
                         return Ok(self.with_summary(final_));
                     }
@@ -6890,11 +6890,11 @@ impl Job {
                     t.idle_turns
                 });
                 if idle >= NO_PROGRESS_TURNS {
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("no_progress")), ("turns", json!(idle))]));
+                    self.history_push(json!({"step": turn, "phase": "no_progress", "turns": idle}));
                     if let Some(final_) = self.finish_at_limit(h, turn + 1, "no_progress").await? {
                         return Ok(self.with_summary(final_));
                     }
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source")), ("ok", json!(false)), ("reason", Reason::SourceCreationRequired.value())]));
+                    self.history_push(json!({"step": turn, "phase": "source", "ok": false, "reason": Reason::SourceCreationRequired.as_str()}));
                     return Ok(self.with_summary(self.stop_result(Reason::CorrectionLimit.as_str())));
                 }
                 if idle == NO_PROGRESS_TURNS - 2 {
@@ -6922,7 +6922,7 @@ fn render_state(t: &ToolState) -> Vec<Value> {
                 note.push_str(&format!("\nYour current plan (keep it current with update_plan):\n{lines}"));
             }
         }
-        view.push(dict(vec![("role", s("user")), ("content", s(&note))]));
+        view.push(json!({"role": "user", "content": note}));
     }
     for index in t.dropped..t.exchanges.len() {
         for (full, elided) in &t.exchanges[index] {
