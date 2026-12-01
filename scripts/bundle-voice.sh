@@ -98,6 +98,9 @@ cp -L "${sherpa}/lib/libsherpa-onnx-c-api.dylib" "${sherpa}/lib/libonnxruntime.d
 # The release archive carries no license texts: each at the tag the binaries come from.
 fetch "sherpa-onnx-${sherpa_tag}-LICENSE" "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/${sherpa_tag}/LICENSE" \
   "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+# ONNX Runtime's licence text is kept in the repository: its address at the tag answered 404 on
+# 2026-12-01, which stopped a build from an empty cache. fetch still checks it against the pin.
+[ -f "${cache}/onnxruntime-1.28.2-LICENSE" ] || cp "$(dirname "$0")/licenses/onnxruntime-1.28.2-MIT.txt" "${cache}/onnxruntime-1.28.2-LICENSE"
 fetch "onnxruntime-1.28.2-LICENSE" "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/LICENSE" \
   "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
 fetch "espeak-ng-1.52.0-COPYING" "https://raw.githubusercontent.com/espeak-ng/espeak-ng/1.52.0/COPYING" \
