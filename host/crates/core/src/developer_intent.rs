@@ -578,12 +578,9 @@ fn requests_window_ui(intent: &str) -> bool {
 /// an interactive thing is not one.
 pub fn asks_for_media_file(request: &str) -> bool {
     let intent = selection_str(request);
-    if intent.trim_end().ends_with('?') {
-        return false;
-    }
     let make = pyre!(concat!(
         r"\b(?:make|create|generate|draw|render|plot|produce|build|write|give\s+me|i\s+(?:want|need)|",
-        r"fammi|fai|crea|creami|genera|generami|disegna|disegnami|prepara|preparami|realizza|realizzami|produci|voglio|vorrei)\b"), I);
+        r"mi\s+serv(?:e|ono)(?=\s+(?:un[ao]?|il|la|i|gli|le|due|dei|delle|del)\b)|fammi|fai|crea|creami|genera|generami|disegna|disegnami|prepara|preparami|realizza|realizzami|produci|voglio|vorrei)\b"), I);
     let format = pyre!(r"\b(?:jpe?g|png|gif|webp|svg|bmp|tiff?|ico|mp4|mov|webm|avi|mkv|wav|mp3|ogg|flac|m4a|aiff)\b", I);
     let noun = pyre!(concat!(
         r"\b(?:image|images|immagin[ei]|picture|pictures|chart|charts|grafic[oi]|plot|istogramma|histogram|bar\s+chart|",
@@ -595,9 +592,15 @@ pub fn asks_for_media_file(request: &str) -> bool {
     // video kind named there is the file, whatever interface it is for (live test 2026-11-30, item 27:
     // «Make a 512 by 512 app icon PNG…» became a page because of «app»); «an app that converts PNG…», «a PNG
     // viewer app» (the interface after the kind is what is made) and «a PNG to JPEG converter» are not.
-    let clause = pyre!(r"[.,;:!?]|\b(?:with|that|which|who|where|to|for|from|of|about|showing|using|in|on|con|che|per|di|da|dove|su|sul|sulla)\b", I);
+    let clause = pyre!(r"[,;:!?]|\.(?!\w)|\b(?:with|that|which|who|where|to|for|from|of|about|showing|using|in|on|con|che|per|di|da|dove|su|sul|sulla)\b", I);
     let conversion = pyre!(r"\b(?:jpe?g|png|gif|webp|svg|bmp|tiff?|ico|mp4|mov|webm|avi|mkv|wav|mp3|ogg|flac|m4a|aiff)\s+(?:to|into)\s+\w", I);
-    let Some(verb) = make.search(&intent) else { return false };
+    let polite = pyre!(r"^(?:puoi|potresti)\s+(?:creare|crearmi|generare|generarmi|preparare|prepararmi|realizzare|realizzarmi|farmi)\b", I).search(&intent);
+    let Some(verb) = polite.clone().or_else(|| make.search(&intent)) else { return false };
+    if intent.trim_end().ends_with('?') && polite.is_none()
+        && !pyre!(r"^\s*(?:(?:can|could|would)\s+you(?:\s+please)?|please)\s*$", I).is_match(&intent[..verb.start()])
+    {
+        return false;
+    }
     let rest = &intent[verb.end()..];
     let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
     if format.search(head).is_some_and(|kind| !interface.is_search(&head[kind.end()..])) {
