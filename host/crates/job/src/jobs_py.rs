@@ -112,9 +112,15 @@ pub fn bytes_of(v: &Value) -> Option<Vec<u8>> {
 
 /// A `bytes` value.
 pub fn bytes_value(data: &[u8]) -> Value {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(data.len() * 2);
+    for &byte in data {
+        hex.push(char::from(HEX[usize::from(byte >> 4)]));
+        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
     let mut out = Map::new();
     out.insert(pyobj::PY.into(), s("bytes"));
-    out.insert("hex".into(), Value::String(data.iter().map(|b| format!("{b:02x}")).collect()));
+    out.insert("hex".into(), Value::String(hex));
     Value::Object(out)
 }
 
@@ -473,4 +479,21 @@ pub fn fstr(v: &Value) -> String {
 /// `repr(v)`.
 pub fn repr(v: &Value) -> String {
     crate::pyshared::pyv::repr(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_value_preserves_the_ordered_wire_for_every_byte() {
+        let all: Vec<u8> = (0..=255).collect();
+        for data in std::iter::once(&[][..]).chain(all.chunks(1)).chain(std::iter::once(all.as_slice())) {
+            let hex: String = data.iter().map(|byte| format!("{byte:02x}")).collect();
+            let expected = format!(r#"{{"\u0000py":"bytes","hex":"{hex}"}}"#);
+            let tagged = bytes_value(data);
+            assert_eq!(tagged.to_string(), expected);
+            assert_eq!(bytes_of(&tagged).as_deref(), Some(data));
+        }
+    }
 }
