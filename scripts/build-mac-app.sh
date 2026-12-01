@@ -206,7 +206,8 @@ if [ -z "$HOST_BIN_DIR" ]; then
   done
   # C and C++ in crates such as DuckDB also compile __FILE__ and choose system APIs by deployment target.
   mac_min="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' packaging/Info.plist)"
-  (cd host && MACOSX_DEPLOYMENT_TARGET="$mac_min" CC_SHELL_ESCAPED_FLAGS=1 \
+  # Stripping build-only proc macros makes dyld reject their LINKEDIT when targeting macOS 14.
+  (cd host && MACOSX_DEPLOYMENT_TARGET="$mac_min" CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none CC_SHELL_ESCAPED_FLAGS=1 \
     CFLAGS="${CFLAGS:+$CFLAGS }$c_path_flags" CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$c_path_flags" \
     CARGO_ENCODED_RUSTFLAGS="$encoded" CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
     -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate \
