@@ -10,14 +10,19 @@ pub(crate) use earendel_core::developer_intent::static_file_format as format;
 
 /// An expressly requested one-page delivery, excluding programs that consume HTML.
 pub(crate) fn single_html_page(request: &str) -> bool {
-    format(request) == Some("html") && pyre!(concat!(
+    format(request) == Some("html") && (earendel_core::developer_intent::named_single_html_output(request).is_some() || pyre!(concat!(
         r"\b(?:(?:single|one|standalone|self[- ]contained)[- ]+(?:self[- ]contained\s+)?(?:html\s+(?:page|file)|web\s+page)|",
         r"(?:singol[oa]|unic[oa])\s+(?:pagina|file)\s+(?:web|html)|",
-        r"(?:pagina|file)\s+html\s+(?:singol[oa]|unic[oa]))\b"), I).is_search(request)
+        r"(?:pagina|file)\s+html\s+(?:singol[oa]|unic[oa]))\b"), I).is_search(request))
 }
 
 /// Resolve the deliverable once using the user's requested name and the workspace files.
 pub(crate) fn entry(format: &str, paths: &[String], request: &str) -> Option<String> {
+    if format == "html" {
+        if let Some(path) = earendel_core::developer_intent::named_single_html_output(request) {
+            return Some(path);
+        }
+    }
     let matches_format = |path: &str| {
         let ext = std::path::Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or("");
         ext.eq_ignore_ascii_case(format) || (format == "html" && ext.eq_ignore_ascii_case("htm"))

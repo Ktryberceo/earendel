@@ -1073,3 +1073,20 @@ fn the_hosts_own_data_helper_does_not_make_a_project_runnable() {
     let _ = block(job.run_tool_loop(&h));
     assert!(!job.run_only());
 }
+
+#[test]
+fn named_single_html_deliveries_write_the_requested_name_and_open_its_bytes() {
+    let request = "Prepara una guida per il museo con ricerca per sala. Consegnami un unico file museo.html.";
+    let page = "<!doctype html><html><title>Museo</title><body>Sale</body></html>";
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![json!({"content":page,"tool_calls":[],"done_reason":"stop"}),turn(vec![])]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":true,"console":[]}));
+    let h = host(&ws,&cancel,Some(&actor),None,None);
+    let job = tool_job(earendel_core::developer_intent::routed_contract(request,&json!({"runtime":"python"})));
+    block(job.init(&h,Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(ws.read_file(&json!("museo.html")).unwrap(), json!(page));
+    assert!(ws.log.lock().unwrap().iter().any(|entry| entry=="web:museo.html"));
+}

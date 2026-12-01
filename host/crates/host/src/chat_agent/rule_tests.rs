@@ -1507,3 +1507,28 @@ fn media_delivery_routes_a_natural_request_for_video_and_audio_by_rule() {
         assert_eq!((calls, route["route"].as_str(), route["source"].as_str()), (0, Some("develop"), Some("rule")), "{text}");
     }
 }
+
+#[test]
+fn named_single_html_deliveries_create_a_browser_file_without_classification() {
+    for text in [
+        "Realizza una guida HTML offline per riconoscere le nuvole, con ricerca e 36 schede su forme, quota, meteo tipico ed esempio di osservazione. Consegnami un unico file nuvole.html di almeno 44 KB, con testi già inclusi nella pagina.",
+        "Write an offline visitor guide with a filter for each room. Deliver a single file rooms.htm.",
+    ] {
+        let (route, asked) = routed(&mut user(text), false, &mut Routes::new());
+        assert_eq!(asked, 0, "{text}");
+        assert_eq!(route.unwrap()["route"], "develop");
+        assert_eq!(di::routed_contract(text, &json!({"runtime":"python"}))["static_format"], "html");
+    }
+    for text in [
+        "Spiegami cosa fa il file colori.html.",
+        "Write an article about the file rooms.html.",
+        "Give me the original file rooms.html.",
+        "Rispondi con uno snippet HTML per il pulsante.",
+    ] {
+        assert!(!asks_to_make(text), "{text}");
+    }
+    assert_eq!(di::named_single_html_output("Create a single file styles.html.js"), None);
+    let (route, asked) = routed(&mut user("Create a PDF report about index.html."), false, &mut Routes::new());
+    assert_eq!(asked, 0);
+    assert_eq!(route.unwrap()["file_format"], "pdf");
+}

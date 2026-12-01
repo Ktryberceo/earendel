@@ -1216,7 +1216,8 @@ pub fn asks_to_make(text: &str) -> bool {
     let question = question_form(text.trim()) && !has_phrase(&words, &ASKS_FOR_WORK);
     let answer_only = question || lead.iter().take(3).any(|w| ANSWER_ONLY.contains(&w.as_str())) || words.iter().any(|w| matches!(w.as_str(), "snippet" | "frammento"));
     // A document asked for (a PDF, a spreadsheet) is a file, not a program.
-    !answer_only && ((made && asks_for_a_document(text).is_none()) || di::single_source_request(text))
+    !answer_only && ((made && asks_for_a_document(text).is_none()) || di::single_source_request(text)
+        || (di::named_single_html_output(text).is_some() && di::static_file_format(text) == Some("html")))
 }
 
 /// Prepositions that, between a make verb and a thing, tie the thing to something else («per la

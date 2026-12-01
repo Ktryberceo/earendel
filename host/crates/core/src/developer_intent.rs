@@ -831,6 +831,23 @@ fn backend_requested(intent: &str) -> bool {
     service_target.is_search(intent) || !field.is_search(intent)
 }
 
+/// A creation request that expressly names a single HTML output. The same file in an
+/// example, an input, or a request to hand over an existing file does not create a page.
+pub fn named_single_html_output(request: &str) -> Option<String> {
+    let make = pyre!(concat!(r"^\s*(?:(?:please|per favore)\s+)?(?:create|make|build|write|prepare|generate|",
+        r"crea(?:mi)?|realizza(?:mi)?|prepara(?:mi)?|scrivi(?:mi)?|genera(?:mi)?)\b"), I);
+    if !make.is_search(request) {
+        return None;
+    }
+    let output = pyre!(concat!(
+        r"(?:^|[.!?;]\s+)(?:(?:please|per favore)\s+)?(?:create|make|write|deliver|return|give me|send me|",
+        r"crea(?:mi)?|scrivi(?:mi)?|consegna(?:mi)?|dammi|inviami)\s+",
+        r"(?:(?:un\s+(?:unico|singolo|solo)\s+file(?:\s+html)?)|(?:(?:a\s+single|one)\s+(?:html\s+)?file))",
+        r#"\s+(?:(?:named|called|chiamato|denominato)\s+)?['"`]?([\w-]+(?:[./][\w-]+)*\.html?)(?=$|\s|['"`,;!?]|\.(?:\s|$))"#
+    ), I);
+    output.search(request)?.group(1).map(str::to_owned)
+}
+
 /// The explicit deliverable used for workspace selection, behavioural checks and delivery.
 pub fn static_file_format(request: &str) -> Option<&'static str> {
     let text = normalize_developer_intent(&py::s(request));
@@ -846,6 +863,9 @@ pub fn static_file_format(request: &str) -> Option<&'static str> {
         r"(?:python|node(?:\.js)?|rust|backend|server|react|vue|svelte)\b"), I);
     if executable.is_search(&text) {
         return None;
+    }
+    if named_single_html_output(request).is_some() {
+        return Some("html");
     }
     // The type of the requested artifact is independent of the verb or its conjugation.
     let artifact = pyre!(concat!(
