@@ -410,7 +410,7 @@ impl Job {
             return Ok(None);
         }
         let started = monotonic();
-        let report = h.workspace.run(s("diagnose"), s(path), h.cancel.as_value(), py::float(wd::BUDGET_S)).await?;
+        let report = h.workspace.run(s(CheckProfile::Diagnose.as_str()), s(path), h.cancel.as_value(), py::float(wd::BUDGET_S)).await?;
         let seconds = monotonic() - started;
         self.spent("diagnostics", started);
         if h.cancel.is_set() || py::truthy(get(&report, "cancelled")) {

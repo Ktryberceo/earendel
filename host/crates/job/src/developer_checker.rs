@@ -11,6 +11,7 @@
 //! Semantics follow the Python module line by line; `tests/rust_port/developer_checker_diff.py` holds
 //! the two hosts identical on the pure functions.
 
+use earendel_sandbox::check_profile::CheckProfile;
 use earendel_i18n::{tr, trf};
 use std::sync::OnceLock;
 
@@ -382,8 +383,8 @@ pub fn facts_lines(facts: &[Value]) -> Vec<String> {
                 p if p.ends_with("_build") => tr("compila").to_string(),
                 p if p.ends_with("_test") => tr("test del progetto").to_string(),
                 p if p.ends_with("_check") => tr("controllo della sintassi").to_string(),
-                "check_web" => trf!("pagina {}, aperta nel browser", target),
-                "check_static_file" => trf!("file {}", target),
+                p if p == CheckProfile::CheckWeb.as_str() => trf!("pagina {}, aperta nel browser", target),
+                p if p == CheckProfile::CheckStaticFile.as_str() => trf!("file {}", target),
                 _ => what.clone(),
             }
         } else {
@@ -405,7 +406,7 @@ pub fn facts_lines(facts: &[Value]) -> Vec<String> {
             line.push_str(&trf!(" — «{}»", text::head(&excerpt, 160)));
         }
         lines.push(line);
-        if profile == "check_web" {
+        if profile == CheckProfile::CheckWeb.as_str() {
             for observation in fact_observations(facts, fact) {
                 lines.push(format!("  - {observation}"));
             }
@@ -431,7 +432,7 @@ fn fact_observations(facts: &[Value], fact: &Value) -> Vec<String> {
 /// and resource errors, A4 pages), each once: the answer lists them among its facts.
 pub fn page_observations(facts: &[Value]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for fact in facts.iter().filter(|f| f["what"].as_str().is_some_and(|w| w.split_whitespace().next() == Some("check_web"))) {
+    for fact in facts.iter().filter(|f| f["what"].as_str().is_some_and(|w| w.split_whitespace().next() == Some(CheckProfile::CheckWeb.as_str()))) {
         for observation in fact_observations(facts, fact) {
             if !out.contains(&observation) {
                 out.push(observation);

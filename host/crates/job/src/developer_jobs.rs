@@ -389,7 +389,7 @@ fn validate_plan_bounded(value: &Value, migration_allowed: bool, max_plan_bytes:
         if !py::is_str(profile) {
             return Err(invalid_plan(&format!("{field}.profile"), "type_mismatch", vec![("allowed", json!(["string"]))]));
         }
-        let mut profiles: Vec<&str> = PROFILES.iter().copied().filter(|p| migration_allowed || *p != "sqlite_migrate").collect();
+        let mut profiles: Vec<&str> = PROFILES.iter().copied().filter(|p| migration_allowed || *p != CheckProfile::SqliteMigrate.as_str()).collect();
         profiles.sort();
         if !profile.as_str().is_some_and(|p| profiles.contains(&p)) {
             return Err(invalid_plan(&format!("{field}.profile"), "unsupported_value", vec![("allowed", json!(profiles))]));
@@ -398,7 +398,7 @@ fn validate_plan_bounded(value: &Value, migration_allowed: bool, max_plan_bytes:
         if !py::is_str(path) {
             return Err(invalid_plan(&format!("{field}.path"), "type_mismatch", vec![("allowed", json!(["string"]))]));
         }
-        if profile.as_str() == Some("sqlite_migrate") && !matches!(path.as_str(), Some("") | Some("migration.sql")) {
+        if profile.as_str() == Some(CheckProfile::SqliteMigrate.as_str()) && !matches!(path.as_str(), Some("") | Some("migration.sql")) {
             return Err(invalid_plan(&format!("{field}.path"), "unsupported_value", vec![("allowed", json!(["", "migration.sql"]))]));
         }
     }
@@ -889,7 +889,7 @@ fn plan_schema_inner(messages: &Value, cfg: &JobsConfig) -> Value {
         schema["properties"]["checks"]["items"]["properties"]["profile"]["enum"]
             .as_array_mut()
             .expect("enum")
-            .push(s("sqlite_migrate"));
+            .push(s(CheckProfile::SqliteMigrate.as_str()));
     }
     let source = item(&context, "source");
     let feedback = item(&context, "last_feedback");

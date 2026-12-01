@@ -204,12 +204,12 @@ impl Job {
                 ));
             }
         }
-        if let Some(check) = mandatory.iter().find(|c| matches!(c["profile"].as_str(), Some("check_web" | "check_static_file"))) {
+        if let Some(check) = mandatory.iter().find(|c| matches!(c["profile"].as_str().and_then(CheckProfile::from_name), Some(CheckProfile::CheckWeb | CheckProfile::CheckStaticFile))) {
             let destination = match check["path"].as_str() {
                 Some(path) => format!("Use write_file with the project-relative path {}.", json!(path)),
                 None => "Use write_file with the project-relative filename requested by the user.".to_owned(),
             };
-            let verification = if check["profile"] == "check_web" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
+            let verification = if check["profile"] == CheckProfile::CheckWeb.as_str() { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
             parts.push(format!("<delivery>{destination} Keep the filename the user requested. Paths start at the project root. build/in/ holds read-only attachments. {verification} Call finish when the file is ready.</delivery>"));
         } else if window {
             parts.push("<verification>Build the window app in the requested language. Keep a project launcher for the selected runtime when its checks require one. Try opening the window with the command the person will use and report what you observed.</verification>".to_string());

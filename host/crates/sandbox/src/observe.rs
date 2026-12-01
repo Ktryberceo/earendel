@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::check_profile::CheckProfile;
 use crate::exec::{uuid4_hex, Event, Request};
 use crate::host::{self, Detached, HostError};
 use crate::policy::{Options, PyPath, Writes};
@@ -236,7 +237,7 @@ impl Workspace {
     ) -> Result<Value> {
         self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
         let before = self.source_hashes()?;
-        let (commands, _) = self.commands_for("launch_gui", "")?;
+        let (commands, _) = self.commands_for(CheckProfile::LaunchGui.as_str(), "")?;
         if !self.probe(private, false, true, false, false)? {
             return Ok(base("sandbox_probe_failed"));
         }

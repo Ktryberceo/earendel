@@ -2,6 +2,7 @@
 //! The sandbox runtime remains available to jobs that actually request a program.
 use crate::jobs_host::{Workspace, JR};
 use crate::jobs_py::s;
+use earendel_sandbox::check_profile::CheckProfile;
 use pycompat::{pyre, re::I};
 use serde_json::{json, Value};
 
@@ -129,9 +130,9 @@ impl crate::developer_job::Job {
                 return None;
             }
             let mut observations = Vec::new();
-            for row in checks.iter().filter(|row| row["profile"] == "check_web") {
+            for row in checks.iter().filter(|row| row["profile"] == CheckProfile::CheckWeb.as_str()) {
                 let facts = crate::jobs_py::list(&row["observations"]);
-                let what = format!("check_web {}", row["path"].as_str().unwrap_or(""));
+                let what = format!("{} {}", CheckProfile::CheckWeb.as_str(), row["path"].as_str().unwrap_or(""));
                 if !state.tl.ran.iter().any(|run| run["what"] == what && run["observations"] == row["observations"]) {
                     observations.extend_from_slice(facts);
                 }

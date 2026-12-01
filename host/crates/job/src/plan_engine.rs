@@ -3,6 +3,7 @@
 //! applies it through the guarded writer, runs the mandatory checks and, on finish, the static
 //! review, packaging and export.
 
+use earendel_sandbox::check_profile::CheckProfile;
 use earendel_core::developer_contract::{Field, Runtime};
 use crate::developer_job::{CallableGenerator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
@@ -165,7 +166,7 @@ impl Job {
                 // Applying validated files/edits first observes effective
                 // bytes, including identical files and no-op edits. A new
                 // canonical check remains useful work on unchanged source.
-                let mut checks: Vec<Value> = py::list(get(&plan, "checks")).iter().filter(|c| get(c, "profile").as_str() != Some("sqlite_migrate")).cloned().collect();
+                let mut checks: Vec<Value> = py::list(get(&plan, "checks")).iter().filter(|c| get(c, "profile").as_str() != Some(CheckProfile::SqliteMigrate.as_str())).cloned().collect();
                 checks.extend(self.mandatory_checks(h)?);
                 let binding = self.verification_binding(h)?;
                 let mut identities = std::collections::BTreeSet::new();
@@ -206,7 +207,7 @@ impl Job {
             self.phase(h, "Progetto: eseguo build e test.").await?;
             // Run SQL once, last, against the final source snapshot. Caller
             // checks cannot select a different SQL file or data identity.
-            if py::list(get(&plan, "checks")).iter().any(|c| get(c, "profile").as_str() == Some("sqlite_migrate")) && !migration_allowed {
+            if py::list(get(&plan, "checks")).iter().any(|c| get(c, "profile").as_str() == Some(CheckProfile::SqliteMigrate.as_str())) && !migration_allowed {
                 return Err(JobError::value("copied_data_selection_required"));
             }
             let mut checked = std::collections::BTreeSet::new();

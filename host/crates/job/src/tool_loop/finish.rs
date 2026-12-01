@@ -392,7 +392,7 @@ impl Job {
         if migrating {
             // This finish's own check ran (feedback is reset at each finish), and the stage it left ran
             // the migration.sql there is now.
-            let checked = self.with_state(|st| st.feedback.iter().any(|row| get(row, "profile").as_str() == Some("sqlite_migrate") && py::truthy(get(row, "ok"))));
+            let checked = self.with_state(|st| st.feedback.iter().any(|row| get(row, "profile").as_str() == Some(CheckProfile::SqliteMigrate.as_str()) && py::truthy(get(row, "ok"))));
             let staged = checked && self.migration_sql_current(h)?;
             if !staged {
                 self.history_push(json!({"step": turn, "phase": "migration", "ok": false, "reason": Reason::MigrationNotVerified.as_str()}));

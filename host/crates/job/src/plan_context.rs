@@ -456,7 +456,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
                     let proof = get(&row, "migration_proof").clone();
                     let keys = ["input_ref", "sql_sha256_ref", "runner_sha256", "candidate", "tables_ref", "append_columns"];
                     let shaped = py::plain_dict(&proof).is_some_and(|m| m.len() == keys.len() && keys.iter().all(|k| m.contains_key(*k)));
-                    if row_is(&row, "profile", "sqlite_migrate")
+                    if row_is(&row, "profile", CheckProfile::SqliteMigrate.as_str())
                         && shaped
                         && row_is(&proof, "input_ref", "sqlite_migration.selected_data")
                         && row_is(&proof, "tables_ref", "sqlite_migration.selected_data.current.tables")

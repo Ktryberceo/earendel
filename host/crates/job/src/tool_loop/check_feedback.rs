@@ -12,7 +12,7 @@ impl Job {
             ("timed_out", json!(py::truthy(get(result, "timed_out")))),
         ]);
         let profile = py::str_of(get(check, "profile"));
-        if py::truthy(get(result, "timed_out")) && !matches!(profile.as_str(), "check_web" | "check_static_file" | "sqlite_migrate") {
+        if py::truthy(get(result, "timed_out")) && !matches!(CheckProfile::from_name(&profile), Some(CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::SqliteMigrate)) {
             // Why it was stopped: idle (the sandbox's reason, copied below) or the job's remaining time,
             // which check() stamps as limit_s.
             if let Some(had) = get(result, "limit_s").as_f64().filter(|_| get(result, "reason").as_str() != Some(earendel_sandbox::exec::IDLE_STOPPED)) {
