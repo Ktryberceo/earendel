@@ -367,3 +367,30 @@ fn an_internal_schema_decision_starts_in_inklings_answer_and_keeps_its_hard_boun
     assert_eq!(sent["messages"].as_array().unwrap().last().unwrap(), &json!({"role":"assistant","content":""}));
     assert_eq!(sent["response_format"]["json_schema"]["schema"], body["format"]);
 }
+
+#[test]
+fn effort_off_omits_only_the_synthetic_zero_sampler_budget() {
+    use earendel_core::thinking::{Control, INKLING_LEVELS};
+    use earendel_engine::translate::chat_request_with;
+
+    let control = Control::Effort { off: "none", off_floor: 768, values: &INKLING_LEVELS };
+    let translate = |body: &Value, control| chat_request_with(body, &Map::new(), "local", control).unwrap().0;
+    let direct = json!({"messages":[], "think":false, "thinking_budget_tokens":0, "options":{"num_predict":600}});
+    let native = translate(&direct, control);
+    assert!(native.get("thinking_budget_tokens").is_none(), "{native}");
+    assert_eq!(native["chat_template_kwargs"]["reasoning_effort"], "none");
+    assert_eq!(native["max_tokens"], 1368);
+    let floorless = Control::Effort { off: "none", off_floor: 0, values: &INKLING_LEVELS };
+    assert_eq!(translate(&direct, floorless)["thinking_budget_tokens"], 0);
+    for cap in [0, 64] {
+        let mut explicit = direct.clone();
+        explicit["options"]["thinking_budget_tokens"] = json!(cap);
+        assert_eq!(translate(&explicit, control)["thinking_budget_tokens"], cap);
+    }
+    let mut positive = direct.clone();
+    positive["thinking_budget_tokens"] = json!(32);
+    assert_eq!(translate(&positive, control)["thinking_budget_tokens"], 32);
+    let mut on = direct;
+    on["think"] = json!("low");
+    assert_eq!(translate(&on, control)["thinking_budget_tokens"], 0);
+}

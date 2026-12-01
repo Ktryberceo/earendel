@@ -286,7 +286,10 @@ pub fn chat_request_with(body: &Value, defaults: &Map<String, Value>, router_mod
     // Optional per-chat budget from the developer job. Existing explicit sampling
     // options take precedence over this portable envelope field.
     if let Some(tokens) = body["thinking_budget_tokens"].as_u64() {
-        if body["options"].get("thinking_budget_tokens").is_none() && !out.contains_key("thinking_budget_tokens") {
+        // An effort template with a measured reasoning floor still emits reasoning at "none".
+        // Forcing its sampler to zero can exhaust max_tokens before the first content byte.
+        let template_handles_off = tokens == 0 && applied.level == thinking::OFF && matches!(control, Control::Effort { off_floor: 1.., .. });
+        if !template_handles_off && body["options"].get("thinking_budget_tokens").is_none() && !out.contains_key("thinking_budget_tokens") {
             out.insert("thinking_budget_tokens".into(), json!(tokens));
         }
     }
