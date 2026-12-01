@@ -7,9 +7,9 @@ WebUI's file rule and the host's real tables route to DuckDB, and the filter's o
 answer's figures. Live final28h: every query_table call answered «no table attached», the follow-up
 went to run_command, and invented client totals reached the person; each step is asserted here.
 
-The host side is `earendel-tables-check` (host/crates/host/src/bin): built once if missing. The
-movements file has 100,000 rows; EARENDEL_E2E_FULL=1 makes it 2,000,000 (use a release build:
-EARENDEL_TABLES_CHECK_BIN=host/target/release/earendel-tables-check).
+The host side is `earendel-tables-check` (host/crates/host/src/bin), built in the same release
+profile as the app. EARENDEL_TABLES_CHECK_BIN can name an existing binary. The movements file
+has 100,000 rows; EARENDEL_E2E_FULL=1 makes it 2,000,000.
 """
 import asyncio
 import json
@@ -41,11 +41,11 @@ def check_binary():
         return Path(given)
     # CARGO_TARGET_DIR when the build goes elsewhere (the check of 2026-11-26 built on another disk).
     target = Path(os.environ.get('CARGO_TARGET_DIR') or ROOT / 'host/target')
-    built = target / 'debug/earendel-tables-check'
-    if not built.exists():
-        subprocess.run(['nice', '-n', '10', 'cargo', 'build', '-q', '-p', 'earendel-host', '--bin', 'earendel-tables-check'],
-                       cwd=ROOT / 'host', check=True, env={**os.environ, 'CARGO_BUILD_JOBS': '4'})
-    return built
+    # Exercise the production card deadline on optimized code. Cargo also checks that the
+    # helper matches this checkout when another worktree has used the same target directory.
+    subprocess.run(['nice', '-n', '10', 'cargo', 'build', '--locked', '--release', '-q', '-p', 'earendel-host', '--bin', 'earendel-tables-check'],
+                   cwd=ROOT / 'host', check=True, env={**os.environ, 'CARGO_BUILD_JOBS': '4'})
+    return target / 'release/earendel-tables-check'
 
 
 def plain(value):
