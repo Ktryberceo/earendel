@@ -331,3 +331,30 @@ fn sample_pictures_a_script_was_tried_on_are_not_handed_over() {
         assert!(hands_over(kind, asked), "{asked}");
     }
 }
+
+#[test]
+fn media_delivery_attaches_both_named_outputs_before_any_intermediate_clips() {
+    let root = project("two-output-files");
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/live/fixtures/acceptance-20261130");
+    let video = std::fs::read(fixtures.join("28/circle_animation.mp4")).unwrap();
+    let audio = std::fs::read(fixtures.join("29/beep.wav")).unwrap();
+    // A renderer often writes one clip per scene before concatenation. They can fill the chip limit.
+    for n in 0..10 { std::fs::write(root.join(format!("clip-{n}.mp4")), &video).unwrap(); }
+    std::fs::write(root.join("semaforo.mp4"), &video).unwrap();
+    std::fs::write(root.join("tono.wav"), &audio).unwrap();
+    let env = FakeChat { stored: RefCell::new(Vec::new()), refuse: None };
+    let rt = Rt::new(&env);
+    let turn = json!({"auth": {"authorization":"Bearer t"}, "deadline":monotonic() + 60.0});
+    let request = "Genera semaforo.mp4 con tre secondi di colori e un tono, e tono.wav con il suono. Usa ffmpeg sul Mac e consegnami entrambi i file.";
+    let (made, _) = rt.hand_over_media(&Value::Null, &turn, &root, std::time::UNIX_EPOCH, request).unwrap();
+    let files = message_files(&made, answer::file_asked(request), &[], &json!({"name":"progetto.zip"}), false);
+    let entries: Vec<_> = files.as_array().unwrap().iter().map(|f| (f["name"].as_str(), f["type"].as_str())).collect();
+    assert_eq!(entries, vec![(Some("semaforo.mp4"), Some("video")), (Some("semaforo.mp4"), Some("file")),
+                             (Some("tono.wav"), Some("audio")), (Some("tono.wav"), Some("file"))]);
+    let stored = env.stored.borrow();
+    assert_eq!(stored[0].3, video);
+    assert_eq!(stored[1].3, audio);
+    assert!(!hands_over("audio/wav", "Genera un archivio ZIP con traccia.wav e video.mp4"), "the ZIP was requested");
+    assert!(!hands_over("video/mp4", "Build an app that converts MP4 to WAV"));
+    std::fs::remove_dir_all(root).unwrap();
+}

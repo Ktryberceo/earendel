@@ -1175,7 +1175,6 @@ pub fn produced_media(root: &std::path::Path, since: std::time::SystemTime) -> V
     let mut out = Vec::new();
     walk(root, "", 0, since, &mut out);
     out.sort_by(|a, b| a.0.cmp(&b.0));
-    out.truncate(MEDIA_FILES);
     out
 }
 
@@ -1289,8 +1288,11 @@ pub fn media_notice(facts: &[String], request: &str) -> Option<String> {
 /// not attached to the delivery; they stay in the project.
 pub fn hands_over(kind: &str, request: &str) -> bool {
     use earendel_core::developer_intent as di;
-    (["image/", "audio/", "video/"].iter().any(|p| kind.starts_with(p)) && di::asks_for_media_file(request))
-        || di::asks_for_data_file(request)
+    if kind.starts_with("application/") {
+        di::asks_for_data_file(request)
+    } else {
+        di::asks_for_media_file(request)
+    }
 }
 
 /// The answer's `files`: the files made when there are some (a picture, a sound, a document asked for),
@@ -2560,7 +2562,19 @@ impl<'e> Rt<'e> {
     pub fn hand_over_media(&self, lp: &Value, turn: &Value, root: &std::path::Path, since: std::time::SystemTime, request: &str) -> R<(Vec<Value>, Vec<String>)> {
         let mut made = Vec::new();
         let mut facts = Vec::new();
-        for (relative, path, kind) in produced_media(root, since).into_iter().filter(|(_, _, kind)| hands_over(kind, request)) {
+        let produced = produced_media(root, since);
+        // Prefer requested filenames over same-format intermediate clips, even when intermediates
+        // sort before the final file and would otherwise consume every attachment slot.
+        let words: Vec<_> = request.split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '_' | '-' | '/'))
+            .map(|w| w.trim_end_matches('.').rsplit('/').next().unwrap_or("").to_lowercase()).collect();
+        let named = |path: &std::path::Path| path.file_name().and_then(|n| n.to_str()).is_some_and(|n| words.contains(&n.to_lowercase()));
+        let named_kinds: std::collections::BTreeSet<_> = produced.iter().filter(|(_, path, _)| named(path)).map(|(_, _, kind)| *kind).collect();
+        let mut allowed_kinds = std::collections::BTreeMap::new();
+        let wanted = produced.into_iter().filter(|(_, path, kind)| {
+            let allowed = allowed_kinds.entry(*kind).or_insert_with(|| hands_over(kind, request));
+            *allowed && (!named_kinds.contains(kind) || named(path))
+        });
+        for (relative, path, kind) in wanted.take(MEDIA_FILES) {
             let Ok(data) = std::fs::read(&path) else { continue };
             let name = relative.rsplit('/').next().unwrap_or(&relative).to_string();
             let remaining = self.publication_remaining(turn)?;

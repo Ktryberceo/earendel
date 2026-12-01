@@ -1495,3 +1495,15 @@ fn a_request_for_the_delivered_file_is_handed_over_by_rule_and_its_neighbours_st
     }
     assert!(errors.is_empty(), "{} of {} rows:\n{}", errors.len(), rows.len(), errors.join("\n"));
 }
+
+#[test]
+fn media_delivery_routes_a_natural_request_for_video_and_audio_by_rule() {
+    for text in ["Mi serve un video MP4 di tre secondi che passi dal blu al verde al rosso, con un tono e il WAV separato.",
+                 "Genera finale.mp4 con un tono e crea anche segnale.wav.",
+                 "Potresti prepararmi un video MP4 e il suo audio WAV?",
+                 "Could you create an MP4 clip and its WAV soundtrack?"] {
+        let (route, calls) = routed(&mut user(text), false, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!((calls, route["route"].as_str(), route["source"].as_str()), (0, Some("develop"), Some("rule")), "{text}");
+    }
+}
