@@ -164,7 +164,7 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
     assert_eq!(history.iter().filter(|r| r["phase"] == "command_opened").count(), 2);
     let (named, hit, asked, protected, opened, notes, _) = run(false);
     assert_eq!(named.to_string(),
-        r#"{"ok":false,"reason":"command_denied","detail":"La persona non ha approvato questo comando (o non ha risposto in tempo). Non riprovarlo uguale: trova un'altra strada che non cancelli né sovrascriva file, oppure spiega perché serve."}"#);
+        r#"{"ok":false,"reason":"command_denied","detail":"The person did not allow this command outside the project (network). Do the work inside the project folder, without the network, or explain in your answer why it is needed."}"#);
     assert_eq!(hit["ok"], json!(false), "the protected result stands: {hit}");
     assert!(py::str_or_empty(&hit["host_note"]).contains("«torch» was not found"), "the note names the library: {hit}");
     assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
