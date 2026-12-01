@@ -376,6 +376,7 @@ fn interrupted_host_restart() {
 struct DeliveredRouting {
     root: std::path::PathBuf,
     asked: Arc<Mutex<usize>>,
+    archived: bool,
 }
 
 struct NoModel;
@@ -392,6 +393,11 @@ impl crate::chat_agent::ModelStream for NoModel {
 impl super::services::RouteModel for DeliveredRouting {
     fn route_request(&self, _host: &Host, body: &mut Value, project_mode: bool, history: Option<&Value>) -> Res<Option<Value>> {
         body[crate::chat_agent::DELIVERED_KEY] = json!({"root": self.root, "files": crate::chat_commands::delivered_sources(&self.root)});
+        if self.archived {
+            let delivered = &mut body[crate::chat_agent::DELIVERED_KEY];
+            delivered["cards"] = json!([{"id":"archived-1","name":"report.pdf","type":"file","size":9,"content_type":"application/pdf"}]);
+            delivered["unfinished"] = json!(true); // a subsequent edit was interrupted
+        }
         let asked = self.asked.clone();
         let mut decide = move |_: Value, _: bool| {
             *asked.lock().unwrap() += 1;
@@ -426,15 +432,20 @@ fn folder_state(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>, std
 /// classifier, no job, and the project folder's files and times are as they were.
 #[test]
 fn a_request_for_the_delivered_file_attaches_it_without_a_job_or_a_change() {
-    check_file_hand_over(false);
+    check_file_hand_over(false, false);
 }
 
 #[test]
 fn a_request_for_the_delivered_file_fails_without_a_job_when_the_chat_is_unavailable() {
-    check_file_hand_over(true);
+    check_file_hand_over(true, false);
 }
 
-fn check_file_hand_over(unavailable: bool) {
+#[test]
+fn a_request_for_the_delivered_file_reuses_the_original_attachment_after_an_interrupted_edit() {
+    check_file_hand_over(false, true);
+}
+
+fn check_file_hand_over(unavailable: bool, archived: bool) {
     let dir = scratch(if unavailable { "hand-over-unavailable" } else { "hand-over-file" });
     let root = dir.join("progetto-c5ff3da406df");
     std::fs::create_dir_all(root.join(".earendel/journal")).unwrap();
@@ -446,7 +457,7 @@ fn check_file_hand_over(unavailable: bool) {
     let dispatched = runtime.dispatched.clone();
     let mut services = quiet_services();
     services.runtime = Box::new(runtime);
-    services.route_model = Box::new(DeliveredRouting { root: root.clone(), asked: asked.clone() });
+    services.route_model = Box::new(DeliveredRouting { root: root.clone(), asked: asked.clone(), archived });
     let stored = Arc::new(Mutex::new(Vec::<u8>::new()));
     let kept = stored.clone();
     let answer = move |call: &super::testing::Call| -> Res<Exchanged> {
@@ -459,6 +470,7 @@ fn check_file_hand_over(unavailable: bool) {
                 *kept.lock().unwrap() = body[start..end].to_vec();
                 ok(200, br#"{"id": "file-1"}"#)
             }
+            ("GET", "/api/v1/files/archived-1/content") => ok(200, b"saved PDF"),
             ("GET", "/api/v1/files/file-1/content") => ok(200, &kept.lock().unwrap()),
             ("GET", "/api/v1/chats/chat-a") if unavailable => ok(503, b"{}"),
             ("GET", "/api/v1/chats/chat-a") => ok(200, &super::view::dumps(&json!({"chat": {"history": {"currentId": "a2", "messages": {
@@ -483,7 +495,6 @@ fn check_file_hand_over(unavailable: bool) {
     let text = String::from_utf8_lossy(&written).to_string();
     assert_eq!(*asked.lock().unwrap(), 0, "no classifier");
     assert!(dispatched.lock().unwrap().is_empty(), "no job");
-    assert_eq!(*stored.lock().unwrap(), std::fs::read(root.join("index.html")).unwrap(), "the delivered file, as it is");
     assert_eq!(folder_state(&root), before, "the project folder is not touched");
     if unavailable {
         assert!(text.starts_with("HTTP/1.1 502"), "{text}");
@@ -493,10 +504,37 @@ fn check_file_hand_over(unavailable: bool) {
     assert!(text.starts_with("HTTP/1.1 200") && text.contains("\"task_ids\": []"), "{text}");
     let saved = calls.lock().unwrap().iter().find(|c| c.method == "POST" && c.path == "/api/v1/chats/chat-a")
         .map(|c| String::from_utf8_lossy(c.body.as_deref().unwrap_or_default()).to_string()).expect("the answer is saved");
-    assert!(saved.contains("\"name\": \"index.html\"") && saved.contains("file-1"), "the file is attached: {saved}");
-    assert!(saved.contains("Ecco `index.html`") && saved.contains("nel browser"), "one Italian sentence: {saved}");
+    if archived {
+        assert!(saved.contains("archived-1") && saved.contains("report.pdf"), "{saved}");
+        assert!(!calls.lock().unwrap().iter().any(|c| c.method == "POST" && c.path.starts_with("/api/v1/files/")), "reuse the existing file ID");
+    } else {
+        assert_eq!(*stored.lock().unwrap(), std::fs::read(root.join("index.html")).unwrap());
+        assert!(saved.contains("\"name\": \"index.html\"") && saved.contains("file-1"), "the file is attached: {saved}");
+        assert!(saved.contains("Ecco `index.html`") && saved.contains("nel browser"), "one Italian sentence: {saved}");
+    }
     assert_eq!(folder_state(&root), before, "the project folder is not touched");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_original_attachment_must_be_on_the_same_project_branch() {
+    let owned = json!({"workspace_slug":"owned","user_message_id":"u1","assistant_message_id":"a1"});
+    let interrupted = json!({"workspace_slug":"owned","user_message_id":"u2","assistant_message_id":"a2","unfinished":{"state":"cancelled"}});
+    let messages = json!({"u2":{"id":"u2","parentId":"a1"},
+        "a1":{"files":[{"type":"file","name":"map.pdf","id":"original","size":9,"url":"ignored"},
+                       {"type":"image","url":"other"}]},
+        "a2":{"files":[{"type":"file","id":"partial","name":"draft.pdf"}]},
+        "sibling":{"files":[{"type":"file","id":"wrong","name":"branch.pdf"}]}});
+    let cards = super::completion::original_cards(&interrupted, &messages, |previous| {
+        assert_eq!(previous["parentId"], "a1");
+        Some(owned.clone())
+    });
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["id"], "original");
+    assert!(cards[0].get("url").is_none());
+    let wrong = json!({"workspace_slug":"elsewhere","assistant_message_id":"sibling"});
+    assert!(super::completion::original_cards(&interrupted, &messages, |_| Some(wrong.clone())).is_empty());
+    assert!(super::completion::original_cards(&interrupted, &messages, |_| Some(interrupted.clone())).is_empty());
 }
 
 /// A project of several files is handed over as one `progetto.zip` of its sources (not `build/`, not
