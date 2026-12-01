@@ -110,9 +110,6 @@ fn host<'a>(ws: &'a dyn Workspace, cancel: &'a Flag, chat: &'a dyn Callable) -> 
         briefer: None,
         progress_observer: None,
         live_sink: None,
-        acceptance_generate: None,
-        contract_generate: None,
-        judge_generate: None,
         vision: None,
         review_v2_generate: None,
         overrides: HashMap::new(),
@@ -294,7 +291,7 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
         let cancel = Flag::default();
         let h = host(&ws, &cancel, &model);
         let contract = json!({"request": "Che giorno sarà il 25 dicembre 2026? Rispondi senza toccare i file.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
-        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
         crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(2);
         // The contract the checker would run: the program must print the answer.

@@ -308,7 +308,7 @@ fn finish_brings_the_page_libraries_in_before_the_checks() {
 #[test]
 fn finish_delivers_at_once_with_the_facts_of_what_ran() {
     check_finish_facts(tool_job(contract("python")));
-    let shipping = crate::job_runner::JobClass::tools(None, true, false, true);
+    let shipping = crate::job_runner::JobClass::tools(None, true, true);
     check_finish_facts(Job::new(shipping.kind, shipping.attrs, cfg(), contract("python"), s("fixture-model"), Value::Null));
 }
 

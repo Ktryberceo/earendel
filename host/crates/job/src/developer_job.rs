@@ -34,9 +34,6 @@ pub struct Kind {
 pub struct ClassAttrs {
     pub brief_first: bool,
     pub shell: bool,
-    pub acceptance_first: bool,
-    /// Acceptance contract and independent checker (0.3.1, developer_checker).
-    pub contract_first: bool,
     /// `delegate` (developer_subagent, 2026-10-26): Arc may hand a focused question to a
     /// fresh-context subagent; off until measured.
     pub delegate: bool,
@@ -64,8 +61,6 @@ impl Default for ClassAttrs {
         ClassAttrs {
             brief_first: false,
             shell: true,
-            acceptance_first: false,
-            contract_first: false,
             delegate: false,
             vision: true,
             input_dir: "build/in".into(),
@@ -95,10 +90,7 @@ pub struct Host<'a> {
     pub briefer: Option<&'a dyn Callable>,
     pub progress_observer: Option<&'a dyn Callable>,
     pub live_sink: Option<&'a dyn Callable>,
-    pub acceptance_generate: Option<&'a dyn Callable>,
-    /// The checker's injected calls (tests): the contract, the judge, the vision model.
-    pub contract_generate: Option<&'a dyn Callable>,
-    pub judge_generate: Option<&'a dyn Callable>,
+    /// The optional vision-model callback used by view_image.
     pub vision: Option<&'a dyn Callable>,
     pub review_v2_generate: Option<&'a dyn Callable>,
     /// Methods replaced on the instance (`job.wait_for_engine = f`, `patch.object(job, 'check')`).

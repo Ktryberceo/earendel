@@ -64,17 +64,15 @@ fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
         let ws = MemWs::with(&files);
         let cancel = Flag::default();
         let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
-        let checker = Script::new(vec![json!({"raise":"developer_deadline"})]);
         let actor = Script::new(vec![turn(vec![call("list_files", json!({}))])]);
         let mut h = host(&ws, &cancel, Some(&actor), None, None);
         h.briefer = Some(&briefer);
-        h.contract_generate = Some(&checker);
         let progress = Replaced { value: Value::Null, seen: Mutex::default() };
         h.progress_observer = Some(&progress);
         let mut c = contract(if request.contains("Python") { "python" } else { "javascript" });
         c["static_format"] = json!(crate::static_delivery::format(request));
         c["request"] = json!(request);
-        let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
+        let attrs = ClassAttrs { brief_first: true, ..ClassAttrs::default() };
         let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(1);
@@ -83,7 +81,8 @@ fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
         }
         let _result = block(job.run_tool_loop(&h)).unwrap();
         assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
-        assert_eq!(checker.seen.lock().unwrap().len(), 0, "no contract: {request}");
+        assert!(!job.history().iter().any(|row| matches!(row["phase"].as_str(), Some("acceptance_spec" | "checker" | "contract"))),
+            "unexpected contract or checker phase: {request}");
         assert!(actor.seen.lock().unwrap()[0].to_string().contains(request), "actor lost the request: {request}");
         if let Some((name, original)) = files.first() {
             assert_eq!(ws.files.lock().unwrap().get(*name).map(String::as_str), Some(*original), "{request}");
@@ -154,7 +153,7 @@ fn a_new_request_for_a_media_file_starts_without_a_brief() {
         h.briefer = Some(&briefer);
         let mut c = contract("python");
         c["request"] = json!(request);
-        let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
+        let attrs = ClassAttrs { brief_first: true, ..ClassAttrs::default() };
         let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(1);
@@ -469,7 +468,7 @@ fn a_run_only_job_changes_no_file_and_delivers_its_report() {
     let mut c = contract("python");
     c["request"] = json!("Esegui i test del progetto e dimmi in una riga se passano");
     c["run_only"] = json!(true);
-    let attrs = ClassAttrs { brief_first: true, acceptance_first: true, contract_first: true, ..ClassAttrs::default() };
+    let attrs = ClassAttrs { brief_first: true, ..ClassAttrs::default() };
     let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);

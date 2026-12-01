@@ -465,10 +465,10 @@ fn a_parent_cycle_or_missing_parent_is_unavailable() {
 fn the_engine_choice_builds_the_classes_python_builds() {
     let plan = JobChoice::Plan.class();
     assert_eq!(plan.name, "DeveloperJob");
-    assert!(!plan.kind.tool_loop && !plan.kind.review_v2 && !plan.attrs.brief_first && !plan.attrs.acceptance_first);
+    assert!(!plan.kind.tool_loop && !plan.kind.review_v2 && !plan.attrs.brief_first);
     let tools = JobChoice::ToolLoop { review_model: json!("qwen3.6:35b-coding") }.class();
     assert_eq!(tools.name, "ToolLoopJobReviewV2");
-    assert!(tools.kind.tool_loop && tools.kind.review_v2 && tools.attrs.brief_first && !tools.attrs.acceptance_first && !tools.attrs.contract_first && tools.attrs.shell);
+    assert!(tools.kind.tool_loop && tools.kind.review_v2 && tools.attrs.brief_first && tools.attrs.shell);
     assert_eq!(tools.attrs.review_v2_model, json!("qwen3.6:35b-coding"));
     assert_eq!(tools.attrs.review_v2_thinking, json!(true));
     let job = JobChoice::Plan.construct(Default::default(), json!({"runtime": "rust"}), json!("m"), Value::Null);

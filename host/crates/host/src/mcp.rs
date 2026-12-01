@@ -788,7 +788,6 @@ impl JobRunner {
             endpoint,
             review_model: None,
             brief: true,
-            acceptance: true,
             shell: true,
             delegate: false,
             parallel: 1,

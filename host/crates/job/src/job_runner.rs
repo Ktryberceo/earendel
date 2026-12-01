@@ -12,7 +12,7 @@
 //!   `earendel-migrate` runner next to this binary);
 //! - `job_class(workspace, contract, model, notify=notify)` and `job.run()` → [`run`], with the
 //!   production defaults the Python class gets (`chat=chat_turn`, `reviewer=generate_review`, the
-//!   brief, acceptance and review v2 through `chat_turn`) as Rust callables on one configurable
+//!   brief and review v2 through `chat_turn`) as Rust callables on one configurable
 //!   Ollama endpoint ([`Endpoint`]). The Python code hard-codes port 11434 in those defaults; the
 //!   runner takes the endpoint from `OLLAMA_URL` (the same variable `resident_model` reads) so
 //!   tests can point it at a fake server.
@@ -114,7 +114,6 @@ pub struct Spec {
     /// `--review-model` (`bench/run.py REVIEW_MODEL`), else the app's choice.
     pub review_model: Option<String>,
     pub brief: bool,
-    pub acceptance: bool,
     pub shell: bool,
     /// `bench/run.py --delegate`: Arc may hand focused questions to subagents (off by default).
     pub delegate: bool,
@@ -154,7 +153,6 @@ impl Spec {
             endpoint: Endpoint::parse(&url)?,
             review_model: v["review_model"].as_str().filter(|m| !m.is_empty()).map(str::to_string),
             brief: flag("brief"),
-            acceptance: flag("acceptance"),
             shell: flag("shell"),
             delegate: v.get("delegate").map(py::truthy).unwrap_or(false),
             parallel: v["parallel"].as_u64().map(|n| n.clamp(1, 4) as usize).unwrap_or(1),
@@ -192,7 +190,7 @@ pub fn contract_for(task: &Value, request: &str) -> Option<Value> {
 }
 
 /// `developer_runtime.developer_job_class(contract)` with the app setting forced to the bench
-/// loop, then `bench/run.py job_class_for`'s `--no-brief/--no-acceptance/--no-shell`.
+/// loop, then the bench's brief and shell settings.
 #[derive(Debug, Clone)]
 pub struct JobClass {
     pub kind: Kind,
@@ -201,24 +199,22 @@ pub struct JobClass {
 }
 
 impl JobClass {
-    pub fn select(contract: &Value, loop_name: &str, review_model: Option<&str>, brief: bool, acceptance: bool, shell: bool) -> JobClass {
+    pub fn select(contract: &Value, loop_name: &str, review_model: Option<&str>, brief: bool, shell: bool) -> JobClass {
         let engine = if loop_name == "plan" { "plan" } else { "tools" };
         if engine != "tools" || py::get(contract, Field::NeedsMigration.name()) == &json!(true) || py::get(contract, Field::SourceReadonly.name()) == &json!(true) {
             return JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" };
         }
-        Self::tools(review_model, brief, acceptance, shell)
+        Self::tools(review_model, brief, shell)
     }
 
     /// The tool loop's class (`select` past the plan engine's choice, and a project past its frame).
-    pub fn tools(review_model: Option<&str>, brief: bool, acceptance: bool, shell: bool) -> JobClass {
-        // with_review_v2(ToolLoopJob, model=review_model()); brief_first = True. No acceptance
-        // examples, contract or checker since the founder decision of 2026-11-25: facts, no verdict.
-        let mut attrs = ClassAttrs { brief_first: true, acceptance_first: false, contract_first: false, ..ClassAttrs::default() };
-        attrs.review_v2_model = review_model.map(s).unwrap_or(Value::Null);
-        attrs.review_v2_thinking = json!(true);
-        attrs.brief_first &= brief;
-        attrs.acceptance_first &= acceptance;
-        attrs.shell &= shell;
+    pub fn tools(review_model: Option<&str>, brief: bool, shell: bool) -> JobClass {
+        let attrs = ClassAttrs {
+            brief_first: brief,
+            shell,
+            review_v2_model: review_model.map(s).unwrap_or(Value::Null),
+            ..ClassAttrs::default()
+        };
         JobClass { kind: Kind { tool_loop: true, review_v2: true }, attrs, name: "ToolLoopJobReviewV2" }
     }
 
@@ -481,10 +477,6 @@ impl RustWs {
         self.ws.clone()
     }
 
-    /// `workspace.export_zip()` etc. need the config for a fresh workspace (acceptance oracle).
-    pub fn config(&self) -> &HostConfig {
-        &self.config
-    }
 }
 
 impl RustWs {
@@ -854,9 +846,6 @@ impl<'a> Observers<'a> {
             briefer: None,
             progress_observer: self.progress_observer,
             live_sink: self.live_sink,
-            acceptance_generate: None,
-            contract_generate: None,
-            judge_generate: None,
             vision: None,
             review_v2_generate: None,
             overrides: HashMap::new(),
@@ -911,7 +900,7 @@ impl earendel_core::ollama_stream::Sink for StreamSink<'_> {
 }
 
 /// `developer_tools.chat_turn` on the configured port: the job's `chat`, the brief's and the
-/// acceptance/review v2 `ollama_generate`'s `chat` default. The `port` the Python callers pass
+/// review v2 `ollama_generate`'s `chat` default. The `port` the Python callers pass
 /// (11434) is replaced by the endpoint's.
 pub struct ChatFn<'a> {
     pub port: u16,
@@ -1125,7 +1114,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         Some(model) => Some(model.clone()),
         None => review_model(&spec.endpoint),
     };
-    let mut class = JobClass::select(&contract, &spec.loop_name, review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+    let mut class = JobClass::select(&contract, &spec.loop_name, review.as_deref(), spec.brief, spec.shell);
     class.attrs.delegate = spec.delegate;
     let cancel_event = spec.stop.clone().unwrap_or_default();
     let config = HostConfig { python: spec.python.clone(), support_dir: Some(spec.scripts_dir.join("developer-support")) };
@@ -1176,7 +1165,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         match crate::developer_jobs::plan_frame_fits(workspace, &cfg) {
             Ok(true) => {}
             Ok(false) => {
-                class = JobClass::tools(review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+                class = JobClass::tools(review.as_deref(), spec.brief, spec.shell);
                 class.attrs.delegate = spec.delegate;
             }
             Err(error) => return Outcome::Exception { kind: error.type_name(), message: error.message().to_string(), transcript: None },
@@ -1207,9 +1196,6 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         briefer: None,
         progress_observer: Some(&progress),
         live_sink: None,
-        acceptance_generate: None,
-        contract_generate: None,
-        judge_generate: None,
         vision: None,
         review_v2_generate: None,
         overrides: HashMap::new(),
@@ -1419,18 +1405,33 @@ mod tests {
     }
 
     #[test]
+    fn legacy_acceptance_option_does_not_change_the_bench_job_class() {
+        let mut input = json!({"request":"run it","model":"fixture","project":".","python":"python3","scripts_dir":".",
+            "ollama_url":"http://127.0.0.1:11434","brief":false,"shell":true});
+        for legacy_value in [None, Some(true), Some(false)] {
+            if let Some(value) = legacy_value {
+                input["acceptance"] = json!(value);
+            }
+            let spec = Spec::from_json(&input).unwrap();
+            let class = JobClass::select(&json!({"runtime":"python"}), &spec.loop_name, None, spec.brief, spec.shell);
+            assert_eq!(class.name, "ToolLoopJobReviewV2");
+            assert!(class.kind.tool_loop && !class.attrs.brief_first && class.attrs.shell);
+        }
+    }
+
+    #[test]
     fn job_class_matches_developer_runtime() {
         let contract = json!({"runtime": "python"});
-        let class = JobClass::select(&contract, "tool", Some(HEAVY_MODEL), true, true, true);
+        let class = JobClass::select(&contract, "tool", Some(HEAVY_MODEL), true, true);
         assert_eq!(class.name, "ToolLoopJobReviewV2");
-        assert!(class.attrs.brief_first && !class.attrs.acceptance_first && !class.attrs.contract_first && class.attrs.shell);
+        assert!(class.attrs.brief_first && class.attrs.shell);
         assert_eq!(class.review_v2_model().as_deref(), Some(HEAVY_MODEL));
-        let off = JobClass::select(&contract, "tool", None, false, false, false);
-        assert!(!off.attrs.brief_first && !off.attrs.acceptance_first && !off.attrs.shell);
+        let off = JobClass::select(&contract, "tool", None, false, false);
+        assert!(!off.attrs.brief_first && !off.attrs.shell);
         assert_eq!(off.review_v2_model(), None);
-        assert_eq!(JobClass::select(&contract, "plan", None, true, true, true).name, "DeveloperJob");
+        assert_eq!(JobClass::select(&contract, "plan", None, true, true).name, "DeveloperJob");
         let migration = json!({"runtime": "python", "needs_migration": true});
-        assert_eq!(JobClass::select(&migration, "tool", None, true, true, true).name, "DeveloperJob");
+        assert_eq!(JobClass::select(&migration, "tool", None, true, true).name, "DeveloperJob");
     }
 
     #[test]
