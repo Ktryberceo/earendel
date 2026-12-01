@@ -1,4 +1,5 @@
 use super::*;
+use super::commands::WorkspaceReply;
 
 impl Job {
     /// Remove one project source (run 1b: a sample written for try_input_variants shipped in the zip).
@@ -115,7 +116,7 @@ impl Job {
         let cargo = h.workspace.read_file(&s("Cargo.toml")).is_ok();
         let check = Value::from_iter([("profile", json!(if cargo { CheckProfile::CargoBuild } else { CheckProfile::RustBuild })), ("path", s(""))]);
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
-        if !py::truthy(get(&row, "ok")) {
+        if !WorkspaceReply::read(&row).flag("ok") {
             let mut feedback = self.check_feedback(h, &check, &row)?;
             feedback["note"] = s("build/app was older than the source, and rebuilding it failed: fix the build.");
             return Ok((None, Some(feedback)));

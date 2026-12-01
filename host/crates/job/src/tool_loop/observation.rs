@@ -1,5 +1,11 @@
 use super::*;
-use super::commands::WorkspaceReply;
+use super::commands::{argument_text, WorkspaceReply};
+
+/// Window and web observations omit None, false and numeric zero. Empty text
+/// and objects still carry information; empty arrays are omitted only by check_web.
+fn omit_observation_field(value: &Value) -> bool {
+    value.is_null() || value.as_bool() == Some(false) || value.as_f64() == Some(0.0)
+}
 
 impl Job {
     /// A job with a page to open: the request is a frontend, the acceptance contract expects a page,
@@ -42,7 +48,7 @@ impl Job {
             };
             s(&path)
         } else {
-            s(&py::str_of(path))
+            Value::String(argument_text(path).into_owned())
         };
         let started = monotonic();
         let print = crate::static_delivery::print_requested(self.inputs.request().unwrap_or(""));
@@ -64,7 +70,7 @@ impl Job {
         feedback["observations"] = json!(crate::static_delivery::page_facts(&result));
         for key in ["reason", "detail", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
             let v = report.field(key);
-            if !(v.is_null() || py::eq(v, &json!(false)) || v.as_array().is_some_and(Vec::is_empty)) {
+            if !(omit_observation_field(v) || v.as_array().is_some_and(Vec::is_empty)) {
                 feedback[key] = v.clone();
             }
         }
@@ -126,12 +132,12 @@ impl Job {
             }
             return Ok(Reason::NotAWindowApp.with_detail("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."));
         }
-        let raw = py::str_of(seconds);
+        let raw = argument_text(seconds);
         let seconds = if text::strip(&raw).is_empty() {
-            py::float(6.0)
+            6.0
         } else {
             match parse_float(&raw) {
-                Some(x) => py::float(x),
+                Some(x) => x,
                 None => return Ok(Reason::InvalidSeconds.with_detail("seconds is a number, such as \"6\".")),
             }
         };
@@ -140,11 +146,13 @@ impl Job {
             return Ok(failure);
         }
         let state = self.source_state(h)?;
-        let clean = |v: &Value| s(&py::str_of(v).replace([' ', '#'], ""));
+        let keys = argument_text(keys).replace(' ', "");
+        let screen_text = argument_text(screen).replace([' ', '#'], "");
+        let after_text = argument_text(screen_after).replace([' ', '#'], "");
         let observing = monotonic();
         let result = h
             .workspace
-            .observe_app(seconds, s(&py::str_of(keys).replace(' ', "")), h.cancel.as_value(), clean(screen), clean(screen_after))
+            .observe_app(py::float(seconds), Value::String(keys), h.cancel.as_value(), s(&screen_text), s(&after_text))
             .await?;
         self.spent("observe", observing);
         let report = WorkspaceReply::read(&result);
@@ -155,19 +163,20 @@ impl Job {
             ("frames", json!(frames.len())),
             ("reason", report.field("reason").clone()),
         ]));
-        let written = report.field("working_directory_writes").clone();
-        self.tl(|t| t.working_directory_writes = py::truthy(&written).then(|| (state.clone(), written.clone())));
+        let written = report.field("working_directory_writes");
+        let has_writes = report.flag("working_directory_writes");
+        self.tl(|t| t.working_directory_writes = has_writes.then(|| (state.clone(), written.clone())));
         if report.flag("ok") && !frames.is_empty() {
             self.tl(|t| t.observed_state = Some(state));
         }
         let mut feedback = Value::from_iter([("ok", json!(report.flag("ok"))), ("frames_recorded", json!(frames.len()))]);
-        if py::truthy(&written) {
+        if has_writes {
             feedback["working_directory_writes"] = written.clone();
             feedback["detail"] = s(dt::WORKING_DIRECTORY_NOTE);
         }
         for key in ["reason", "exit_code", "timed_out"] {
             let v = report.field(key);
-            if !(v.is_null() || py::eq(v, &json!(false))) {
+            if !(omit_observation_field(v)) {
                 feedback[key] = v.clone();
             }
         }
@@ -212,12 +221,10 @@ impl Job {
             }
             feedback["screen_captures"] = Value::Array(shown_captures);
         }
-        let screen_text = py::str_of(screen).replace([' ', '#'], "");
         let shown: Vec<&str> = screen_text.split(',').filter(|c| !c.is_empty()).collect();
         if !shown.is_empty() && report.flag("ok") {
             let mut phases = vec![format!("from the start: exactly {} flat colors #{}", shown.len(), shown.join(", #"))];
             if py::truthy(screen_after) {
-                let after_text = py::str_of(screen_after).replace([' ', '#'], "");
                 let Some((at, after)) = after_text.split_once(':') else {
                     return Err(JobError::value("not enough values to unpack (expected 2, got 1)"));
                 };
@@ -231,5 +238,21 @@ impl Job {
             feedback["stderr"] = s(&tail(&dt::failure_focus(&stderr), 1500));
         }
         Ok(feedback)
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use earendel_core::developer_context::pyobj::PY;
+
+    #[test]
+    fn observation_optional_fields_keep_exits_and_empty_containers_distinct() {
+        for v in [Value::Null, json!(false), json!(0), json!(-0.0)] {
+            assert!(omit_observation_field(&v), "{v}");
+        }
+        for v in [json!(true), json!(1), json!(-1), json!(""), json!([]), json!({}), json!({(PY):"tuple","items":[]})] {
+            assert!(!omit_observation_field(&v), "{v}");
+        }
     }
 }

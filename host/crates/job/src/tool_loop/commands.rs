@@ -34,6 +34,43 @@ impl<'a> WorkspaceReply<'a> {
 }
 
 
+/// Tool arguments normally contain text; older saved calls can contain any JSON
+/// value or a tagged string. Borrow normal strings when preparing native calls.
+pub(super) fn argument_text(value: &Value) -> Cow<'_, str> {
+    match value {
+        Value::String(text) => Cow::Borrowed(text),
+        legacy => Cow::Owned(py::str_of(legacy)),
+    }
+}
+
+/// Keep stdin as text until approval. A tagged legacy string is valid input
+/// at this point, but its UTF-8 conversion can still fail after approval.
+#[derive(Clone, Copy)]
+enum CommandInput<'a> {
+    Absent,
+    Text(&'a str),
+    LegacyString(&'a Value),
+}
+
+impl<'a> CommandInput<'a> {
+    fn parse(value: &'a Value) -> Option<Self> {
+        match value {
+            Value::Null => Some(Self::Absent),
+            Value::String(text) => Some(Self::Text(text)),
+            _ if py::is_str(value) => Some(Self::LegacyString(value)),
+            _ => None,
+        }
+    }
+
+    fn bytes(self) -> JR<Option<Cow<'a, [u8]>>> {
+        match self {
+            Self::Absent => Ok(None),
+            Self::Text(text) => Ok(Some(Cow::Borrowed(text.as_bytes()))),
+            Self::LegacyString(value) => Ok(Some(Cow::Owned(py::encode(value)?))),
+        }
+    }
+}
+
 impl Job {
     /// A recorded run: ['/bin/sh', '-c', line] goes through the shell, anything else is one
     /// program.
@@ -203,9 +240,9 @@ impl Job {
         if text::strip(command).is_empty() || command.contains('\0') {
             return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."));
         }
-        if !stdin.is_null() && !py::is_str(stdin) {
+        let Some(input) = CommandInput::parse(stdin) else {
             return Ok(Reason::InvalidCommandInput.with_detail("stdin is the text the program reads, as one string."));
-        }
+        };
         let argv = match self.command_words(command) {
             Ok(argv) => argv,
             Err(e) if e.is_exception() => return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\".")),
@@ -214,7 +251,7 @@ impl Job {
         if let Some(denied) = self.approve(h, &argv, command, turn).await? {
             return Ok(denied);
         }
-        let stdin_bytes = if stdin.is_null() { None } else { Some(py::encode(stdin)?) };
+        let stdin_bytes = input.bytes()?.map(Cow::into_owned);
         let limit = self.remaining(h)?.max(1.0);
         // The venv first, off the event loop (it may take a minute with pytest from the mirror).
         h.workspace.prepare_background(command).await?;
@@ -289,7 +326,7 @@ impl Job {
         let more = shown < raw.len();
         let read = next - raw.len() + shown;
         let mut out = Value::from_iter([("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
-        out["output"] = s(&without_root(&s(&String::from_utf8_lossy(&raw[..shown])), &root));
+        out["output"] = Value::String(String::from_utf8_lossy(&raw[..shown]).replace(&root, ""));
         // Review 2026-11-29: a failed build's error is at the end of its log, many parts away. Once the
         // command has ended, its last lines come with the first part, once; the read does not move.
         let tail = (more && ended.is_some() && !run.tail_shown).then(|| {
@@ -307,7 +344,7 @@ impl Job {
             out["detail"] = s("More output follows: call command_status again to read the next part.");
         }
         if let Some(tail) = &tail {
-            out["tail"] = s(&without_root(&s(tail), &root));
+            out["tail"] = Value::String(tail.replace(&root, ""));
             out["detail"] = s("The command has ended: `tail` holds the last lines of its output. More output follows the part shown; call command_status again to read it in order if you need it.");
         }
         if missed > 0 {
@@ -344,7 +381,7 @@ impl Job {
                 let ran = dt::without_comments(&run.command);
                 if !ran.is_empty() {
                     let mut fact = Value::from_iter([("ok", json!(report.flag("ok"))), ("exit_code", report.field("exit_code").clone())]);
-                    fact["stdout"] = s(&without_root(&s(&printed), &root));
+                    fact["stdout"] = Value::String(printed.replace(&root, ""));
                     self.note_ran(&ran_key(&ran), &ran, &fact);
                 }
                 self.tl(|t| {
@@ -410,8 +447,8 @@ impl Job {
         }
     }
 
-    async fn run_argv_open(&self, h: &Host<'_>, words: &[String], timeout: Value, stdin: Value) -> JR<Value> {
-        h.workspace.run_shell_open(Value::String(Self::shell_line(words)), h.cancel.as_value(), timeout, stdin).await
+    async fn run_argv_open(&self, h: &Host<'_>, words: &[String], timeout: f64, stdin: Option<&[u8]>) -> JR<Value> {
+        h.workspace.run_shell_open(Value::String(Self::shell_line(words)), h.cancel.as_value(), py::float(timeout), stdin.map_or(Value::Null, py::bytes_value)).await
     }
 
     /// A foreground command (founder decision 2026-11-29): run as a background run the job waits for
@@ -420,8 +457,10 @@ impl Job {
     /// beside a running background command (there is one background slot), without a shell, or for
     /// the strict terminal's direct program runs: those run to their end on the job's own path, with
     /// only the sandbox's idle stop.
-    async fn run_or_hand_over(&self, h: &Host<'_>, words: &[String], command: &str, timeout: Value, stdin: Value, handover: bool, turn: i64) -> JR<Ran> {
-        let foreground = |timeout, stdin| async move {
+    async fn run_or_hand_over(&self, h: &Host<'_>, words: &[String], command: &str, timeout: f64, stdin: Option<&[u8]>, handover: bool, turn: i64) -> JR<Ran> {
+        let foreground = || async {
+            let timeout = py::float(timeout);
+            let stdin = stdin.map_or(Value::Null, py::bytes_value);
             let result = match words {
                 [shell, flag, line] if shell == dt::SHELL_ARGV[0] && flag == dt::SHELL_ARGV[1] => {
                     h.workspace.run_shell(s(line), h.cancel.as_value(), timeout, stdin).await?
@@ -434,13 +473,13 @@ impl Job {
         let can_start = shell_line || (h.workspace.terminal() != "strict" && !words.is_empty());
         let ready = handover && self.a().shell && h.workspace.has(dt::HANDOVER) && self.background_running().is_none();
         if !can_start || !ready {
-            return foreground(timeout, stdin).await;
+            return foreground().await;
         }
         let line = Self::shell_line(words);
-        let limit = py::num(&timeout).unwrap_or(1.0).max(1.0);
+        let limit = timeout.max(1.0);
         h.workspace.prepare_background(&line).await?;
-        let Some(handle) = h.workspace.start_shell_idle(&line, limit, py::bytes_of(&stdin), earendel_sandbox::runs::IDLE_STOP_S)? else {
-            return foreground(timeout, stdin).await;
+        let Some(handle) = h.workspace.start_shell_idle(&line, limit, stdin.map(<[u8]>::to_vec), earendel_sandbox::runs::IDLE_STOP_S)? else {
+            return foreground().await;
         };
         let wait = self.tcfg().command_wait_s;
         let started = monotonic();
@@ -502,9 +541,9 @@ impl Job {
             Err(e) if e.is("ValueError") => return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\".")),
             Err(e) => return Err(e),
         };
-        if !stdin.is_null() && !py::is_str(stdin) {
+        let Some(input) = CommandInput::parse(stdin) else {
             return Ok(Reason::InvalidCommandInput.with_detail("stdin is the text the program reads, as one string."));
-        }
+        };
         // A library is installed with install_package: it prepares build/venv with its own Python,
         // the one the delivery tells the person to use. `pip install --target` (i2) left the person's
         // python3 without the library.
@@ -533,11 +572,11 @@ impl Job {
         if let Some(denied) = self.approve(h, &argv, command, turn).await? {
             return Ok(denied);
         }
-        let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
+        let stdin_bytes = input.bytes()?;
         // No wall-clock limit of the command's own (founder decision 2026-11-29; it had 120 s, builds and
         // tests 600 s): the job's remaining time. The sandbox stops a run only once it printed nothing and
         // used no CPU for a while, and a run still going after COMMAND_WAIT_S is moved to the background.
-        let timeout = py::float(self.remaining(h)?);
+        let timeout = self.remaining(h)?;
         // «Chiedi»: a command that names the network or a folder outside the project is asked
         // before it runs; one that stops at the wall is asked afterwards. A yes runs that one
         // command in the open terminal; a no leaves it where the protected terminal left it.
@@ -552,10 +591,10 @@ impl Job {
                         return Ok(denied(kind));
                     }
                     opened = true;
-                    self.run_argv_open(h, &argv, timeout, stdin_bytes).await?
+                    self.run_argv_open(h, &argv, timeout, stdin_bytes.as_deref()).await?
                 }
                 None => {
-                    let first = match self.run_or_hand_over(h, &argv, command, timeout.clone(), stdin_bytes.clone(), handover, turn).await? {
+                    let first = match self.run_or_hand_over(h, &argv, command, timeout, stdin_bytes.as_deref(), handover, turn).await? {
                         Ran::Done(result, run) => {
                             ran = run;
                             result
@@ -569,15 +608,15 @@ impl Job {
                         Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
                             opened = true;
                             ran = None;
-                            let left = py::float(self.remaining(h)?);
-                            self.run_argv_open(h, &argv, left, stdin_bytes).await?
+                            let left = self.remaining(h)?;
+                            self.run_argv_open(h, &argv, left, stdin_bytes.as_deref()).await?
                         }
                         _ => first,
                     }
                 }
             }
         } else {
-            match self.run_or_hand_over(h, &argv, command, timeout, stdin_bytes, handover, turn).await? {
+            match self.run_or_hand_over(h, &argv, command, timeout, stdin_bytes.as_deref(), handover, turn).await? {
                 Ran::Done(result, run) => {
                     ran = run;
                     result
@@ -710,8 +749,8 @@ impl Job {
         let mut files: Vec<String> = rows.as_array().into_iter().flatten().map(|r| py::str_of(get(r, "path"))).collect();
         files.sort();
         files.dedup();
-        let path_text = py::str_of(path);
-        let in_files = files.contains(&path_text);
+        let path_text = argument_text(path);
+        let in_files = files.iter().any(|name| name == path_text.as_ref());
         if !in_files && !(path_text.starts_with("build/") && self.build_text(h, path)?.is_some()) {
             return Ok(Value::from_iter([
                 ("ok", json!(false)),
@@ -723,7 +762,7 @@ impl Job {
         let Ok(argv) = pycompat::shlex::split(command, false) else {
             return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."));
         };
-        if how == "file" && !argv.contains(&path_text) {
+        if how == "file" && !argv.iter().any(|arg| arg == path_text.as_ref()) {
             return Ok(Value::from_iter([
                 ("ok", json!(false)),
                 ("reason", Reason::InputNotInCommand.value()),
@@ -745,18 +784,18 @@ impl Job {
             }
         }
         let run = |name: String, payload: Vec<u8>| {
-            let args: Vec<Value> = if how == "file" { argv.iter().map(|a| s(if *a == path_text { &name } else { a })).collect() } else { argv.iter().map(|a| s(a)).collect() };
+            let args: Vec<Value> = if how == "file" { argv.iter().map(|a| s(if a == path_text.as_ref() { &name } else { a })).collect() } else { argv.iter().map(|a| s(a)).collect() };
             async move {
                 let timeout = py::float(self.remaining(h)?);
                 let stdin = if how == "stdin" { py::bytes_value(&payload) } else { Value::Null };
                 let result = h.workspace.run_command(Value::Array(args), Some(h.cancel.as_value()), timeout, Some(stdin)).await?;
-                if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+                if h.cancel.is_set() || WorkspaceReply::read(&result).flag("cancelled") {
                     return Err(JobError::cancelled());
                 }
                 Ok::<Value, JobError>(result)
             }
         };
-        let original = run(path_text.clone(), content.clone().into_bytes()).await?;
+        let original = run(path_text.to_string(), content.as_bytes().to_vec()).await?;
         let original = WorkspaceReply::read(&original);
         let original_stdout = original.text("stdout");
         if !original.flag("ok") || variants::lines(&original_stdout).is_empty() {
@@ -858,6 +897,19 @@ impl Job {
 mod workspace_reply_tests {
     use super::*;
     use earendel_core::developer_context::pyobj::PY;
+
+    #[test]
+    fn command_input_preserves_empty_text_binary_bytes_and_late_encoding_errors() {
+        assert!(CommandInput::parse(&Value::Null).unwrap().bytes().unwrap().is_none());
+        for text in ["", "città\0\r\n"] {
+            let raw = json!(text);
+            assert!(matches!(CommandInput::parse(&raw).unwrap().bytes().unwrap(), Some(Cow::Borrowed(bytes)) if bytes == text.as_bytes()));
+        }
+        let lone = json!({(PY):"str", "units":[55296]});
+        assert!(CommandInput::parse(&lone).unwrap().bytes().unwrap_err().is("UnicodeEncodeError"));
+        assert!(CommandInput::parse(&json!({(PY):"bytes","hex":"41"})).is_none());
+        assert!(CommandInput::parse(&json!(1)).is_none());
+    }
 
     #[test]
     fn shell_lines_keep_the_original_text_and_direct_commands_quote_each_argument() {

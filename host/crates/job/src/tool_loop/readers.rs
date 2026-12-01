@@ -1,4 +1,5 @@
 use super::*;
+use super::commands::argument_text;
 
 impl Job {
     /// `view_image`: an image under build/ through the checker's vision path (the host's vision
@@ -49,7 +50,7 @@ impl Job {
     /// (and a video's keyframes described), made once on this Mac by earendel-media off the job's
     /// loop, then read by page like a document.
     pub(super) async fn read_media(&self, h: &Host<'_>, path: &str, kind: earendel_media::Kind, page: &Value, listed: bool) -> JR<Value> {
-        let start = if page.is_null() { Some(1) } else { text::strip(&py::str_of(page)).parse::<usize>().ok() };
+        let start = if page.is_null() { Some(1) } else { text::strip(&argument_text(page)).parse::<usize>().ok() };
         let Some(start) = start else { return Ok(Reason::InvalidPage.at_path(path, "page is a page number, such as \"2\".")) };
         let Some(file) = self.input_file(h, path, listed, earendel_media::cache_dir().join("inputs"))? else {
             return Ok(Reason::FileMissing.at_path(path, "No such file among the project's files or the person's files in build/in/."));
