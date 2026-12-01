@@ -8,7 +8,10 @@ use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use crate::WorkspaceError;
 
-pub const AUTHOR_NOTE: &str = "If useful for a 3D page, Earendel supplies the classic Three.js r128 and matching OrbitControls offline. Use <script src=\"vendor/three-r128/three.min.js\"></script>, then <script src=\"vendor/three-r128/OrbitControls.js\"></script> for THREE.OrbitControls (relative paths; Earendel puts the files in the project).";
+/// Shown while writing a page and when an actor looks for a bundled library on disk.
+pub const DELIVERY_NOTE: &str = "Write classic script references relative to the page. These bundled files may be absent from the source tree: check_web resolves them offline, finish materializes them for writable projects, and the standalone HTML download embeds the scripts.";
+pub const AUTHOR_NOTE: &str = "Bundled classic Three.js r128: <script src=\"vendor/three-r128/three.min.js\"></script>, then optionally vendor/three-r128/OrbitControls.js (THREE.OrbitControls). Paths are relative to the project root; adjust them from nested pages.";
+
 /// Where a project keeps the library files its pages name, beside them on disk: a page opened from
 /// the file system in any browser loads them by a relative path (live 2026-11-29: `earendel:three/…`
 /// left in a delivered page made it black outside Earendel).

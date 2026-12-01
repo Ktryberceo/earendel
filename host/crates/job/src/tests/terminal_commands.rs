@@ -757,3 +757,25 @@ fn only_a_path_outside_the_project_is_the_folder_wall() {
         assert_eq!(wall_sign_in(outside, spaced), Some("folder"), "{outside}");
     }
 }
+
+#[test]
+fn managed_browser_dependencies_are_visible_before_any_source_is_written() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let html = tool_job(contract_for("Create one standalone HTML page."));
+    let listed = guarded(&html, &h, "list_files", json!({}), 1);
+    assert_eq!(listed["files"], json!([]));
+    let managed = listed["managed_dependencies"]["project_paths"].as_array().expect("bundled resources");
+    for (name, _) in earendel_sandbox::offline_html::library_files() {
+        let path = format!("{}/{name}", earendel_sandbox::offline_html::LIBRARY_DIR);
+        assert!(managed.contains(&json!(path)), "{managed:?}");
+        let read = guarded(&html, &h, "read_file", json!({"path":path}), 2);
+        assert_eq!(read["reason"], "not_a_source", "{read}");
+        assert!(read["detail"].as_str().unwrap().contains("finish"), "{read}");
+    }
+    let missing = guarded(&html, &h, "read_file", json!({"path":"vendor/unmanaged/example.js"}), 3);
+    assert_eq!(missing["reason"], "file_missing");
+    let plain = tool_job(contract_for("Write a Python program to total integers."));
+    assert!(guarded(&plain, &h, "list_files", json!({}), 1).get("managed_dependencies").is_none());
+}

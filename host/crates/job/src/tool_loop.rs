@@ -1012,7 +1012,7 @@ impl Job {
             let recovery = next_html.take();
             if let Some(path) = &recovery {
                 view = json!([
-                    {"role":"system","content":format!("Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget. {}", earendel_sandbox::offline_html::AUTHOR_NOTE)},
+                    {"role":"system","content":format!("Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget. {} {}", earendel_sandbox::offline_html::AUTHOR_NOTE, earendel_sandbox::offline_html::DELIVERY_NOTE)},
                     {"role":"user","content":json!({"request":self.inputs.field(Field::Request),"filename":path}).to_string()}
                 ]);
             }

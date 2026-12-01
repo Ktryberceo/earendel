@@ -73,13 +73,20 @@ impl Job {
                         item
                     })
                     .collect();
-                if files.len() > LISTED {
+                let mut listing = if files.len() > LISTED {
                     let mask = listed_mask(&paths.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>());
                     let more = files.len() - LISTED;
                     let shown: Vec<Value> = files.into_iter().zip(mask).filter_map(|(f, keep)| keep.then_some(f)).collect();
-                    return Ok((Some(Value::from_iter([("ok", json!(true)), ("files", Value::Array(shown)), ("more", json!(more)), ("detail", s(&more_note(more)))])), None));
+                    json!({"ok":true, "files":shown, "more":more, "detail":more_note(more)})
+                } else {
+                    json!({"ok":true, "files":files})
+                };
+                if self.single_html() || self.web_job(h) {
+                    use earendel_sandbox::offline_html::{library_files, DELIVERY_NOTE, LIBRARY_DIR};
+                    let project_paths = library_files().map(|(name, _)| format!("{LIBRARY_DIR}/{name}"));
+                    listing["managed_dependencies"] = json!({"project_paths":project_paths, "usage":DELIVERY_NOTE});
                 }
-                return Ok((Some(Value::from_iter([("ok", json!(true)), ("files", Value::Array(files))])), None));
+                return Ok((Some(listing), None));
             }
             crate::search_files::NAME => {
                 let (pattern, glob) = (py::str_or_empty(&arg("pattern")), py::str_or_empty(&arg("glob")));
@@ -105,6 +112,9 @@ impl Job {
                     // A file the project holds that is no source (not text, or larger than one
                     // source): it exists, and commands read it in parts (audit 2026-11-29).
                     let shown = py::str_of(&path);
+                    if earendel_sandbox::offline_html::is_library_file(&shown) {
+                        return Ok((Some(Reason::NotASource.at_path(&shown, earendel_sandbox::offline_html::DELIVERY_NOTE)), None));
+                    }
                     if let Some(other) = py::list(&h.workspace.list_other_files().unwrap_or(Value::Null)).iter().find(|r| py::str_of(get(r, "path")) == shown) {
                         let detail = format!(
                             "{shown} exists ({} bytes) but is not a source read_file shows: it is not UTF-8 text, or larger than {} MiB. Read parts of it with run_command: head -c 2000, sed -n '1,80p', grep -n 'word'.",

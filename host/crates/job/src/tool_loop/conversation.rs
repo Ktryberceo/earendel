@@ -35,8 +35,8 @@ impl Job {
         if let Some(context) = contract.as_value().get(Field::ResumeContext.name()) {
             parts.push(format!("<previous_job>{context}</previous_job>"));
         }
-        if contract.as_value()[Field::StaticFormat.name()] == "html" {
-            parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
+        if self.single_html() || self.web_job(h) {
+            parts.push(format!("{} {}", earendel_sandbox::offline_html::AUTHOR_NOTE, earendel_sandbox::offline_html::DELIVERY_NOTE));
         }
         if earendel_core::developer_intent::asks_for_program_made_file(&py::str_of(&request)) {
             parts.push(MEDIA_NOTE.to_owned());
