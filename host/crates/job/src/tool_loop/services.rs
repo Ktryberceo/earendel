@@ -1,5 +1,25 @@
 use super::*;
 
+struct ConnectorCall {
+    connector: String,
+    tool: String,
+    arguments: Value,
+}
+
+impl ConnectorCall {
+    fn decode(raw: &Value) -> Result<Self, Reason> {
+        let field = |key| get(raw, key);
+        let text = |value: &Value| value.as_str().map(str::to_owned).unwrap_or_else(|| py::str_of(value));
+        let arguments = field("arguments");
+        let arguments = match arguments.as_str() {
+            Some(text) => crate::connector_tool::validated_arguments(text)?,
+            None => crate::connector_tool::validated_arguments(&py::str_of(arguments))?,
+        };
+        Ok(Self { connector: text(field("connector")), tool: text(field("tool")), arguments })
+    }
+}
+
+
 impl Job {
     /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).
     pub(super) async fn web_tool(&self, h: &Host<'_>, name: &str, arguments: &Value) -> JR<Value> {
@@ -64,24 +84,16 @@ impl Job {
         let Some(connectors) = h.connectors else {
             return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
-        let arg = |k: &str| py::str_of(get(arguments, k));
-        let (connector, tool) = (arg("connector"), arg("tool"));
-        let parsed = match crate::connector_tool::validated_arguments(&arg("arguments")) {
-            Ok(parsed) => parsed,
+        let call = match ConnectorCall::decode(arguments) {
+            Ok(call) => call,
             Err(reason) => return Ok(reason.without_detail()),
         };
-        self.history_push(json!({"step": turn, "phase": "connector_read", "connector": connector, "tool": tool}));
-        let (service, action) = (connector.clone(), if tool.is_empty() { "elenco strumenti".to_string() } else { tool.clone() });
-        let result = tokio::task::spawn_blocking(move || connectors.read(&connector, &tool, &parsed))
-            .await
-            .map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
-        let state = if py::truthy(get(&result, "ok")) { "ok" } else { "failed" };
-        self.tl(|t| {
-            t.connector_calls.push(json!({"service": service, "action": action, "state": state}));
-            if t.connector_calls.len() > 50 {
-                t.connector_calls.remove(0);
-            }
-        });
+        self.history_push(json!({"step": turn, "phase": "connector_read", "connector": call.connector, "tool": call.tool}));
+        let (call, result) = tokio::task::spawn_blocking(move || {
+            let result = connectors.read(&call.connector, &call.tool, &call.arguments);
+            (call, result)
+        }).await.map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
+        self.record_connector(call, &result, false);
         Ok(result)
     }
 
@@ -92,10 +104,8 @@ impl Job {
         let Some(connectors) = h.connectors else {
             return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
-        let arg = |k: &str| py::str_of(get(arguments, k));
-        let (connector, tool) = (arg("connector"), arg("tool"));
-        let parsed = match crate::connector_tool::validated_arguments(&arg("arguments")) {
-            Ok(parsed) => parsed,
+        let call = match ConnectorCall::decode(arguments) {
+            Ok(call) => call,
             Err(reason) => return Ok(reason.without_detail()),
         };
         let written = self.tl(|t| {
@@ -106,11 +116,12 @@ impl Job {
             return Ok(Reason::TooManyWrites.with_detail("This job already asked for the most writes a job may: finish, and name what is left in the summary."));
         }
         let chat = self.with_state(|st| st.tl.chat_id.clone());
-        self.history_push(json!({"step": turn, "phase": "connector_write", "connector": connector, "tool": tool}));
-        let attempt = |connector: String, tool: String, parsed: Value, chat: String| {
-            tokio::task::spawn_blocking(move || connectors.write(&connector, &tool, &parsed, &chat))
-        };
-        let mut result = attempt(connector.clone(), tool.clone(), parsed.clone(), chat.clone()).await.map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
+        self.history_push(json!({"step": turn, "phase": "connector_write", "connector": call.connector, "tool": call.tool}));
+        let attempt = |call: ConnectorCall, chat: String| tokio::task::spawn_blocking(move || {
+            let result = connectors.write(&call.connector, &call.tool, &call.arguments, &chat);
+            (call, chat, result)
+        });
+        let (mut call, chat, mut result) = attempt(call, chat).await.map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
         if get(&result, "reason").as_str() == Some("confirmation_needed") {
             let pending = py::str_or_empty(get(&result, "pending"));
             let left = (self.remaining(h)? - 30.0).max(0.0);
@@ -128,19 +139,26 @@ impl Job {
                 tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
             };
             result = if answer {
-                attempt(connector.clone(), tool.clone(), parsed, chat).await.map_err(|e| JobError::raise("RuntimeError", e.to_string()))?
+                let (retried, _, reply) = attempt(call, chat).await.map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
+                call = retried;
+                reply
             } else {
                 Reason::WriteDenied.with_detail("The person did not allow this change (or did not answer in time). Do not ask again for the same change; say in the summary what was not done.")
             };
         }
-        let state = if py::truthy(get(&result, "ok")) { "ok" } else { "failed" };
-        self.tl(|t| {
-            t.connector_calls.push(json!({"service": connector, "action": tool, "state": state, "write": true}));
-            if t.connector_calls.len() > 50 {
-                t.connector_calls.remove(0);
-            }
-        });
+        self.record_connector(call, &result, true);
         Ok(result)
+    }
+
+    fn record_connector(&self, call: ConnectorCall, result: &Value, write: bool) {
+        let state = if py::truthy(get(result, "ok")) { "ok" } else { "failed" };
+        let action = if !write && call.tool.is_empty() { "elenco strumenti".into() } else { call.tool };
+        let mut row = json!({"service": call.connector, "action": action, "state": state});
+        if write { row["write"] = Value::Bool(true); }
+        self.tl(|t| {
+            t.connector_calls.push(row);
+            if t.connector_calls.len() > 50 { t.connector_calls.remove(0); }
+        });
     }
 
     /// The summary with the web pages the job read, so every delivered answer names its sources.
@@ -157,5 +175,21 @@ impl Job {
             return summary.clone();
         }
         s(&extended)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connector_call_preserves_argument_errors_and_legacy_names() {
+        for raw in [json!({"connector":"x", "tool":"y"}), json!({"arguments":null}), json!({"arguments":"[]"})] {
+            assert!(matches!(ConnectorCall::decode(&raw), Err(Reason::ArgumentsNotAnObject)));
+        }
+        let call = ConnectorCall::decode(&json!({"connector":0, "tool":true, "arguments":"  "})).unwrap();
+        assert_eq!((call.connector.as_str(), call.tool.as_str(), call.arguments), ("0", "True", json!({})));
+        let call = ConnectorCall::decode(&json!({"connector":"drive", "tool":"create", "arguments":r#"{"id":2}"#})).unwrap();
+        assert_eq!(call.arguments, json!({"id":2}));
     }
 }
