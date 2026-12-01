@@ -5,7 +5,7 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/guide/en.md">English guide</a> ·
-  <a href="docs/guide/it.md">Guida italiana</a> ·
+  <a href="docs/guide/italiano.md">Guida italiana</a> ·
   <a href="docs/releases/0.3.1-alpha.md">What this alpha is</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="docs/LEARNINGS.md">What we learned</a>
