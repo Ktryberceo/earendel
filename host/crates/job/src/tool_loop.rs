@@ -2265,33 +2265,28 @@ impl Job {
         let structured = |k: &str| k == "steps" || (name == "delegate" && (k == "files" || k == "check")) || (name == crate::person_questions::NAME && k == "options");
         // A number or a boolean in a text slot is taken as its text (audit 2026-11-29: `"background":
         // true`, `"seconds": 10` were refused): booleans as "true"/"false", whole numbers without ".0".
-        let scalars: Vec<(String, String)> = py::plain_dict(&arguments)
-            .expect("dict")
-            .iter()
-            .filter(|(k, _)| !structured(k))
-            .filter_map(|(k, v)| {
-                let text = match v {
-                    Value::Bool(b) => b.to_string(),
-                    Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
-                        (Some(i), _, _) => i.to_string(),
-                        (_, Some(u), _) => u.to_string(),
-                        (_, _, Some(f)) if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
-                        (_, _, Some(f)) => f.to_string(),
-                        _ => return None,
-                    },
-                    _ => return None,
-                };
-                Some((k.clone(), text))
-            })
-            .collect();
-        for (key, text) in scalars {
-            py::set(&mut arguments, &key, s(&text));
-        }
-        if let Some((key, _)) = py::plain_dict(&arguments).expect("dict").iter().find(|(k, v)| !structured(k) && !py::is_str(v)) {
-            return Err(JobError::value(Reason::ArgumentsMustBeStrings.as_str()).with(
-                "detail",
-                Value::String(format!("The argument `{key}` must be one text value (not an object, a list or null). Send the same call with `{key}` as a string, or leave it out when it is optional.")),
-            ));
+        for (key, value) in arguments.as_object_mut().expect("validated tool arguments") {
+            if structured(key) || py::is_str(value) {
+                continue;
+            }
+            let text = match value {
+                Value::Bool(b) => Some(b.to_string()),
+                Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+                    (Some(i), _, _) => Some(i.to_string()),
+                    (_, Some(u), _) => Some(u.to_string()),
+                    (_, _, Some(f)) if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 => Some(format!("{}", f as i64)),
+                    (_, _, Some(f)) => Some(f.to_string()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(text) = text else {
+                return Err(JobError::value(Reason::ArgumentsMustBeStrings.as_str()).with(
+                    "detail",
+                    Value::String(format!("The argument `{key}` must be one text value (not an object, a list or null). Send the same call with `{key}` as a string, or leave it out when it is optional.")),
+                ));
+            };
+            *value = Value::String(text);
         }
         // «./src/main.py» names the same file as «src/main.py»: the leading ./ is dropped, not refused
         // as unsafe_path (audit 2026-11-29), before the repeat guard and the writer see the path.
@@ -2303,7 +2298,7 @@ impl Job {
                 }
                 if trimmed.len() != path.len() && !trimmed.is_empty() {
                     let trimmed = trimmed.to_string();
-                    py::set(&mut arguments, "path", s(&trimmed));
+                    arguments["path"] = Value::String(trimmed);
                 }
             }
         }
