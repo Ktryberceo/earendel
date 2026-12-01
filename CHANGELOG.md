@@ -2,6 +2,62 @@
 
 ## Unreleased
 
+## 0.3.1-alpha — 2026-12-01
+
+### First start from an empty Mac (2026-12-01)
+- The downloads come in this order: Arc Light, then the working model, then the documents and images models. The
+  local package copy downloads only when Protected or Ask is turned on, and stops when the terminal goes back to Open;
+  voice downloads only once the person chooses it. Settings › Security says what downloads, how big and why.
+- A project sent while its model is still downloading runs on a model already on the Mac (Medium if there, else
+  Light) and says so in its first line. It failed in 4.8 s before.
+- A job that fails because its model is not on the Mac yet says so, with the download's state, instead of advising
+  another model.
+- The job's saved message names the stand-in model that ran it. In the trial on 20024a37 the label above the answer
+  still named Arc Heavy.
+- The setup's step lines follow the app's language in the window and in part of the log; some log lines are still
+  Italian in an English install.
+- Settings › Models' swap line and the sidebar's open and closed states follow the app's language.
+
+### The Files panel edits project files (2026-11-30)
+- Text and source files open in an editor (CodeMirror 6) with line numbers, colours, find, go to line, folding and
+  line wrap; ⌘S or Save writes the file. Images, PDF, audio and video keep Quick Look; a binary file says so, and a
+  file over 10 MB says it is too large.
+- A save writes only an existing file inside the open chat's project. While a job of that chat runs, the editor is
+  read-only and says so.
+- An edit is not lost: leaving an edited file (another file, another chat, closing the tab, ⌘N, quitting) asks Save,
+  Don't Save or Cancel on a sheet first; Save after the file changed on disk asks which version to keep; a file with
+  mixed line endings opens read-only.
+- Edit › Find… (⌘F), Find Next (⌘G), Find Previous (⇧⌘G) and Go to Line… (⌘L), and View › Wrap lines (⌥⌘Z), act on
+  the editor and can be remapped in Settings › Shortcuts.
+- Save writes back a file removed on disk under an unsaved edit, and the file stays open at the next refresh.
+- The editor's line-number gutter and find panel follow the dark palette.
+
+### The conversation shows Arc at work (2026-11-30)
+- A running answer ends with one live line and a clock that say what Arc does now in plain words («Writing the
+  plan…», «Comparing the plan with the request…», «Preparing the first step…», «Thinking…», «Running npm test…»).
+  The line above the composer, the status bar and Background activity say the same.
+- While the model writes a file, the live line names it («Writing md2html.py…»).
+- Finished steps fold into closed grey lines by kind that say what was done («Read 2 files», «Ran 3 commands (1
+  failed)», «Created main.py +3 −0»). Opened, they show the commands and output as plain text.
+- Each reasoning block is one closed line («Thought for 33 seconds»); the brief's reasoning streams too, so a job's
+  first minutes are no longer an empty message.
+- Arc's short notes between steps show in the conversation.
+- A chat answer's tool calls (a web search's results, a fetched page) are closed steps, not raw text in the message.
+- The live line, the step lines and the page's own words follow the language of the request.
+- No stray text caret above the live line. The window title follows the shown chat, and a new chat's header gets the
+  job's title.
+
+### Files made in the chat (2026-11-30)
+- A `---`, `***` or `___` line in a document is a rule; a new page or slide comes only from a `[pagebreak]` line. A
+  one-page invoice had come out on four pages.
+- PowerPoint: the slides are the deck's repeated heading level, and a heading below it is a bold line on its slide.
+  A slide's content shrinks and moves to two columns before anything continues on a slide titled «… (2)».
+- Word, Excel and PowerPoint files are formatted for editing, and a PDF heading stays on the page with its text.
+- A file named by what it is («a contact card», «a vCard», «a calendar invite») is made as that file, not as a web
+  page.
+- The person's saved details go into a file only when the request asks for theirs; otherwise the file has a
+  placeholder such as «Your name».
+
 ### The Capabilities page says only what is true (2026-11-30)
 - «Installed models» lists the engine's models on disk (`GET /earendel/downloads`) by the name and
   quantisation Settings › Models uses («Inkling 2 Mini · Q8_0»), with the slot each serves, the window
@@ -46,6 +102,14 @@
 - The kept Python is named only as a quoted command, with the packages installed there.
 - «Review or undo» stays in sight for a change; a project that also made a picture keeps its ZIP; a picture a command wrote counts at finish.
 - An interrupted project turn closes in its saved chat; a correction sent again while the job runs reaches it once.
+- A picture, sound or video a job made is handed to the chat only when one was asked for; sample media made to try a
+  program stay in the project.
+- File names, paths and commands in an answer stay literal: underscores are no longer read as emphasis.
+- A continuation answers in its own language, else the conversation's.
+- Quitting during a job closes it like a Stop: the next start says that Earendel was closed while Arc was working.
+  A Stop before any file was written says what to do next.
+- «Go on and finish it» after a Stop or a quit continues in the same project.
+- A request for a small command-line tool starts the job directly, and the start phases are named while the model loads.
 
 ### The side panel is one panel with tabs; the three toolbar toggles are back (2026-11-30)
 - The title bar's right end shows again the toggles for the sessions column (⌃⌘S), the bottom
@@ -66,6 +130,9 @@
 - The open session tabs and the shown one come back after quit and reopen.
 - The «+» menu counts only the shown chat's changes and running jobs, read again each time it opens; previews stay put and the terminals have one home.
 - A job's steps read as plain lines, without the code block's toolbar and gutters.
+- A request shows as running in Background activity from the moment it is sent, with the title «Reading the request»
+  while it is routed.
+- Stop on the activity card stops the job the way the composer's Stop does, and the job's dialogs open on the window.
 
 ### The terminal is the Mac's own; installing a package is `npm install` (2026-11-30)
 - Founder decision: no sandbox by default anywhere. The open level is the default for the app, the
