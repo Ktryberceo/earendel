@@ -5120,15 +5120,22 @@ fn finish_brings_the_page_libraries_in_before_the_checks() {
 
 #[test]
 fn finish_delivers_at_once_with_the_facts_of_what_ran() {
+    check_finish_facts(tool_job(contract("python")));
+    let shipping = crate::job_runner::JobClass::tools(None, true, false, true);
+    check_finish_facts(Job::new(shipping.kind, shipping.attrs, cfg(), contract("python"), s("fixture-model"), Value::Null));
+}
+
+fn check_finish_facts(job: Job) {
     let ws = MemWs::with(&[("main.py", "import sys\nprint('Ciao', sys.argv[1])\n")]);
     *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "Ciao 3\n", "stderr": ""}));
     let cancel = Flag::default();
     let checks = Fixed { value: json!([{"profile": "python_check", "path": ""}]) };
     let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
-    let mut h = host(&ws, &cancel, None, None, None);
+    let reviewer = Script::new(vec![]);
+    let mut h = host(&ws, &cancel, None, Some(&reviewer), None);
+    h.review_v2_generate = Some(&reviewer);
     h.overrides.insert("mandatory_checks".into(), &checks);
     h.overrides.insert("check".into(), &passed);
-    let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
     job.st().tl.start_state = Some("before".into());
@@ -5137,6 +5144,7 @@ fn finish_delivers_at_once_with_the_facts_of_what_ran() {
     let (tool, done) = block(job.finish(&h, &s("Saluta."), 2)).unwrap();
     let done = done.unwrap_or_else(|| panic!("finish did not deliver: {tool:?}"));
     assert_eq!((done["ok"].clone(), tool.unwrap()["verified"].clone()), (json!(true), json!(false)));
+    assert!(reviewer.seen.lock().unwrap().is_empty(), "finish asked the reviewer");
     let acceptance = &done["acceptance"];
     assert_eq!(acceptance["state"], json!("facts"), "{acceptance}");
     let facts = acceptance["facts"].as_array().unwrap();
