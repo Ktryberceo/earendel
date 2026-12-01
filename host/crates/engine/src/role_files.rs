@@ -22,9 +22,19 @@ pub struct RoleFile {
     pub draft: Option<PathBuf>,
 }
 
+impl RoleFile {
+    /// An offer's public name, or the chosen filename without its extension.
+    pub(crate) fn file_title(&self) -> String {
+        let filename = self.gguf.file_name().unwrap_or_default();
+        crate::offers::OFFERS.iter().find(|offer| filename == std::ffi::OsStr::new(offer.file))
+            .map_or_else(|| self.gguf.file_stem().unwrap_or(filename).to_string_lossy().into_owned(), |offer| offer.name.to_owned())
+    }
+}
+
 /// What the engine learns from a GGUF before using it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
+    pub model_name: Option<String>,
     pub architecture: String,
     /// The context it is trained for (`<arch>.context_length`), at most Earendel's.
     pub ctx: u32,
@@ -75,7 +85,7 @@ pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Resul
     let gb_per_slot = kv as f64 / 1e9;
     let gb = bytes as f64 / 1e9 + gb_per_slot + BUFFERS_GB;
     let mtp_layers = meta.get(&format!("{architecture}.nextn_predict_layers")).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
-    Ok(Checked { architecture, ctx, bytes, gb, gb_per_slot, ubatch: None, mtp_layers })
+    Ok(Checked { model_name: declared_name(&meta), architecture, ctx, bytes, gb, gb_per_slot, ubatch: None, mtp_layers })
 }
 
 /// The separate MTP head of `file`, when it names one: a GGUF of the model's own `architecture` (or
@@ -176,12 +186,12 @@ pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Op
         let tried: Vec<(u32, u32)> = UBATCHES.iter().map(|&u| (ctx, u)).collect();
         let measured = measure(file, kv_cache, &tried)?;
         if let Some(m) = UBATCHES.iter().find_map(|&u| measured.iter().find(|m| m.ubatch == u && room_gb.is_none_or(|r| m.gb <= r))) {
-            return Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch), mtp_layers });
+            return Ok(Checked { model_name: declared_name(&meta), architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch), mtp_layers });
         }
         smallest = measured.iter().min_by(|a, b| a.gb.total_cmp(&b.gb)).copied().or(smallest);
     }
     let m = smallest.ok_or(earendel_i18n::tr("llama-server non ha misurato il file"))?;
-    Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch), mtp_layers })
+    Ok(Checked { model_name: declared_name(&meta), architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch), mtp_layers })
 }
 
 /// [`Measure`] by llama-server itself: a router on a free loopback port with one preset section per
@@ -299,11 +309,16 @@ pub fn read(settings: &Value) -> Vec<(Role, RoleFile)> {
         .collect()
 }
 
+fn declared_name(meta: &Map<String, Value>) -> Option<String> {
+    meta.get("general.name").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned)
+}
+
 /// Gives `e` its own file: MTP when the choice names a separate head ([`check_draft`] checked it), or
 /// asks for the file's own layer and the file declares one (Arc's own model has it, another may not);
 /// its context and its memory from the file; a projector only when one is given.
 pub fn apply(e: &mut Entry, file: &RoleFile, checked: &Checked) {
     e.file = Some(file.clone());
+    e.display = Some(checked.model_name.clone().unwrap_or_else(|| file.file_title()));
     e.mtp = file.draft.is_some() || (file.mtp && checked.mtp_layers > 0);
     e.needs_projector = file.mmproj.is_some();
     e.ctx = checked.ctx;

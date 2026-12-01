@@ -2811,7 +2811,7 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     let mut b = b"GGUF".to_vec();
     b.extend(3u32.to_le_bytes());
     b.extend(0u64.to_le_bytes());
-    let meta: [(&str, Option<&str>, u32); 5] = [("general.architecture", Some("llama"), 0), ("llama.context_length", None, 4096), ("llama.block_count", None, 4),
+    let meta: [(&str, Option<&str>, u32); 6] = [("general.name", Some("Example Model"), 0), ("general.architecture", Some("llama"), 0), ("llama.context_length", None, 4096), ("llama.block_count", None, 4),
                                                 ("llama.attention.head_count_kv", None, 2), ("llama.attention.key_length", None, 64)];
     b.extend((meta.len() as u64).to_le_bytes());
     for (k, s, n) in meta {
@@ -2855,7 +2855,18 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     assert_eq!((heavy["name"].clone(), heavy["model"].clone(), heavy["path"].clone(), heavy["ctx"].clone()),
                (json!("qwen3.6:35b-coding"), json!("m"), json!(file), json!(4096)), "{heavy}");
     assert_eq!(heavy["usable"], json!(true), "{heavy}");
-    assert_eq!(heavy["title"], json!("m"), "a chosen file's card names the file: {heavy}");
+    let (_, effort) = request(w.port, "GET", "/earendel/reasoning", None);
+    let effort: Value = serde_json::from_slice(&effort).unwrap();
+    let (status, answer) = request(w.port, "POST", "/api/chat", Some(json!({
+        "model": heavy["name"], "stream": false, "options": {"earendel_turn": "custom-file", "num_predict": 32},
+        "messages": [{"role": "user", "content": "hello"}]
+    })));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&answer));
+    let (_, record) = request(w.port, "GET", "/earendel/reasoning/applied?turn=custom-file", None);
+    let record: Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record["turns"]["custom-file"]["model"], "Example Model");
+    assert_eq!(effort["models"]["qwen3.6:35b-coding"]["title"], record["turns"]["custom-file"]["model"]);
+    assert_eq!(heavy["title"], record["turns"]["custom-file"]["model"]);
     std::fs::write(dir.join("bad.gguf"), b"nope").unwrap();
     let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": dir.join("bad.gguf")})), &admin);
     assert!(status == 400 && String::from_utf8_lossy(&reply).contains("GGUF"), "{}", String::from_utf8_lossy(&reply));
@@ -2917,6 +2928,9 @@ fn a_configured_budget_lets_use_for_take_a_heavy_file_that_fits_it() {
     assert_eq!((status, v["fits"]["heavy"].clone()), (200, json!(true)), "{}", String::from_utf8_lossy(&reply));
     let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": file})), &admin);
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+    let (_, effort) = request(w.port, "GET", "/earendel/reasoning", None);
+    let effort: Value = serde_json::from_slice(&effort).unwrap();
+    assert_eq!(effort["models"]["qwen3.6:35b-coding"]["title"], "big", "GGUF without a declared name uses the filename");
     let machine: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/machine", None).1).unwrap();
     assert!((machine["budget_gb"].as_f64().unwrap() - 45.0).abs() < 0.01, "{machine}");
     let (_, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));

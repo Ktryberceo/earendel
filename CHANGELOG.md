@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Assigning a local GGUF to a role shows the same model title in the picker, job reasoning settings and chat replies.
+
 - Chat keeps literal user data intact when fitting its context. Running jobs keep the person’s corrections visible when earlier tool steps drop out of the model’s window.
 
 - The macOS packaging step stages five OpenCV libraries from pinned arm64 bottles. The codec inventory lists the matching executable sections for all 116 shipped libraries and the source archive supplies their source packages and build recipes.

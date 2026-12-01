@@ -1017,7 +1017,7 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
             let id = e.router_id();
             let k = keep.get(&id);
             Some(crate::policy::Model {
-                name: if e.file.is_some() { level_model_name(e) } else { e.title() },
+                name: e.title(),
                 ctx: e.ctx,
                 windows: windows_of(e),
                 loaded: loaded(&id),
@@ -2896,12 +2896,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         request["max_tokens"] = json!(r.entry.ctx);
     }
     // The model that ran: a level given a person's own file («Usa per») names that file's model.
-    let ran = match &r.entry.file {
-        Some(_) => metadata(inner, &r).and_then(|m| m.get("general.name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string))
-            .unwrap_or_else(|| r.model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| r.entry.title())),
-        None => r.entry.title(),
-    };
-    let reasoning = applied.record(&ran);
+    let reasoning = applied.record(&r.entry.title());
     if let Some(turn) = answer_turn(&body) {
         let mut record = reasoning.clone();
         record["slot"] = json!(r.entry.role.label());
@@ -4277,7 +4272,7 @@ fn machine(inner: &Inner) -> Value {
 
 /// «Arc Heavy (Qwen3.6 35B-A3B)»: a level named with its model, as a person reads it.
 pub(crate) fn level_and_model(e: &Entry) -> String {
-    format!("{} ({})", e.role.label(), if e.file.is_some() { level_model_name(e) } else { e.title() })
+    format!("{} ({})", e.role.label(), e.title())
 }
 
 /// GB free on the disk that holds Earendel's models, for «Questo Mac».
@@ -4343,9 +4338,9 @@ fn downloads_status(inner: &Inner) -> Response {
             row["usable"] = json!(on_disk.is_some());
             // The model the level uses now: Arc's own, or the file «Usa per» chose (a catalog
             // offer's name, else the file's name).
-            row["model"] = json!(level_model_name(e));
+            row["model"] = json!(e.file.as_ref().map_or_else(|| e.name.clone(), crate::role_files::RoleFile::file_title));
             // Impostazioni › Arc's card: «Qwen3.6 35B-A3B coding», or the chosen offer's name.
-            row["title"] = json!(if e.file.is_some() { level_model_name(e) } else { e.title() });
+            row["title"] = json!(e.title());
             // Impostazioni › Modelli di Arc: the model itself, not only its download.
             row["quant"] = json!(entry_quantization(e));
             row["ctx"] = json!(ctx_now(inner, e));
@@ -4384,17 +4379,6 @@ fn downloads_status(inner: &Inner) -> Response {
     // setup warms that one.
     let working = plan(inner).and_then(|p| p.working_level()).and_then(|r| catalog_now(inner).entries.iter().find(|e| e.role == r).map(|e| e.name.clone()));
     Response::json(200, &json!({"working": working, "downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
-}
-
-/// What a level's card calls its model: the catalog name, or for a file chosen with «Usa per» the
-/// verified offer it came from, else the file's name without `.gguf`.
-fn level_model_name(e: &Entry) -> String {
-    let Some(f) = &e.file else { return e.name.clone() };
-    let file = f.gguf.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    match crate::offers::OFFERS.iter().find(|o| o.file == file) {
-        Some(o) => o.name.to_string(),
-        None => f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or(&e.name).to_string(),
-    }
 }
 
 /// `POST /earendel/models/unload-idle`: every loaded model without a running request leaves memory
