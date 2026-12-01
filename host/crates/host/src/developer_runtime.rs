@@ -2025,6 +2025,9 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
     // Plain words and, where the person's next step is not «tell me what to change» (said by
     // incomplete_text or nothing_kept_text), that step (collaudo 2026-11-26: «(turn_limit)»).
     let (why, next) = match reason {
+        "missing_static_file" => (
+            format!("{} {}", earendel_i18n::pick("il file richiesto non è stato creato:", "the requested file was not created:"),
+                    result["declared_output"].as_str().unwrap_or_default()), None),
         "local_model_timeout" => (tr("la generazione locale non è finita nel tempo disponibile").to_string(), None),
         "developer_deadline" => (tr("è finito il tempo totale del lavoro").to_string(), None),
         "turn_limit" => (tr("ha usato tutti i passi che un lavoro può fare").to_string(), None),
@@ -2543,7 +2546,10 @@ impl<'e> Rt<'e> {
         let Some(data) = py::bytes_like(&payload) else {
             return Err(RtErr::raise("TypeError", format!("can't concat {} to bytes", py::type_name(&payload))));
         };
-        let card = self.upload_bytes(lp, turn, &self.str(&name)?, "application/zip", &data)?;
+        let name = self.str(&name)?;
+        let declared = self.get(result, "declared_output")?;
+        let mime = if py::truthy(&declared) { answer::document_type(&name) } else { "application/zip" };
+        let card = self.upload_bytes(lp, turn, &name, mime, &data)?;
         self.set(turn, "developer_upload_id", card["id"].clone())?;
         Ok(card)
     }

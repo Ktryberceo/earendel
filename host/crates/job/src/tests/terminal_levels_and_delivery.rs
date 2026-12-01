@@ -857,3 +857,95 @@ fn media_finish_probes_real_rendered_files_in_the_jobs_open_workspace() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn one_named_data_delivery_finishes_on_the_file_and_keeps_a_snapshot_of_its_bytes() {
+    let request = "Read events.csv in this folder. Create counts.csv, with one row per team.";
+    let contract = crate::job_runner::contract_for(&json!({"language":"python"}), request).unwrap();
+    let ws = MemWs::with(&[("events.csv", "team\nred\nred\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    job.note_start_files(&h).unwrap();
+    let asked = "team,count\r\nred,2\r\n";
+    ws.write_file(&s("counts.csv"), &s(asked)).unwrap();
+    let (retry, done) = block(job.finish(&h, &s("Ready"), 1)).unwrap();
+    let done = done.unwrap_or_else(|| panic!("The written target must be delivered at first finish: {retry:?}"));
+    assert_eq!(done["declared_output"], "counts.csv");
+    assert_eq!(done["name"], "counts.csv");
+    assert_eq!(done["delivered_files"], json!(["counts.csv"]));
+    assert_eq!(done["sha256"], py::sha256_hex(asked.as_bytes()));
+    assert_eq!(py::bytes_of(&done["payload"]).unwrap(), asked.as_bytes());
+    assert!(job.history().iter().any(|r| r["phase"] == "check" && r["origin"] == "finish" && r["profile"] == "check_static_file" && r["path"] == "counts.csv" && r["ok"] == true));
+    ws.write_file(&s("counts.csv"), &s("team,count\nred,9\n")).unwrap();
+    assert_eq!(py::bytes_of(&done["payload"]).unwrap(), asked.as_bytes());
+    assert_eq!(ws.read_file(&s("events.csv")).unwrap(), "team\nred\nred\n");
+}
+
+#[test]
+fn a_missing_named_output_does_not_deliver_an_archive_of_the_inputs() {
+    let contract = crate::job_runner::contract_for(&json!({"language":"python"}), "Read movements.csv. Create output.csv with a row per person.").unwrap();
+    let ws = MemWs::with(&[("movements.csv", "person,quantity\nAlice,3\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let (retry, done) = block(job.finish(&h, &s("Ready"), 1)).unwrap();
+    assert!(done.is_none());
+    let retry = retry.unwrap();
+    assert_eq!(retry["stage"], "mandatory_checks");
+    assert!(retry["note"].as_str().unwrap().contains("Write the requested file output.csv"));
+    let done = block(job.finish_at_limit(&h, 4, "turn_limit")).unwrap().unwrap();
+    assert_eq!(done["reason"], "missing_static_file");
+    assert_eq!(done["declared_output"], "output.csv");
+    assert!(done.get("payload").is_none());
+    assert_eq!(*ws.exports.lock().unwrap(), 0);
+}
+
+#[test]
+fn programs_multiple_outputs_and_imported_projects_keep_their_source_archive() {
+    for (request, imported) in [
+        ("Write a Python program that generates a single file called counts.csv.", false),
+        ("Create counts.csv and details.json.", false),
+        ("Create counts.csv.", true),
+    ] {
+        let contract = crate::job_runner::contract_for(&json!({"language":"python"}), request).unwrap();
+        let mut ws = MemWs::with(&[("processor.py", "print(2)"), ("counts.csv", "count\n2\n"), ("details.json", "{}")]);
+        ws.zip_exports = true;
+        if imported {
+            *ws.recipe.lock().unwrap() = Some(json!({"commands":{"build":["make"]}}));
+        }
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        let (_, artifact) = block(job.deliver(&h, 1)).unwrap();
+        let artifact = artifact.unwrap();
+        assert_eq!(artifact["name"], "progetto.zip", "{request}");
+        assert_eq!(artifact["declared_output"], "", "{request}");
+        assert_eq!(artifact["delivered_files"], json!(["counts.csv", "details.json", "processor.py"]), "{request}");
+    }
+}
+
+#[test]
+fn html_delivery_embeds_its_named_dependency_in_the_snapshot_only() {
+    let contract = crate::job_runner::contract_for(&json!({"language":"web"}), "Create a standalone HTML file named vector.html.").unwrap();
+    let source = r#"<script src="vendor/three-r128/three.min.js"></script><p id="ready">Ready</p>"#;
+    let ws = MemWs::with(&[("vector.html", source), ("notes.txt", "private project notes")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let (_, artifact) = block(job.deliver(&h, 1)).unwrap();
+    let artifact = artifact.unwrap();
+    let payload = String::from_utf8(py::bytes_of(&artifact["payload"]).unwrap()).unwrap();
+    assert_eq!(artifact["delivered_files"], json!(["vector.html"]));
+    assert!(payload.contains("data:text/javascript;base64,"));
+    assert!(!payload.contains("private project notes"));
+    assert_eq!(ws.read_file(&s("vector.html")).unwrap(), source);
+}

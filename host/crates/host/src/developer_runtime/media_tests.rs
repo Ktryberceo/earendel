@@ -380,3 +380,31 @@ fn the_downloadable_html_chip_carries_its_offline_dependency() {
     assert_eq!(std::fs::read(root.join(relative)).unwrap(), source);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn the_primary_file_snapshot_is_uploaded_and_read_back_with_its_own_type() {
+    let folder = project("single-output");
+    let file = folder.join("counts.csv");
+    let original = b"team,count\r\nred,2\r\n";
+    std::fs::write(&file, original).unwrap();
+    let snapshot = || json!({"name":"counts.csv", "declared_output":"exports/counts.csv",
+                              "payload":earendel_job::jobs_py::bytes_value(&std::fs::read(&file).unwrap())});
+    let env = FakeChat { stored: RefCell::new(Vec::new()), refuse: None };
+    let rt = Rt::new(&env);
+    let turn = json!({"auth": {"authorization":"Bearer t"}, "deadline":monotonic() + 60.0});
+    let first = rt.upload(&Value::Null, &turn, &snapshot()).unwrap();
+    std::fs::write(&file, b"team,count\nred,9\n").unwrap();
+    let second = rt.upload(&Value::Null, &turn, &snapshot()).unwrap();
+    assert_ne!(first["id"], second["id"]);
+    for (card, bytes) in [(&first, original.as_slice()), (&second, b"team,count\nred,9\n".as_slice())] {
+        assert_eq!(card["name"], "counts.csv");
+        assert_eq!(card["content_type"], "text/csv");
+        let receipt = json!({"state":"verified_build","delivered":{"output":"exports/counts.csv"},"file":card});
+        assert!(super::owned::replay_headline(&receipt).contains("counts.csv"));
+        let path = format!("/api/v1/files/{}/content", card["id"].as_str().unwrap());
+        let (status, downloaded) = rt.exchange(&Value::Null, "GET", &path, &turn["auth"], None, None).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(py::bytes_like(&downloaded).unwrap(), bytes);
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}

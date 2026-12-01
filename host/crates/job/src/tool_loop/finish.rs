@@ -202,15 +202,20 @@ impl Job {
             let detail = failed.iter().map(|row| format!("{} {}: {}", py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path")),
                 text::head(&[py::str_or_empty(get(row, "reason")), py::str_or_empty(get(row, "stderr")), py::str_or_empty(get(row, "stdout"))]
                     .iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" "), 200))).collect::<Vec<_>>().join("; ");
-            // A check of something the delivery does not have (its file is missing) does not apply.
-            let actionable = failed.iter().any(|row| !NOT_APPLICABLE.contains(&py::str_or_empty(get(row, "reason")).as_str()));
+            // A missing optional check does not apply. A missing file explicitly requested is actionable.
+            let target = self.named_file_delivery(h)?;
+            let missing_target = target.as_deref().filter(|p| failed.iter().any(|row|
+                row["path"] == *p && matches!(row["reason"].as_str(), Some("missing_static_file" | "file_missing" | "missing_file" | "no_page"))));
+            let actionable = missing_target.is_some() || failed.iter().any(|row| !NOT_APPLICABLE.contains(&py::str_or_empty(get(row, "reason")).as_str()));
             if self.rework_allowed(turn, "mandatory_checks", &detail, actionable) {
                 let mut checks = Vec::new();
                 for row in &feedback {
                     checks.push(self.check_feedback(h, row, row)?);
                 }
+                let note = missing_target.map_or_else(|| s(REWORK_NOTE), |path|
+                    s(&format!("Write the requested file {path}, then call finish.")));
                 return Ok((Some(Value::from_iter([("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks)),
-                                          ("note", s(REWORK_NOTE))])), None));
+                                          ("note", note)])), None));
             }
             self.tl(|t| t.declined_failure = Some(format!("mandatory_checks: {detail}")));
         }
@@ -379,6 +384,17 @@ impl Job {
         self.deliver(h, turn).await
     }
 
+    // A named standalone deliverable uses its own snapshot in chat. The project still lives in
+    // the workspace for later edits. Imported and read-only jobs retain their project contract.
+    fn named_file_delivery(&self, h: &Host<'_>) -> JR<Option<String>> {
+        if self.inputs.static_format().is_none() || self.run_only()
+            || self.with_state(|st| st.source_readonly || !st.migration_binding.is_null())
+            || h.workspace.read_recipe()?.is_some() {
+            return Ok(None);
+        }
+        Ok(earendel_core::developer_intent::named_static_output(self.inputs.request().unwrap_or_default()))
+    }
+
     pub async fn deliver(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         self.remaining(h)?;
         // Never delivered as done: sources a read-only request kept are changed, or a migration that
@@ -405,17 +421,32 @@ impl Job {
         }
         self.progress_event(h, Some("export"), true, vec![]);
         self.phase(h, earendel_i18n::tr("Progetto: verifico gli artefatti.")).await?;
-        let payload = h.workspace.export_zip()?;
+        let target = self.named_file_delivery(h)?;
+        let (payload, bytes, name, files) = if let Some(path) = target.as_deref() {
+            if !py::list(&h.workspace.list_files()?).iter().any(|row| row["path"] == path) {
+                let mut missing = self.stop_result("missing_static_file");
+                missing["declared_output"] = s(path);
+                return Ok((None, Some(missing)));
+            }
+            let source = py::encode(&h.workspace.read_file(&s(path))?)?;
+            let bytes = earendel_sandbox::offline_html::package(path, source, earendel_sandbox::MAX_ARCHIVE_BYTES)
+                .map_err(|error| JobError::raise("WorkspaceError", error.code()))?;
+            (crate::jobs_py::bytes_value(&bytes), bytes, path.rsplit('/').next().unwrap_or(path), vec![path.to_owned()])
+        } else {
+            let payload = h.workspace.export_zip()?;
+            let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
+            let files = zip_names(&bytes);
+            (payload, bytes, "progetto.zip", files)
+        };
         self.save_memory(h, turn)?;
         if migrating {
             // The promotion (commit_migration, after the upload) checks migration.sql again.
             self.with_state(|st| st.migration_ready = true);
         }
-        let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
         let mut final_ = self.with_state(|st| Value::from_iter([
             ("ok", json!(true)),
             ("payload", payload),
-            ("name", s("progetto.zip")),
+            ("name", s(name)),
             ("sha256", s(&text::sha256_hex(&bytes))),
             ("bytes", json!(bytes.len())),
             ("history", Value::Array(st.history.clone())),
@@ -423,9 +454,9 @@ impl Job {
             ("host_support", st.support.clone()),
             ("launch_observed", json!(false)),
             ("desktop_saved", json!(false)),
-            // What the Artefatti page lists: the ZIP's files and the output file the request names.
-            ("delivered_files", json!(zip_names(&bytes))),
-            ("declared_output", s("")),
+            // The files actually present in this download.
+            ("delivered_files", json!(files)),
+            ("declared_output", s(target.as_deref().unwrap_or(""))),
         ]));
         // The job's own mode, which the chat's text follows: a run-only contract on an empty project
         // made files (run_only()).

@@ -1164,7 +1164,8 @@ impl Job {
             // A data file of a name the host made up (no such file, none named in the request) is not a
             // deliverable to check: collaudo-f72833bb e4 reported «file output.json: no» in a Python
             // project whose request said only «the data saved in a JSON file».
-            let invented = path.as_ref().is_some_and(|p| !paths.contains(p) && *p == format!("output.{format}"));
+            let invented = earendel_core::developer_intent::named_static_output(contract.request().unwrap_or_default()).is_none()
+                && path.as_ref().is_some_and(|p| !paths.contains(p) && *p == format!("output.{format}"));
             if format == "html" || !invented {
                 checks.push(json!({"profile": profile, "path": path}));
             }

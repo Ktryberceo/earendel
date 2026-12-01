@@ -63,6 +63,10 @@ pub(super) fn replay_refusal(kind: &str) -> &'static str {
 pub(super) fn replay_headline(receipt: &Value) -> String {
     if receipt["state"] == "verified_analysis" {
         tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto.").to_string()
+    } else if receipt["delivered"]["output"].as_str().is_some_and(|p| !p.is_empty())
+        && receipt["file"]["content_type"] != "application/zip" {
+        format!("{} {}", earendel_i18n::pick("Puoi scaricare di nuovo", "You can download this file again:"),
+                receipt["file"]["name"].as_str().unwrap_or_default())
     } else if receipt["labelled_verified"] == true {
         tr("Progetto già verificato. Usa Scarica per salvarlo.").to_string()
     } else if receipt["acceptance"]["state"] == "facts" {
@@ -634,7 +638,8 @@ impl<'e> Rt<'e> {
             if let Some(missing) = self.engine_downloads(turn)?.and_then(|d| super::model_missing_text(reason_text, &model, &d)) {
                 text = missing;
             }
-            let published = self.publish_incomplete_sources(lp, turn, workspace, record, identity, reason_text, &text)?;
+            let missing_target = reason_text == "missing_static_file" && py::truthy(&self.get(&result_ref, "declared_output")?);
+            let published = !missing_target && self.publish_incomplete_sources(lp, turn, workspace, record, identity, reason_text, &text)?;
             if published {
                 text = self.incomplete_text(&text)?;
             } else {
@@ -705,8 +710,11 @@ impl<'e> Rt<'e> {
         let mut made: Vec<Value> = Vec::new();
         let mut facts: Vec<String> = Vec::new();
         let mut single: Vec<Value> = Vec::new();
+        let direct = py::truthy(&self.get(&result_ref, "declared_output")?);
         let root = self.attr_or_none(workspace, "root")?;
-        if py::truthy(&root) {
+        if direct {
+            single.push(card.clone());
+        } else if py::truthy(&root) {
             let root = std::path::PathBuf::from(self.str(&root)?);
             let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
             let since = std::time::SystemTime::now() - std::time::Duration::from_secs_f64((monotonic() - started).max(0.0));
@@ -746,7 +754,7 @@ impl<'e> Rt<'e> {
             super::answer::Parts { result, facts: more_facts, details: more_details }
         } else {
             let headline = super::delivery_headline(&s(verification), &concerns, &acceptance)?;
-            let (what, how) = match super::checked_file_directions(&rows, &files, project_dir.is_some()) {
+            let (what, how) = match super::checked_file_directions(&rows, &files, project_dir.is_some() || direct) {
                 Some(directions) => (directions, Vec::new()),
                 None => self.delivery_parts(&contract, desktop_name.as_deref(), &example, project_dir.as_deref(), cargo_run, self.attr_or_none(workspace, "terminal_level")? == "open")?,
             };
@@ -766,7 +774,7 @@ impl<'e> Rt<'e> {
                 acceptance: &acceptance,
                 more_facts,
                 more_details,
-                sources: chips.then_some(&card),
+                sources: (chips && !direct).then_some(&card),
             })
         };
         let remaining = self.publication_remaining(turn)?;
