@@ -357,6 +357,15 @@ impl NativeEnv {
         self.obj(v).ok_or_else(|| attribute_error(&py::type_name(v), what))
     }
 
+    fn object_field(&self, object: &Obj, key: &str, method: &str) -> R<Option<Value>> {
+        match object {
+            Obj::Turn(turn) => Ok(self.turn_get(turn, key)),
+            Obj::Active => Ok(self.0.host.active_get(key).map(|turn| self.turn_ref(&turn))),
+            Obj::Dict(dict) => Ok(lock(dict).get(key).cloned()),
+            other => Err(attribute_error(type_name(other), method)),
+        }
+    }
+
     /// The job behind a turn's `developer_job` (the health payload's progress).
     pub fn job_of(&self, turn: &TurnRef) -> Option<Arc<NativeJob>> {
         match self.obj(&turn.get("developer_job"))?.as_ref() {
@@ -1158,26 +1167,18 @@ impl Env for NativeEnv {
     }
 
     fn get(&self, obj: &Value, key: &Value, _refs: bool) -> R<Value> {
-        let o = self.obj_or(obj, "get")?;
-        let key_text = py::str_of(key);
-        match o.as_ref() {
-            Obj::Turn(t) => Ok(self.turn_get(t, &key_text).unwrap_or(Value::Null)),
-            Obj::Active => Ok(self.0.host.active_get(&key_text).map(|t| self.turn_ref(&t)).unwrap_or(Value::Null)),
-            Obj::Dict(d) => Ok(lock(d).get(&key_text).cloned().unwrap_or(Value::Null)),
-            other => Err(attribute_error(type_name(other), "get")),
-        }
+        let object = self.obj_or(obj, "get")?;
+        Ok(self.object_field(&object, &py::str_of(key), "get")?.unwrap_or(Value::Null))
     }
 
-    fn item(&self, obj: &Value, key: &str, refs: bool) -> R<Value> {
-        let o = self.obj_or(obj, "__getitem__")?;
-        let found = match o.as_ref() {
-            Obj::Turn(t) => self.turn_get(t, key),
-            Obj::Active => self.0.host.active_get(key).map(|t| self.turn_ref(&t)),
-            Obj::Dict(d) => lock(d).get(key).cloned(),
-            other => return Err(attribute_error(type_name(other), "__getitem__")),
-        };
-        let _ = refs;
-        found.ok_or_else(|| RtErr::key(key))
+    fn get_named(&self, obj: &Value, key: &str, _refs: bool) -> R<Value> {
+        let object = self.obj_or(obj, "get")?;
+        Ok(self.object_field(&object, key, "get")?.unwrap_or(Value::Null))
+    }
+
+    fn item(&self, obj: &Value, key: &str, _refs: bool) -> R<Value> {
+        let object = self.obj_or(obj, "__getitem__")?;
+        self.object_field(&object, key, "__getitem__")?.ok_or_else(|| RtErr::key(key))
     }
 
     fn set_item(&self, obj: &Value, key: &str, value: Value) -> R<()> {

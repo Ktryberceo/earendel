@@ -19,6 +19,11 @@ and replay. Replacing them requires typed producer and consumer changes across `
 `task_loop/runtime_env.rs` and the job runtime. The chat/plugin Python and native Swift app are
 outside this boundary.
 
+The native HTTP adapter still encodes its byte payload into a tagged binary value before returning
+to the runtime. Replay and upload read the bytes back to compare hashes; changing that interface
+touches the file-delivery paths. Cancellation and activity state also flow through ordinary turn
+maps and callable overrides; values entering there still need truth checks for their actual type.
+
 ## Local measurements
 
 - Comparison against `92580c7a1`: 252 combinations of ordinary and tagged receipt inputs produced
@@ -43,6 +48,11 @@ outside this boundary.
 - Across 200 local paths (including dangling symlinks, missing entries, malformed names, relative
   paths and doubled slashes), native ancestor, link and existence checks matched the old predicates.
   The admission regression test exercises rejection at the project base, owner, job folder and record.
+- Named runtime lookups pass the Rust field name directly to the production object table.
+  Non-string keys still use the existing conversion. A small harness using the extracted old
+  and new methods with a stub object table compared 220 optional, required and dynamically
+  keyed lookups. Its 10,000 reads of a boolean field named `è` allocated 40,000 bytes before
+  and zero after. The `runtime_objects` integration test also exercises real object references.
 - The complete module still has compatibility calls. Counting the literal prefix `py::` in original
   paths and in the extracted admission file together, `developer_runtime.rs` goes from 282 to 273
   occurrences and the owned runtime from 332 to 310. Counts include helper identifiers and strings.
