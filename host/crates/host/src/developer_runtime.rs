@@ -2565,14 +2565,11 @@ impl<'e> Rt<'e> {
         let produced = produced_media(root, since);
         // Prefer requested filenames over same-format intermediate clips, even when intermediates
         // sort before the final file and would otherwise consume every attachment slot.
-        let words: Vec<_> = request.split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '_' | '-' | '/'))
-            .map(|w| w.trim_end_matches('.').rsplit('/').next().unwrap_or("").to_lowercase()).collect();
-        let named = |path: &std::path::Path| path.file_name().and_then(|n| n.to_str()).is_some_and(|n| words.contains(&n.to_lowercase()));
-        let named_kinds: std::collections::BTreeSet<_> = produced.iter().filter(|(_, path, _)| named(path)).map(|(_, _, kind)| *kind).collect();
+        let preferred = earendel_media::preferred_outputs(request, produced.iter().map(|(relative, _, kind)| (relative.as_str(), *kind)));
         let mut allowed_kinds = std::collections::BTreeMap::new();
-        let wanted = produced.into_iter().filter(|(_, path, kind)| {
+        let wanted = produced.iter().filter(|(relative, _, kind)| {
             let allowed = allowed_kinds.entry(*kind).or_insert_with(|| hands_over(kind, request));
-            *allowed && (!named_kinds.contains(kind) || named(path))
+            *allowed && preferred.contains(relative.as_str())
         });
         for (relative, path, kind) in wanted.take(MEDIA_FILES) {
             let Ok(data) = std::fs::read(&path) else { continue };

@@ -70,6 +70,19 @@ impl Kind {
     }
 }
 
+/// Select the requested filenames among intermediate files of the same kind. If the person
+/// did not name an output for a kind, keep that kind's candidates.
+pub fn preferred_outputs<'a>(request: &str, candidates: impl Iterator<Item = (&'a str, &'static str)>) -> std::collections::BTreeSet<&'a str> {
+    let names: std::collections::BTreeSet<String> = request.split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '_' | '-' | '/'))
+        .filter_map(|word| word.trim_end_matches('.').rsplit('/').next().filter(|n| n.contains('.')).map(str::to_lowercase)).collect();
+    let files: Vec<_> = candidates.map(|(path, kind)| {
+        let named = names.contains(&path.rsplit('/').next().unwrap_or(path).to_lowercase());
+        (path, kind, named)
+    }).collect();
+    let named_kinds: std::collections::BTreeSet<_> = files.iter().filter(|(_, _, named)| *named).map(|(_, kind, _)| *kind).collect();
+    files.into_iter().filter(|(_, kind, named)| *named || !named_kinds.contains(kind)).map(|(path, _, _)| path).collect()
+}
+
 /// Pictures Vision reads text from.
 pub const IMAGE_SUFFIXES: [&str; 9] = [".png", ".jpg", ".jpeg", ".heic", ".tif", ".tiff", ".bmp", ".gif", ".webp"];
 
