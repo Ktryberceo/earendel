@@ -395,25 +395,21 @@
     "type": "function",
     "function": {
       "name": "observe_app",
-      "description": "For a window app: run the built app (after rust_build) on the real screen for some seconds, optionally pressing keys at given times, and get what its window showed over time: the texts it drew and the colored rectangles. Use it to check that what the window shows is right and changes when it should. During observe_app the app CAN capture the real screen (ScreenSampler and capture_screen work); pass screen to fill the display with colors you choose, so you know exactly what it sees.",
+      "description": "Observes a running window in jobs that build a window app.",
       "parameters": {
         "type": "object",
         "properties": {
           "seconds": {
-            "type": "string",
-            "description": "How long to run, 2 to 20 (default 6)."
+            "type": "string"
           },
           "keys": {
-            "type": "string",
-            "description": "Keys to press with the second, e.g. R@3 or Space@2,Enter@4.5 (optional). Names: Up Down Left Right W A S D Space R Escape Enter Tab Backspace 0-9."
+            "type": "string"
           },
           "screen": {
-            "type": "string",
-            "description": "For an app that reads the screen: cover the screen with equal vertical stripes of these flat colors while it runs, so you know what it should see, e.g. FF0000,00FF00,0000FF (optional)."
+            "type": "string"
           },
           "screen_after": {
-            "type": "string",
-            "description": "Change the stripes at a second, e.g. 5:FFFF00,000000 (optional, needs screen)."
+            "type": "string"
           }
         },
         "required": []

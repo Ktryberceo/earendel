@@ -438,6 +438,9 @@ fn catalog_tools(job: &Job, h: &Host<'_>, include_deferred: bool) -> Value {
         (true, false) => dt::tools().clone(),
         (false, _) => dt::no_shell_tools().clone(),
     };
+    if job.inputs.needs_launch() && h.workspace.has("observe_app") {
+        dt::restore_window_observation(&mut tools, h.workspace.terminal() == "open");
+    }
     if !attrs.vision {
         if let Value::Array(list) = &mut tools {
             list.retain(|t| t["function"]["name"] != dt::VIEW_IMAGE);

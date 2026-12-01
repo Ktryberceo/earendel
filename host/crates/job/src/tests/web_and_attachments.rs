@@ -521,3 +521,30 @@ fn capability_lookup_preserves_native_guards_and_never_admits_an_arbitrary_call(
     let total = guarded(&job, &h, "query_table", json!({"path":"build/in/receipts.csv","sql":"SELECT SUM(amount) FROM t"}), 3);
     assert_eq!(total["rows"], json!([["18"]]), "{total}");
 }
+
+#[test]
+fn capability_lookup_preserves_the_full_native_window_schema_for_gui_jobs() {
+    let source: Value = serde_json::from_str(include_str!("../jobs_texts/tools_tools.json")).unwrap();
+    let original = source.as_array().unwrap().iter().find(|t| t["function"]["name"] == "observe_app").unwrap();
+    let ws = MemWs::with(&[]);
+    *ws.observed.lock().unwrap() = Some(json!({"ok":true}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut request = contract("rust");
+    request["needs_launch"] = json!(true);
+    let job = tool_job(request);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    for level in ["strict", "open"] {
+        *ws.level.lock().unwrap() = level.into();
+        let tools = crate::tool_loop::offered_tools(&job, &h);
+        let gui = tools.as_array().unwrap().iter().find(|t| t["function"]["name"] == "observe_app").unwrap();
+        let mut expected = original.clone();
+        if level == "open" {
+            let text = original["function"]["description"].as_str().unwrap();
+            expected["function"]["description"] = json!(crate::developer_tools::OPEN_TOOL_WORDS.iter()
+                .fold(text.to_string(), |s, (from, to)| s.replace(from, to)));
+        }
+        assert_eq!(gui, &expected, "{level}");
+    }
+}

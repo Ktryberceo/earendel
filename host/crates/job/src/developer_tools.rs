@@ -451,6 +451,19 @@ fn discovery_schemas() -> [Value; 2] {
     ]
 }
 
+/// Keep the full schema for jobs whose window the host can actually observe.
+static WINDOW_OBSERVATION: OnceLock<Value> = OnceLock::new();
+
+pub(crate) fn restore_window_observation(table: &mut Value, open: bool) {
+    let Some(tool) = table.as_array_mut().and_then(|list| list.iter_mut().find(|t| t["function"]["name"] == "observe_app")) else { return };
+    let Some(full) = WINDOW_OBSERVATION.get() else { return };
+    *tool = full.clone();
+    if open {
+        let description = tool["function"]["description"].as_str().unwrap_or("");
+        tool["function"]["description"] = json!(OPEN_TOOL_WORDS.iter().fold(description.to_string(), |s, (from, to)| s.replace(from, to)));
+    }
+}
+
 /// The tools added after the port (docs/design/tool-parity.md), each defined once in its own
 /// module, placed after read_file in both tables.
 fn with_shared_tools(mut table: Value) -> Value {
@@ -461,6 +474,17 @@ fn with_shared_tools(mut table: Value) -> Value {
         list.insert(at + 2, query_table_tool());
         let edit = list.iter().position(|t| t["function"]["name"] == "apply_edit").map_or(list.len(), |i| i + 1);
         list.insert(edit, crate::notebook_edit::tool().clone());
+        if let Some(window) = list.iter_mut().find(|t| t["function"]["name"] == "observe_app") {
+            WINDOW_OBSERVATION.get_or_init(|| window.clone());
+            window["function"]["description"] = json!("Observes a running window in jobs that build a window app.");
+            if let Some(properties) = window["function"]["parameters"]["properties"].as_object_mut() {
+                for parameter in properties.values_mut() {
+                    if let Some(fields) = parameter.as_object_mut() {
+                        fields.remove("description");
+                    }
+                }
+            }
+        }
         list.extend(discovery_schemas());
     }
     table
