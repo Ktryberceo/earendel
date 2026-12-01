@@ -56,6 +56,7 @@ fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
         ("Build a single file manager to browse the archive.", vec![], true),
         ("Create one script per input directory.", vec![], true),
         ("Write a single Python file to adapt this project.", vec![("app.py", "# existing")], true),
+        ("Make me a small game I can download as a single file called flight.html and play offline.", vec![], false),
         ("Create a single self-contained HTML page for a chess clock.", vec![], false),
         ("Crea una singola pagina HTML con un calendario.", vec![], false),
         ("Update a single HTML page for a chess clock.", vec![("clock.html", "<html></html>")], true),

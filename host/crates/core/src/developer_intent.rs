@@ -831,27 +831,91 @@ fn backend_requested(intent: &str) -> bool {
     service_target.is_search(intent) || !field.is_search(intent)
 }
 
-/// A creation request that expressly names a single HTML output. The same file in an
-/// example, an input, or a request to hand over an existing file does not create a page.
-pub fn named_single_html_output(request: &str) -> Option<String> {
-    let make = pyre!(concat!(r"^\s*(?:(?:please|per favore)\s+)?(?:create|make|build|write|prepare|generate|",
-        r"crea(?:mi)?|realizza(?:mi)?|prepara(?:mi)?|scrivi(?:mi)?|genera(?:mi)?)\b"), I);
-    if !make.is_search(request) {
-        return None;
+/// The compact static formats that the job can check and hand over individually.
+fn static_extension(path: &str) -> Option<&'static str> {
+    let (_, ext) = path.rsplit_once('.')?;
+    if ext.eq_ignore_ascii_case("htm") {
+        return Some("html");
     }
-    let output = pyre!(concat!(
-        r"(?:^|[.!?;]\s+)(?:(?:please|per favore)\s+)?(?:create|make|write|deliver|return|give me|send me|",
-        r"crea(?:mi)?|scrivi(?:mi)?|consegna(?:mi)?|dammi|inviami)\s+",
-        r"(?:(?:un\s+(?:unico|singolo|solo)\s+file(?:\s+html)?)|(?:(?:a\s+single|one)\s+(?:html\s+)?file))",
-        r#"\s+(?:(?:named|called|chiamato|denominato)\s+)?['"`]?([\w-]+(?:[./][\w-]+)*\.html?)(?=$|\s|['"`,;!?]|\.(?:\s|$))"#
-    ), I);
-    output.search(request)?.group(1).map(str::to_owned)
+    ["html", "csv", "json", "txt", "md"].into_iter().find(|kind| ext.eq_ignore_ascii_case(kind))
 }
 
-/// The explicit deliverable used for workspace selection, behavioural checks and delivery.
-pub fn static_file_format(request: &str) -> Option<&'static str> {
-    let text = normalize_developer_intent(&py::s(request));
-    // A file in the inputs or outputs of a requested CLI is not the program itself.
+/// An explicit final filename in a creation or delivery clause. This is intentionally
+/// conservative: workspace discovery and the actor still handle ambiguous descriptions.
+pub fn named_static_output(request: &str) -> Option<String> {
+    if !request.contains('.') || last_follow(request).is_some() {
+        return None;
+    }
+    // A quoted filename in prose is still a filename. Preserve just those tokens when
+    // normalizing; quoted sentences, literal source, examples and code are data.
+    let data = pyre!(r"<!doctype\s+html\b|<html\b|\b(?:example|esempio|sample input|input data|dati di esempio|source|sorgente)\s*:", I);
+    let prose = data.search(request).map_or(request, |m| &request[..m.start()]);
+    let prose = prose.replace(['“', '”', '«', '»'], "\"");
+    let unquoted = pyre!(r#"(['"`])([\w-]+(?:[./][\w-]+)*\.[\w-]+)\1"#).sub(r"\2", &prose, 0);
+    let text = normalize_developer_intent(&py::s(&unquoted));
+    let program = pyre!(concat!(
+        r"\b(?:create|make|build|write|generate|crea|realizza|scrivi)\s+(?:(?:me|a|an|the|un|una|small|simple|nuovo|piccolo)\s+)*(?:script|program|programma|cli|tool|converter|parser|server|backend)\b|",
+        r"\b(?:app|application|website|editor|sito|applicazione)\s+(?:that|which|che)\s+(?:exports?|saves?|writes?|generates?|esport\w*|gener\w*|salv\w*)\b"
+    ), I);
+    let additional = pyre!(r"\b(?:also|additionally)\s+(?:deliver|give me|provide)(?:\s+me)?\s+(?:an?|another|a separate)\b|\b(?:inoltre|anche)\s+(?:consegna(?:mi)?|dammi)\s+un", I);
+    let project = pyre!(r"\b(?:(?:whole|entire|full)\s+project|all\s+(?:the\s+)?(?:sources|source files)|(?:intero|tutto il)\s+progetto)\b", I);
+    if executable_target(&text) || program.is_search(&text) || additional.is_search(&text) || project.is_search(&text) {
+        return None;
+    }
+
+    // Match immediately before a path. A bare "named" or the fact that a request
+    // mentions an extension does not determine whether it names an input or an output.
+    let clause = pyre!(concat!(
+        r"(?:^|[.!?;]\s+)(?:(?:please|per favore)\s+)?(?:",
+        r"(?:create|make|build|write|prepare|generate|crea(?:mi)?|realizza(?:mi)?|scrivi(?:mi)?|prepara(?:mi)?|genera(?:mi)?)\s+",
+        r"(?:(?:(?:a|an|one|un|una)\s+)?(?:(?:single|self-contained|standalone|downloadable|unico|singolo|solo|unica|singola)\s+)*",
+        r"(?:(?:html|json|csv|text|markdown)\s+)?(?:file|page|pagina)(?:\s+(?:html|json|csv|markdown))?\s+(?:(?:named|called|chiamat[oa]|denominat[oa])\s+)?)?",
+        r"|(?:deliver|return|give me|send me|consegna(?:mi)?|dammi|inviami)\s+(?:(?:a single|one|un unico|un singolo|un solo)\s+)",
+        r"(?:(?:html|json|csv|markdown)\s+)?(?:file|page|pagina)(?:\s+(?:html|json|csv|markdown))?\s+(?:(?:named|called|chiamat[oa]|denominat[oa])\s+)?)$",
+        r"|\b(?:download(?:able)?\s+as|scaric(?:are|abile)\s+come)\s+(?:a single|one|un unico|un singolo|un solo)\s+",
+        r"(?:(?:html|json|csv|markdown)\s+)?file(?:\s+(?:html|json|csv|markdown))?\s+(?:(?:named|called|chiamat[oa]|denominat[oa])\s+)?$",
+        r"|(?:^|[.!?;]\s+)(?:save\s+(?:it\s+)?as|salva(?:lo|la)?\s+come)\s+$"
+    ), I);
+    let create = pyre!(r"(?:^|[.!?;]\s+)(?:(?:please|per favore)\s+)?(?:create|make|build|write|prepare|generate|crea(?:mi)?|realizza(?:mi)?|scrivi(?:mi)?|prepara(?:mi)?|genera(?:mi)?)\b", I);
+    let input = pyre!(r"\b(?:from|using|read|load|open|import|on|da|dal|leggi|carica|importa)\s+(?:(?:the|il|a|un|single|input|source|file|named|called|chiamato)\s+)*$", I);
+    let mut output = None;
+    let mut previous_end = 0;
+    let creating = create.is_search(&text);
+    for file in pyre!(r"[\w-]+(?:[./][\w-]+)*\.[a-z][\w-]*", I).finditer(&text) {
+        let before = &text[previous_end..file.start()];
+        previous_end = file.end();
+        let path = file.as_str();
+        if clause.is_search(before) {
+            if text[file.end()..].starts_with(['/', '\\', '#', '=']) {
+                return None;
+            }
+            let other_deliverable = pyre!(concat!(
+                r"^[,;]?\s+(?:and|or|plus|e|o|oppure)\s+(?:(?:also|a|an|un|una|anche|separate|separato|another|second|secondo|equivalent)\s+)*",
+                r"(?:file|page|pagina|document|documento|image|immagine|chart|report|zip|pdf|mp[34]|wav|png|html|csv|json|markdown|readme)\b"
+            ), I);
+            if other_deliverable.is_search(&text[file.end()..]) || static_extension(path).is_none() || output.is_some_and(|prior| prior != path) {
+                return None;
+            }
+            // An output-adjunct needs something to create. A request to find or send
+            // an existing download can also contain "download as".
+            if !creating && pyre!(r"\b(?:download|scaric|save|salva)\w*", I).is_search(before) {
+                return None;
+            }
+            output = Some(path);
+        } else if !input.is_search(before) {
+            // Another named file with no explicit input role might be another
+            // deliverable or an alternative. Keep the whole project in that case.
+            return None;
+        }
+    }
+    output.map(str::to_owned)
+}
+
+pub fn named_single_html_output(request: &str) -> Option<String> {
+    named_static_output(request).filter(|path| static_extension(path) == Some("html"))
+}
+
+fn executable_target(text: &str) -> bool {
     let executable = pyre!(concat!(
         r"\b(?:script|program(?:ma)?|utility|cli|tool|convertitore|converter|generatore|generator|parser|backend|server)\s+",
         r"(?:in|che|that|which|per|to|for|python|rust|node|genera\w*|reads?|writes?)\b|",
@@ -861,11 +925,23 @@ pub fn static_file_format(request: &str) -> Option<&'static str> {
         r"\b(?:riga\s+di\s+comando|command[\s-]*line|terminale|terminal)\b|",
         r"\b(?:with|using|and|con|e)\s+(?:(?:a|an|un|uno|il|una)\s+)?",
         r"(?:python|node(?:\.js)?|rust|backend|server|react|vue|svelte)\b"), I);
-    if executable.is_search(&text) {
+    executable.is_search(text)
+}
+
+/// The explicit deliverable used for workspace selection, behavioural checks and delivery.
+pub fn static_file_format(request: &str) -> Option<&'static str> {
+    let text = normalize_developer_intent(&py::s(request));
+    // A project keeps its original format on a follow-up; only an explicit current
+    // destination can identify a new single-file handover.
+    let original = before_follow(request);
+    if original != request && executable_target(&text) {
         return None;
     }
-    if named_single_html_output(request).is_some() {
-        return Some("html");
+    if let Some(path) = named_static_output(original) {
+        return static_extension(&path);
+    }
+    if executable_target(&text) {
+        return None;
     }
     // The type of the requested artifact is independent of the verb or its conjugation.
     let artifact = pyre!(concat!(
@@ -1900,5 +1976,54 @@ mod tests {
         fresh["messages"][4]["content"] = json!(new);
         assert!(developer_request(&fresh, true, &routes).unwrap().get("continues").is_none());
         assert!(asks_for_new_program(new) && !asks_for_new_program(current));
+    }
+}
+
+#[test]
+fn explicit_output_clauses_set_the_real_job_format() {
+    for (request,format) in [
+        ("Make me a small 3D flying game I can download as a single file called flight.html and play offline. I want to take off from a seaside runway, steer with the arrow keys and fly through three golden rings. Show my score as I go.", "html"),
+        ("Look in your tool catalog for a way to aggregate a table, then use it on movements.csv in this folder. Create totals.csv, with the columns depot,units, one row per depot in alphabetical order. Sum the signed units only where status is shipped. Use the actual input data.", "csv"),
+    ] {
+        let c = routed_contract(request, &json!({"runtime":"python"}));
+        assert_eq!(c["static_format"], format, "{c}");
+    }
+}
+
+#[test]
+fn explicit_static_destinations_distinguish_the_deliverable_from_other_roles() {
+    for (request,path) in [
+        ("Read the file index.html for reference. Deliver one HTML file `report.html`.", "report.html"),
+        ("Create a single self-contained HTML page named Guide.HTM for a museum.", "Guide.HTM"),
+        ("Crea una mappa che posso scaricare come un unico file chiamato isole.html.", "isole.html"),
+        ("Create a CSV file named out/totals.csv from input.csv.", "out/totals.csv"),
+        ("Generate summary.md using findings.txt.", "summary.md"),
+        ("Create a single HTML file named map.html. Also include a button to zoom.", "map.html"),
+        ("Create report.json. Example: Write dummy.csv.", "report.json"),
+    ] {
+        assert_eq!(named_static_output(request).as_deref(), Some(path), "{request}");
+    }
+    for request in [
+        "Give me the existing file named flight.html.",
+        "Read a single file called flight.html.",
+        "Explain what a CSV file named totals.csv contains.",
+        "Write a Python program that generates a single file called data.csv.",
+        "Build a script. Create totals.csv when it runs.",
+        "Make an app that exports a chart I can download as a single file called chart.html.",
+        "Create totals.csv and errors.csv.", "Create report.csv or report.json.",
+        "Create totals.csv. Also deliver an image.",
+        "Create a CSV file named totals.csv and an MP3.",
+        "Create a standalone HTML file named flight.html and a separate README.",
+        "Create totals.csv. Create report.pdf.",
+        "Create totals.csv and give me the whole project.",
+        "Write a description. The input data: Create sample.csv.",
+        "Write a description. Example: Create sample.csv.",
+        "Write a description. `Create sample.csv`.",
+        "Write a description.\n> Create sample.csv.",
+        "Create a single file styles.html.js.",
+        "Create /tmp/report.csv.", "Create ../report.csv.", "Create report.csv/subdir.",
+        "Create a Python program.\n\nThe person's next request:\nCreate totals.csv.",
+    ] {
+        assert_eq!(named_static_output(request), None, "{request}");
     }
 }
