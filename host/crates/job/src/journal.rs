@@ -434,6 +434,12 @@ impl Journal {
             .collect()
     }
 
+    /// What the host offers the actor at the start of this attempt, even if it never returns.
+    pub(crate) fn actor_request(&self, turn: i64, tools: &Value) {
+        let names: Vec<_> = tools.as_array().into_iter().flatten().filter_map(|tool| tool["function"]["name"].as_str()).collect();
+        self.append("model_request", obj(vec![("turn", json!(turn)), ("role", json!("actor")), ("tools", json!(names))]), false);
+    }
+
     /// One model turn of the job (`role`: actor, review…): the prompt tokens it read, those the
     /// engine reused from its cache (null when it did not say), its output tokens and seconds.
     pub fn model_call(&self, turn: i64, role: &str, metrics: &Value) {

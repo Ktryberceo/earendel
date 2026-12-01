@@ -618,3 +618,39 @@ fn a_misread_page_contract_does_not_hold_the_program_back() {
     assert_eq!(result["ok"], json!(true), "delivered: {} {:?}", result["reason"], result["history"]);
     assert!(result["delivered_files"].to_string().contains("report.py") || result["payload"].is_string() || result["payload"].is_object(), "{result}");
 }
+
+#[test]
+fn actor_records_offered_tool_names_even_when_the_generation_fails() {
+    for (request, expects_tools) in [
+        ("Read the sales data and calculate the margin.", true),
+        ("Create a single HTML file named sizes.html showing the size chart.", false),
+    ] {
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        let chat = Script::new(vec![json!({"raise": "fixture_abort"})]);
+        let h = host(&ws, &cancel, Some(&chat), None, None);
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        c["static_format"] = json!(crate::static_delivery::format(request));
+        let job = tool_job(c);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let root = std::env::temp_dir().join(format!("earendel-tool-offer-{}", crate::journal::new_job_id()));
+        std::fs::create_dir(&root).unwrap();
+        let journal = Arc::new(crate::journal::Journal::start(&root, "offer", json!({}), &Default::default()).unwrap());
+        job.attach_journal(journal.clone());
+
+        let _ = block(job.run_tool_loop(&h));
+        let records = crate::journal::read(journal.path()).unwrap().records;
+        std::fs::remove_dir_all(root).unwrap();
+        let sent = chat.tools.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        let names: Vec<_> = sent[0].as_array().unwrap().iter().map(|tool| tool["function"]["name"].as_str().unwrap()).collect();
+        assert_eq!(!names.is_empty(), expects_tools, "{request}");
+        let offers: Vec<_> = records.iter().filter(|r| r["kind"] == "model_request").collect();
+        assert_eq!(offers.len(), 1, "{request}");
+        assert_eq!(offers[0]["turn"], 1);
+        assert_eq!(offers[0]["role"], "actor");
+        assert_eq!(offers[0]["tools"], json!(names));
+    }
+}

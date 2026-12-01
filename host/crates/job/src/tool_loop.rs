@@ -409,6 +409,7 @@ fn completed_html(reply: &Value) -> Option<&str> {
 struct ActorGenerator<'a> {
     job: &'a Job,
     h: &'a Host<'a>,
+    turn: i64,
     thinks: Value,
     html_path: Option<&'a str>,
 }
@@ -493,7 +494,13 @@ impl Generator for ActorGenerator<'_> {
             // the engine will never announce a tool call during this generation.
             let _writing = self.html_path.map(|path| self.job.begin_in_flight("write_file", &json!({"path": path})));
             match self.h.chat {
-                Some(chat) => chat.call(vec![model, messages, self.tools()], kwargs, scope).await,
+                Some(chat) => {
+                    let tools = self.tools();
+                    if let Some(journal) = self.job.journal() {
+                        journal.actor_request(self.turn, &tools);
+                    }
+                    chat.call(vec![model, messages, tools], kwargs, scope).await
+                }
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
             }
         })
@@ -1000,7 +1007,7 @@ impl Job {
                     {"role":"user","content":json!({"request":self.inputs.field(Field::Request),"filename":path}).to_string()}
                 ]);
             }
-            let generator = ActorGenerator { job: self, h, thinks: thinks.clone(), html_path: recovery.as_deref() };
+            let generator = ActorGenerator { job: self, h, turn, thinks: thinks.clone(), html_path: recovery.as_deref() };
             self.with_state(|st| st.live_active = h.live_sink.is_some());
             let generating = monotonic();
             let host_parts = self.with_state(|st| std::mem::take(&mut st.tl.host_parts));
