@@ -11,7 +11,7 @@ use super::view::{self, Headers};
 use super::{Fail, Res};
 use crate::chat_commands::{self as cc, ChatError};
 use crate::developer_sessions::{self as ds, native::NativeResources, ControlLoop, Controller, SessError};
-use earendel_core::developer_context::pyobj;
+use earendel_job::jobs_py::bytes_value;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -219,14 +219,6 @@ impl Commands for NativeCommands {
 
 fn sess_error(e: Fail) -> SessError {
     SessError::new(e.kind, e.msg)
-}
-
-fn bytes_value(data: &[u8]) -> Value {
-    let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
-    let mut m = Map::new();
-    m.insert(pyobj::PY.into(), json!("bytes"));
-    m.insert("hex".into(), json!(hex));
-    Value::Object(m)
 }
 
 /// The request side of one control route, on a blocking thread.
