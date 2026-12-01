@@ -420,3 +420,29 @@ They do not measure app RSS or end-to-end inference time.
 | Read a named boolean on a runtime object 10,000 times | 40,000 | 0 | 220 native/dynamic access comparisons |
 
 [Runtime value contracts and remaining boundaries](host-runtime-values.md).
+
+### R0–R8 status at the end of the follow-up
+
+Scope frozen for qualification. The second batch on `ai/r6-followup` has common
+base `aad2d3972` with the qualified candidate. Its last production commit is
+`965d2383c`. Further integration and any change to the Mac trial package are
+owned by the central session.
+
+| Milestone | Implementation and outstanding evidence |
+| --- | --- |
+| R0 — finished on main | The historical cleanup is integrated at `104bae492`. |
+| R1 — fixed replies covered, exit open | Ten writes followed by the first over-limit call are exercised for yes and no. All 106 registry rows are classified. Eleven stateful outcomes have field or transition checks and one fallback has no normal producer. The plan's universal per-row retry and byte criteria and its live comparison remain open. |
+| R2 — implemented, integration gate open | One enum names 18 profiles, including the candidate's synthetic media check. Ten public tool names retain their order. The runner, evidence, brief and sandbox dispatch use the typed names. |
+| R3 — ordered contract implemented, full migration open | Runtime and three immutable flags decode at construction. Other fields still read through the ordered wire representation and typed keys. Historical parity uses 130 regenerated contracts and 34 public bench request fixtures; the original wire objects were not archived. |
+| R4 — implemented and locally verified | Zero `self.st()` in the job crate. The nested acquisition diagnostic names both locations, and the complete job library exercises the scoped access. |
+| R5 — open | Explicit py/pyv/pyobj/jp prefixes in the tool loop and its children fell from 751 to 470; runtime 292 to 284; owned plus admission 342 to 321. These lexical counts include test code. Typed object identity, dynamic callback/error and tagged payload handling, especially HTTP uploads/replay, still require coordinated producer-and-consumer changes. |
+| R6 — named extractions finished, literal exit open | Route 28 branch tokens, admission 56 body lines, tool families split. The single remaining job file above 1,500 lines is the 2,370-line reverse-engineering job. The plan explicitly excludes it; it hashes its own source into receipts. The live comparison is pending. |
+| R7 — unused wiring removed, live gate open | Five archived ToolLoop journals have 286 actor and zero reviewer calls. The Plan engine still uses review. The requested before/after delivery-text comparison on live jobs remains with the central session. |
+| R8 — conditional, inactive | No change in this batch needs a facade split. The already-qualified cloud label code stays on its own path. |
+
+Remaining engineering effort is estimated at one to three person-weeks, excluding
+model time. R5's dynamic producers and consumers account for most of the
+uncertainty. The estimate assumes continued support for existing tagged inputs,
+error ordering, and object identity; source counts alone cannot determine it.
+The next integration gate is the full workspace check, affected bench and the
+same-model/slot n1–n8 series after the coordinator reopens integration.
