@@ -16,7 +16,7 @@ projects. Local chat works offline after the model download.
 
 ## Alpha status
 
-The native-app trial used one 64 GB M2 Max. Arc delivered a working Node service, a Rust word counter and editable files. Some changes produced the wrong output. The release notes identify the builds, how people used the results, and the remaining defects. [Alpha trial](docs/releases/0.3.1-alpha.md)
+This is an alpha. It was tried by one person on one 64 GB MacBook Pro M2 Max, with Inkling 2 Mini as the working model. On the build before the shipping one, 25 of 29 automatic acceptance cases passed (files, programs, pictures, sound and video, each opened or run) and jobs took from under 2 to 19 minutes. On the shipping build, a first start from an empty Mac had the chat ready in under 6 minutes. The release notes say what was seen working, the known limits, and what was not tried. [What this alpha is](docs/releases/0.3.1-alpha.md)
 
 ## How a job goes
 
@@ -33,12 +33,12 @@ You look at the result, and if something is off you say so in the same chat and 
 | | |
 |---|---|
 | **Arc** | Choose a local model in Settings › Models. The engine runs Q8_0 weights using llama.cpp. |
-| **Projects** | A project folder holds the files and action journal. Follow-up jobs can change the same project. |
+| **Projects** | A project folder holds the files and action journal. Follow-up jobs can change the same project. The side panel shows the changes, the project's files in an editor where you can edit and save them, the terminal and the jobs at work. |
 | **Documents** | Attach a PDF, spreadsheet or Word file and ask about its contents. |
 | **Voice** | Dictation, reading aloud and spoken conversation run on the Mac. Not tried in the alpha trials. |
 | **Web search** | Arc can query web providers when the Mac has network access. |
-| **Offline libraries** | The local package mirror contains selected packages for Python, Node and Rust. |
-| **Terminal** | Open is the default. Jobs run with your Mac account’s shell environment, tools, network and file permissions. Settings › Security offers Protected and Ask. |
+| **Offline libraries** | A local copy of selected Python, Node and Rust packages, for jobs without a network. It downloads only when you turn on Protected or Ask in Settings › Security (about 0.25 GB to download, 1.2 GB on disk). |
+| **Terminal** | The job's terminal is your Mac's own: Open is the default, and jobs run with your account's shell environment, tools, network and file permissions, installing with `npm install`, `pip install` or `cargo add`. Settings › Security offers Protected and Ask, which fence the terminal. |
 | **Cloud models** | Optional providers have separate authorization and budget settings. |
 
 ## Quick start
@@ -47,16 +47,16 @@ You need a Mac with Apple Silicon and macOS 14 or later.
 
 1. When a binary is available, download the ZIP and compare its SHA-256 with the checksum supplied for that release using `shasum -a 256`. [Releases](../../releases)
 2. Unzip the archive, copy `Earendel.app` to Applications and open it.
-3. On a fresh installation, setup checks the Mac's memory and starts the bundled services. The engine downloads Light first, followed by the working model and the document and image models that fit. Other model levels download on selection. Allow network access and disk space for the first download. The Light weights and prediction head alone total about 8.1 GB.
+3. On a fresh installation, setup checks the Mac's memory and starts the bundled services. The engine downloads Arc Light first (about 8.1 GB); the chat is ready when it is in, and Arc Light answers until the working model arrives. Then come the working model and the document and image models. On the 64 GB test Mac that was 44.6 GB in about 16 minutes, so allow about 48 GB of free disk with the app. Other model levels download when you choose them; voice downloads only when you choose it, and the package copy only at a fenced terminal level.
 4. When the chat is ready, send a question or attach a file. Ask Arc to build a program to start a project.
 
 The default catalog assigns Gemma 4 E4B to Light, Qwen3.8 27B to Medium and Inkling 2 Mini to Heavy. The automatic plan chooses these working models by Mac memory. All use Q8_0 weights.
 
 | Memory | Arc works on (Q8) | Beside it |
 |---|---|---|
-| 16 and 24 GB | Gemma 4 E4B (Light) | nothing |
+| 16 to 24 GB | Gemma 4 E4B (Light) | nothing |
 | 32 GB | Gemma 4 12B | nothing |
-| 48 GB | Gemma 4 12B | Gemma 4 E4B |
+| 36 and 48 GB | Gemma 4 12B | Gemma 4 E4B |
 | 64 GB | Inkling 2 Mini (Heavy) | nothing: one model at a time |
 | 96 GB and more | Inkling 2 Mini (Heavy) | Gemma 4 E4B |
 
