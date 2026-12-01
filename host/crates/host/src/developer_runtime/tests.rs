@@ -1390,6 +1390,34 @@ impl Env for ChatFollowupEnv {
 
 const WINDOW: &str = "0123abcd-0123-4567-89ab-0123456789ab";
 
+#[test]
+fn admission_rejects_symbolic_links_at_project_and_record_boundaries() {
+    let dir = scratch("admission-symlinks");
+    let base = std::fs::canonicalize(&dir).unwrap();
+    let owner_key = pycompat::text::sha256_hex(b"fixture-user");
+    let record_key = format!("{}.json", pycompat::text::sha256_hex(b"message"));
+    let owner = base.join("projects").join(&owner_key[..24]);
+    let records = owner.join(".earendel-jobs");
+    let target = base.join("target");
+    std::fs::create_dir(&target).unwrap();
+    for (link, error) in [
+        (base.join("projects"), "unsafe_project_directory"),
+        (owner.clone(), "unsafe_project_directory"),
+        (records.clone(), "unsafe_job_directory"),
+        (records.join(record_key), "unsafe_job_record"),
+    ] {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let projects = base.join("projects").to_str().unwrap().to_string();
+        let env = ChatFollowupEnv { projects: Some(projects), ..Default::default() };
+        let result = Rt::new(&env).admit(&obj_ref("loop"), &obj_ref("writer"), &json!({"model":"qwen3.6:35b-coding"}),
+            &json!({}), &obj_ref("trace"), &json!({}), &json!({}), &json!(WINDOW), &json!("message"), &Value::Null, &obj_ref("turn"));
+        assert_eq!(result.unwrap_err().message(), error);
+        std::fs::remove_file(link).unwrap();
+    }
+    std::fs::remove_dir_all(base).unwrap();
+}
+
 /// Live final27d (request 62ec03fd, Claude Haiku): «Ok, …» after a plain answer opens like a
 /// project continuation, so `dispatch` claimed the turn with the request's trace, found no project
 /// on the branch and released it as ordinary chat; the release finished the trace (`terminal`

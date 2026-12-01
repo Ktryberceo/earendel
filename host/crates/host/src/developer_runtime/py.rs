@@ -85,20 +85,6 @@ pub fn with_name(path: &str, new: &str) -> R<String> {
     Ok(if parent == "." { new.to_string() } else { join(&parent, new) })
 }
 
-/// `(base, *base.parents)` of a pure path.
-pub fn with_parents(path: &str) -> Vec<String> {
-    let mut out = vec![normalize(path)];
-    loop {
-        let last = out.last().unwrap().clone();
-        let up = parent(&last);
-        if up == last {
-            break;
-        }
-        out.push(up);
-    }
-    out
-}
-
 /// `bool(v)`; host objects (tagged references) are truthy, as every object this module tests is.
 pub fn truthy(v: &Value) -> bool {
     jp::truthy(v)

@@ -40,6 +40,9 @@ outside this boundary.
   stable deduplication gave the same ordered child IDs. An isolated optimized harness took 75.0 ms
   before and 3.4 ms after for ten passes over 1,000 distinct siblings (single local run). Seventy-five
   Stop-report combinations with malformed and tagged sequences also kept the same text.
+- Across 200 local paths (including dangling symlinks, missing entries, malformed names, relative
+  paths and doubled slashes), native ancestor, link and existence checks matched the old predicates.
+  The admission regression test exercises rejection at the project base, owner, job folder and record.
 - The complete module still has compatibility calls. Counting the literal prefix `py::` in original
   paths and in the extracted admission file together, `developer_runtime.rs` goes from 282 to 273
-  occurrences and the owned runtime from 332 to 317. Counts include helper identifiers and strings.
+  occurrences and the owned runtime from 332 to 310. Counts include helper identifiers and strings.

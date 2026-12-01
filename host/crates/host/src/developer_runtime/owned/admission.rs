@@ -9,6 +9,7 @@ use earendel_job::jobs_py as jp;
 use pycompat::json::Dumps;
 use serde_json::{json, Map, Value};
 use std::ops::ControlFlow;
+use std::path::Path;
 
 struct Admission<'a> {
     lp: &'a Value,
@@ -160,11 +161,11 @@ impl<'e> Rt<'e> {
             );
         }
         let record = py::join(&records, &format!("{}.json", py::sha_text(message_id)?));
-        if py::is_symlink(&record) {
+        if Path::new(&record).is_symlink() {
             return Err(RtErr::value("unsafe_job_record"));
         }
         let identity = json!({"request_sha256": py::ditem(contract, Field::RequestSha256.name())?, "model": py::ditem(body, "model")?, "window": window});
-        if py::exists(&record) {
+        if Path::new(&record).exists() {
             return self.replay(lp, writer, body, &record, &identity, auth, message_id, direct, turn);
         }
         let chat = self.load_admission_chat(&request, contract)?;
@@ -201,17 +202,17 @@ impl<'e> Rt<'e> {
 
     fn admission_directories(&self, user_id: &Value) -> R<(String, String)> {
         let base = self.projects_base()?;
-        if py::with_parents(&base).iter().any(|p| py::is_symlink(p)) {
+        if Path::new(&base).ancestors().any(Path::is_symlink) {
             return Err(RtErr::value("unsafe_project_directory"));
         }
         py::mkdir(&base, 0o700, true)?;
         let owner = py::join(&base, &py::sha_text(user_id)?[..24]);
-        if py::is_symlink(&owner) {
+        if Path::new(&owner).is_symlink() {
             return Err(RtErr::value("unsafe_project_directory"));
         }
         py::mkdir(&owner, 0o700, false)?;
         let records = py::join(&owner, ".earendel-jobs");
-        if py::is_symlink(&records) {
+        if Path::new(&records).is_symlink() {
             return Err(RtErr::value("unsafe_job_directory"));
         }
         py::mkdir(&records, 0o700, false)?;
@@ -222,7 +223,7 @@ impl<'e> Rt<'e> {
         // A failed ownership cleanup survives backend restart. Never admit a new analysis
         // merely because its former coroutine/CLI disappeared.
         for stale in py::glob_json(records)? {
-            if py::is_symlink(&stale) {
+            if Path::new(&stale).is_symlink() {
                 return Err(RtErr::value("unsafe_job_record"));
             }
             if py::size(&stale)? > 1024 * 1024 {
