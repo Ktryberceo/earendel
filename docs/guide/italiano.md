@@ -1,0 +1,41 @@
+# Usare Earendel sul Mac
+
+Guida rapida per Earendel 0.3.1-alpha. [Guida estesa in inglese](en.md) · [Note e risultati delle prove](../releases/0.3.1-alpha.md)
+
+## Installazione
+
+Serve un Mac con Apple Silicon e macOS 14 o successivo. Il collaudo dell’alpha è stato effettuato su macOS 27 con un M2 Max da 64 GB. Su questa configurazione il primo avvio ha scaricato 44,6 GB di modelli. Con l’app servono circa 48 GB liberi. Su altri Mac il totale dipende dai modelli scelti.
+
+1. Scarica `Earendel-0.3.1-alpha.zip`. Nella cartella del download esegui `shasum -a 256 Earendel-0.3.1-alpha.zip` e confronta il risultato con il checksum fornito per lo stesso archivio.
+2. Apri lo ZIP, trascina `Earendel.app` in Applicazioni e aprila. Se macOS segnala un problema, conserva il messaggio esatto.
+3. Al primo avvio collega il Mac a internet. Earendel avvia il motore llama.cpp incluso nell’app e scarica Gemma 4 E4B (circa 8,1 GB). Puoi iniziare a scrivere in chat appena è pronto. Seguono il modello di lavoro e quelli per documenti e immagini. Se interrompi il setup, riapri Earendel per riprendere.
+
+## Quale modello usa Arc
+
+In Impostazioni › Modelli puoi vedere i modelli assegnati a Light, Medium e Heavy e scegliere un’alternativa compatibile. Le assegnazioni di catalogo iniziali sono Gemma 4 E4B (Light), Qwen3.8 27B (Medium, circa 29 GB) e Inkling 2 Mini (Heavy, circa 27,8 GB). Il piano automatico per i lavori dipende dalla memoria unificata.
+
+| RAM del Mac | Modello di lavoro | Secondo modello di chat residente |
+|---|---|---|
+| 16–24 GB | Gemma 4 E4B | Nessuno |
+| 32 GB | Gemma 4 12B | Nessuno |
+| 36 e 48 GB | Gemma 4 12B | Gemma 4 E4B |
+| 64 GB | Inkling 2 Mini | Nessuno |
+| Da 96 GB | Inkling 2 Mini | Gemma 4 E4B |
+
+La riga da 64 GB è stata provata sul Mac fisico. Le altre descrivono le scelte calcolate dal motore. I modelli aggiuntivi si scaricano quando li scegli.
+
+## Chat, progetti e file
+
+- Scrivi la richiesta e premi Invio. Per lavorare su un documento trascinalo in chat e specifica il risultato che vuoi ottenere.
+- Per creare un file puoi indicare formato, nome e comportamento atteso. Per un progetto esistente importa la cartella da Impostazioni › Progetti e associala alla chat. Earendel crea una copia di lavoro.
+- Il terminale dei lavori usa per impostazione predefinita la modalità Open, con file, comandi e rete accessibili al tuo account macOS. In Impostazioni › Sicurezza puoi scegliere Protected oppure Ask.
+- Alla consegna Arc mostra i file prodotti e gli esiti dei comandi eseguiti. Scarica il file dalla chat, aprilo e provalo con un esempio di cui conosci il risultato. Puoi chiedere una modifica nella stessa conversazione.
+- Se vuoi recuperare un file già consegnato, usa il pulsante di download del relativo messaggio.
+
+## Privacy e diagnosi
+
+I modelli di chat locali arrivano da Hugging Face, quelli per immagini e documenti dal registro Ollama. L’inferenza locale avviene sul Mac. La ricerca web invia la richiesta al servizio di ricerca. I modelli cloud si abilitano separatamente.
+
+Chat, modelli e copie dei progetti si trovano in `~/Library/Application Support/Earendel`. Il motore sceglie una porta locale libera a partire dalla 11434 e la registra in `engine-port`. Se il setup si ferma, conserva il messaggio mostrato. Nella stessa cartella trovi `engine.log`, `engine/llama-server.log` e `open-webui.log`. Da Impostazioni › Diagnostica puoi esportare il rapporto da allegare alla segnalazione.
+
+Per segnalare un problema indica versione di macOS, RAM, modello scelto, richiesta originale, risultato atteso e risultato ottenuto. Se riguarda un download, specifica anche se il file si apre e cosa accade quando lo usi.

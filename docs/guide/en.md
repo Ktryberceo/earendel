@@ -1,6 +1,6 @@
 # Earendel user guide
 
-For Earendel 0.3.1-alpha. [Italian quick guide](it.md) · [Release notes and trial results](../releases/0.3.1-alpha.md)
+For Earendel 0.3.1-alpha. [Italian quick guide](italiano.md) · [Release notes and trial results](../releases/0.3.1-alpha.md)
 
 Earendel runs an assistant called Arc on your Mac. Use chat to ask questions, read documents,
 build programs or change files in a project. Arc can show the commands it ran and their output.
