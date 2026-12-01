@@ -1,0 +1,5 @@
+formula	arm64 OS	archive sha256	registry URL	files
+openssl@3	sonoma	055bf163fbfd98f5de31c25b1e8cac41129d3cb21581843f7ab30aec0c35bdf7	https://ghcr.io/v2/homebrew/core/openssl/3/blobs/sha256:055bf163fbfd98f5de31c25b1e8cac41129d3cb21581843f7ab30aec0c35bdf7	libcrypto.3.dylib,libssl.3.dylib
+gmp	ventura	98c163edfbe7bdc0c14f88d7d34fa2764ecb9cab9f749600b861012700603260	https://ghcr.io/v2/homebrew/core/gmp/blobs/sha256:98c163edfbe7bdc0c14f88d7d34fa2764ecb9cab9f749600b861012700603260	libgmp.10.dylib
+x264	ventura	65babfc775b28b5d51d5acece8eb62ef377869964f088385cd09668848b63853	https://ghcr.io/v2/homebrew/core/x264/blobs/sha256:65babfc775b28b5d51d5acece8eb62ef377869964f088385cd09668848b63853	libx264.164.dylib
+zeromq	ventura	0f670cd22b752c640a01f1f3353f8cdf7a6bf31beefad511c17baf315ad848f4	https://ghcr.io/v2/homebrew/core/zeromq/blobs/sha256:0f670cd22b752c640a01f1f3353f8cdf7a6bf31beefad511c17baf315ad848f4	libzmq.5.dylib
