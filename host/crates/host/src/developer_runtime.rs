@@ -2206,17 +2206,13 @@ impl<'e> Rt<'e> {
                 if py::truthy(&path) {
                     let text = py::str_of(&path);
                     let mut value = py::loads_file(&py::read_bytes(&text)?)?;
-                    match value.as_object_mut() {
-                        Some(map) if pyobj::kind(&Value::Object(map.clone())).is_none() => {
-                            map.insert("cleanup_unconfirmed".into(), json!(false));
-                        }
-                        _ => {
-                            return Err(RtErr::raise(
-                                "TypeError",
-                                format!("'{}' object does not support item assignment", py::type_name(&value)),
-                            ))
-                        }
+                    if jp::plain_dict(&value).is_none() {
+                        return Err(RtErr::raise(
+                            "TypeError",
+                            format!("'{}' object does not support item assignment", py::type_name(&value)),
+                        ));
                     }
+                    value["cleanup_unconfirmed"] = Value::Bool(false);
                     self.private_write(&py::path_value(&text), &value)?;
                 }
                 let lp = self.get(turn, "rea_loop")?;
@@ -2363,7 +2359,7 @@ impl<'e> Rt<'e> {
         } else {
             json!({})
         };
-        if py::truthy(&progress) {
+        if progress.as_object().is_some_and(|fields| !fields.is_empty()) {
             value.insert("progress".into(), progress);
         }
         let mut support = self.support_receipt(&self.attr_or_none(&job, "support")?)?;
@@ -3166,10 +3162,9 @@ impl<'e> Rt<'e> {
 
     /// `chat_commands.fetch_input(loop, turn, item)`.
     fn fetch_input(&self, lp: &Value, turn: &Value, item: &Value) -> R<Vec<u8>> {
-        if py::dhas(item, "data") {
-            let data = py::ditem(item, "data")?;
+        if let Some(data) = jp::plain_dict(item).and_then(|fields| fields.get("data")) {
             let Some(data) = data.as_str() else {
-                return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'partition'", py::type_name(&data))));
+                return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'partition'", py::type_name(data))));
             };
             let (header, encoded) = data.split_once(',').unwrap_or((data, ""));
             if !header.contains(";base64") {
@@ -3203,12 +3198,11 @@ fn bytes_strip(b: &[u8]) -> &[u8] {
 /// renamed over the target (never through a link).
 pub fn private_write(path: &Value, value: &Value) -> R<()> {
     let raw = py::dumps(value, &Dumps::default().ascii(false).indent(2))?;
-    let raw = py::encode(&json!(raw))?;
     let path = py::path_of(path, "is_symlink")?;
-    if py::is_symlink(&path) {
+    if std::path::Path::new(&path).is_symlink() {
         return Err(RtErr::value("unsafe_job_record"));
     }
-    py::write_private(&path, &raw, &uuid4_hex())
+    py::write_private(&path, raw.as_bytes(), &uuid4_hex())
 }
 
 /// `ancestor_project` with the route memo and the `support_receipt` the module uses.

@@ -93,13 +93,13 @@ impl<'e> Rt<'e> {
     pub fn observe_progress(&self, turn: &Value, value: &Value) -> R<()> {
         let trace = self.trace(turn)?;
         let safe = super::clean_progress(value);
-        if let (Some(trace), Some(map)) = (trace, jp::plain_dict(&safe).filter(|m| !m.is_empty())) {
-            let mut fields = map.clone();
-            let phase = fields.shift_remove("phase").unwrap_or(Value::Null);
-            let mut kwargs = Map::new();
-            kwargs.insert("job_phase".into(), phase);
-            kwargs.extend(fields);
-            self.sync_kw(&trace, Some("emit"), vec![s("step")], kwargs)?;
+        if let (Some(trace), Value::Object(mut fields)) = (trace, safe) {
+            if let Some(phase) = fields.shift_remove("phase") {
+                let mut kwargs = Map::new();
+                kwargs.insert("job_phase".into(), phase);
+                kwargs.extend(fields);
+                self.sync_kw(&trace, Some("emit"), vec![s("step")], kwargs)?;
+            }
         }
         Ok(())
     }
@@ -122,10 +122,12 @@ impl<'e> Rt<'e> {
         if py::is_ref(obj) {
             return self.sync(obj, Some("get"), vec![s(key), default]);
         }
-        if !py::is_dict(obj) {
-            return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'get'", py::type_name(obj))));
+        match py::DictRef::from_value(obj) {
+            Some(py::DictRef::Plain(map)) => Ok(map.get(key).cloned().unwrap_or(default)),
+            // This helper historically used plain-map membership before selecting the default.
+            Some(py::DictRef::Tagged(_)) => Ok(default),
+            None => Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'get'", py::type_name(obj)))),
         }
-        Ok(if py::dhas(obj, key) { py::ditem(obj, key)? } else { default })
     }
 
     /// [`super::stand_in_notice`] for this job: asks the embedded engine (no answer with
