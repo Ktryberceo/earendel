@@ -4,6 +4,13 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Second Rust batch held outside the trial package
+
+- Production tip 965d2383c preserves all 31 strengthened baseline cases and passes 510 job, 138 runtime, three runtime-object and eight table end-to-end tests.
+- R1 has 94 ordered JSON examples, 11 stateful examples and one defensive fallback. The network-denial fixture was corrected against both hosts.
+- A 1 MiB write used 2,124,567 fewer allocated bytes building assistant history and produced identical bytes.
+- [R0–R8 status](refactor/BASELINE.md#r0r8-status-at-the-end-of-the-follow-up). Central session owns reopening integration, full checks, affected bench and live qualification.
+
 ## 2026-12-01 — Private Rust integration on the frozen delivery candidate
 
 - Merged candidate 8f9c89112 and refactor d9cc6b5c3 privately at 2cdd1ac75.

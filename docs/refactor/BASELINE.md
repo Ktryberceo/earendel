@@ -438,7 +438,7 @@ owned by the central session.
 | R5 — open | Explicit py/pyv/pyobj/jp prefixes in the tool loop and its children fell from 751 to 470; runtime 292 to 284; owned plus admission 342 to 321. These lexical counts include test code. Typed object identity, dynamic callback/error and tagged payload handling, especially HTTP uploads/replay, still require coordinated producer-and-consumer changes. |
 | R6 — named extractions finished, literal exit open | Route 28 branch tokens, admission 56 body lines, tool families split. The single remaining job file above 1,500 lines is the 2,370-line reverse-engineering job. The plan explicitly excludes it; it hashes its own source into receipts. The live comparison is pending. |
 | R7 — unused wiring removed, live gate open | Five archived ToolLoop journals have 286 actor and zero reviewer calls. The Plan engine still uses review. The requested before/after delivery-text comparison on live jobs remains with the central session. |
-| R8 — conditional, inactive | No change in this batch needs a facade split. The already-qualified cloud label code stays on its own path. |
+| R8 — conditional, inactive | No change in this batch needs a facade split. The candidate's cloud-label change has separate engine and loader tests. |
 
 Remaining engineering effort is estimated at one to three person-weeks, excluding
 model time. R5's dynamic producers and consumers account for most of the
@@ -446,3 +446,11 @@ uncertainty. The estimate assumes continued support for existing tagged inputs,
 error ordering, and object identity; source counts alone cannot determine it.
 The next integration gate is the full workspace check, affected bench and the
 same-model/slot n1–n8 series after the coordinator reopens integration.
+
+Final deterministic checks on production code `965d2383c` passed: all 510
+active job tests, 138 runtime tests, all three runtime-object integration
+tests and eight table end-to-end cases through the private Rust HTTP helper.
+Two job tests and one runtime test retain their original ignored status.
+The test-only baseline patch, allocator harnesses and logs are preserved locally
+in `output/refactor-private-2026-12-01/`. The tested source makes no package,
+model, dependency or schema changes beyond the private integration described above.
