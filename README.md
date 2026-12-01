@@ -12,7 +12,7 @@
 
 Earendel is a workshop for your Mac. Its assistant, **Arc**, runs open-weight models on the Mac
 itself: it answers in the chat, reads your documents, and builds or changes programs in your
-projects. Local chat works offline after the model download.
+projects. Local chat is meant to work offline after the model download; this alpha was not tried without a network.
 
 ## Alpha status
 
