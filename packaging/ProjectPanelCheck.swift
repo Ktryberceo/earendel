@@ -48,6 +48,7 @@ enum ProjectPanelCheck {
         editorKeys(folder)
         dock(folder)
         limits()
+        panelFloor()
         print("PASS")
     }
 
@@ -1137,6 +1138,73 @@ enum ProjectPanelCheck {
         let width = view.frame.width
         view.removeFromSuperview()
         return width
+    }
+
+    /// Live 2026-12-01: a fresh 910 pt window opened the side panel (Background activity) as a strip
+    /// 67 pt wide that no drag could widen, the saved width being 460. The window is laid out with the
+    /// panel closed, as at launch, then the panel opens: in every window width, with the sessions shown
+    /// and hidden, with and without the bottom section, the panel is at least its minimum and as wide as
+    /// the fit says; a drag of its edge widens it and narrows it down to the minimum, never below.
+    static func panelFloor() {
+        let least = CGFloat(PaneWidths.panelRange.lowerBound)
+        for width in [900.0, 1000.0, 1200.0, 1440.0] {
+            for sessions in [true, false] {
+                for bottom in [false, true] {
+                    let name = "window \(Int(width)), sessions \(sessions ? "shown" : "hidden"), bottom \(bottom ? "shown" : "hidden")"
+                    let suite = "earendel-floor-\(getpid())"
+                    let defaults = UserDefaults(suiteName: suite)!
+                    defer { defaults.removePersistentDomain(forName: suite) }
+                    defaults.set(460.0, forKey: PaneWidths.panelKey)
+                    let root = NSView()
+                    let sidebar = SessionsSidebarView(frame: .zero)
+                    let chat = NSView()
+                    chat.translatesAutoresizingMaskIntoConstraints = false
+                    let host = ChatPanelHost(frame: .zero)
+                    host.show(ChatPanelTabs(open: [.activity], selected: .activity))
+                    let activity = TerminalPageView()
+                    activity.compactInPanel()
+                    activity.show(TerminalState(background: [], jobs: [], agentsKnown: true), trees: [])
+                    let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: chat, right: host, status: StatusBarView(frame: .zero),
+                                                 widths: PaneWidths(defaults: defaults))
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 800), styleMask: [.titled, .resizable, .closable],
+                                          backing: .buffered, defer: false)
+                    WindowChrome.apply(window)
+                    window.minSize = NSSize(width: 760, height: 650)
+                    window.contentView = root
+                    // On screen, as at launch (fully transparent, never key): a window never shown kept
+                    // the panel's width where the real one did not.
+                    window.alphaValue = 0
+                    window.orderFront(nil)
+                    defer { window.orderOut(nil) }
+                    func settle() { window.layoutIfNeeded(); root.layoutSubtreeIfNeeded(); wait(0.1) { false } }
+                    layout.showSidebar(sessions, sidebar, animated: false)
+                    layout.showTerminal(bottom)
+                    layout.showPanel(false)
+                    settle()
+                    // As openPanel does: the section goes in, then the panel opens.
+                    host.place(activity)
+                    layout.showPanel(true)
+                    settle()
+                    let side = sessions ? CGFloat(layout.sidebarWidth.constant) : 0
+                    let wanted = max(least, min(460, CGFloat(width) - side - CGFloat(PaneWidths.chatMin)))
+                    FileHandle.standardError.write(Data("panel floor: \(name): panel \(host.frame.width), chat \(chat.frame.width)\n".utf8))
+                    expect(host.frame.width >= least - 0.5, "\(name): the panel keeps its minimum \(least): \(host.frame.width)")
+                    expect(abs(host.frame.width - wanted) < 0.5, "\(name): the panel is \(wanted) wide: \(host.frame.width)")
+                    expect(abs(host.frame.maxX - root.bounds.width) < 0.5, "\(name): the panel ends at the window's edge: \(host.frame)")
+                    expect(chat.frame.width >= CGFloat(PaneWidths.chatMin) - 0.5, "\(name): the chat keeps its minimum, covered if need be: \(chat.frame.width)")
+                    expect(window.frame.width == CGFloat(width), "\(name): the window keeps its width: \(window.frame.width)")
+                    // Dragged to the window's left edge: as wide as leaves the chat its minimum, never below the minimum.
+                    layout.panelEdge.onDrag?(0)
+                    settle()
+                    let widest = max(least, min(CGFloat(PaneWidths.panelRange.upperBound), CGFloat(width) - side - CGFloat(PaneWidths.chatMin)))
+                    expect(abs(host.frame.width - widest) < 0.5, "\(name): a drag widens the panel to \(widest): \(host.frame.width)")
+                    // Dragged to the window's right edge: the minimum.
+                    layout.panelEdge.onDrag?(CGFloat(width))
+                    settle()
+                    expect(abs(host.frame.width - least) < 0.5, "\(name): a drag narrows the panel to its minimum: \(host.frame.width)")
+                }
+            }
+        }
     }
 
     /// Live on final20: dragging a column edge grew the window to 1646 pt, past the screen, and it

@@ -122,6 +122,14 @@ final class ChatPanelHost: NSView {
         edge.boxType = .separator
         let rule = NSBox()
         rule.boxType = .separator
+        // A separator box takes its direction from its frame. The rule had no height: laid out taller
+        // than wide while the panel was closed, it turned vertical and hugged its 1 pt width at 750,
+        // above the panel's width (495), so the panel opened as a 67-87 pt strip no drag could widen
+        // (live 2026-12-01). It is 1 pt high and never holds the panel's width; the edge the same way.
+        for (box, axis) in [(rule, NSLayoutConstraint.Orientation.horizontal), (edge, .vertical)] {
+            box.setContentHuggingPriority(.init(1), for: axis)
+            box.setContentCompressionResistancePriority(.init(1), for: axis)
+        }
         strip.fitsTitles = true
         strip.minTab = 64
         strip.maxTab = 220
@@ -171,7 +179,7 @@ final class ChatPanelHost: NSView {
             strip.trailingAnchor.constraint(equalTo: buttons.leadingAnchor, constant: -8),
             buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             buttons.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            rule.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: 2),
+            rule.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: 2), rule.heightAnchor.constraint(equalToConstant: 1),
             rule.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1), rule.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.topAnchor.constraint(equalTo: rule.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1), content.trailingAnchor.constraint(equalTo: trailingAnchor),
