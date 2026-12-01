@@ -912,6 +912,12 @@ pub fn named_static_output(request: &str) -> Option<String> {
 }
 
 pub fn named_single_html_output(request: &str) -> Option<String> {
+    // The chat router uses this as evidence that the person wants new work.
+    // Once a job exists, its delivery clause alone can name the output.
+    let creating = pyre!(r"^\s*(?:(?:please|per favore)\s+)?(?:create|make|build|write|prepare|generate|crea(?:mi)?|realizza(?:mi)?|scrivi(?:mi)?|prepara(?:mi)?|genera(?:mi)?)\b", I);
+    if !creating.is_search(request) {
+        return None;
+    }
     named_static_output(request).filter(|path| static_extension(path) == Some("html"))
 }
 

@@ -1408,7 +1408,10 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
             named.push(path);
         }
     }
-    let known = |w: &str| HAND_OVER_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w);
+    // A naming phrase qualifies one actual filename in this chat's receipt.
+    // By itself it cannot identify a file or select the archive.
+    let qualifier = |w: &str| named.len() == 1 && matches!(w, "single" | "named" | "called" | "unico" | "singolo" | "chiamato" | "denominato");
+    let known = |w: &str| HAND_OVER_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w) || qualifier(w);
     if !words.iter().zip(&is_name).all(|(w, named)| *named || known(w)) {
         return None;
     }

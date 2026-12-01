@@ -1532,3 +1532,32 @@ fn named_single_html_deliveries_create_a_browser_file_without_classification() {
     assert_eq!(asked, 0);
     assert_eq!(route.unwrap()["file_format"], "pdf");
 }
+
+#[test]
+fn receiving_one_named_file_uses_its_own_chat_delivery_without_requesting_a_new_job() {
+    for text in ["Give me a single file named flight.html", "Dammi un unico file chiamato flight.html"] {
+        assert!(!asks_to_make(text), "{text} only asks to receive a file");
+        for cards in [false, true] {
+            let mut body = after_delivery(text, &["flight.html", "notes.txt"], true);
+            if cards {
+                body[DELIVERED_KEY]["cards"] = json!([{"id":"previous-assistant-upload","name":"flight.html"}]);
+            }
+            let (route, asked) = routed(&mut body, false, &mut Routes::new());
+            let route = route.unwrap();
+            assert_eq!(route["rescued"], "hand_over", "{route}");
+            assert_eq!(route["route"], "chat");
+            assert_eq!(route["hand_over"]["file"], "flight.html");
+            assert_eq!(route["hand_over"]["original"], cards);
+            assert_eq!(asked, 0);
+        }
+    }
+    for (request, delivered) in [
+        ("Give me a single file named different.html", true),
+        ("Give me a single file named flight.html and change its score", true),
+        ("Give me a single file named flight.html", false),
+    ] {
+        let mut body = after_delivery(request, &["flight.html"], delivered);
+        let (route, _) = routed(&mut body, false, &mut Routes::new());
+        assert_ne!(route.unwrap()["rescued"], "hand_over", "{request}");
+    }
+}
