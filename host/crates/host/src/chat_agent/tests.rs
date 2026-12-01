@@ -1228,6 +1228,11 @@ fn a_request_to_make_a_media_file_is_the_project_job_by_rule() {
     for text in [
         "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.",
         "Make an animated GIF of a bouncing ball.",
+        "Per una presentazione mi servono due allegati da scaricare: un breve video MP4 di due secondi in cui lo sfondo passa dal giallo al viola con un suono, e un file WAV dello stesso suono.",
+        "I need two downloadable attachments: a short WAV recording and an MP4 clip.",
+        "Vorrei due file, un filmato MOV e una traccia WAV.",
+        "Give me two files to download: a blue PNG and a short audio clip.",
+        "I need two attachments: a short summary of the talk and a WAV recording of it.",
         "Create a short WAV sound of a doorbell",
         "Generate an MP4 video of a spinning cube",
         "Draw me a PNG image of a red circle on white",
@@ -1242,6 +1247,10 @@ fn a_request_to_make_a_media_file_is_the_project_job_by_rule() {
         assert_eq!((route["route"].clone(), route["source"].clone()), (json!("develop"), json!("rule")), "{text}: {route}");
     }
     for text in [
+        "Mi servono due allegati: una guida su MP4 e WAV e un preventivo.",
+        "I want two downloadable files: a guide to MP4 and a report about WAV.",
+        "I need two attachments: an MP4 viewer app and a WAV conversion script.",
+        "Come posso creare due allegati: un video MP4 e un WAV?",
         "How do I make a chart in Excel?",
         "Come si fa un grafico a torta?",
         "Make an interactive chart page for my sales",

@@ -1252,10 +1252,15 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
                 let proof = file_proof(host, saved, &contract, headers).await?;
                 let why = proof.as_ref().err().copied();
                 let cards = proof.ok();
-                let text = match &cards {
-                    Some(c) if !c.is_empty() => created_text(&c[0]),
-                    _ => tr(FILE_FAILURE).to_string(),
-                };
+                let request = body.as_ref().map(di::current).unwrap_or_default();
+                let (text, failure) = crate::developer_runtime::answer::in_request_language(&request, || {
+                    let failure = tr(FILE_FAILURE);
+                    let text = match &cards {
+                        Some(c) if !c.is_empty() => created_text(&c[0]),
+                        _ => failure.to_string(),
+                    };
+                    (text, failure)
+                });
                 let published = declare_message(
                     host,
                     &chat_id,
@@ -1267,7 +1272,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
                 .await?;
                 if skill && !published {
                     trace.emit("error", &[("skill_reason", json!("publication_failed"))]);
-                    declare_message(host, &chat_id, &message_id, headers, tr(FILE_FAILURE), Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
+                    declare_message(host, &chat_id, &message_id, headers, failure, Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
                 }
                 let verified = cards.as_ref().is_some_and(|c| !c.is_empty());
                 trace.emit("duplicate", &[]);

@@ -596,6 +596,29 @@ fn test_tools_that_never_lead_to_an_answer_expire_with_what_happened() {
     assert!(saved.contains("2 strumenti") && saved.contains("non aveva ancora scritto"), "{saved}");
 }
 
+#[test]
+fn an_unsaved_file_notice_uses_the_request_language() {
+    for english in [false, true] {
+        let reply = saved_reply(json!({"role": "assistant", "content": "OK", "done": true, "output": []}));
+        let (host, calls, _dir) = fixture(move |call: &Call| {
+            match (call.method.as_str(), call.path.as_str()) {
+                ("GET", "/api/tasks/chat/chat") => ok(200, br#"{"task_ids":[]}"#),
+                ("POST", "/api/chat/completions") => ok(200, br#"{"task_ids":["recovery"]}"#),
+                _ => reply(call),
+            }
+        });
+        let turn = chat_turn("analysis", 5.0, monotonic());
+        turn.add_provider_tasks(["first".to_string()]);
+        turn.update(&[("english", json!(english)), ("file_contract", json!({"operation": "write_file", "suffix": ".txt"}))]);
+        earendel_i18n::in_language(!english, || run(&host, async {
+            recall(host.clone(), json!({"id": "asst", "messages": []}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+        }));
+        assert!(paths(&calls).iter().any(|path| path == "/api/chat/completions"), "one attempt to recover the file");
+        let expected = earendel_i18n::in_language(english, || crate::language::tr(earendel_core::file_contract::FILE_FAILURE));
+        assert_eq!(saved_text(&calls).as_deref(), Some(expected));
+    }
+}
+
 /// A closed reply with its answer is still accepted as before.
 #[test]
 fn test_a_closed_reply_with_text_after_tools_is_the_answer() {

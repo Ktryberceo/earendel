@@ -603,18 +603,30 @@ pub fn asks_for_media_file(request: &str) -> bool {
         return false;
     }
     let rest = &intent[verb.end()..];
-    let head = clause.search(rest).map_or(rest, |cut| &rest[..cut.start()]);
-    if format.search(head).is_some_and(|kind| !interface.is_search(&head[kind.end()..])) {
-        return !conversion.is_search(rest);
+    let is_media_object = |object: &str| {
+        let head = clause.search(object).map_or(object, |cut| &object[..cut.start()]);
+        if format.search(head).is_some_and(|kind| !interface.is_search(&head[kind.end()..])) {
+            return !conversion.is_search(object);
+        }
+        if interface.is_search(head) {
+            return false;
+        }
+        // A media noun is the object of the request, not the subject of an invoice or report.
+        // The output may also be explicit after the subject: "a diagram of the site as a PNG".
+        let output = pyre!(r"\b(?:as|in|come)\s+(?:(?:a|an|un|una)\s+)?$", I);
+        ((verb.as_str().eq_ignore_ascii_case("plot") || noun.is_search(head)) && named_text_kind(request).is_none())
+            || [format, noun].iter().any(|pattern| pattern.finditer(object).iter().any(|kind| output.is_search(&object[..kind.start()])))
+    };
+    // A generic attachment list introduces the objects that follow its delimiter.
+    let attachments = pyre!(concat!(
+        r"^\s*(?:(?:the|some|these|following|two|three|both|i|gli|dei|questi|seguenti|due|tre|\d+)\s+)*",
+        r"(?:downloadable\s+)?(?:attachments?|files?|allegat[oi])",
+        r"(?:\s+(?:to\s+download|da\s+scaricare|scaricabili|separat[ei]|separate))?\s*[:,—–-]\s*"), I);
+    if let Some(list) = attachments.search(rest) {
+        let next_item = pyre!(r"(?:,\s*(?:(?:and|e)\s+)?|\s+(?:and|e)\s+)(?=(?:un[ao]?|a|an|the|il|la)\s)", I);
+        return next_item.split_str(&rest[list.end()..], 0).iter().any(|item| is_media_object(item));
     }
-    if interface.is_search(head) {
-        return false;
-    }
-    // A media noun is the object of the request, not the subject of an invoice or report.
-    // The output may also be explicit after the subject: "a diagram of the site as a PNG".
-    let output = pyre!(r"\b(?:as|in|come)\s+(?:(?:a|an|un|una)\s+)?$", I);
-    ((verb.as_str().eq_ignore_ascii_case("plot") || noun.is_search(head)) && named_text_kind(request).is_none())
-        || [format, noun].iter().any(|pattern| pattern.finditer(rest).iter().any(|kind| output.is_search(&rest[..kind.start()])))
+    is_media_object(rest)
 }
 
 /// A request to make a file only a program can produce: a database (SQLite), an archive (zip, tar), a

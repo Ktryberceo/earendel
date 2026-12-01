@@ -703,16 +703,23 @@ pub async fn finish_file(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, ch
         }
         // Persist the truthful failure too, even if a disconnected client cannot receive
         // events. Keep the proof for a later same-ID revalidation.
-        declare_message(host, chat_id, message_id, headers, tr(FILE_FAILURE), Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
+        declare_message(host, chat_id, message_id, headers, in_turn_language(turn, || tr(FILE_FAILURE)), Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
     }
     turn.update(&[
         ("outcome", json!(if published { "risposta" } else { "fallita" })),
         ("settled", json!(true)),
         ("phase", json!(if published { "risposta" } else { "fallita" })),
-        ("notice", json!(if published { "" } else { tr(FILE_FAILURE) })),
+        ("notice", json!(if published { "" } else { in_turn_language(turn, || tr(FILE_FAILURE)) })),
     ]);
     host.remember(turn);
     Ok(true)
+}
+
+fn in_turn_language<T>(turn: &TurnRef, message: impl FnOnce() -> T) -> T {
+    match turn.get("english").as_bool() {
+        Some(english) => earendel_i18n::in_language(english, message),
+        None => message(),
+    }
 }
 
 fn fallita() -> Value {
@@ -720,7 +727,7 @@ fn fallita() -> Value {
 }
 
 fn decide(turn: &TurnRef, prose: &str, finished: bool, now: f64) -> Value {
-    reasoning::resolution(&lock(&turn.data), prose, finished, now)
+    in_turn_language(turn, || reasoning::resolution(&lock(&turn.data), prose, finished, now))
 }
 
 /// `json.loads(raw)` of a completion answer: a dict's `task_ids`, all non-empty strings.
@@ -833,7 +840,7 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
                             trace.emit("error", &[("skill_reason", json!(why))]);
                         }
                     }
-                    let decided = json!({"outcome": "fallita", "text": tr(FILE_FAILURE), "accept": false, "wait": false, "replaced": true});
+                    let decided = json!({"outcome": "fallita", "text": in_turn_language(&turn, || tr(FILE_FAILURE)), "accept": false, "wait": false, "replaced": true});
                     apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
                     line(step);
                     return Ok(());
