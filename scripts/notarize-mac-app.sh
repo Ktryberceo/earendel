@@ -28,5 +28,5 @@ ditto "$app" "$work/Earendel-${version}/Earendel.app"
 cp packaging/INSTRUCTIONS.txt "$work/Earendel-${version}/"
 ditto -c -k --keepParent "$work/Earendel-${version}" "$work/Earendel-${version}.zip"
 mv "$work/Earendel-${version}.zip" "${dist}/Earendel-${version}.zip"
-shasum -a 256 "${dist}/Earendel-${version}.zip" > "${dist}/Earendel-${version}.zip.sha256"
+(cd "$dist" && shasum -a 256 "Earendel-${version}.zip" > "Earendel-${version}.zip.sha256")
 echo "${dist}/Earendel-${version}.zip"
