@@ -128,33 +128,77 @@ impl Job {
 
     /// The person's messages not yet seen by the model, as their own words in its context.
     pub(super) fn take_corrections(&self) {
-        for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
-            // The person's words may ask for a change: quiet turns count again from there.
-            self.tl(|t| t.quiet_turns = 0);
-            self.host_note(&format!("The person wrote in the chat while you work: «{text}». These are the person's own words: follow them from now on; where they differ from the request, they win."));
-        }
+        self.tl(|state| {
+            for text in std::mem::take(&mut state.corrections) {
+                state.quiet_turns = 0;
+                let note = format!("The person wrote in the chat while you work: «{text}». These are the person's own words: follow them from now on; where they differ from the request, they win.");
+                let exchange = append_host_note(state, &note);
+                state.delivered_corrections.push((exchange, note));
+            }
+        });
     }
 
-    /// A host note rides on the latest tool result, not yet sent to the model. As a user message
-    /// it made Qwen's renderer drop every earlier reasoning block and re-read the whole prompt
-    /// (M1.15); a user message is used only when the last exchange has no tool result.
-    pub fn host_note(&self, t: &str) {
-        self.with_state(|st| {
-            if let Some(last) = st.tl.exchanges.last_mut() {
-                if let Some((full, elided)) = last.last_mut() {
-                    if get(full, "role").as_str() == Some("tool") {
-                        let content = py::str_of(get(full, "content"));
-                        full["content"] = Value::String(format!("{content}\n[host] {t}"));
-                        if let Some(elided) = elided {
-                            let content = py::str_of(get(elided, "content"));
-                            elided["content"] = Value::String(format!("{content}\n[host] {t}"));
-                        }
-                        return;
-                    }
-                }
+    /// Keep a stable prefix when adding notes to the current tool result.
+    pub fn host_note(&self, note: &str) {
+        self.tl(|state| append_host_note(state, note));
+    }
+}
+
+/// A host note rides on the latest tool result. A new user message makes Qwen's renderer
+/// discard earlier reasoning blocks and reread the entire prompt (M1.15).
+fn append_host_note(state: &mut ToolState, note: &str) -> usize {
+    let count = state.exchanges.len();
+    if let Some((full, elided)) = state.exchanges.last_mut().and_then(|last| last.last_mut()) {
+        if get(full, "role").as_str() == Some("tool") {
+            for message in std::iter::once(full).chain(elided.iter_mut()) {
+                let content = py::str_of(get(message, "content"));
+                message["content"] = Value::String(format!("{content}\n[host] {note}"));
             }
-            let message = Value::from_iter([("role", s("user")), ("content", Value::String(format!("[host] {t}")))]);
-            st.tl.exchanges.push(vec![(message, None)]);
-        })
+            return count - 1;
+        }
+    }
+    let message = Value::from_iter([("role", s("user")), ("content", Value::String(format!("[host] {note}")))]);
+    state.exchanges.push(vec![(message, None)]);
+    count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::developer_job::{ClassAttrs, Kind};
+    use crate::developer_jobs::JobsConfig;
+
+    #[test]
+    fn corrections_survive_dropped_exchanges_in_order() {
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), json!({}), json!("model"), Value::Null);
+        job.init_tool_loop(80);
+        job.with_state(|st| {
+            st.tl.cfg.actor_num_ctx = 0;
+            st.tl.cfg.tool_context_bytes = 5000;
+            st.tl.opening = vec![json!({"role":"system","content":"instructions"}), json!({"role":"user","content":"Original request"})];
+        });
+        let first = "Keep the heading indigo";
+        let second = "Use verde for the footer";
+        for (i, correction) in [first, second].iter().enumerate() {
+            if i > 0 {
+                job.add_exchange(vec![(json!({"role":"tool","content":"ok"}), Some(json!({"role":"tool","content":"short"})))]);
+            }
+            job.add_correction(correction);
+            job.take_corrections();
+        }
+        let check = |view: Value| {
+            let text = view.to_string();
+            assert_eq!(text.matches(first).count(), 1);
+            assert_eq!(text.matches(second).count(), 1);
+            assert!(text.find(first) < text.find(second));
+        };
+        check(job.view().unwrap());
+        for i in 0..15 {
+            job.add_exchange(vec![(json!({"role":"tool","content":format!("{i}:{}", "x".repeat(900))}), None)]);
+        }
+        check(job.view().unwrap());
+        job.with_state(|st| assert!(st.tl.dropped >= 2));
+        job.with_state(|st| st.tl.cfg.tool_context_bytes = 120);
+        assert!(job.view().is_err());
     }
 }

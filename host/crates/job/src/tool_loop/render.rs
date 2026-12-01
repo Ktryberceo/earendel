@@ -12,6 +12,10 @@ pub(super) fn render_state(t: &ToolState) -> Vec<Value> {
                 note.push_str(&format!("\nYour current plan (keep it current with update_plan):\n{lines}"));
             }
         }
+        for (_, correction) in t.delivered_corrections.iter().take_while(|(exchange, _)| *exchange < t.dropped) {
+            note.push('\n');
+            note.push_str(correction);
+        }
         view.push(json!({"role": "user", "content": note}));
     }
     for index in t.dropped..t.exchanges.len() {

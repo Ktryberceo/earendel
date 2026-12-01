@@ -45,6 +45,40 @@ class ContextTests(unittest.TestCase):
             budget.fit_messages(messages)
         self.assertEqual(messages, original)
 
+    def test_literal_payloads_are_preserved_across_turns(self):
+        for literal in ('`' + 'PING ' * 1700 + '`', json.dumps({'sequence': 'AB ' * 3000})):
+            messages = [{'role': 'user', 'content': literal},
+                        {'role': 'assistant', 'content': 'Looked at it.'},
+                        {'role': 'user', 'content': literal}]
+            for limit in (27648, 5000):
+                with self.subTest(limit=limit, prefix=literal[:12]):
+                    if limit == 5000:
+                        with self.assertRaises(ValueError):
+                            budget.fit_messages(messages, budget=limit)
+                    else:
+                        self.assertEqual((messages, "ok"), budget.fit_messages(messages, budget=limit))
+
+    def test_assistant_code_and_serialized_data_are_never_shortened(self):
+        for literal in (json.dumps({'name': 'AB ' * 3000}), '`' + 'DATA ' * 1700 + '`',
+                        '```js\n' + 'return data;\n' * 1700 + '```', 'pass\n' * 1700, 'AB ' * 3000):
+            messages = [{'role': 'assistant', 'content': literal}, {'role': 'user', 'content': 'Repeat it.'}]
+            self.assertEqual((messages, "ok"), budget.fit_messages(messages, budget=27648))
+            with self.assertRaises(ValueError):
+                budget.fit_messages(messages, budget=5000)
+
+    def test_chat_filter_passes_literal_json_to_the_served_light_model(self):
+        literal = json.dumps({'sequence': 'AB ' * 3000})
+        body = {'model': 'qwen3.5:9b', 'messages': [
+            {'role': 'user', 'content': literal},
+            {'role': 'assistant', 'content': 'I have the data.'},
+            {'role': 'user', 'content': 'How many entries are in that sequence?'}]}
+        with tempfile.TemporaryDirectory() as isolated:
+            from unittest.mock import patch
+            with patch.dict(os.environ, {'HOME': isolated}):
+                output = asyncio.run(budget.Filter().inlet(body, __metadata__={}))
+        users = [m['content'] for m in output['messages'] if m.get('role') == 'user']
+        self.assertEqual(users[0], literal)
+
     def test_schemas_are_budgeted(self):
         with self.assertRaises(ValueError):
             budget.fit_messages([{'role':'user','content':'Ciao'}], extra_tokens=budget.PROMPT_BUDGET)
