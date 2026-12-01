@@ -17,7 +17,7 @@ impl crate::connector_tool::Connectors for WriteService {
     fn write(&self, _connector: &str, tool: &str, arguments: &Value, chat: &str) -> Value {
         let mut calls = self.calls.lock().unwrap();
         calls.push(format!("{tool} {arguments} {chat}"));
-        if calls.len() == 1 {
+        if !self.allow || calls.len() % 2 == 1 {
             json!({"ok": false, "reason": "confirmation_needed", "pending": "p-1"})
         } else {
             json!({"ok": true, "text": "ENG-9 created"})
@@ -57,10 +57,20 @@ fn connector_write_waits_for_the_persons_yes_and_reports_a_no() {
             assert_eq!(result.to_string(), r#"{"ok":false,"reason":"write_denied","detail":"The person did not allow this change (or did not answer in time). Do not ask again for the same change; say in the summary what was not done."}"#);
         }
         job.with_state(|st| assert!(st.tl.connector_calls.iter().all(|c| c["write"] == json!(true))));
-        // The cap counts every write asked for, whatever the trimmed call history still holds.
-        job.with_state(|st| st.tl.connector_writes = crate::connector_tool::WRITES_PER_JOB);
+        for turn in 2..=10 {
+            let next = block(job.call_tool(&h, "connector_write", &arguments, turn)).unwrap().0.unwrap();
+            assert_eq!(next, result, "write {turn} still goes through the person");
+        }
+        let attempts = service.calls.lock().unwrap().len();
+        assert_eq!(attempts, if allow { 20 } else { 10 });
+        // The quota is independent of the displayed history. Argument errors still take precedence.
         job.with_state(|st| st.tl.connector_calls.clear());
-        let capped = block(job.call_tool(&h, "connector_write", &arguments, 2)).unwrap().0.unwrap();
+        let invalid = json!({"connector":"linear","tool":"test","arguments":"[]"});
+        let failure = block(job.call_tool(&h, "connector_write", &invalid, 11)).unwrap().0.unwrap();
+        assert_eq!(failure.to_string(), r#"{"ok":false,"reason":"arguments_not_an_object"}"#);
+        assert_eq!(job.with_state(|st| st.tl.connector_writes), 10);
+        let capped = block(job.call_tool(&h, "connector_write", &arguments, 12)).unwrap().0.unwrap();
+        assert_eq!(service.calls.lock().unwrap().len(), attempts);
         assert_eq!(capped.to_string(), r#"{"ok":false,"reason":"too_many_writes","detail":"This job already asked for the most writes a job may: finish, and name what is left in the summary."}"#);
     }
     let mut tools = json!([]);

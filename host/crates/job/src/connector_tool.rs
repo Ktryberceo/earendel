@@ -182,6 +182,12 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_connector_returns_the_original_write_refusal() {
+        let reply = Fake(Vec::new()).write("linear", "create_issue", &json!({}), "chat");
+        assert_eq!(reply.to_string(), r#"{"ok":false,"reason":"write_not_allowed"}"#);
+    }
+
+    #[test]
     fn without_a_connected_service_the_job_tools_stay_the_same() {
         let base = json!([{"type": "function", "function": {"name": "read_file"}}]);
         let mut tools = base.clone();
