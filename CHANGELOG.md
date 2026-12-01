@@ -14,7 +14,7 @@
 
 - A nested job-state lock now identifies both callers immediately. Validating long saved conversations no longer copies the message tree.
 - Cloud replies show their answering model and provider above the message. A local fallback keeps its local model label.
-- Asking for a delivered file in the same chat returns its attachment, including in Project mode and after an interrupted edit.
+- The same-chat delivery path can return an existing attachment in Project mode and after an interrupted edit. In the December 1 flight-game trial, “Just give me the file again” returned identical bytes but started a second job. See the [release notes](docs/releases/0.3.1-alpha.md#single-file-game-trial) for the tested revision.
 - Standalone HTML generation shows the output filename while the model writes the page.
 - The Rust job uses one definition for refusals from its image, recording and table readers, and typed reasons for invalid or over-quota questions to the person. Their JSON format is preserved.
 - An active local project can select its assigned model on a single-model Mac. Settings preserves an alternative Heavy assignment across restart.
