@@ -247,3 +247,42 @@ the final series keeps it.
 
 The `webui` removal, added later, takes two more tests with it:
 `requests_are_encoded_as_the_task_loop_encodes_them` and `replies_are_read_sized_chunked_or_until_close`.
+
+## Reader refusals — 2026-12-01
+
+Checked against main at `b80ce6b3f`. The R0 integration is `104bae492`. Of the 23 paths
+deleted under host/crates between `49a7cc812^` and `a9095855e`, 22 are absent. Five of the
+six parity binaries are gone. The sixth, `earendel-sandbox-helper`, was kept explicitly in
+`ac3a72c35`: the Rust integration tests in `ported_check_identity.rs` and `ported_workspace_a.rs`
+invoke it through Cargo. The release script does not copy it. The original R0 measurement above
+describes its own branch. R1's file/run commits `c7c628bc7` and `ee483e314` and the test commit
+`cbbbd9cc5` also reached main.
+
+The worktree changes the refusal **representation** in view_image, read_media and query_table.
+The check conditions, details, retries, counters and success paths are preserved.
+
+| Measurement | Main | Reader change |
+| --- | ---: | ---: |
+| Typed reason rows | 27 | 33 |
+| Refusal sites using a literal in the three readers | 12 | 0 |
+| Definitions of their ordered JSON shape | 3 | 1 |
+| Lines in refusals.rs + tool_loop.rs, including inline tests | 7,614 | 7,585 |
+| Lines including job_tests.rs | 15,944 | 15,924 |
+| Value tokens / fn tokens / pycompat calls in those three files (tools/count.py) | 921 / 632 / 905 | 922 / 633 / 905 |
+
+The reference bytes for one real call per reader were pinned on the old implementation.
+Replacing the 12 typed calls mechanically with their original reason literals and restoring the
+three identical builders reproduces tool_loop.rs byte for byte. The original table's stable names
+and their order remain covered by its golden test.
+
+R1 remains open: tool_loop.rs still has 33 direct string-literal reason pairs (28 distinct strings),
+including job history entries. Propagated errors, conditional reasons and helper calls are outside
+that count. Questions, connectors, plan/finish and the remaining run guards still need review,
+along with tests for repetition bounds and actionable exits. No inference benchmark was run here.
+
+Local evidence on this branch: the three reader tests (CSV card and totals, WAV transcript
+with a local test endpoint, image tool with a test vision provider) and the two refusal tests
+passed before and after. On the changed code, 468 of the 470 tests in
+`cargo test --locked --offline --release -p earendel-job --lib -- --test-threads=1` passed
+with an isolated home and target directory; two were marked ignored in the source. The six cases in `test_bundle_modules` passed.
+The full `scripts/check.sh`, affected benchmark and live chat comparison remain integration gates.

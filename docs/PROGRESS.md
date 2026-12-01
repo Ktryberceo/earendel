@@ -4,6 +4,14 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Rust refusal table, image, recording and table readers
+
+- Verified R0 on main in `104bae492`; the sandbox helper remains in use by two Rust integration suites.
+- Branch `ai/r1-tool-tables`, from `b80ce6b3f`: golden tool replies in `ff7d86ec6`, shared reader refusals in `74b8854cf`.
+- Three JSON builders became one; 12 call sites use the typed table, with 33 reasons up from 27. [Measurements](refactor/BASELINE.md#reader-refusals--2026-12-01).
+- Five targeted Rust tests passed before and after; 468 job library tests passed (2 already marked ignored), as did six Python bundle-inventory tests.
+- Next: full check.sh and the project’s live comparison after the separate app trial, before integration. No release or bench score.
+
 ## 2026-11-29 – 2026-12-01 — First public alpha, 0.3.1-alpha
 
 - Task: make the first public alpha and accept it by use of the real app on the 64 GB M2 Max (Inkling 2 Mini Q8_0 alone at 256K).

@@ -105,7 +105,7 @@ Publishing the repository and the archive is the founder's decision.
 | Acceptance | On `18812dee`: 25 of 29 runner cases passed, the CSV case passed by hand, Excel totals right by hand, the five-slide deck had 8 slides (fixed in `20024a37`, seen once). Stop, quit mid-job, a web-search chat and a change to a delivered Rust project worked by hand. | **done** for this build; the runner did not run on `20024a37` itself. |
 | Jobs and delivery | Python, Rust (Cargo), Node and Flask services, web pages, pictures, sound and video delivered and used. Jobs took from under 2 to 19 minutes on a busy Mac; a plain answer's first word up to 2 minutes. | **in progress**: speed; the run line can omit an argument; Excel amounts in General format. |
 | Workspace | Live line with clock, closed step and reasoning lines, side panel tabs, Files editor with find, go to line, wrap and safe save. | **in progress**: dark-mode find bar and gutter fix not re-checked. |
-| Carried over, not re-checked | Final public history and publication; chat slimming paused; Rust cleanup R1 after R0. Matched multi-model job trials; installing arbitrary requested toolchains. Service start instructions, the weather CLI and the exported planet page. Bilingual Settings, Ask and «Review or undo». Quit was clean on `18812dee` (no process after 20 s) and an occupied chat port was reported on `be6e8952`. | **todo** |
+| Carried over, not re-checked | Final public history and publication; chat slimming paused; Rust cleanup R1 (R0 merged in `104bae492`; reader refusals on `ai/r1-tool-tables`, see [measurements](docs/refactor/BASELINE.md#reader-refusals--2026-12-01)). Matched multi-model job trials; installing arbitrary requested toolchains. Service start instructions, the weather CLI and the exported planet page. Bilingual Settings, Ask and «Review or undo». Quit was clean on `18812dee` (no process after 20 s) and an occupied chat port was reported on `be6e8952`. | **todo** |
 | Not tried | Other catalog models as the working model, other memory sizes, macOS other than 27, the Italian interface, voice, cloud models, restore from backup, resume after an error, jobs at Protected and Ask, a Mac already running Ollama, toolchain download on a clean Mac. | **todo** |
 
 [What this alpha is](docs/releases/0.3.1-alpha.md). The local records are `output/prova-dal-vivo-2026-11-30/RISULTATI.md`
@@ -168,9 +168,10 @@ Next, in this order:
    with its real arguments (never `--help`, never without the argument it needs).
 5. `todo` — Speed of Heavy on small jobs (17 min for a 500-line Rust tool: read the journal turn by turn).
 6. `paused` — Slim chat (2,325 → 917 MB, branch `ai/snellimento-chat`): live checks, then merge.
-7. `todo`, **next, as soon as possible (founder, 2026-11-27)** — Refactoring of the Rust host. R0 (code no shipped
-   binary reaches, −9,441 lines) is done on branch `claude/refactor-tappa-0-fece5d` and not merged; R1 (one table
-   of refusals) is started there. How to resume: [docs/prompts/refactoring-rust.md](docs/prompts/refactoring-rust.md).
+7. `in_progress` — Rust host cleanup. R0 and the first 27 typed R1 reasons are on main (`104bae492`).
+   The image, recording and table readers use the same path refusal on `ai/r1-tool-tables`. Next: integrate after
+   the complete checks and live comparison, then convert remaining refusal families, starting with person questions.
+   [Measurements](docs/refactor/BASELINE.md#reader-refusals--2026-12-01) · [Plan](docs/refactor/PLAN.md).
 8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).
 9. `done on branch claude/livelli-terminale-6290db, to review and merge` (2026-11-27) — Protected, Ask and Open are in the code with tests and in Settings ›
    Security › Arc's terminal. Live on Medium (Gemma 4 26B-A4B Q8), seven unseen requests in Protected: 55

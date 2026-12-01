@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Rust job uses one definition for refusals from its image, recording and table readers. Their JSON format is preserved.
+
 ## 0.3.1-alpha — 2026-12-01
 
 ### First start from an empty Mac (2026-12-01)

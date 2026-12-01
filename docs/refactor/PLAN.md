@@ -71,6 +71,8 @@ finish), one family per commit.
 the table with its bound, and a test per row that the repetition ends; golden test of the bytes of
 every refusal unchanged; job crate tests green; live series not worse.
 
+2026-12-01: R0 and the first R1 slice reached main in `104bae492`. The [reader slice](BASELINE.md#reader-refusals--2026-12-01) records the current counts and integration gates.
+
 Started 2026-11-26: `job/src/refusals.rs` holds 27 reasons (the file tools and the run tools), with
 41 sites converted. `("reason", s(` in `tool_loop.rs` went from 59 to 18 on `7d44c761` (tonight's fixes added one). Left: finish, plan, delegate,
 web, connector, skills and variants, plus the `refuse(...)` helper sites. The bound tests per row
