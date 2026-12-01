@@ -1003,12 +1003,12 @@ struct ActorGenerator<'a> {
     job: &'a Job,
     h: &'a Host<'a>,
     thinks: Value,
-    direct_html: bool,
+    html_path: Option<&'a str>,
 }
 
 impl ActorGenerator<'_> {
     fn tools(&self) -> Value {
-        if self.direct_html {
+        if self.html_path.is_some() {
             return json!([]);
         }
         offered_tools(self.job, self.h)
@@ -1066,14 +1066,14 @@ impl Generator for ActorGenerator<'_> {
                 (st.tl.cfg.clone(), st.tl.act_now)
             };
             // ACTOR_THINK and not self._act_now and thinks
-            let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
+            let think = if !cfg.actor_think || act_now || self.html_path.is_some() { json!(false) } else { self.thinks.clone() };
             // In Automatic the first action, like later work, uses the family's job default.
             // Inkling On leaves effort to the template (high); only the person's choice requests max.
-            let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && !self.direct_html)
+            let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && self.html_path.is_none())
                 .and_then(crate::developer_tools::chosen_thinking);
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
-            if self.direct_html {
+            if self.html_path.is_some() {
                 kwargs.insert("thinking_budget_tokens".into(), json!(0));
             }
             let think = chosen.unwrap_or(think);
@@ -1085,6 +1085,9 @@ impl Generator for ActorGenerator<'_> {
             kwargs.insert("num_ctx".into(), json!(num_ctx));
             kwargs.insert("model_sampling".into(), json!(true));
             kwargs.insert("think_budget".into(), json!(think_bytes));
+            // A standalone page streams as source text. The job already chose its filename;
+            // the engine will never announce a tool call during this generation.
+            let _writing = self.html_path.map(|path| self.job.begin_in_flight("write_file", &json!({"path": path})));
             match self.h.chat {
                 Some(chat) => chat.call(vec![model, messages, self.tools()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
@@ -6504,7 +6507,7 @@ impl Job {
                     {"role":"user","content":json!({"request":self.contract_get("request"),"filename":path}).to_string()}
                 ]);
             }
-            let generator = ActorGenerator { job: self, h, thinks: thinks.clone(), direct_html: recovery.is_some() };
+            let generator = ActorGenerator { job: self, h, thinks: thinks.clone(), html_path: recovery.as_deref() };
             self.st().live_active = h.live_sink.is_some();
             let generating = monotonic();
             let host_parts = std::mem::take(&mut self.st().tl.host_parts);
