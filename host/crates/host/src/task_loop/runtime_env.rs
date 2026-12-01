@@ -604,7 +604,7 @@ impl NativeEnv {
             "commit_migration" => {
                 let job2 = job.clone();
                 let env = self.clone();
-                self.await_job(async move { env.job_future(&job2, |j, h| Box::pin(async move { j.commit_migration(h).await })).await }, scope)
+                self.await_job(async move { env.job_future(&job2, None, |j, h| Box::pin(async move { j.commit_migration(h).await })).await }, scope)
             }
             "add_inputs" => self.with_job_host(job, |h| job.job.add_inputs(h, &args.first().cloned().unwrap_or(Value::Null)).map(|_| Value::Null)).map_err(rt_job),
             "progress_snapshot" => Ok(job.job.progress_snapshot(None)),
@@ -648,10 +648,11 @@ impl NativeEnv {
     }
 
     /// Run `f` with the job's full host (model calls, callbacks) inside the caller's runtime.
-    async fn job_future<T>(&self, job: &Arc<NativeJob>, f: impl for<'h> FnOnce(&'h Job, &'h JobHost<'h>) -> Fut<'h, JR<T>>) -> JR<T> {
+    async fn job_future<T>(&self, job: &Arc<NativeJob>, engine_job_id: Option<&str>, f: impl for<'h> FnOnce(&'h Job, &'h JobHost<'h>) -> Fut<'h, JR<T>>) -> JR<T> {
         let cancel = RunnerCancel(job.workspace.cancel.clone());
         let transport = PortTransport::new(self.0.port);
-        let chat = ChatFn::new(self.0.port);
+        let mut chat = ChatFn::new(self.0.port);
+        chat.engine_job_id = engine_job_id;
         let (cfg, _) = configs(&self.0.host.scripts);
         let generator = earendel_job::jobs_bridge::NativePlan { review: false, cfg: cfg.clone(), port: self.0.port };
         let reviewer = earendel_job::jobs_bridge::NativePlan { review: true, cfg, port: self.0.port };
@@ -699,7 +700,7 @@ impl NativeEnv {
         begin_board(job);
         // The engine may unload Light while the job runs (it serves only the chat), so Heavy gets back
         // the slots Light's memory held; its slots are read again after (final22).
-        let _engine_job = job.job.kind.tool_loop.then(|| {
+        let engine_job = job.job.kind.tool_loop.then(|| {
             let model = job.job.with_state(|st| earendel_job::jobs_py::str_of(&st.model));
             let (engine_job, reply) = EngineJob::open();
             if reply.is_some() {
@@ -712,11 +713,12 @@ impl NativeEnv {
         });
         // A cloud job's hold in today's budget is released when the job ends, however it ended.
         let _hold = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten().map(|root| CloudHold(PathBuf::from(root)));
+        let engine_job_id = engine_job.as_ref().map(|job| job.id.clone());
         let job2 = job.clone();
         let env = self.clone();
         let ran = self.await_job(
             async move {
-                env.job_future(&job2, |j, h| {
+                env.job_future(&job2, engine_job_id.as_deref(), |j, h| {
                     Box::pin(async move {
                         let ran = if j.kind.tool_loop { j.run_tool_loop(h).await } else { j.run_plan(h).await };
                         if let Some(journal) = j.journal() {
@@ -809,7 +811,7 @@ impl NativeEnv {
         let n2 = native.clone();
         let env = self.clone();
         let init = earendel_job::bridge::block_on(async move {
-            env.job_future(&n2, move |j, h| Box::pin(async move { j.init(h, binding).await })).await
+            env.job_future(&n2, None, move |j, h| Box::pin(async move { j.init(h, binding).await })).await
         });
         init.map_err(rt_job)?;
         if native.job.kind.tool_loop {
@@ -1753,13 +1755,12 @@ pub fn engine_owner() -> Option<String> {
     ENGINE_OWNER.get().cloned()
 }
 
-/// Developer jobs this host has open in the engine, by id (`<pid>-<n>`). Each open and close names
+/// Developer jobs this host has open in the engine, by id (`<pid>-<nonce>`). Each open and close names
 /// its job, and the whole list is declared when the host starts and every [`DECLARE_EVERY`]
 /// ([`declare_engine_jobs_in_background`]): the engine keeps a job of any length open and ends the
 /// jobs of a host that crashed (audit 2026-11-29, #7). The lock is held across each call, so a
 /// declaration never misses a job that is opening.
 static ENGINE_JOBS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-static ENGINE_JOB_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How often the host declares its jobs again: an engine that restarted learns them within this.
 const DECLARE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -1802,7 +1803,7 @@ struct EngineJob {
 impl EngineJob {
     /// The job registered and opened in the engine, with the engine's reply (its slots).
     fn open() -> (EngineJob, Option<Vec<u8>>) {
-        let id = format!("{}-{}", std::process::id(), ENGINE_JOB_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
+        let id = format!("{}-{}", std::process::id(), earendel_sandbox::exec::uuid4_hex());
         let mut jobs = engine_jobs();
         jobs.push(id.clone());
         let reply = engine_job("open", &id);

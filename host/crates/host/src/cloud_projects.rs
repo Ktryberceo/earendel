@@ -126,7 +126,7 @@ pub fn engine_hold(request: &Value) -> Result<Value, String> {
     let dir = crate::cloud_gate::support_dir();
     let port = crate::cloud_gate::engine_port_for_jobs().ok_or(tr("il motore dei modelli non risponde"))?;
     let token = crate::cloud_gate::admin_token_for_jobs(&dir).ok_or(tr("manca il permesso del motore dei modelli"))?;
-    // The hold lasts as long as this host has the job open in the engine (its jobs are `<pid>-<n>`
+    // The hold lasts as long as this host has the job open in the engine (its jobs are `<pid>-<nonce>`
     // under its owner name), however long the job sits idle; released when the job ends.
     let mut request = request.clone();
     if let Some(owner) = crate::task_loop::runtime_env::engine_owner() {

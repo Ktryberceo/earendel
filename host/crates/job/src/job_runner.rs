@@ -903,13 +903,15 @@ impl earendel_core::ollama_stream::Sink for StreamSink<'_> {
 /// review v2 `ollama_generate`'s `chat` default. The `port` the Python callers pass
 /// (11434) is replaced by the endpoint's.
 pub struct ChatFn<'a> {
+    /// Lease opened by the native host for this job and closed after its last turn.
+    pub engine_job_id: Option<&'a str>,
     pub port: u16,
     pub observers: Mutex<Option<Observers<'a>>>,
 }
 
 impl<'a> ChatFn<'a> {
     pub fn new(port: u16) -> ChatFn<'a> {
-        ChatFn { port, observers: Mutex::new(None) }
+        ChatFn { port, engine_job_id: None, observers: Mutex::new(None) }
     }
     pub fn attach(&self, observers: Observers<'a>) {
         *self.observers.lock().unwrap_or_else(|e| e.into_inner()) = Some(observers);
@@ -955,7 +957,7 @@ impl Callable for ChatFn<'_> {
             // 2026-11-25: job 16cba03b generated 53 s after the Stop before it saw the cancel).
             let cancelled = on_cancel(observers.map(|o| o.cancel));
             let chat = observers.map(|o| o.job.with_state(|st| st.tl.chat_id.clone()));
-            match crate::ollama::chat_turn_with_budget(&turn, &mut sink, cancelled, budget, chat.as_deref()).await {
+            match crate::ollama::chat_turn_with_budget(&turn, &mut sink, cancelled, budget, chat.as_deref(), self.engine_job_id).await {
                 Ok((reply, metrics)) => Ok(py::tuple(vec![reply, Value::Object(metrics)])),
                 Err(crate::ollama::Raised(raised)) => Err(raised_error(&raised)),
             }

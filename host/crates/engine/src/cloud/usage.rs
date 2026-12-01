@@ -48,7 +48,7 @@ pub struct Hold {
     /// [`Hold::job_of`] lapses instead when that host's job is no longer open.
     pub until: u64,
     /// The host that asked for it: (its owner name, its process id), as it names its open jobs to the
-    /// engine (`<pid>-<n>` under that owner).
+    /// engine (`<pid>-<nonce>` under that owner).
     pub job_of: Option<(String, String)>,
     /// Unix seconds when it was made: a job opens in the engine just after its hold.
     pub made: u64,

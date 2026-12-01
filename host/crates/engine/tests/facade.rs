@@ -350,6 +350,10 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
         ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("senza scelte") => {
             whole_reply(&mut stream, json!({"usage": {"prompt_tokens": 5}}))
         }
+        ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("job owner fixture") => whole_reply(
+            &mut stream,
+            json!({"choices":[{"index":0,"message":{"role":"assistant","content":body["model"]},"finish_reason":"stop"}]}),
+        ),
         ("POST", "/v1/chat/completions") if body["stream"] == false || body["messages"].to_string().contains("2+2") => whole_reply(
             &mut stream,
             json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "4", "reasoning_content": "add"}, "finish_reason": "stop"}],
@@ -3764,6 +3768,45 @@ fn a_level_switch_whose_unload_is_refused_does_not_load_beside_the_model_that_st
     assert!(text.contains("HTTP 500") && text.contains("Riprova"), "what happened and what to do: {text}");
     assert_eq!(calls("/models/load", "qwen3.5-9b"), 0, "Light never loads beside the Heavy that stayed");
     assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.5-9b"), "nor answers through the router");
+}
+
+#[test]
+fn the_registered_job_chooses_light_while_other_chats_keep_their_hold() {
+    let w = world_one(Arc::new(Mutex::new(50.0)), Arc::new(Mutex::new(50.0)));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    host_request(w.port, "POST", "/earendel/job/open", Some(json!({"id":"native-job","owner":"47321"})));
+    host_request(w.port, "POST", "/earendel/job/open", Some(json!({"id":"later-job","owner":"47322"})));
+    let ask = |marker: Value, router: &str, slot: &str| {
+        let mut b = json!({"model":"qwen3.5:9b","stream":false, "options":{"earendel_turn":"owner-test"},"messages":[{"role":"user","content":"job owner fixture"}]});
+        b.as_object_mut().unwrap().extend(marker.as_object().unwrap().clone());
+        let (status, data) = request(w.port, "POST", "/api/chat", Some(b));
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&data));
+        let reply: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(reply["model"], "qwen3.5:9b");
+        let (_, receipt) = request(w.port, "GET", "/earendel/reasoning/applied?turn=owner-test", None);
+        let receipt: Value = serde_json::from_slice(&receipt).unwrap();
+        assert_eq!(receipt["turns"]["owner-test"]["slot"], slot);
+        let upstream = w.seen.lock().unwrap();
+        let body = &upstream.iter().rev().find(|(_,p,_)| p == "/v1/chat/completions").unwrap().2;
+        assert_eq!(body["model"], router);
+        assert!(reply["message"]["content"].as_str().unwrap().contains(router));
+    };
+    ask(json!({}), "qwen3.6-35b-coding", "Arc Heavy");
+    let turn = |model: &str, lease: Option<&str>| {
+        let mut b = json!({"model":model, "stream":false,"messages":[{"role":"user","content":"job owner fixture"}]});
+        if let Some(id) = lease {
+            b["earendel_job"] = json!(true);
+            b["earendel_job_id"] = json!(id);
+        }
+        request(w.port, "POST", "/api/chat", Some(b)).0
+    };
+    assert_eq!(turn("qwen3.5:9b", Some("other-job")), 503, "an unknown job cannot select the slot");
+    assert_eq!(turn("qwen3.5:9b", Some("later-job")), 503, "another job cannot silently answer with Heavy");
+    ask(json!({"earendel_job":true,"earendel_job_id":"native-job"}), "qwen3.5-9b", "Arc Light");
+    assert_eq!(turn("qwen3.6:35b-coding", None), 503, "a concurrent chat cannot take the job's model away");
+    host_request(w.port, "POST", "/earendel/job/close", Some(json!({"id":"native-job","owner":"47321"})));
+    assert_eq!(turn("qwen3.6:35b-coding", Some("native-job")), 503, "a closed job cannot reuse its lease");
+    assert_eq!(turn("qwen3.6:35b-coding", Some("later-job")), 200, "the next job can now switch levels");
 }
 
 /// In «one» an open job holds Light out: a chat on Light during the job goes to the loaded Heavy and

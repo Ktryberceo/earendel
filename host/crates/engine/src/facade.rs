@@ -1332,6 +1332,8 @@ fn wait_for_step_down(inner: &Inner, id: &str) {
 /// model request.
 #[derive(Debug, Clone)]
 struct JobOpen {
+    /// Local actor admitted for this job while it owns the single model slot.
+    actor: Option<String>,
     id: Option<String>,
     owner: Option<String>,
     /// The opening, then its owner's last declaration listing it; without an owner, the last model
@@ -1369,7 +1371,7 @@ fn open_job_ids(inner: &Inner) -> Vec<(String, String)> {
     inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|j| Some((j.owner.clone()?, j.id.clone()?))).collect()
 }
 
-/// A cloud hold bound to a host's job stays while that host has the job open (`<pid>-<n>` ids
+/// A cloud hold bound to a host's job stays while that host has the job open (`<pid>-<nonce>` ids
 /// under its owner name, opened and declared by the host); one whose host is gone is dropped.
 fn prune_cloud_holds(inner: &Inner) {
     let Some(cloud) = &inner.cfg.cloud else { return };
@@ -1434,7 +1436,7 @@ fn job_open(inner: &Inner, id: Option<String>, owner: Option<String>) {
             eprintln!("[earendel-engine] job {} opened again ({} open): counted once", id.as_deref().unwrap_or(""), jobs.len());
             return;
         }
-        jobs.push(JobOpen { id, owner, seen: Instant::now() });
+        jobs.push(JobOpen { id, owner, actor: None, seen: Instant::now() });
         jobs.len()
     };
     if inner.light_held.load(Ordering::SeqCst) {
@@ -2737,14 +2739,36 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     if let (Some(p), false) = (plan(inner), unloading) {
         let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
         let models = router_models(inner).unwrap_or_default();
-        let v = view(inner, &models);
-        // The person's own chat on a level, not a call of the host's own (the classifier, a warm-up:
-        // `options.earendel_internal`) nor a preload: with one model in memory it switches the level.
+        let mut v = view(inner, &models);
         let chosen = inner.cfg.one_model && !empty && !internal_call(&body);
+        // Only the first live host job may lift its own hold to select its actor. A chat,
+        // classifier or later job cannot evict this job's working level between two turns.
+        let lease = body["earendel_job_id"].as_str().filter(|_| chosen && job_request(&body) && r.entry.role.chat());
+        let (registered, owns_hold, active_actor) = if inner.cfg.one_model {
+            let jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let first = jobs.first();
+            let owns = lease.is_some_and(|id| first.is_some_and(|j| j.owner.is_some() && j.id.as_deref() == Some(id)));
+            let registered = lease.is_some_and(|id| jobs.iter().any(|j| j.owner.is_some() && j.id.as_deref() == Some(id)));
+            (registered, owns, first.and_then(|j| j.actor.clone()))
+        } else {
+            (false, false, None)
+        };
+        if lease.is_some() && !registered {
+            return Response::error(503, earendel_i18n::pick("Il motore non riconosce più questo progetto in esecuzione. Riprova tra poco.", "The engine no longer recognizes this running project. Try again shortly."));
+        }
+        if owns_hold {
+            v.light_held = inner.light_held.load(Ordering::SeqCst);
+        }
         let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit_level(&v, &id, chosen, explicit, empty, Instant::now());
         policy_log(inner);
         match decision {
             crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
+                if !owns_hold && active_actor.as_ref().is_some_and(|actor| leave.contains(actor)) {
+                    return Response::error(503, earendel_i18n::pick("Il modello è impegnato in un progetto. Riprova quando il lavoro è terminato.", "The model is working on a project. Try again when that job has finished."));
+                }
+                if registered && by != id && why.is_none() {
+                    return Response::error(503, earendel_i18n::pick("Il modello scelto per questo progetto non è disponibile. Riprova tra poco.", "The selected model is unavailable for this project. Try again shortly."));
+                }
                 // Its window, smaller or back to the planned one, before it loads; never under a loaded model.
                 if v.model(&by).is_some_and(|m| !m.loaded) {
                     apply_window(inner, &by);
@@ -2760,6 +2784,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                         says_it_loads(&v, &by);
                     }
                     Err(why) => return Response::error(503, &why),
+                }
+                if owns_hold {
+                    let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(job) = jobs.first_mut().filter(|j| j.id.as_deref() == lease) {
+                        job.actor = Some(by.clone());
+                    }
                 }
                 if let Some(n) = &why {
                     if n.resident {

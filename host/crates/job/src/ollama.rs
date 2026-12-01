@@ -470,10 +470,10 @@ pub const ENGINE_SILENCE_S: f64 = 600.0;
 impl ChatTurn {
     /// The request body, byte for byte `json.dumps(body, ensure_ascii=False).encode()`.
     pub fn request(&self) -> Vec<u8> {
-        self.request_with_budget(None, None)
+        self.request_with_budget(None, None, None)
     }
 
-    fn request_with_budget(&self, budget: Option<u32>, chat: Option<&str>) -> Vec<u8> {
+    fn request_with_budget(&self, budget: Option<u32>, chat: Option<&str>, job_id: Option<&str>) -> Vec<u8> {
         let mut options = Map::new();
         let context = if py::truthy(&self.num_ctx) {
             self.num_ctx.clone()
@@ -492,6 +492,9 @@ impl ChatTurn {
         body.insert("messages".into(), self.messages.clone());
         body.insert("tools".into(), self.tools.clone());
         body.insert(JOB_MARK.into(), json!(true));
+        if let Some(id) = job_id {
+            body.insert("earendel_job_id".into(), json!(id));
+        }
         if let Some(chat) = chat.filter(|id| !id.is_empty()) {
             body.insert("earendel_job_chat".into(), json!(chat));
         }
@@ -514,13 +517,13 @@ impl ChatTurn {
 /// One streamed `/api/chat` turn; only a complete `done:true` stream counts.
 /// Returns `(reply, metrics)` or the exception chat_turn raises.
 pub async fn chat_turn(t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>) -> Result<(Value, Map<String, Value>), Raised> {
-    chat_turn_with_budget(t, sink, cancel, None, None).await
+    chat_turn_with_budget(t, sink, cancel, None, None, None).await
 }
 
 pub(crate) async fn chat_turn_with_budget(
-    t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>, budget: Option<u32>, chat: Option<&str>,
+    t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>, budget: Option<u32>, chat: Option<&str>, job_id: Option<&str>,
 ) -> Result<(Value, Map<String, Value>), Raised> {
-    let request = t.request_with_budget(budget, chat);
+    let request = t.request_with_budget(budget, chat, job_id);
     let started = Instant::now();
     let mut lines = ChatStream::new(&t.model, t.think_budget, t.max_plan_bytes);
     // A turn offered no tool writes its delivery as text (a direct page, a brief's JSON): only its
@@ -1115,10 +1118,12 @@ mod tests {
     #[test]
     fn a_job_turn_identifies_its_chat_to_the_engine() {
         let turn = turn(1, 1.0);
-        let tagged: Value = serde_json::from_slice(&turn.request_with_budget(None, Some("chat-X"))).unwrap();
+        let tagged: Value = serde_json::from_slice(&turn.request_with_budget(None, Some("chat-X"), Some("native-lease"))).unwrap();
         assert_eq!(tagged["earendel_job_chat"], "chat-X");
+        assert_eq!(tagged["earendel_job_id"], "native-lease");
         let unbound: Value = serde_json::from_slice(&turn.request()).unwrap();
         assert!(unbound.get("earendel_job_chat").is_none());
+        assert!(unbound.get("earendel_job_id").is_none());
     }
 
     #[test]
@@ -1126,12 +1131,14 @@ mod tests {
         use crate::jobs_host::{Callable, Scope};
         crate::bridge::block_on(async {
             let (port, server) = serve(chunked(b"{\"done\":true,\"done_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}\n"), false).await;
-            let chat = crate::job_runner::ChatFn::new(port);
+            let mut chat = crate::job_runner::ChatFn::new(port);
+            chat.engine_job_id = Some("native-lease");
             let options = Map::from_iter([("thinking_budget_tokens".into(), json!(0)), ("think".into(), json!(false))]);
             chat.call(vec![json!("m"),json!([{"role":"user","content":"hello"}]),json!([])], options, Scope::default()).await.unwrap();
             let (request, _) = server.await.unwrap();
             let req = String::from_utf8(request).unwrap();
             let body: Value = serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(body["earendel_job_id"], "native-lease");
             assert_eq!(body["thinking_budget_tokens"], json!(0));
             assert!(body["options"].get("thinking_budget_tokens").is_none());
         });
