@@ -518,10 +518,10 @@ const KEEP: &[(&str, &str)] = &[
     ("job/src/rea_job.rs", "Analisi statica: "),
     // English with «per»/«con»: what the job's model reads.
     ("job/src/developer_builder.rs", "Build them at the same time:"),
-    ("job/src/tool_loop.rs", "{which}: not in its official registry"),
-    ("job/src/tool_loop.rs", "Install libraries with the install_package tool"),
-    ("job/src/tool_loop.rs", "{head}; read_file shows it as text"),
-    ("job/src/tool_loop.rs", ", one list per Python"),
+    ("job/src/tool_loop/tool_policy.rs", "{which}: not in its official registry"),
+    ("job/src/tool_loop/commands.rs", "Install libraries with the install_package tool"),
+    ("job/src/tool_loop/inputs.rs", "{head}; read_file shows it as text"),
+    ("job/src/tool_loop/tool_policy.rs", ", one list per Python"),
     // Words matched in a check's or the person's own sentence (Italian and English alike).
     ("job/src/tool_loop.rs", "(?i)\\bcon\\s+"),
     // The routine's mark is the same in both languages: «(Routine «name» …)».
@@ -598,7 +598,6 @@ const KEEP: &[(&str, &str)] = &[
     ("engine/src/facade.rs", " non raggiungibile ("),
     ("host/src/at_references.rs", "checked non-empty"),
     // The English preposition in an internal English package instruction.
-    ("job/src/tool_loop.rs", ", one list per Python"),
     // handle.rs: the job phase's Italian names, matched to their English beside them (`if en`).
     ("host/src/task_loop/handle.rs", "Progetto: preparo gli strumenti"),
     ("host/src/task_loop/handle.rs", "Progetto: genero le modifiche"),
