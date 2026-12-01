@@ -12,8 +12,8 @@
   Light) and says so in its first line. It failed in 4.8 s before.
 - A job that fails because its model is not on the Mac yet says so, with the download's state, instead of advising
   another model.
-- The job's saved message names the stand-in model that ran it. In the trial on 20024a37 the label above the answer
-  still named Arc Heavy.
+- The job's message names the stand-in model that runs it. In the trial on 20024a37 the label above the answer still
+  named Arc Heavy.
 - The setup's step lines follow the app's language in the window and in part of the log; some log lines are still
   Italian in an English install.
 - Settings › Models' swap line and the sidebar's open and closed states follow the app's language.
@@ -46,6 +46,9 @@
 - The live line, the step lines and the page's own words follow the language of the request.
 - No stray text caret above the live line. The window title follows the shown chat, and a new chat's header gets the
   job's title.
+- The model's routing call uses a short prompt with a fixed answer format, which the engine keeps cached.
+- Labels in the native windows read right in both languages, such as the undo and redo messages and the counts of
+  copied and excluded files.
 
 ### Files made in the chat (2026-11-30)
 - A `---`, `***` or `___` line in a document is a rule; a new page or slide comes only from a `[pagebreak]` line. A
