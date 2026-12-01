@@ -188,8 +188,8 @@ fn a_read_only_request_on_the_tool_loop_keeps_every_source() {
     let seen = script.seen.lock().unwrap();
     assert!(seen[0].to_string().contains("<source_readonly>"), "the model is told");
     let refused = tool_results(&seen[1]).last().unwrap().clone();
-    assert_eq!(refused["reason"], json!("source_preservation_required"), "{refused}");
-    assert!(py::str_or_empty(&refused["detail"]).contains("unchanged"), "{refused}");
+    assert_eq!(refused.to_string(),
+        r#"{"ok":false,"reason":"source_preservation_required","detail":"The request keeps every source of the project unchanged, byte for byte: write_file, apply_edit, notebook_edit, delete_file and delegate are not used, and a command that changes a source is named at finish. Read the files, run checks and commands, and report what you found in finish's summary."}"#);
     assert!(ws.runs.lock().unwrap().iter().any(|(profile, _)| profile == "python_check"), "the checks ran");
     assert_eq!(result["acceptance"]["state"], json!("facts"), "what ran, not «no change»: {}", result["acceptance"]);
     drop(seen);
@@ -209,9 +209,8 @@ fn a_read_only_request_on_the_tool_loop_keeps_every_source() {
     let result = block(job.run_tool_loop(&h)).unwrap();
     let seen = script.seen.lock().unwrap();
     let named = tool_results(&seen[1]).last().unwrap().clone();
-    assert_eq!(named["reason"], json!("source_preservation_required"), "{named}");
-    let detail = py::str_or_empty(&named["detail"]);
-    assert!(detail.contains("pkg/m007.py") && detail.contains("notes.py"), "{named}");
+    assert_eq!(named.to_string(),
+        r#"{"ok":false,"reason":"source_preservation_required","files":["notes.py","pkg/m007.py"],"detail":"The request keeps every source unchanged, byte for byte, and a command changed: notes.py, pkg/m007.py. Put each back as it was (for example run_command git checkout -- <file> in a git project, or undo what the command did; remove a file it added), then call finish again."}"#);
     assert_eq!(result["ok"], json!(false), "{result}");
     assert_eq!(result["reason"], json!("source_preservation_required"), "{result}");
 }
