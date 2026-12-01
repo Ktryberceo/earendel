@@ -189,6 +189,16 @@ impl<'e> Rt<'e> {
         Ok(json!(model))
     }
 
+    /// The model the job's answer is labelled with: the stand-in that runs it while the chat's model
+    /// downloads (first start 2026-12-01: Arc Light wrote it, the label said «Arc Heavy · Inkling 2 Mini
+    /// Q8»), else the request's.
+    pub(super) fn answering_model(&self, turn: &Value, body: &Value) -> R<Value> {
+        if self.get(turn, "developer_stand_in")?.is_string() {
+            return self.get(turn, "developer_job_model");
+        }
+        py::ditem(body, "model")
+    }
+
     /// The embedded engine's `GET /earendel/downloads` for this turn: the turn's own reading when it
     /// has one (`engine_downloads`), else the engine's (none with Ollama, nor during check.sh,
     /// `EARENDEL_AGENT_OFF=1`, so tests reach no live engine).
@@ -1386,7 +1396,7 @@ impl<'e> Rt<'e> {
             messages.insert(
                 message_key.clone(),
                 json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
-                       "model": py::ditem(body, "model")?, "content": tr("Preparo il progetto locale."), "done": false}),
+                       "model": self.answering_model(turn, body)?, "content": tr("Preparo il progetto locale."), "done": false}),
             );
             saved["history"].as_object_mut().unwrap().insert("currentId".into(), message_id.clone());
         }

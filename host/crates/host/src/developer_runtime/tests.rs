@@ -906,6 +906,13 @@ fn a_project_job_sent_while_its_model_downloads_runs_on_the_stand_in_and_says_so
     assert_eq!(model, "qwen3.5:9b");
     assert_eq!(note, "Arc Heavy si sta ancora scaricando (42 %): per ora lavoro con Arc Light.");
     assert_eq!(delivered, "\n\n_Arc Heavy si stava ancora scaricando: questo progetto l'ha fatto Arc Light._");
+    // The answer's label names the model that writes it (defect 4), the request's otherwise.
+    let env = ChatFollowupEnv::default();
+    env.turn.borrow_mut().insert("engine_downloads".into(), rows("queued", None, false));
+    let rt = Rt::new(&env);
+    assert_eq!(rt.answering_model(&obj_ref("turn"), &body).unwrap(), "qwen3.6:35b-coding", "not decided yet: the request's");
+    rt.cloud_job_model(&obj_ref("turn"), &body, &root).unwrap();
+    assert_eq!(rt.answering_model(&obj_ref("turn"), &body).unwrap(), "qwen3.5:9b", "the label names Arc Light");
     let (model, note, _) = decide(rows("loaded", Some(100.0), true), true);
     assert_eq!((model, note), (json!("qwen3.6:35b-coding"), Value::Null), "Heavy on disk runs its own job");
 
