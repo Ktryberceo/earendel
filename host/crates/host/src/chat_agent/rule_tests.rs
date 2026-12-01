@@ -1450,6 +1450,8 @@ fn a_request_for_the_delivered_file_is_handed_over_by_rule_and_its_neighbours_st
         ("give me the file", SEVERAL, true, "zip"),
         ("dammi il file da scaricare", SEVERAL, true, "zip"),
         ("Send me the project", SEVERAL, true, "zip"),
+        ("dammi solo index.html", SEVERAL, true, "file:index.html"),
+        ("send me OrbitControls.js", SEVERAL, true, "file:vendor/three-r128/OrbitControls.js"),
         // Neighbours: a file to make, a change, a question, a refusal, work on the file.
         ("make me a PDF of it", ONE, true, "file no job"),
         ("fammi un pdf del gioco", ONE, true, "file no job"),
