@@ -280,12 +280,12 @@ impl Reason {
     }
 
     pub(crate) fn with_detail(self, detail: &str) -> Value {
-        serde_json::json!({"ok": false, "reason": self.as_str(), "detail": detail})
+        self.with_fields([("detail", Value::from(detail))])
     }
 
     /// A reader's refusal, in the field order consumed by the model.
     pub(crate) fn at_path(self, path: &str, detail: &str) -> Value {
-        serde_json::json!({"ok": false, "reason": self.as_str(), "path": path, "detail": detail})
+        self.with_fields([("path", Value::from(path)), ("detail", Value::from(detail))])
     }
 
     /// The reason as the JSON string a tool result carries.
