@@ -174,7 +174,7 @@ impl Job {
     /// there, so the model does not write a file that would be refused (audit 2026-11-29).
     pub fn refuse_rewrite_early(&self, h: &Host<'_>, name: &str, path: &str) -> bool {
         let Some(turn) = self.with_state(|st| st.tl.own_turn) else { return false };
-        // The live line says which file the model is writing now («Writing md2html.py…»), not «Thinking…»;
+        // The engine has identified the intended file while generating the tool arguments;
         // a call named without a file (ask_person, finish) is not said before it runs.
         if !path.is_empty() {
             let subject = in_flight_subject(name, &json!({"path": path}));

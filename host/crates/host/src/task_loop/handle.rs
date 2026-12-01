@@ -145,6 +145,7 @@ pub fn status_line(live: &Value) -> String {
     let job_phase = match get(progress, "phase").as_str() {
         Some("preparing") => Some("Progetto: preparo gli strumenti"),
         Some("generation") => Some("Progetto: genero le modifiche"),
+        Some("generating_content") => Some("Genero il contenuto…"),
         Some("check") => Some("Progetto: eseguo build e test"),
         Some("review") => Some("Progetto: eseguo la review statica"),
         Some("export") => Some("Progetto: verifico gli artefatti"),
@@ -157,6 +158,7 @@ pub fn status_line(live: &Value) -> String {
             match phase_text {
                 "Progetto: preparo gli strumenti" => "Project: preparing the tools",
                 "Progetto: genero le modifiche" => "Project: generating the changes",
+                "Genero il contenuto…" => "Generating content…",
                 "Progetto: eseguo build e test" => "Project: running build and tests",
                 "Progetto: eseguo la review statica" => "Project: running the static review",
                 "Progetto: verifico gli artefatti" => "Project: checking the artifacts",
@@ -202,7 +204,7 @@ pub fn status_line(live: &Value) -> String {
                 detail.push(format!("{} {grouped} B", say("Dati ricevuti", "Data received")));
             }
         }
-        if matches!(job_phase, Some("Progetto: genero le modifiche" | "Progetto: eseguo la review statica")) && !get(live, "tool").is_object() {
+        if matches!(job_phase, Some("Progetto: genero le modifiche" | "Genero il contenuto…" | "Progetto: eseguo la review statica")) && !get(live, "tool").is_object() {
             let raw = progress.get("last_fragment_age_ms");
             if raw.is_some_and(Value::is_null) {
                 detail.push(say("Attendo i primi dati dal modello", "Waiting for the model’s first data").into());
@@ -281,6 +283,7 @@ pub fn now_text(live: &Value) -> String {
             Some("brief") => say("Preparo il piano…", "Writing the plan…"),
             Some("checking_brief") => say("Confronto il piano con la richiesta…", "Comparing the plan with the request…"),
             Some("first_action") => say("Preparo il primo passo…", "Preparing the first step…"),
+            Some("generating_content") => say("Genero il contenuto…", "Generating content…"),
             Some("check") => say("Eseguo build e test…", "Running the build and tests…"),
             Some("review") => say("Rivedo le modifiche…", "Reviewing the changes…"),
             Some("export") => say("Controllo i file prodotti…", "Checking the files it made…"),
@@ -311,7 +314,12 @@ pub fn tool_text(tool: &Value, en: bool) -> Option<String> {
     let say = |italian: &str, english: &str| if en { english.to_string() } else { italian.to_string() };
     // Each text is said in both languages where it is written (`say(italian, english)`).
     let with = |phrase: String, alone: String| if subject.is_empty() { alone } else { format!("{phrase} {subject}") };
-    let what = if get(tool, "waiting") == &json!(true) {
+    let what = if get(tool, "preparing").as_bool() == Some(true) {
+        match name {
+            "write_file" | "apply_edit" | "notebook_edit" => with(say("Preparo il contenuto di", "Preparing content for"), say("Preparo il contenuto", "Preparing content")),
+            _ => say("Preparo la prossima azione", "Preparing the next action"),
+        }
+    } else if get(tool, "waiting") == &json!(true) {
         with(say("Attendo la tua conferma per", "Waiting for your approval of"), say("Attendo la tua conferma", "Waiting for your approval"))
     } else {
         match name {

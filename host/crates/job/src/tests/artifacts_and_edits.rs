@@ -149,7 +149,10 @@ fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     impl Callable for Observe<'_> {
         fn identity(&self) -> u64 { self.actor.identity() }
         fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
-            self.turns.lock().unwrap().push(self.job.tool_in_flight(monotonic()));
+            self.turns.lock().unwrap().push(json!({
+                "tool": self.job.tool_in_flight(monotonic()),
+                "phase": self.job.progress_snapshot(None)["phase"],
+            }));
             self.actor.call(args, kwargs, scope)
         }
         fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
@@ -162,9 +165,10 @@ fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     job.init_tool_loop(2);
     block(job.run_tool_loop(&h)).unwrap();
     let observed = observer.turns.lock().unwrap();
-    assert_eq!(observed[0]["name"], json!("write_file"));
-    assert_eq!(observed[0]["subject"], json!("clock.html"));
-    assert!(observed[1].is_null(), "the next turn chooses its own tools");
+    assert!(observed[0]["tool"].is_null(), "no write has been called while generating HTML: {}", observed[0]);
+    assert_eq!(observed[0]["phase"], "generating_content");
+    assert!(observed[1]["tool"].is_null(), "the next turn chooses its own tools");
+    assert_ne!(observed[1]["phase"], "generating_content");
     assert!(job.tool_in_flight(monotonic()).is_null());
     assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
     assert_eq!(actor.options.lock().unwrap()[0]["think"], json!(false));
@@ -673,11 +677,9 @@ fn a_rewrite_the_rule_refuses_is_refused_before_its_content() {
     assert!(!job.refuse_rewrite_early(&h, "apply_edit", "app.js") && !job.refuse_rewrite_early(&h, "write_file", "new.js"));
 }
 
-/// Acceptance 2026-11-30: for three minutes the model generated a long write_file and the live line said
-/// «Thinking…». Once the engine names the call (`earendel_call`: its tool and file), the call is in flight
-/// with that file, so the live line says «Writing md2html.py…»; the turn's end takes it away.
+/// The engine can name the intended Python file before the writer has been called.
 #[test]
-fn a_call_the_engine_named_is_in_flight_while_the_model_writes_it() {
+fn a_call_the_engine_named_is_preparing_arguments_until_dispatch() {
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -689,6 +691,7 @@ fn a_call_the_engine_named_is_in_flight_while_the_model_writes_it() {
     assert!(!job.refuse_rewrite_early(&h, "write_file", "md2html.py"));
     let seen = job.tool_in_flight(monotonic());
     assert_eq!((seen["name"].clone(), seen["subject"].clone()), (json!("write_file"), json!("md2html.py")), "{seen}");
+    assert_eq!(seen["preparing"], true, "the writer has not run yet");
     assert!(!job.refuse_rewrite_early(&h, "ask_person", ""));
     assert_eq!(job.tool_in_flight(monotonic())["subject"], json!("md2html.py"), "a call named without a file is not said early");
     job.end_named_call();

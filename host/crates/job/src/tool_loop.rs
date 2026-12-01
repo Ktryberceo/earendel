@@ -417,12 +417,12 @@ struct ActorGenerator<'a> {
     h: &'a Host<'a>,
     turn: i64,
     thinks: Value,
-    html_path: Option<&'a str>,
+    direct_content: bool,
 }
 
 impl ActorGenerator<'_> {
     fn tools(&self) -> Value {
-        if self.html_path.is_some() {
+        if self.direct_content {
             return json!([]);
         }
         offered_tools(self.job, self.h)
@@ -485,14 +485,14 @@ impl Generator for ActorGenerator<'_> {
         Box::pin(async move {
             let (cfg, act_now) = self.job.with_state(|st| (st.tl.cfg.clone(), st.tl.act_now));
             // ACTOR_THINK and not self._act_now and thinks
-            let think = if !cfg.actor_think || act_now || self.html_path.is_some() { json!(false) } else { self.thinks.clone() };
+            let think = if !cfg.actor_think || act_now || self.direct_content { json!(false) } else { self.thinks.clone() };
             // In Automatic the first action, like later work, uses the family's job default.
             // Inkling On leaves effort to the template (high); only the person's choice requests max.
-            let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && self.html_path.is_none())
+            let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && !self.direct_content)
                 .and_then(crate::developer_tools::chosen_thinking);
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
-            if self.html_path.is_some() {
+            if self.direct_content {
                 kwargs.insert("thinking_budget_tokens".into(), json!(0));
             }
             let think = chosen.unwrap_or(think);
@@ -504,11 +504,12 @@ impl Generator for ActorGenerator<'_> {
             kwargs.insert("num_ctx".into(), json!(num_ctx));
             kwargs.insert("model_sampling".into(), json!(true));
             kwargs.insert("think_budget".into(), json!(think_bytes));
-            // A standalone page streams as source text. The job already chose its filename;
-            // the engine will never announce a tool call during this generation.
-            let _writing = self.html_path.map(|path| self.job.begin_in_flight("write_file", &json!({"path": path})));
             match self.h.chat {
                 Some(chat) => {
+                    // This call returns text. Only a complete response can become a guarded file write.
+                    if self.direct_content {
+                        self.job.progress_event(self.h, Some("generating_content"), true, vec![]);
+                    }
                     let tools = self.tools();
                     if let Some(journal) = self.job.journal() {
                         journal.actor_request(self.turn, &tools);
@@ -693,18 +694,23 @@ impl Job {
         self.with_state(|st| f(&mut st.tl))
     }
 
-    /// The tool call running now (the newest, when builders run several), as the status shows it:
-    /// `{"name", "subject", "elapsed_ms", "waiting"}`, its time read at `now`; Null when none runs.
     /// The turn's generation ended: the call it named is no longer being written.
     pub fn end_named_call(&self) {
         self.tl(|t| t.named_call = None);
     }
 
+    /// Prefer the newest executing call. During argument generation the engine may instead have
+    /// named a proposed call; mark it as preparing until the dispatcher actually starts it.
     pub fn tool_in_flight(&self, now: f64) -> Value {
         self.with_state(|st| {
-            let Some(call) = st.tl.in_flight.last().or(st.tl.named_call.as_ref()) else { return Value::Null };
+            let executing = st.tl.in_flight.last();
+            let Some(call) = executing.or(st.tl.named_call.as_ref()) else { return Value::Null };
             let ms = ((now - call.started) * 1000.0).max(0.0).min(86_400_000.0) as i64;
-            json!({"name": call.name, "subject": call.subject, "elapsed_ms": ms, "waiting": call.waiting})
+            let mut view = json!({"name": call.name, "subject": call.subject, "elapsed_ms": ms, "waiting": call.waiting});
+            if executing.is_none() {
+                view["preparing"] = json!(true);
+            }
+            view
         })
     }
 
@@ -1022,7 +1028,7 @@ impl Job {
                     {"role":"user","content":json!({"request":self.inputs.field(Field::Request),"filename":path}).to_string()}
                 ]);
             }
-            let generator = ActorGenerator { job: self, h, turn, thinks: thinks.clone(), html_path: recovery.as_deref() };
+            let generator = ActorGenerator { job: self, h, turn, thinks: thinks.clone(), direct_content: recovery.is_some() };
             self.with_state(|st| st.live_active = h.live_sink.is_some());
             let generating = monotonic();
             let host_parts = self.with_state(|st| std::mem::take(&mut st.tl.host_parts));
@@ -1041,7 +1047,7 @@ impl Job {
                     self.phase(h, earendel_i18n::tr("Progetto: preparo il primo passo.")).await?;
                 }
                 let generated = async { py::unpack2(self.generation(h, &generator, view.clone()).await?) }.await;
-                if turn == 1 {
+                if turn == 1 || direct {
                     self.progress_event(h, Some("generation"), true, vec![]);
                 }
                 self.tl(|t| t.own_turn = None);

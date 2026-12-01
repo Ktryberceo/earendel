@@ -1154,6 +1154,22 @@ mod tests {
         assert_eq!(plain["checks"], Value::Null);
     }
 
+    #[test]
+    fn generation_tool_arguments_and_executing_writes_have_distinct_status() {
+        use crate::task_loop::handle::now_text;
+        for (en, expected) in [(true, ["Generating content…", "Preparing content for summary.csv…", "Writing summary.csv…"]),
+                               (false, ["Genero il contenuto…", "Preparo il contenuto di summary.csv…", "Scrivo summary.csv…"])] {
+            let progress = earendel_job::developer_jobs::clean_job_progress(&json!({"phase":"generating_content"}));
+            let mut live = json!({"english":en, "phase":"progetto", "developer_progress":progress});
+            assert_eq!(now_text(&live), expected[0]);
+            assert_eq!(stack_payload(None, &live)["step"], expected[0]);
+            live["tool"] = json!({"name":"write_file","subject":"summary.csv","preparing":true});
+            assert_eq!(now_text(&live), expected[1]);
+            live["tool"].as_object_mut().unwrap().remove("preparing");
+            assert_eq!(now_text(&live), expected[2]);
+        }
+    }
+
     /// The founder's run of 2026-11-30: 1 min 16 s into a job's brief, the stack and the panel said
     /// «Project: preparing the tools · Time elapsed 1:17 · Phase 1:16 · Data received 5,779 B». Now
     /// plain words in the request's language, never empty from the first second.

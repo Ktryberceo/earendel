@@ -1360,7 +1360,7 @@ pub fn guard_test_result(profile: &Value, result: &Value) -> Value {
 }
 
 /// The bounded phase identifiers emitted by a project job.
-pub const JOB_PHASES: &[&str] = &["preparing", "brief", "checking_brief", "first_action", "generation", "check", "review", "export"];
+pub const JOB_PHASES: &[&str] = &["preparing", "brief", "checking_brief", "first_action", "generation", "generating_content", "check", "review", "export"];
 
 /// `clean_job_progress` (runtime_diagnostics): a separate bounded metadata schema, never model
 /// text, paths or identifiers.
