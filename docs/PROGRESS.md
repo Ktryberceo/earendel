@@ -4,6 +4,14 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Rust refusal coverage, runtime cleanup and integration
+
+- Checked connector parse, person denial and budget replies before and after the shared reason table. 106 stable codes.
+- Preserved the scope of the main app trial. Five archived tool-loop journals contain 286 actor and zero reviewer calls.
+- Integrated the scoped state access with a regression test for the previously hanging nested access.
+- Next: combined workspace checks, per-reason bounds, affected bench and same-model live comparison.
+- [Evidence and remaining stages](refactor/BASELINE.md#roadmap-inventory--2026-12-01-at-7e44de315).
+
 ## 2026-12-01 — R1 person-question refusals
 
 - Pinned seven serialized ask_person refusals on `d37570b52`; the same test passed on `6c9994fea`.

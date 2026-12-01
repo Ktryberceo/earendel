@@ -328,3 +328,18 @@ The final journal row records failure for n1 and delivery for n2–n5. The other
 requests in the series have no project journal at this location. This measures
 recorded calls on the earlier build. It cannot certify a new build or the Plan
 engine. The Plan engine still calls review when its checks reach that step.
+
+### R1 connector and helper checkpoint
+
+The baseline test in `878bf37d6` exercises both connector tools with a non-object
+argument, a denied write, and the ten-write budget. The same test passed after
+`fc200ff11`, together with the person-question golden, both refusal-table tests
+and the shipping tool-loop finish test. It uses an in-memory connector. Service
+errors are forwarded, including their original fields. There are 106 stable
+codes in the table (38 before this group), including fixed history stop reasons.
+The enumeration alone does not demonstrate the retry policy of each tool.
+
+At `6707acd51`, relative to `7e44de315`, the tool loop contains 29 calls to
+`py::set` (154 before), 149 literal `dict(vec![` constructors (234 before),
+and zero `s(&format!(` calls (36 before). These are source counts, not a latency
+measurement. The full workspace and the same-model live series still gate integration.
