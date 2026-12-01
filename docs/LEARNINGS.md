@@ -1407,6 +1407,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-12-01 — Try the first start from an empty Mac, and send a job before the working model is there.** On `18812dee` a project sent before Arc Heavy had downloaded failed in 4.8 s with «try another model», and 2.1 GB of voice the person had not chosen and the package copy downloaded before the working model. Neither shows on a Mac that already has the models. Fixed in `4124207e` and `7ddd91af`; on `20024a37` the same request ran on Arc Light and said so. Evidence: `output/prova-dal-vivo-2026-11-30/RISULTATI.md`, rows Z7, Y1, Y3.
+
 - **2026-11-29 — A title-bar overlay must only hit-test the views below it.** AppKit forwards cursor updates through the sibling underneath. Returning a control belonging to the tabs above the strip sent the update back through the same views until the stack overflowed. The regression sends cursor updates over the buttons and empty strip. Evidence: `ef55ed6f` and the J4 window crash report indexed in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.
 
 - **2026-11-25 — On Light the first word waited for 128 tokens of hidden reasoning, not for the model.**
@@ -1981,6 +1983,16 @@ within ten minutes from heat.
   `Workspace.copy_app_to` copies the sealed bundle to the Desktop under a free name.
 
 ## Process
+
+- **2026-12-01 — Run the acceptance pass on the build that ships.** The runner and the hand checks ran on `18812dee`; the shipping `20024a37` changed the first start, and only its first start was tried. There a fix meant to label a stand-in's answer with its own model (`4b253bf2`) still showed «Arc Heavy» on an answer Arc Light wrote, and the slide fix gave five slides. A pass on the previous build says nothing about the code that changed after it. Evidence: `output/prova-dal-vivo-2026-11-30/RISULTATI.md`, rows R188 and Y3, Y8.
+
+- **2026-12-01 — A clean start must clear the preferences daemon too.** On the second first start from an empty Mac the introduction did not show: `onboarding-seen` was written at once and four empty session tabs came back, although the app's folders had been moved away. The record says the state survived «in web storage or preferences». macOS's `cfprefsd` keeps preferences in memory, so a moved plist comes back until `cfprefsd` is restarted or the domain is removed with `defaults delete`. Evidence: `output/prova-dal-vivo-2026-11-30/RISULTATI.md`, row Y2.
+
+- **2026-12-01 — Keep third-party licence texts in the repository.** A release build from an empty cache stopped because ONNX Runtime's pinned licence address answered 404. A licence fetched at build time can disappear; the text now lives in `scripts/licenses/`. Evidence: `20024a37`.
+
+- **2026-11-30 — An automatic acceptance runner finds what hand testing misses, if it sends what the page sends.** After two days of hand tests the runner found a contact card file routed as a web page (`07212b15`) and a one-page invoice printed on four pages because the file tool made every `---` a page break (`8f6a15f7`). Its own faults hid results until fixed: the chat accepts only a websocket with the app window's Origin (`45a08092`, `b662283d`), and the runner sends turns without the page's tools, so a CSV made in the chat failed only in the runner. Evidence: `output/prova-dal-vivo-2026-11-30/RISULTATI.md`, sections on `13ab2771` and `9e001bfa`.
+
+- **2026-11-30 — Check a UI cleanup on a running job, not only on a finished answer.** Hiding the host's status line from the quiet chat (`63b2e872`) looked right on finished answers, but a job's first minutes then showed an empty message; the founder saw one at 1 min 16 s. The fix put a live line with a clock in the running answer (`6a228cbb`, `140b3e6b`). Look at frames of a running job before calling a conversation change done.
 
 - **2026-11-29 — Test parallel fixes on their integrated tree.** The workspace branch merged at `687fcd1b` shared base `20636e3f` with its first parent, before the intervening sandbox and job-loop merges. Compare each branch with the current first parent, then exercise shared callers on the assembled sources. For example, the Swift catalog helper subsequently had to move so every check program that loads cloud models could compile (`3bdc9aa3`).
 
