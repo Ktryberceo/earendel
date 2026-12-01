@@ -127,6 +127,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onLanguage: ((String) -> Void)?
     /// «Riavvia ora» after a language change: Earendel quits and opens again.
     var onRestart: (() -> Void)?
+    var onLevelDownload: (() -> Void)?
     var onWorkSettingsChanged: (() -> Void)?
     var onOpenProjects: (() -> Void)?
     /// Rifai la presentazione (OnboardingView.swift, over the work window's chat).
@@ -1282,14 +1283,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var downloadsTimer: Timer?
     private func followDownloads() {
         refreshModels()
+        watchDownloads()
+    }
+
+    private func watchDownloads() {
         guard downloadsTimer == nil else { return }
         downloadsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
-            guard let self, self.window?.isVisible == true, self.offers.contains(where: \.downloading) else {
+            guard let self, self.window?.isVisible == true else {
                 timer.invalidate()
                 self?.downloadsTimer = nil
                 return
             }
-            self.refreshModels()
+            if self.offers.contains(where: \.downloading) {
+                self.refreshModels()
+            } else if [.models, .providers].contains(self.current) && self.localRows.contains(where: { $0.state == "downloading" || $0.state == "queued" }) {
+                self.refreshLevelStatus()
+            } else {
+                timer.invalidate()
+                self.downloadsTimer = nil
+            }
         }
     }
 
@@ -1337,10 +1349,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     /// The local models' state: the engine's models and downloads (`/earendel/status`).
-    func refreshModels() {
+    private func refreshLevelStatus() {
         fetch("/earendel/status") { [weak self] _, status in
-            self?.showModels(localModelRows(DownloadsStatus(status: status)))
+            let rows = localModelRows(DownloadsStatus(status: status))
+            self?.showModels(rows)
+            if rows.contains(where: { $0.state == "downloading" || $0.state == "queued" }) { self?.watchDownloads() }
         }
+    }
+
+    func refreshModels() {
+        refreshLevelStatus()
         fetch("/earendel/machine") { [weak self] code, value in
             self?.showMachine(code == 200 ? MachineInfo(value) : nil)
         }
@@ -1414,6 +1432,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             }
             self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] code, value in
                 if code != 200 { self?.sayDownloadFailure(code, value) } else if resumed != 200 { self?.sayDownloadFailure(resumed, resumeAnswer) }
+                if code == 200 { self?.onLevelDownload?() }
                 self?.refreshModels()
             }
         }

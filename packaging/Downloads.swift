@@ -121,6 +121,15 @@ struct DownloadsStatus: Equatable {
         return current.line + (more > 0 ? L(" · altri \(more)") : "")
     }
 
+    /// Short progress for the chat selector's rows, keyed by Open WebUI's model ID.
+    var menuProgress: [String: String] {
+        var labels: [String: String] = [:]
+        for model in models where ["light", "medium", "heavy"].contains(model.role) && model.state == "downloading" {
+            labels[model.name] = model.percent.map { L("in download al \($0)%") } ?? L("in download")
+        }
+        return labels
+    }
+
     /// Pause is offered while a download runs; resume while paused.
     var canPause: Bool { !paused && pending.contains { $0.state == "downloading" || $0.state == "queued" } }
     var canResume: Bool { paused }

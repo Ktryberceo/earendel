@@ -48,13 +48,14 @@ pub struct Progress {
     pub note: Option<String>,
     /// When it finished downloading in this run (seconds since the epoch).
     pub ready_at: Option<f64>,
+    chosen_at: Option<Instant>,
     layers: BTreeMap<String, (u64, u64)>,
     samples: VecDeque<(Instant, u64)>,
 }
 
 impl Progress {
     fn new(state: State) -> Progress {
-        Progress { state, done: 0, total: 0, speed_bps: 0.0, eta_s: None, error: None, note: None, ready_at: None, layers: BTreeMap::new(), samples: VecDeque::new() }
+        Progress { state, done: 0, total: 0, speed_bps: 0.0, eta_s: None, error: None, note: None, ready_at: None, chosen_at: None, layers: BTreeMap::new(), samples: VecDeque::new() }
     }
 
     pub fn percent(&self) -> Option<f64> {
@@ -178,9 +179,16 @@ impl Downloads {
         }
     }
 
-    /// The model being downloaded now, if any.
+    /// A model chosen in the menu or Settings takes precedence on the bar over background transfers.
+    pub fn mark_chosen(&self, name: &str) {
+        self.with(name, |p| p.chosen_at = Some(Instant::now()));
+    }
+
     pub fn active(&self) -> Option<String> {
-        self.map.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, p)| p.state == State::Downloading).map(|(n, _)| n.clone())
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).iter()
+            .filter(|(_, p)| p.state == State::Downloading)
+            .min_by_key(|(_, p)| std::cmp::Reverse(p.chosen_at))
+            .map(|(name, _)| name.clone())
     }
 }
 

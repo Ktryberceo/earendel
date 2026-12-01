@@ -553,6 +553,8 @@ pub static EN: &[(&str, &str)] = &[
     ("costruzione di {} ({})", "building {} ({})"),
     ("\n\n_{} si stava ancora scaricando: questo progetto l'ha fatto {}._",
      "\n\n_{} was still downloading: {} did this project._"),
+    (" ({} %", " ({}%"),
+    ("_{} {}: rispondo con {} per ora._\n\n", "_{} {}: answering with {} for now._\n\n"),
     ("{} si sta ancora scaricando ({} %): per ora lavoro con {}.", "{} is still downloading ({}%): working with {} for now."),
     ("{} si sta ancora scaricando: per ora lavoro con {}.", "{} is still downloading: working with {} for now."),
     ("{} è in coda per il download: per ora lavoro con {}.", "{} is queued for download: working with {} for now."),

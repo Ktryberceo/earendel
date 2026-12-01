@@ -71,6 +71,25 @@ fn key_value(k: &str) -> Value {
     }
 }
 
+/// The progress in a chat notice or an unavailable model's explanation.
+pub fn downloading_text(percent: Option<f64>, eta_s: Option<f64>) -> String {
+    use crate::language::{tr, trf};
+    let mut text = tr("si sta ancora scaricando").to_string();
+    if let Some(percent) = percent {
+        text.push_str(&trf!(" ({} %", percent.floor() as i64));
+        if let Some(eta) = eta_s {
+            text.push_str(&trf!(", circa {} min", ((eta / 60.0).ceil() as u64).max(1)));
+        }
+        text.push(')');
+    }
+    text
+}
+
+/// The first line of the engine's chat response when another model answers during a download.
+pub fn downloading_chat_note(chosen: &str, percent: Option<f64>, eta_s: Option<f64>, answering: &str) -> String {
+    crate::language::trf!("_{} {}: rispondo con {} per ora._\n\n", chosen, downloading_text(percent, eta_s), answering)
+}
+
 /// What a request for Arc Heavy reads when the engine skipped it for this Mac's memory
 /// (`/earendel/downloads`, state «skipped»): it is listed for choice, but it will never download by
 /// itself, so «still downloading» would be false. None when Heavy is not skipped.

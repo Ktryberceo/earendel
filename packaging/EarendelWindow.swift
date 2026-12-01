@@ -280,12 +280,12 @@ private func installMenus() {
     NSApp.mainMenu = main
 }
 
-private final class ChatTurnBridge: NSObject, WKScriptMessageHandler {
-    var receive: (([String: Any]) -> Void)?
+private final class ChatPageBridge: NSObject, WKScriptMessageHandler {
+    var receive: ((URL, [String: Any]) -> Void)?
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, isChat(url),
               let body = message.body as? [String: Any] else { return }
-        receive?(body)
+        receive?(url, body)
     }
 }
 
@@ -388,6 +388,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     /// The last automatic archiving (Impostazioni › Sessioni), at most once a minute.
     fileprivate var lastAutoArchive = Date.distantPast
     private var statusPending = false
+    private var statusAfterChoice = false
     private var urlObservation: NSKeyValueObservation?
     private var shownChat: String? {
         // Another chat: the page delivered in the one before closes with it.
@@ -481,6 +482,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             self?.onboardingMemory().followLanguage(english: locale == "en-US")
         }
         settings.onRestart = { relaunch() }
+        settings.onLevelDownload = { [weak self] in self?.refreshAfterModelChoice() }
         settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }
         settings.onTestNotification = { [weak self] done in self?.arcActivity.postTest(done) }
         settings.arc.request = { [weak self] method, path, body, done in
@@ -935,8 +937,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         configuration.userContentController.addUserScript(workspaceScript())
         // The voice call's numbers (loader.js) go to Application Support/Earendel/voice.log.
         configuration.userContentController.add(VoiceLog(), name: VoiceLog.name)
-        let turns = ChatTurnBridge()
-        turns.receive = { [weak self] body in
+        let turns = ChatPageBridge()
+        turns.receive = { [weak self] _, body in
             guard let self, let id = body["id"] as? String else { return }
             if body["done"] as? Bool == true { self.statusBar.turn.finish(id: id) }
             else if let chat = body["chat"] as? String, let line = body["line"] as? String {
@@ -946,6 +948,23 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             self.renderTabs()
         }
         configuration.userContentController.add(turns, name: "earendelTurn")
+        let choices = ChatPageBridge()
+        choices.receive = { [weak self] url, body in
+            guard let self, (url.path == "/" || url.path.isEmpty || chatID(fromPath: url.path) != nil),
+                  let model = body["model"] as? String else { return }
+            if let downloads = self.statusBar.downloads,
+               !downloads.models.contains(where: { $0.name == model && ["light", "medium", "heavy"].contains($0.role) }) { return }
+            self.client.send("POST", "/earendel/models/download", body: ["model": model]) { [weak self] code, value in
+                guard let self else { return }
+                if code != 200 {
+                    let alert = NSAlert()
+                    alert.messageText = L("Non scaricato: \(engineReason(code, value))")
+                    alert.beginSheetModal(for: self.window)
+                }
+                self.refreshAfterModelChoice()
+            }
+        }
+        configuration.userContentController.add(choices, name: "earendelModelChoice")
         chatCards.attach(to: configuration.userContentController)
         if let url = Bundle.main.url(forResource: "heavy-discovery", withExtension: "js"),
            let script = try? String(contentsOf: url, encoding: .utf8) {
@@ -2395,6 +2414,11 @@ extension ChatWindow: NSMenuItemValidation {
         }
     }
 
+    /// If an older poll is in flight, read again as soon as it returns.
+    private func refreshAfterModelChoice() {
+        if statusPending { statusAfterChoice = true } else { refreshStatus() }
+    }
+
     fileprivate func refreshStatus() {
         guard !statusPending, !client.token.isEmpty else { return }
         statusPending = true
@@ -2402,9 +2426,17 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self else { return }
             self.statusPending = false
             self.statusBar.update(status: code == 200 ? value : nil, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
+            let menu = self.statusBar.downloads?.menuProgress ?? [:]
+            if !menu.isEmpty || self.lastDownloads?.menuProgress.isEmpty == false {
+                self.webView?.callAsyncJavaScript("window.__earendelPicker?.downloads(labels)", arguments: ["labels": menu], in: nil, in: .page)
+            }
             if let downloads = self.statusBar.downloads {
                 for model in downloads.newlyUsable(since: self.lastDownloads) { self.announceReady(model) }
                 self.lastDownloads = downloads
+            }
+            if self.statusAfterChoice {
+                self.statusAfterChoice = false
+                self.refreshStatus()
             }
         }
     }

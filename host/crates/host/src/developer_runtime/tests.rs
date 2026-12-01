@@ -923,6 +923,37 @@ fn a_project_job_sent_while_its_model_downloads_runs_on_the_stand_in_and_says_so
     let _ = std::fs::remove_dir_all(&project);
 }
 
+#[test]
+fn the_working_model_stands_in_for_a_chosen_download_in_both_languages() {
+    let medium = "qwen3.8:27b";
+    let heavy = "qwen3.6:35b-coding";
+    let downloads = json!({"working": heavy, "models": [
+        {"name": "qwen3.5:9b", "role": "light", "label": "Arc Light", "usable": true},
+        {"name": medium, "role": "medium", "label": "Arc Medium", "usable": false, "state": "downloading", "percent": 12.5},
+        {"name": heavy, "role": "heavy", "label": "Arc Heavy", "usable": true}
+    ]});
+    let project = scratch("chosen-model-job");
+    for (english, job, chat) in [
+        (true, "Arc Medium is still downloading (12%): working with Arc Heavy for now.",
+         "_Arc Medium is still downloading (12%): answering with Arc Heavy for now._\n\n"),
+        (false, "Arc Medium si sta ancora scaricando (12 %): per ora lavoro con Arc Heavy.",
+         "_Arc Medium si sta ancora scaricando (12 %): rispondo con Arc Heavy per ora._\n\n"),
+    ] {
+        earendel_i18n::in_language(english, || {
+            let env = ChatFollowupEnv::default();
+            env.turn.borrow_mut().insert("engine_downloads".into(), downloads.clone());
+            let rt = Rt::new(&env);
+            let turn = obj_ref("turn");
+            let body = json!({"model": medium});
+            assert_eq!(rt.cloud_job_model(&turn, &body, &project).unwrap(), heavy);
+            assert_eq!(rt.answering_model(&turn, &body).unwrap(), heavy);
+            assert_eq!(env.turn.borrow()["developer_stand_in_note"], job);
+            assert_eq!(crate::heavy_model::downloading_chat_note("Arc Medium", Some(12.5), None, "Arc Heavy"), chat);
+        });
+    }
+    std::fs::remove_dir_all(project).unwrap();
+}
+
 /// Coordinator, 2026-12-01: the failed job said «Try again; if it happens again, try another model
 /// for this chat» when its model was not downloaded yet. The real cause, in both languages.
 #[test]
