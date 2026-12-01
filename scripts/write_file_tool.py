@@ -338,7 +338,7 @@ class Tools:
         """
         Risponde da una tabella allegata (CSV, TSV, Excel, XML) di qualunque dimensione senza leggerla tutta: senza sql dà colonne, tipi e prime righe; con sql esegue una SELECT (DuckDB) su tutte le righe e dà risultati esatti. Usalo per ogni totale, conteggio, classifica, filtro o raggruppamento per data su una tabella, e rispondi dal risultato. Se c'è una colonna di valuta, filtra o raggruppa per valuta; se il risultato porta un avviso, riferiscilo.
         :param sql: Una SELECT sulla tabella t (in un Excel, sui nomi dei fogli dati dalla scheda), nomi di colonna tra virgolette doppie, per esempio SELECT "Cliente", sum("Importo") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10; date: "Scadenza" < oggi() - INTERVAL 90 DAY
-        :param file: Facoltativo: il nome del file, se sono allegate più tabelle
+        :param file: Nome del file per una SELECT con più tabelle allegate. Senza SQL e senza nome mostra la prima scheda.
         :param limit: Facoltativo: quante righe mostrare, al massimo 200
         """
         accessible = ACCESSIBLE_FILES
@@ -351,6 +351,8 @@ class Tools:
         names = [item.get('name') or f.filename for item, f in found]
         wanted = (file or '').strip().casefold()
         index = 0
+        if not wanted and len(names) > 1 and isinstance(sql, str) and sql.strip():
+            return json.dumps({'error': say(TABLE_NAME_REQUIRED), 'available_tables': names}, ensure_ascii=False)
         if wanted:
             matches = [i for i, name in enumerate(names) if wanted == name.casefold()]
             if not matches and not earendel_tabular.is_table_name(wanted):
@@ -2267,7 +2269,7 @@ TOOL_DOCS_EN = {
 """,
     'query_table': """Answers from an attached table (CSV, TSV, Excel, XML) of any size without reading all of it: without sql it gives the columns, types and first rows; with sql it runs a SELECT (DuckDB) on all the rows and gives exact results. Use it for every total, count, ranking, filter or grouping by date on a table, and answer from the result. If there is a currency column, filter or group by currency; if the result carries a warning, report it.
 :param sql: A SELECT on table t (in an Excel file, on the sheet names given by the card), column names in double quotes, for example SELECT "Customer", sum("Amount") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10; dates: "Due date" < today() - INTERVAL 90 DAY
-:param file: Optional: the file's name, if more tables are attached
+:param file: File name for a SELECT with multiple attached tables. Without SQL or a name, shows the first card.
 :param limit: Optional: how many rows to show, at most 200
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.

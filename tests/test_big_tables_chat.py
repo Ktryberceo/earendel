@@ -147,7 +147,7 @@ class QueryTool(unittest.TestCase):
         async def accessible(given, user):
             return [({'name': name}, types.SimpleNamespace(filename=name, path=name)) for name in names]
         tool.ACCESSIBLE_FILES = accessible
-        for missing in ('unknown.csv', 'ive-orders.csv', 's'):
+        for missing in (None, '', 'unknown.csv', 'ive-orders.csv', 's'):
             with self.subTest(missing=missing):
                 result = self.run_tool(sql='SELECT 1', file=missing)
                 self.assertIn('error', result)
@@ -163,7 +163,7 @@ class QueryTool(unittest.TestCase):
         self.assertIn('Nessuna tabella', self.run_tool()['error'])
         self.setUp()
         tool.HOST_TABLE = lambda path, name, sql=None, limit=None: None
-        self.assertIn('Non dare cifre', self.run_tool(sql='SELECT 1')['error'])
+        self.assertIn('Non dare cifre', self.run_tool(sql='SELECT 1', file='fatture.csv')['error'])
 
 
 class HostClient(unittest.TestCase):
