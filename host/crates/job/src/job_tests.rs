@@ -8201,6 +8201,38 @@ fn finish_says_what_was_not_run() {
     }
 }
 
+/// A web page can include print CSS without the user requesting a printed deliverable.
+#[test]
+fn print_facts_only_request_another_finish_for_a_warning_or_a_requested_print() {
+    earendel_i18n::in_english(|| {
+        for (request, nearly_empty, console_error, expect_notice) in [
+            ("Make a standalone HTML page.", false, false, false),
+            ("Make a standalone printable HTML page.", false, false, true),
+            ("Make a standalone HTML page.", true, false, true),
+            ("Make a standalone HTML page.", false, true, true),
+        ] {
+            let ws = MemWs::with(&[("index.html", "<style>@media print {p { color: black }}</style><p>Guide</p>")]);
+            let console = if console_error { json!([{"kind":"exception","text":"fixture error"}]) } else { json!([]) };
+            *ws.web.lock().unwrap() = Some(json!({"ok":true,"console":console,"print":{"pages":9,"last_nearly_empty":nearly_empty}}));
+            let cancel = Flag::default();
+            let h = host(&ws, &cancel, None, None, None);
+            let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+            block(job.init(&h, Value::Null)).unwrap();
+            job.init_tool_loop(20);
+            let (response, delivery) = block(job.finish(&h, &s("Guide."), 1)).unwrap();
+            if expect_notice {
+                let response = response.unwrap();
+                assert_eq!(response["reason"], "page_facts", "{request}: {response}");
+                assert!(delivery.is_none());
+            } else {
+                let delivery = delivery.expect("ordinary print measurements should deliver on the first finish");
+                let facts = crate::developer_checker::facts_text(&delivery["acceptance"]);
+                assert!(facts.contains("9") && facts.contains("5%"), "{facts}");
+            }
+        }
+    });
+}
+
 #[test]
 fn page_facts_are_offered_once_and_only_final_observations_are_delivered() {
     let request = "Make a single printable HTML page with my CV.";
