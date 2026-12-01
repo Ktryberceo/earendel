@@ -863,6 +863,9 @@
 "Libera adesso " = "Free now ";
 "Disco libero " = "Free disk ";
 " macOS ne usa " = " macOS uses ";
+" su " = " of ";
+"aperta" = "expanded";
+"chiusa" = "collapsed";
 "Swap quasi pieno:" = "Swap almost full:";
 " Il Mac rallenta; chiudi qualche app o un modello." = " The Mac slows down; close some apps or a model.";
 "Memoria unificata" = "Unified memory";

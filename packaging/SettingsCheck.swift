@@ -182,6 +182,18 @@ enum SettingsCheck {
                                  "swap_used_gb": 37.74, "swap_total_gb": 38.66, "swap_almost_full": true])!
         expect(paged.rows.first { $0.0 == "Libera adesso" }?.1 == "32,3 GB", "free beside the models: \(paged.rows)")
         expect(paged.warning == "Swap quasi pieno: macOS ne usa 37,7 GB su 38,7. Il Mac rallenta; chiudi qualche app o un modello.", "swap: \(paged.warning ?? "none")")
+        // First start 2026-12-01: «14.6 GB su 16.1» on an English run.
+        let (spoken, table) = (L10n.language, L10n.table)
+        L10n.language = "en"
+        L10n.table = NSDictionary(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("en.lproj/Localizable.strings")) as? [String: String] ?? [:]
+        expect(paged.warning?.contains(" of 38") == true && paged.warning?.contains(" su ") == false, "swap in English: \(paged.warning ?? "none")")
+        // The sidebar's sections say «collapsed»/«expanded» to VoiceOver, not «chiusa»/«aperta».
+        let nav = SettingsNavRow(section: .models, sub: nil, title: "Models")
+        nav.expanded = true
+        let states = [nav.accessibilityValue() as? String]
+        nav.expanded = false
+        expect(states + [nav.accessibilityValue() as? String] == ["expanded", "collapsed"], "sidebar states in English: \(states)")
+        (L10n.language, L10n.table) = (spoken, table)
         fixtures["/earendel/machine"] = (200, ["memory_gb": 68.72, "available_gb": 3.9, "used_gb": 36.4, "loaded": [], "roles": [],
                                                "swap_used_gb": 37.74, "swap_total_gb": 38.66, "swap_almost_full": true])
         settings.refreshModels()

@@ -557,7 +557,7 @@ struct MachineInfo: Equatable {
         var amount = ""
         if let used = swapUsedGB {
             amount = L(" macOS ne usa ") + Self.gb(used)
-            if let total = swapTotalGB { amount += " su " + Self.gb(total).replacingOccurrences(of: " GB", with: "") }
+            if let total = swapTotalGB { amount += L(" su ") + Self.gb(total).replacingOccurrences(of: " GB", with: "") }
             amount += "."
         }
         return L("Swap quasi pieno:") + amount + L(" Il Mac rallenta; chiudi qualche app o un modello.")

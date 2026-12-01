@@ -584,7 +584,7 @@ final class SettingsNavRow: NSControl {
         title.textColor = sub != nil && !selected ? SettingsPalette.quiet : SettingsPalette.text
         chevron.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
         setAccessibilitySelected(selected)
-        if !chevron.isHidden { setAccessibilityValue(expanded ? "aperta" : "chiusa") }
+        if !chevron.isHidden { setAccessibilityValue(expanded ? L("aperta") : L("chiusa")) }
         needsDisplay = true
     }
 
