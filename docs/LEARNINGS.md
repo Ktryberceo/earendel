@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-01 — Reading the context and generating the next action have different costs.** In the first flight game trial, the second Inkling turn reused 8,656 tokens, read 20 tokens in 0.61 s, then generated 43,431 tokens in 2,862.54 s before issuing an environment check that took 0.113 s. A growing stream counter provides no estimate of completed artifacts. Preserve the offered tool names before the model starts and compare them with the actions it actually takes. In the English retry, changing both the request and reasoning level produced a file in 445 s. Those two changes prevent attribution to either one alone. Local evidence is in `output/video-demo/raw/ep-volo-3d-take-01` and `ep-volo-3d-take-04`.
+
 - **2026-12-01 — Cloud dispatch can change the answering model after Open WebUI creates the local placeholder.** Attach identity to the assistant message ID on the successful provider path. A rejected cloud request can still be answered locally. The cloud engine and composer regression tests cover both outcomes.
 
 - **2026-11-29 — A GGUF companion can advertise the architecture of a complete model.** Measuring the separate Qwen MTP head crashed llama.cpp twice when Settings enumerated installed files. The head contained only the prediction block. Identify companion tensors during discovery and before starting a memory probe. Evidence: `ffea0add` and the two crash reports indexed in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.

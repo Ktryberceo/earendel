@@ -4,6 +4,15 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Tool discovery and standalone attachments on the private candidate
+
+- The Rust job records its offered tool names before inference and can discover eligible tools after initial routing.
+- Inkling 2 Mini delivered five exact totals from 673 CSV records in 558 seconds and the requested PCM audio in 176 seconds. Both trials entered the job runner directly. The CSV request explicitly asked for tool discovery.
+- All 22 inference calls kept the same 19 tool schemas. No matched baseline timing was recorded.
+- During the flight demo, the first download lacked its vendored script. The attachment path now applies the existing offline HTML packager to supported scripts.
+- On signed code `32eda00f3`, a new 284-byte project HTML produced an 805,970-byte download. Opened offline by itself, it showed the expected vector length 13 and made no external requests. Generation took 7 min 14 s and required stopping a filesystem search after 61 s.
+- Next: qualify the efficiency changes, including generation without intervention, on the integrated Mac build.
+
 ## 2026-12-01 — Local alpha candidate 981d533bd
 
 - Returned the original file from Project mode while another chat worked. The downloaded copy opened and matched the original, with identical project and journal snapshots.
