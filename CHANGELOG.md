@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Asking for a delivered file in the same chat returns its attachment, including in Project mode and after an interrupted edit.
+- Standalone HTML generation shows the output filename while the model writes the page.
+
 ## 0.3.1-alpha — 2026-12-01
 
 ### First start from an empty Mac (2026-12-01)
