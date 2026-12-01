@@ -384,6 +384,7 @@ pub fn facts_lines(facts: &[Value]) -> Vec<String> {
                 p if p.ends_with("_check") => tr("controllo della sintassi").to_string(),
                 "check_web" => trf!("pagina {}, aperta nel browser", target),
                 "check_static_file" => trf!("file {}", target),
+                "check_media" => format!("ffprobe {target}"),
                 _ => what.clone(),
             }
         } else {

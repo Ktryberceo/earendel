@@ -8357,3 +8357,54 @@ fn assistant_notes_stream_only_person_facing_text_between_tool_calls() {
     assert_eq!(recorded, [note.as_str(), "The tests are next."]);
     assert_eq!(observed, [note.as_str(), "list_files", "The tests are next.", "update_plan"]);
 }
+
+#[test]
+fn media_finish_probes_the_requested_streams_when_shell_created_the_files() {
+    let request = "Genera semaforo.mp4 con tre secondi di colori e un tono, e tono.wav con il suono. Usa ffmpeg sul Mac e consegnami entrambi i file.";
+    let ws = MemWs::with(&[("generate.sh", "ffmpeg"), ("red.mp4", "intermediate"), ("semaforo.mp4", "video"), ("tono.wav", "sound")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let routed = earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"python"}));
+    let job = tool_job(routed);
+    let checks = job.mandatory_checks(&h).unwrap();
+    assert_eq!(checks, [json!({"profile":"shell_check","path":""}), json!({"profile":"check_media","path":"semaforo.mp4"}),
+                        json!({"profile":"check_media","path":"tono.wav"})]);
+    for (check, kind) in [(&checks[1], "video"), (&checks[2], "audio")] {
+        *ws.shell.lock().unwrap() = Some(json!({"ok":true, "exit_code":0, "stdout":json!({"streams":[{"codec_type":kind}]}).to_string()}));
+        assert_eq!(block(job.check(&h, check, 60.0)).unwrap()["ok"], true);
+        let sent = ws.shells.lock().unwrap().last().unwrap().clone();
+        assert!(sent.contains("ffprobe") && sent.contains(check["path"].as_str().unwrap()), "{sent}");
+    }
+    *ws.shell.lock().unwrap() = Some(json!({"ok":true,"exit_code":0,"stdout":"{\"streams\":[{\"codec_type\":\"audio\"}]}"}));
+    assert_eq!(block(job.check(&h, &checks[1], 60.0)).unwrap()["ok"], false, "an audio-only MP4 has no video stream");
+    *ws.shell.lock().unwrap() = Some(json!({"ok":false,"exit_code":1,"stderr":"Invalid data found"}));
+    assert_eq!(block(job.check(&h, &checks[1], 60.0)).unwrap()["ok"], false, "probe failures remain visible");
+}
+
+#[test]
+fn media_finish_probes_real_rendered_files_in_the_jobs_open_workspace() {
+    let dir = std::env::temp_dir().join(format!("earendel-media-finish-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/live/fixtures/acceptance-20261130");
+    std::fs::copy(fixtures.join("28/circle_animation.mp4"), dir.join("scene.mp4")).unwrap();
+    std::fs::copy(fixtures.join("29/beep.wav"), dir.join("tone.wav")).unwrap();
+    let ws = crate::job_runner::RustWs::open(&dir, &earendel_sandbox::HostConfig { python:"/usr/bin/python3".into(), support_dir:None },
+        None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let routed = earendel_core::developer_intent::routed_contract("Generate scene.mp4 and tone.wav.", &json!({"runtime":"python"}));
+    let job = tool_job(routed);
+    let checks = job.mandatory_checks(&h).unwrap();
+    assert_eq!(checks, [json!({"profile":"check_media","path":"scene.mp4"}),json!({"profile":"check_media","path":"tone.wav"})]);
+    for (check, codec) in checks.iter().zip(["h264", "pcm_s16le"]) {
+        let result = block(job.check(&h, check, 60.0)).unwrap();
+        if result["reason"] == "missing_ffprobe" {
+            assert_ne!(result["ok"], true);
+        } else {
+            assert_eq!(result["ok"], true, "{result}");
+            assert!(result["stdout"].as_str().unwrap().contains(codec), "{result}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

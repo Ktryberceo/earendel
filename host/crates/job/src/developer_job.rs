@@ -1181,8 +1181,25 @@ impl Job {
                 checks.push(json!({"profile": "cargo_test", "path": ""}));
             }
         } else if runtime.as_str() == Some("python") {
-            checks.push(json!({"profile": "python_check", "path": ""}));
-            checks.push(json!({"profile": "python_test", "path": ""}));
+            let request = contract["request"].as_str().unwrap_or("");
+            let paths = if recipe.is_none() && earendel_core::developer_intent::asks_for_media_file(request) {
+                let mut paths = crate::developer_checker::source_paths(h.workspace);
+                // Open workspaces list binary output separately from UTF-8 project sources.
+                paths.extend(py::list(&h.workspace.list_other_files()?).iter().filter_map(|row| row["path"].as_str().map(str::to_owned)));
+                paths
+            } else {
+                Vec::new()
+            };
+            let media = earendel_media::preferred_outputs(request, paths.iter().filter_map(|p| {
+                earendel_media::Kind::of(p).map(|kind| (p.as_str(), kind.name()))
+            }));
+            if media.is_empty() || paths.iter().any(|p| p.ends_with(".py")) {
+                checks.push(json!({"profile": "python_check", "path": ""}));
+                checks.push(json!({"profile": "python_test", "path": ""}));
+            } else if paths.iter().any(|p| p.ends_with(".sh")) {
+                checks.push(json!({"profile":"shell_check","path":""}));
+            }
+            checks.extend(media.into_iter().map(|path| json!({"profile":"check_media","path":path})));
         } else if runtime.as_str() == Some("shell") {
             // Syntax of every script, then the test scripts that run it on test data (collaudo-unica).
             checks.push(json!({"profile": "shell_check", "path": ""}));
@@ -1240,6 +1257,25 @@ impl Job {
                     result["unobserved"] = json!(true);
                 }
                 return Ok(result);
+            }
+            Some("check_media") => {
+                let path = check["path"].as_str().ok_or_else(|| JobError::value("missing_media_path"))?;
+                let kind = earendel_media::Kind::of(path).ok_or_else(|| JobError::value("unsupported_media_kind"))?;
+                let timeout = py::float(remaining);
+                let mut result = h.workspace.run_command(json!(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                    "-format_whitelist", "mov,wav,mp3,aac,flac,aiff,caf", "-show_entries", "stream=codec_name,codec_type,duration",
+                    "-of", "json", "-i", format!("./{path}")]), Some(h.cancel.as_value()), timeout.clone(), None).await?;
+                if result["exit_code"] == 127 {
+                    result["reason"] = json!("missing_ffprobe");
+                }
+                if result["ok"] == true {
+                    let info: Value = serde_json::from_str(result["stdout"].as_str().unwrap_or("")).unwrap_or(Value::Null);
+                    if !info["streams"].as_array().is_some_and(|streams| streams.iter().any(|s| s["codec_type"] == kind.name())) {
+                        result["ok"] = json!(false);
+                        result["reason"] = json!(format!("missing_{}_stream", kind.name()));
+                    }
+                }
+                return Ok(with_limit_had(result, &timeout));
             }
             Some("check_static_file") => return crate::static_delivery::check_text(h.workspace, check["path"].as_str().unwrap_or("")),
             _ => {}
