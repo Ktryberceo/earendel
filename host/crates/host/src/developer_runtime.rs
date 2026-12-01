@@ -1044,16 +1044,20 @@ pub fn build_outputs(root: &std::path::Path) -> Vec<String> {
     out
 }
 
+/// The engine uses its working model when available, falling back to Medium or Light during setup.
+fn download_stand_in<'a>(downloads: &Value, models: &'a [Value], asked: &Value) -> Option<&'a Value> {
+    let usable = |m: &&Value| m["usable"] == true && m["name"] != asked["name"];
+    downloads["working"].as_str().and_then(|name| models.iter().filter(usable).find(|m| m["name"] == name))
+        .or_else(|| ["medium", "light"].iter().find_map(|r| models.iter().filter(usable).find(|m| m["role"] == *r)))
+}
+
 /// The line a project card adds when its model (`model`) was still downloading in the embedded
-/// engine while the job ran, so a stand-in (Medium if on disk, else Light) answered for it.
+/// engine while the job ran, so a stand-in answered for it.
 /// `downloads` is the engine's `GET /earendel/downloads`; `job_started` is seconds since the epoch.
 pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> String {
     let Some(models) = downloads.get("models").and_then(Value::as_array) else { return String::new() };
     let Some(row) = models.iter().find(|m| m["name"] == model) else { return String::new() };
-    let stand_in = ["medium", "light"]
-        .iter()
-        .filter(|r| row["role"] != **r)
-        .find_map(|r| models.iter().find(|m| m["role"] == *r && m["usable"] == json!(true)));
+    let stand_in = download_stand_in(downloads, models, row);
     let (Some(stand_in), Some(label)) = (stand_in, row["label"].as_str()) else { return String::new() };
     let other = stand_in["label"].as_str().unwrap_or("");
     if row["usable"] != json!(true) {
@@ -1066,7 +1070,7 @@ pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> Stri
 }
 
 /// A project job whose `model` is still downloading in the embedded engine runs on the chat's
-/// stand-in (Medium if on disk, else Light), as a chat answer does (first start, 2026-12-01: the
+/// stand-in, as a chat answer does (first start, 2026-12-01: the
 /// engine answered with Light under Light's name, the job's stream refused the other name and the
 /// job failed `local_model_invalid` in 4.8 s). Light's 32K window holds a job's opening (11 KB) and
 /// the job sizes its view to it (`MODEL_NUM_CTX`). `(stand-in's name, the sentence the job shows from
@@ -1074,10 +1078,7 @@ pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> Stri
 pub fn job_stand_in(model: &str, downloads: &Value) -> Option<(String, String, String)> {
     let models = downloads.get("models").and_then(Value::as_array)?;
     let row = models.iter().find(|m| m["name"] == model && m["usable"] != json!(true))?;
-    let stand_in = ["medium", "light"]
-        .iter()
-        .filter(|r| row["role"] != **r)
-        .find_map(|r| models.iter().find(|m| m["role"] == *r && m["usable"] == json!(true)))?;
+    let stand_in = download_stand_in(downloads, models, row)?;
     let (name, other, label) = (stand_in["name"].as_str()?, stand_in["label"].as_str()?, row["label"].as_str()?);
     let sentence = match (row["state"].as_str(), row["percent"].as_f64()) {
         (Some("downloading"), Some(p)) => trf!("{} si sta ancora scaricando ({} %): per ora lavoro con {}.", label, p.floor() as i64, other),

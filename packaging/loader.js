@@ -1460,6 +1460,7 @@
   var MARK = "data-earendel-picker";
   var models = [];
   var budget = null;
+  var progress = {};
   var loadedAt = 0;
 
   function token() { try { return localStorage.getItem("token") || ""; } catch (e) { return ""; } }
@@ -1601,10 +1602,12 @@
   // style; a row given another model loses them. Unchanged lines are not written again.
   function arc(row) {
     var names = window.__earendelArcNames;
-    var parts = names && names.parts ? names.parts(row.getAttribute("data-value")) : null;
+    var id = row.getAttribute("data-value");
+    var state = typeof progress[id] === "string" ? progress[id] : "";
+    var parts = names && names.parts ? names.parts(id) : null;
     var lines = row.querySelector(".earendel-arc-name");
     var name = row.querySelector(".line-clamp-1");
-    if (!parts || !name || !name.parentNode) {
+    if ((!parts && !state) || !name || !name.parentNode) {
       if (lines) lines.remove();
       if (row.hasAttribute("data-earendel-arc")) row.removeAttribute("data-earendel-arc");
       return;
@@ -1616,8 +1619,11 @@
       lines.appendChild(document.createElement("span"));
       name.parentNode.insertBefore(lines, name);
     }
-    if (lines.children[0].textContent !== parts.level) lines.children[0].textContent = parts.level;
-    if (lines.children[1].textContent !== parts.model) lines.children[1].textContent = parts.model;
+    var level = parts ? parts.level : name.textContent;
+    var heading = state ? level + " · " + state : level;
+    var detail = parts ? parts.model : "";
+    if (lines.children[0].textContent !== heading) lines.children[0].textContent = heading;
+    if (lines.children[1].textContent !== detail) lines.children[1].textContent = detail;
     if (!row.hasAttribute("data-earendel-arc")) row.setAttribute("data-earendel-arc", "");
   }
 
@@ -1667,12 +1673,33 @@
     return box ? { box: box, input: input } : null;
   }
 
+  // Open WebUI clicks the option itself (including ⌘digit). Enter on the search
+  // field selects its arrow-highlighted row without dispatching a click.
+  function tellChoice(row) {
+    var id = row && row.getAttribute("data-value");
+    var bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.earendelModelChoice;
+    if (!id || family(id) !== "arc" || !bridge) return;
+    if (row.getAttribute("aria-selected") !== "true") return bridge.postMessage({ model: id });
+    // In a comparison a second click removes an already selected row. Let Svelte
+    // update aria-selected before treating that click as a new choice.
+    Promise.resolve().then(function () {
+      if (!document.body.contains(row) || row.getAttribute("aria-selected") !== "false") bridge.postMessage({ model: id });
+    });
+  }
+
   function ensure() {
     var open = current();
     if (!open) return;
     style();
     if (!open.box.hasAttribute(MARK)) {
       open.box.setAttribute(MARK, "");
+      open.box.addEventListener("click", function (event) {
+        var button = event.target.closest && event.target.closest("button");
+        if (button && button.getAttribute("role") === "option") tellChoice(button);
+      });
+      open.input.addEventListener("keydown", function (event) {
+        if (event.code === "Enter") tellChoice(open.box.querySelector('button[role=option][data-arrow-selected="true"]'));
+      });
       load(function () {
         if (!document.body.contains(open.box) || open.box.querySelector(".earendel-rail")) return;
         rail(open.box, open.input);
@@ -1698,7 +1725,7 @@
 
   if (window.__earendelDom) window.__earendelDom.on(function () { ensure(); });
   else new MutationObserver(ensure).observe(document.documentElement, { childList: true, subtree: true });
-  window.__earendelPicker = { ensure: ensure, family: family, models: function () { return models; }, reload: function () { loadedAt = 0; } };
+  window.__earendelPicker = { ensure: ensure, downloads: function (labels) { progress = labels; ensure(); }, family: family, models: function () { return models; }, reload: function () { loadedAt = 0; } };
 })();
 
 // No model pulls through Ollama. Open WebUI 0.11.4's model selector offers «Scarica "…"» labelled

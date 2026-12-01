@@ -47,6 +47,13 @@ enum DownloadsCheck {
         let node = "Node.js (24.19.0)"
         expect(readyNotice(nodeReady.models[1]) == (L("\(node) è pronto"), L("\(node) è pronto all’uso.")), "notice: \(readyNotice(nodeReady.models[1]))")
 
+        // A selection on an already configured Mac, with its working Heavy available.
+        let chosen = DownloadsStatus(status: status(#"{"downloads_on":true,"active":"qwen3.8:27b","models":[{"name":"qwen3.6:35b-coding","role":"heavy","state":"loaded","usable":true},{"name":"qwen3.8:27b","role":"medium","label":"Arc Medium","state":"downloading","usable":false,"done_bytes":125,"total_bytes":1000,"speed_bps":2000000,"eta_s":120}]}"#))!
+        expect(chosen.visible && chosen.canPause, "a chosen transfer has the bar and its pause control")
+        expect(chosen.chipText == (L10n.isEnglish ? "Arc Medium · 12% · 2.0 MB/s · about 2 min" : "Arc Medium · 12% · 2,0 MB/s · circa 2 min"), chosen.chipText)
+        expect(chosen.menuProgress == ["qwen3.8:27b": L10n.isEnglish ? "downloading 12%" : "in download al 12%"],
+               "only the downloading chat model gets a menu label")
+
         if L10n.isEnglish {
             // The English app (wiped install, 2026-11-26: «Immagini · 39% · 43,3 MB/s»): the engine's
             // level names and the numbers follow the app's language, not the Mac's region.

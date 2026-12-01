@@ -271,3 +271,51 @@ test('an Arc row reads on two lines and its ⌘ badge stays on one', async () =>
   assert.equal(row.querySelector('.earendel-arc-name'), null);
   assert.equal(row.hasAttribute('data-earendel-arc'), false);
 });
+
+test('choosing a local model asks for its download without a message, by mouse, Enter and shortcut', async () => {
+  const { ui, picker, window, chosen, Event } = load();
+  const picks = [];
+  window.webkit = { messageHandlers: { earendelModelChoice: { postMessage: (body) => picks.push(body.model) } } };
+  window.__earendelArcNames = { parts: id => id === MODELS[1] ? { level: 'Arc Medium', model: 'Qwen3.8 27B' } : null };
+  picker.ensure();
+  await settle();
+  assert.deepEqual(picks, [], 'opening the menu starts no transfer');
+  ui.rows[1].click();
+  ui.rows[0].setAttribute('data-arrow-selected', 'true');
+  ui.input.dispatchEvent(new Event('keydown', { code: 'Enter', bubbles: true }));
+  window.dispatchEvent(new Event('keydown', { key: '2', metaKey: true }));
+  await settle();
+  ui.rows[3].click();
+  assert.deepEqual(chosen, [MODELS[1], MODELS[0], MODELS[1], MODELS[3]]);
+  assert.deepEqual(picks, [MODELS[1], MODELS[0], MODELS[1]]);
+  picker.downloads({ [MODELS[1]]: 'downloading 12%' });
+  assert.match(ui.rows[1].textContent, /downloading 12%/);
+  picker.downloads({});
+  assert.doesNotMatch(ui.rows[1].textContent, /downloading/);
+});
+
+test('download progress also appears while the engine model titles are unavailable', async () => {
+  const { ui, picker } = load();
+  const nativeName = ui.rows[1].querySelector('.line-clamp-1');
+  nativeName.textContent = 'Arc Medium';
+  picker.ensure();
+  await settle();
+  picker.downloads({ [MODELS[1]]: 'downloading 12%' });
+  assert.match(ui.rows[1].textContent, /downloading 12%/);
+  picker.downloads({});
+  assert.equal(ui.rows[1].querySelector('.earendel-arc-name'), null);
+  assert.equal(nativeName.textContent, 'Arc Medium');
+});
+
+test('removing a model from a comparison does not request its download', async () => {
+  const { ui, picker, window } = load();
+  const picks = [];
+  window.webkit = { messageHandlers: { earendelModelChoice: { postMessage: (body) => picks.push(body.model) } } };
+  const row = ui.rows[1];
+  row.setAttribute('aria-selected', 'true');
+  row.addEventListener('click', () => Promise.resolve().then(() => row.setAttribute('aria-selected', 'false')));
+  picker.ensure();
+  row.click();
+  await settle();
+  assert.deepEqual(picks, []);
+});

@@ -618,6 +618,8 @@
 "Progetto" = "Project";
 "Stato del motore" = "Engine status";
 "Progetto della chat: annulla l’ultimo lavoro di Arc" = "The chat’s project: undo Arc’s last job";
+"in download al %@%%" = "downloading %@%%";
+"in download" = "downloading";
 "Modelli in download: mostra l’elenco" = "Models downloading: show the list";
 "Stato di Arc non disponibile" = "Arc’s status not available";
 "Download dei modelli: " = "Model downloads: ";

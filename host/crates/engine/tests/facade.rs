@@ -1464,6 +1464,81 @@ fn settings_download_of_heavy_on_request_starts_it() {
     assert!(heavy_asked(&asked), "Heavy's download did not start: {:?}", asked.lock().unwrap());
 }
 
+/// Selecting the menu's caller ID starts a transfer before any turn. Keep it at 12.5%
+/// until the first chat finishes, then check the next one uses the verified file.
+#[test]
+fn choosing_medium_downloads_it_before_a_turn_and_heavy_answers_until_it_is_ready() {
+    let medium = "qwen3.8:27b";
+    let heavy = "qwen3.6:35b-coding";
+    let bytes = vec![37u8; 8 << 20];
+    let mut entry = Entry::new(medium, Role::Medium, "qwen3.8", "27b-q8_0", &"ab".repeat(32));
+    entry.hf = Some(earendel_engine::catalog::HfFile::new("org/medium", &"1".repeat(40), "medium.gguf", bytes.len() as u64, &common::digest(&bytes)));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (release, gate) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 0 && !line.trim().is_empty() {
+            line.clear();
+        }
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+        stream.write_all(&bytes[..1 << 20]).unwrap();
+        if gate.recv_timeout(Duration::from_secs(30)).is_ok() {
+            stream.write_all(&bytes[1 << 20..]).unwrap();
+        }
+    });
+    let w = world_with(vec!["qwen3.6-35b-coding"], |cfg| {
+        cfg.catalog.entries.push(entry);
+        // A second background transfer sorts before the chosen model in the engine's map.
+        cfg.downloads.set_state("qwen3-vl:8b", earendel_engine::downloads::State::Downloading);
+        cfg.memory_budget_gb = Some(60.0);
+        cfg.available_memory = Some(Arc::new(|| Some(64.0)));
+        cfg.disk_free_gb = Some(Arc::new(|| Some(100.0)));
+        cfg.one_model = true;
+        cfg.background = vec![heavy.into()];
+        cfg.registry = "http://127.0.0.1:1".into();
+        cfg.offers_base = base;
+    });
+    let row = || {
+        let v: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/downloads", None).1).unwrap();
+        assert_eq!(v["working"], heavy);
+        let row = v["models"].as_array().unwrap().iter().find(|r| r["name"] == medium).unwrap();
+        if row["state"] == "downloading" {
+            assert_eq!(v["active"], medium, "the bar follows the chosen download");
+        }
+        row.clone()
+    };
+    assert_eq!(row()["state"], "on_request");
+    let (code, response) = host_request(w.port, "POST", "/earendel/models/download", Some(json!({"model": medium})));
+    assert_eq!(code, 200, "{}", String::from_utf8_lossy(&response));
+    let wait = |check: fn(&Value) -> bool| {
+        let start = std::time::Instant::now();
+        loop {
+            let item = row();
+            if check(&item) { break; }
+            assert!(start.elapsed() < Duration::from_secs(10), "{item}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait(|r| r["percent"] == 12.5 && r["state"] == "downloading");
+    let ask = || {
+        let (code, reply) = request(w.port, "POST", "/api/chat", Some(json!({"model": medium, "stream": false, "messages": [{"role":"user", "content":"hello"}]})));
+        assert_eq!(code, 200, "{}", String::from_utf8_lossy(&reply));
+        serde_json::from_slice::<Value>(&reply).unwrap()
+    };
+    let first = ask();
+    assert_eq!(first["model"], heavy);
+    let note = first["message"]["content"].as_str().unwrap();
+    assert!(note.contains("Arc Medium") && note.contains("12") && note.contains("Arc Heavy"), "{note}");
+    release.send(()).unwrap();
+    wait(|r| r["usable"] == true);
+    let next = ask();
+    assert_eq!(next["model"], medium);
+    assert_eq!(next["message"]["content"], "Hello");
+}
+
 #[test]
 fn background_downloads_can_be_paused_and_resumed() {
     let (port, _seen, _f, d) = world_pending();

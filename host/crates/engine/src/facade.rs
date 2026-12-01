@@ -1888,30 +1888,22 @@ fn resume_chosen(inner: &Arc<Inner>) {
 /// "si sta ancora scaricando (45 %, circa 12 min)", "è in coda per il download", …
 fn waiting_text(inner: &Inner, e: &Entry) -> String {
     match inner.cfg.downloads.get(&e.name) {
-        Some(p) if p.state == State::Downloading => {
-            let mut t = String::from(tr("si sta ancora scaricando"));
-            if let Some(pct) = p.percent() {
-                t.push_str(&format!(" ({:.0} %", pct.floor()));
-                if let Some(eta) = p.eta_s {
-                    t.push_str(&trf!(", circa {} min", ((eta / 60.0).ceil() as u64).max(1)));
-                }
-                t.push(')');
-            }
-            t
-        }
+        Some(p) if p.state == State::Downloading => earendel_host::heavy_model::downloading_text(p.percent(), p.eta_s),
         Some(p) if p.state == State::Failed => tr("non si è ancora scaricato: riprovo tra poco").to_string(),
         _ => tr("è in coda per il download").to_string(),
     }
 }
 
-/// The chat model that answers while `e` downloads: Medium if it is on disk, else Light.
+/// Prefer the working model while the chosen level downloads. At first start that
+/// level may itself be missing, so use an available smaller level.
 fn stand_in(inner: &Inner, e: &Entry) -> Option<Resolved> {
     if !e.role.chat() {
         return None;
     }
     let cat = catalog_now(inner);
-    [Role::Medium, Role::Light]
+    plan(inner).and_then(|p| p.working_level())
         .into_iter()
+        .chain([Role::Medium, Role::Light])
         .filter(|r| *r != e.role)
         .filter_map(|r| cat.entries.iter().find(|x| x.role == r))
         .find_map(|x| inner.cfg.store.resolve(x).ok())
@@ -2697,7 +2689,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     if on_request(inner, &e) {
                         request_download(inner, &e);
                     }
-                    note = Some(trf!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
+                    note = Some(match inner.cfg.downloads.get(&e.name) {
+                        Some(p) if p.state == State::Downloading => earendel_host::heavy_model::downloading_chat_note(e.role.label(), p.percent(), p.eta_s, r.entry.role.label()),
+                        _ => trf!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()),
+                    });
                     // The answer names the model that gives it (the trottola, 2026-11-24).
                     name = r.entry.name.clone();
                     r
@@ -4833,17 +4828,26 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            // «Scarica e configura» on a level's card (`{"role": "heavy"}`): a level downloaded only
-            // when the person chooses it (Heavy on a 64 GB Mac) starts now; its progress is the level's.
-            if let (Some(role), None) = (body["role"].as_str(), body["file"].as_str()) {
+            // The chat selects the caller ID; Settings selects the role. Both start the same
+            // tracked download, including a queued level still waiting behind another model.
+            if req.path() == "/earendel/models/download" && body["file"].is_null() && (body["role"].is_string() || body["model"].is_string()) {
                 let cat = catalog_now(inner);
-                let Some(e) = cat.entries.iter().find(|e| e.role.chat() && e.role.as_str() == role) else { return Response::error(400, "unknown level") };
-                if on_request(inner, e) {
-                    inner.cfg.downloads.set_paused(false);
-                    request_download(inner, e);
-                    return Response::json(200, &json!({"role": role, "started": true}));
+                let Some(e) = cat.entries.iter().find(|e| e.role.chat() && (body["model"] == e.name || body["role"] == e.role.as_str())) else {
+                    return Response::error(400, "unknown level");
+                };
+                let missing = pending(inner, &e.name).is_some();
+                let started = missing && (inner.cfg.background.contains(&e.name) || on_request(inner, e));
+                if started {
+                    inner.cfg.downloads.mark_chosen(&e.name);
+                    if inner.cfg.downloads.paused() {
+                        inner.cfg.downloads.set_paused(false);
+                        resume_chosen(inner);
+                    }
+                    if !inner.cfg.downloads.get(&e.name).is_some_and(|p| p.state == State::Downloading) {
+                        request_download(inner, e);
+                    }
                 }
-                return Response::json(200, &json!({"role": role, "started": false}));
+                return Response::json(200, &json!({"role": e.role.as_str(), "started": started}));
             }
             let Some(file) = body["file"].as_str() else { return Response::error(400, "file required") };
             let file = &if body["repo"].is_string() { format!("{}/{file}", body["repo"].as_str().unwrap_or("")) } else { file.to_string() };
