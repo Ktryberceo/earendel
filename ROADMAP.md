@@ -91,21 +91,30 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-### First public alpha · 2026-11-30
+### First public alpha · 0.3.1-alpha · 2026-12-01
 
-**Next task:** repeat outstanding defects on the integrated release candidate, including sample-folder handling, service startup instructions and shutdown during work. Run the complete checks on the final source, verify the signed and notarized archive and record its checksum. Public release requires the founder’s decision.
+**Next task:** fix the two defects the shipping build `20024a37` still showed at its first start: an answer written by
+Arc Light while Arc Heavy downloads is labelled «Arc Heavy», and the English setup log mixes Italian lines. Then run
+the acceptance runner and a first start from an empty Mac, with preferences cleared, on the build that will ship.
+Publishing the repository and the archive is the founder's decision.
 
-| Work | State at `cae964bc` | Remaining evidence |
+| Work | State on `20024a37` (built, notarized, accepted 2026-12-01) | Remaining |
 | --- | --- | --- |
-| Repository, runtime and audit | Clean-clone and audit work merged. Rust owns the host. The former Docker chat is supported through its conversation importer. Rust cleanup R0 merged in `208b3c82`. | Final public history, archive and publication. Chat slimming remains paused. R1 follows R0. |
-| Models and first start | The upgraded M2 Max loaded Inkling 2 Mini alone at 256K and ran native chat and jobs. Light Gemma 4 E4B and Medium Qwen3.8 27B remain the other catalog defaults. Missing Node and Rust have download paths. | First start under a clean macOS account, physical memory sizes other than 64 GB and matched multi-model job trials. Installation of arbitrary requested toolchains remains open. |
-| Jobs and delivery | The Node lending service and its history change worked over HTTP. The Rust counter ran as a Cargo project. File follow-ups, media, notebooks and a browser page have per-build results. Service usage text changed after the Node trial (`f8f84ab4`). | Recheck service instructions, unfinished plans, weather CLI and the exported planet page. Slow jobs and incorrect edits remain possible. |
-| Chat, workspace and language | Five tabs restored after relaunch. The job line opened its steps, and menu counts followed the selected chat. Italian job steps appeared in Italian on `00f62257`. | A raw file-tool response included an English sentence. Finish bilingual Settings, voice and guided checks. |
-| Terminal and lifecycle | Open uses the Mac account’s shell. A repeated backup job used a sample after an earlier run left 14.4 GB on the Desktop. A resident process survived quit on `f711d93c`. Backup and port-ownership fixes merged (`67dfab17`, `d6510744`). | Recheck shutdown, backup/restore and occupied ports on the integrated candidate. Exercise Ask/undo and inspect any writes outside the project. |
+| Release | `Earendel-0.3.1-alpha.zip`, SHA-256 `92339a57…3647114`, notarization accepted. Release notes, README and CHANGELOG say only what was seen. | **done**, publication open (founder). |
+| First start | From an empty Mac the chat was ready in 5.5 min on Arc Light; all models (44.6 GB) in 15.6 min; voice and the package copy not downloaded unless chosen. A project sent before Arc Heavy arrived ran on Arc Light and said so. | **in progress**: the wrong model label and the Italian setup log lines; the introduction was not shown on the second clean start because state survived on the test Mac. |
+| Acceptance | On `18812dee`: 25 of 29 runner cases passed, the CSV case passed by hand, Excel totals right by hand, the five-slide deck had 8 slides (fixed in `20024a37`, seen once). Stop, quit mid-job, a web-search chat and a change to a delivered Rust project worked by hand. | **done** for this build; the runner did not run on `20024a37` itself. |
+| Jobs and delivery | Python, Rust (Cargo), Node and Flask services, web pages, pictures, sound and video delivered and used. Jobs took from under 2 to 19 minutes on a busy Mac; a plain answer's first word up to 2 minutes. | **in progress**: speed; the run line can omit an argument; Excel amounts in General format. |
+| Workspace | Live line with clock, closed step and reasoning lines, side panel tabs, Files editor with find, go to line, wrap and safe save. | **in progress**: dark-mode find bar and gutter fix not re-checked. |
+| Carried over, not re-checked | Final public history and publication; chat slimming paused; Rust cleanup R1 after R0. Matched multi-model job trials; installing arbitrary requested toolchains. Service start instructions, the weather CLI and the exported planet page. Bilingual Settings, Ask and «Review or undo». Quit was clean on `18812dee` (no process after 20 s) and an occupied chat port was reported on `be6e8952`. | **todo** |
+| Not tried | Other catalog models as the working model, other memory sizes, macOS other than 27, the Italian interface, voice, cloud models, restore from backup, resume after an error, jobs at Protected and Ask, a Mac already running Ollama, toolchain download on a clean Mac. | **todo** |
 
-[Per-build results and limits](docs/releases/0.3.1-alpha.md). The underlying local records are `output/prova-dal-vivo-2026-11-29/RISULTATI.md` and `output/prova-dal-vivo-2026-11-30/RISULTATI.md`. M1 remains active pending its benchmark criteria.
+[What this alpha is](docs/releases/0.3.1-alpha.md). The local records are `output/prova-dal-vivo-2026-11-30/RISULTATI.md`
+and the runner reports under `output/prova-dal-vivo-2026-11-30/runner/out188/`. M1 remains active pending its benchmark
+criteria.
 
 ## Previous roadmap snapshots
+
+**2026-11-30: first public alpha, before the shipping build.** Next task then: repeat outstanding defects on the integrated candidate, run the complete checks, verify the signed archive and record its checksum. Evidence by build in `output/prova-dal-vivo-2026-11-29/RISULTATI.md` and `output/prova-dal-vivo-2026-11-30/RISULTATI.md`.
 
 **2026-11-27 (coordinator): first alpha.** Build `dist-livelli-c9e551de` on the SSD in
 `/Volumes/M2 990 PRO/Earendel-builds/` (same code as main b9e512a3): yesterday's build plus the terminal levels the
