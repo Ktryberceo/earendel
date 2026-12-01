@@ -343,3 +343,29 @@ At `6707acd51`, relative to `7e44de315`, the tool loop contains 29 calls to
 `py::set` (154 before), 149 literal `dict(vec![` constructors (234 before),
 and zero `s(&format!(` calls (36 before). These are source counts, not a latency
 measurement. The full workspace and the same-model live series still gate integration.
+
+### Local integration checkpoint after the connector work
+
+The integration branch is `ai/r1-tool-tables`. The app qualification branch
+`ai/delivery-final` at `d3b67b678` already contains the person-question commit
+and its seven byte comparisons (`7e44de315` is the common ancestor). On December 1
+the machine ran the app's model and multiple qualification builds simultaneously.
+The additional private, single-job release builds and full check were stopped
+when load average exceeded 600. Their incomplete runs provide no pass result.
+
+| Stage | Branch evidence | Still open |
+| --- | --- | --- |
+| R1 | Five focused tests after the connector change passed; the job library passed 468 with 2 ignored. Actual quota progression and the default read-only refusal have additional tests in `8e08523e3`. | Run the additional tests on the combined head; other tool families still need per-refusal byte and recovery checks. |
+| R2 | `522c8fc31`, `913c9b4c2`: fixed profiles, sandbox dispatch, runner evidence and opening instructions. Ten offered names retain their order across five schemas/fixtures. | Combined build and tests. Two host checks still compare profile names when composing delivery text. |
+| R3 | `53e225e17`, `cca862082`: immutable contract inputs and preserved wire object. Preliminary comparison matched 130 reconstructed contracts; the archives lack full original wire objects. | Final comparison after the field-construction change, bench fixtures and workspace suite. |
+| R4 | `467519bdb`, `a5effe460`: reproduced nested-state deadlock, 5.01 s. No remaining guard accessor in job/src. | Pass the regression and the job suite on the combined branch. |
+| R5 | Direct writes on known objects, flat JSON constructors, owned formatted strings, in-place scalar normalization. | Dynamic and tagged values in the tool loop and the two host runtime modules. |
+| R6 | Journal, runner, tool tests and job tests were split. Four of six job files originally above 1,500 lines are below the limit. | tool_loop.rs overlaps the live qualification. rea_job.rs contributes its own source hash to receipts. HTTP routing and admission are held for the coordinator. |
+| R7 | 286 archived actor calls, zero recorded reviewer calls; the shipping tool-loop fixture delivers facts without calling either reviewer. | Live before/after texts; the supported Plan path can invoke a reviewer. |
+| R8 | The roadmap makes this split conditional on a necessary engine change. | The engine is being qualified by the main chat; this branch leaves the facade in place. |
+
+A non-mutating merge simulation against that qualification revision flags developer_job.rs,
+static_delivery.rs, tool_loop.rs and job_tests.rs. The tests from the last file moved to
+feature files in `1e357dfdb`. Reconcile the live fixes and their assertions when the
+coordinator builds the combined candidate. Tests, the affected bench, live series and
+the final merge are still required. No result has been appended to bench/results.jsonl.
