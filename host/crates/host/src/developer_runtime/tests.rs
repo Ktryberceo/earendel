@@ -248,6 +248,19 @@ fn review_receipt_requires_the_current_completed_review() {
 }
 
 #[test]
+fn runtime_tuple_preserves_nested_values_and_list_tuple_membership() {
+    let wide: Value = serde_json::from_str("9999999999999999999999999999999999").unwrap();
+    let items = vec![wide, json!({"$serde_json::private::Number":"42"}), py::bytes_value("ü".as_bytes())];
+    let expected = json!({"\u{0}py": "tuple", "items": items});
+    assert_eq!(py::tuple(items.clone()).to_string(), expected.to_string());
+    assert_eq!(py::items(&expected), Some(items.clone()));
+    assert_eq!(py::items(&Value::Array(items.clone())), Some(items));
+    for malformed in [json!({"\u{0}py":"tuple","items":{}}), json!({"\u{0}py":"set","items":[]}), Value::Null] {
+        assert_eq!(py::items(&malformed), None);
+    }
+}
+
+#[test]
 fn runtime_json_preserves_wire_format_and_rejects_embedded_handles() {
     let opts = Dumps::default().ascii(false).indent(2);
     let native = json!({"ó": [1, null, false], "last": {"𐐷": "è"}});

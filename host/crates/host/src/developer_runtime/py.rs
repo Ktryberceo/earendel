@@ -239,16 +239,10 @@ pub fn contains(container: &Value, item: &Value) -> R<bool> {
 
 /// The items of a list or tuple value.
 pub fn items(v: &Value) -> Option<Vec<Value>> {
-    match v {
-        Value::Array(items) => Some(items.clone()),
-        _ if pyobj::kind(v) == Some("tuple") => v["items"].as_array().cloned(),
-        _ => None,
-    }
+    jp::items(v).cloned()
 }
 
-pub fn tuple(items: Vec<Value>) -> Value {
-    json!({"\u{0}py": "tuple", "items": items})
-}
+pub use jp::tuple;
 
 pub fn bytes_value(data: &[u8]) -> Value {
     jp::bytes_value(data)

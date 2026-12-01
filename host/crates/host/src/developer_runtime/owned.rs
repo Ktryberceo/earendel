@@ -10,11 +10,12 @@ use crate::language::{tr, trf};
 /// The brief, folded among a delivered job's steps (in the person's language).
 pub const BRIEF_STEP: &str = "Cosa avevo previsto";
 use super::py;
-use super::{finally, kw, s, window_ok, Mode, Rt, RtErr, R};
+use super::{finally, kw, s, window_ok, Rt, RtErr, R};
 use crate::chat_agent::support::monotonic;
 use earendel_core::developer_context::pyobj;
 use earendel_core::developer_intent as di;
 use earendel_sandbox::check_profile::CheckProfile;
+use earendel_job::jobs_py as jp;
 use pycompat::json::Dumps;
 use serde_json::{json, Map, Value};
 
@@ -1195,17 +1196,18 @@ pub fn stop_facts_text(facts: Option<&Value>) -> String {
         // With what to do next, as after the runs (tester 2026-11-30: none after an early Stop).
         return tr("Prima dello Stop non avevo ancora scritto nessun file.\n\nScrivimi cosa fare e continuo dallo stesso progetto.").to_string();
     }
-    let lines = earendel_job::developer_checker::facts_lines(py::items(&facts["facts"]).as_deref().unwrap_or(&[]));
+    let rows = jp::items(&facts["facts"]).map(Vec::as_slice).unwrap_or_default();
+    let lines = earendel_job::developer_checker::facts_lines(rows);
     let mut text = if lines.is_empty() {
         tr("Sui file scritti finora non c\u{2019}era niente da compilare o provare. Scrivimi cosa fare e continuo dallo stesso progetto.").to_string()
     } else {
         trf!("Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.", lines.join("\n"))
     };
-    let notes: Vec<String> = py::items(&facts["notes"]).unwrap_or_default().iter().map(|n| format!("- {}", py::str_of(n))).collect();
+    let notes: Vec<String> = jp::items(&facts["notes"]).into_iter().flatten().map(|n| format!("- {}", py::str_of(n))).collect();
     if !notes.is_empty() {
         text.push_str(&trf!("\n\nDa guardare quando lo provi:\n{}", notes.join("\n")));
     }
-    if let Some(line) = earendel_job::developer_checker::reasoning_line(py::items(&facts["facts"]).as_deref().unwrap_or(&[])) {
+    if let Some(line) = earendel_job::developer_checker::reasoning_line(rows) {
         text.push_str(&format!("\n\n{line}"));
     }
     text
@@ -1216,7 +1218,7 @@ fn unpack_turn(value: &Value) -> R<(Value, Value)> {
 }
 
 fn unpack_pair(value: &Value) -> R<(Value, Value)> {
-    let Some(items) = py::items(value) else {
+    let Some(items) = jp::items(value) else {
         return Err(RtErr::raise("TypeError", format!("cannot unpack non-iterable {} object", py::type_name(value))));
     };
     match items.len() {
@@ -1225,9 +1227,6 @@ fn unpack_pair(value: &Value) -> R<(Value, Value)> {
         n => Err(RtErr::value(format!("not enough values to unpack (expected 2, got {n})"))),
     }
 }
-
-#[allow(dead_code)]
-fn unused(_: Mode) {}
 
 /// The runtimes an existing project's top-level sources are written in (`Cargo.toml`/`.rs`,
 /// `package.json`/`.js`, `.py`), ignoring host folders and dot files.

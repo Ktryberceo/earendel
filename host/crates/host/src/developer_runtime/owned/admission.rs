@@ -83,6 +83,22 @@ fn validate_saved_branch(saved: &mut Value, user_key: &str, user: &Value, messag
     Ok(())
 }
 
+/// Keep the first occurrence of each saved string ID in order, then add the current reply.
+fn reply_children(existing_user: &Value, message_id: &Value) -> Vec<Value> {
+    let ids = py::DictRef::from_value(existing_user).and_then(|fields| fields.get("childrenIds")).and_then(jp::items);
+    let mut seen = std::collections::HashSet::new();
+    let mut children = Vec::new();
+    for id in ids.into_iter().flatten().filter_map(Value::as_str) {
+        if seen.insert(id) {
+            children.push(Value::String(id.to_owned()));
+        }
+    }
+    if message_id.as_str().is_none_or(|id| !seen.contains(id)) {
+        children.push(message_id.clone());
+    }
+    children
+}
+
 impl<'e> Rt<'e> {
     /// `_admit(...)`.
     #[allow(clippy::too_many_arguments)]
@@ -432,26 +448,12 @@ impl<'e> Rt<'e> {
         let &Admission { lp, turn, body, message_id, .. } = request;
         let AdmissionChat { chat_id, user, user_key, json_headers, path, mut saved } = chat;
         let existing_user = &saved["history"]["messages"][&user_key];
-        let empty = json!({});
-        let existing = if py::truthy(existing_user) { existing_user } else { &empty };
-        let children_value = py::dget(existing, "childrenIds")?;
-        let mut children: Vec<Value> = match &children_value {
-            v if !py::truthy(v) => Vec::new(),
-            Value::Array(items) => items.iter().filter(|c| c.is_string()).cloned().collect(),
-            other => py::items(other).unwrap_or_default().into_iter().filter(|c| c.is_string()).collect(),
-        };
-        children.push(message_id.clone());
-        let mut unique: Vec<Value> = Vec::new();
-        for child in children {
-            if !unique.iter().any(|u| py::eq(u, &child)) {
-                unique.push(child);
-            }
-        }
-        let mut merged = jp::plain_dict(existing).cloned().unwrap_or_default();
+        let children = reply_children(existing_user, message_id);
+        let mut merged = jp::plain_dict(existing_user).cloned().unwrap_or_default();
         for (k, v) in jp::plain_dict(&user).cloned().unwrap_or_default() {
             merged.insert(k, v);
         }
-        merged.insert("childrenIds".into(), Value::Array(unique));
+        merged.insert("childrenIds".into(), Value::Array(children));
         let message_key = message_id.as_str().unwrap_or("").to_string();
         {
             let messages = saved["history"]["messages"].as_object_mut().unwrap();
@@ -529,6 +531,18 @@ impl<'e> Rt<'e> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_ids_keep_order_across_list_and_tuple_history() {
+        let ids = vec![json!("b"), json!(7), json!("a"), json!("b"), Value::Null];
+        let plain = json!({"childrenIds": ids});
+        let tagged = json!({"\u{0}py":"dict", "items":[["childrenIds", py::tuple(ids)]]});
+        for user in [plain, tagged] {
+            assert_eq!(reply_children(&user, &json!("a")), vec![json!("b"), json!("a")]);
+            assert_eq!(reply_children(&user, &json!(7)), vec![json!("b"), json!("a"), json!(7)]);
+        }
+        assert_eq!(reply_children(&Value::Null, &json!("new")), vec![json!("new")]);
+    }
 
     #[test]
     fn saved_branch_keeps_legacy_error_precedence_and_initializes_missing_history() {

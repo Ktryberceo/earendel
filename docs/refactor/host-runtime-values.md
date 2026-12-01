@@ -36,6 +36,10 @@ outside this boundary.
   plain JSON directly produced the same 1,051,927 wire bytes. Cumulative allocations during encoding
   fell from 5,774,537 to 4,234,392 bytes. Another 220 combinations of tags, nesting and serializer
   options gave identical text or runtime errors, including tuples, special floats and rejected bytes.
+- For 480 combinations of reply IDs, tagged dictionaries, tuples, lists and absent fields,
+  stable deduplication gave the same ordered child IDs. An isolated optimized harness took 75.0 ms
+  before and 3.4 ms after for ten passes over 1,000 distinct siblings (single local run). Seventy-five
+  Stop-report combinations with malformed and tagged sequences also kept the same text.
 - The complete module still has compatibility calls. Counting the literal prefix `py::` in original
   paths and in the extracted admission file together, `developer_runtime.rs` goes from 282 to 273
-  occurrences and the owned runtime from 332 to 324. Counts include helper identifiers and strings.
+  occurrences and the owned runtime from 332 to 317. Counts include helper identifiers and strings.
