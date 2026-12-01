@@ -1381,8 +1381,11 @@ const HAND_OVER_ENGLISH: &[&str] = &["give", "send", "download", "where", "pleas
 /// (or says «fammelo scaricare»), and has at most 16 words. Anything else (a format to make, a change,
 /// a question about the file) stays what it was. The result names the source to attach (None for the
 /// whole project) and the language when the request makes it clear.
-fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Option<String>, Option<bool>)> {
+fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Option<String>, Option<bool>, bool)> {
     let words = plain_words(text);
+    if words.is_empty() || words.len() > 16 {
+        return None;
+    }
     // Match complete filenames, including their extension. Remove their words from the intent
     // check: asking for a file actually called release.zip does not ask us to create a new ZIP.
     let mut is_name = vec![false; words.len()];
@@ -1405,7 +1408,7 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
         }
     }
     let known = |w: &str| HAND_OVER_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w);
-    if words.is_empty() || words.len() > 16 || !words.iter().zip(&is_name).all(|(w, named)| *named || known(w)) {
+    if !words.iter().zip(&is_name).all(|(w, named)| *named || known(w)) {
         return None;
     }
     // «test the file» asks for work; «and I'll try it» only says what comes next.
@@ -1432,7 +1435,7 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     };
     let italian = words.iter().any(|w| HAND_OVER_ITALIAN.contains(&w.as_str()));
     let english = words.iter().any(|w| HAND_OVER_ENGLISH.contains(&w.as_str()));
-    Some((file, if italian == english { None } else { Some(english) }))
+    Some((file, if italian == english { None } else { Some(english) }, zip))
 }
 
 /// The project route of the latest earlier request this host remembers as a project, past chat
@@ -1879,27 +1882,46 @@ pub fn route_request(
     if di::normalize_developer_intent(&Value::String(current.clone())).is_empty() {
         return Ok(None);
     }
-    let no_attachments = !carries_images(body, history) && crate::chat_commands::attachments(body)?.is_empty();
+    let no_attachments = crate::chat_commands::attachments(body)?.is_empty();
     if no_attachments {
         // «no dammi il file da scaricare soltanto e lo provo grazie» (live 2026-12-01, SPACE X): a request
         // for what this chat's project already delivered waited 42 s for the classifier, which chose
         // develop, and a job reopened the project for 8 minutes. The host hands the file over itself
         // (task_loop::completion::hand_over): a chat route, so the project is not reopened.
         let delivered = &body[DELIVERED_KEY];
-        let files: Vec<String> = delivered["files"].as_array().map(|f| f.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-        let wanted = (delivered["unfinished"] != true && delivered["root"].is_string() && !files.is_empty())
-            .then(|| asks_for_the_delivered_file(&current, &files)).flatten();
-        if let Some((single, english)) = wanted {
+        let cards: Vec<String> = delivered["cards"].as_array().into_iter().flatten()
+            .filter_map(|card| card["name"].as_str().map(str::to_owned)).collect();
+        let original = (!cards.is_empty()).then(|| asks_for_the_delivered_file(&current, &cards)).flatten()
+            .and_then(|(file, english, zip)| {
+                if zip {
+                    let archive = cards.iter().find(|name| name.as_str() == "progetto.zip")?;
+                    Some((Some(archive.clone()), english, true))
+                } else {
+                    Some((file, english, true))
+                }
+            });
+        let wanted = original.or_else(|| {
+            if delivered["unfinished"] == true || !delivered["root"].is_string() {
+                return None;
+            }
+            let files: Vec<String> = delivered["files"].as_array()?.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+            if files.is_empty() { return None; }
+            asks_for_the_delivered_file(&current, &files).map(|(file, english, _)| (file, english, false))
+        });
+        if let Some((single, english, original)) = wanted {
             let mut route = empty_action("chat");
             route.insert("reply".into(), json!("answer"));
             route.insert("rescued".into(), json!("hand_over"));
-            route.insert("hand_over".into(), json!({"file": single, "english": english}));
+            route.insert("hand_over".into(), json!({"file": single, "english": english, "original": original}));
             route.insert("source".into(), json!("rule"));
             route.insert("model".into(), json!(""));
             route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
             route.insert("elapsed_ms".into(), json!(0));
             route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
-            return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
+            // The chosen file belongs only to this turn's authenticated project.
+            let route = Value::Object(route);
+            body[ROUTE_KEY] = route.clone();
+            return Ok(Some(route));
         }
     }
     if !project_mode {
@@ -1908,7 +1930,7 @@ pub fn route_request(
         // 2026-11-25: builds 21-22 answered «preparami un gioco…» and «scrivi uno script…» with code
         // to copy, and a follow-up «non funziona…» changed a copy the person never saw).
         // With attachments the classifier still decides (a script on the person's file may be a command).
-        if no_attachments {
+        if no_attachments && !carries_images(body, history) {
             // A picture, chart, GIF, sound or video, a database, an archive or a binary file to make is a short
             // script run once: the project job (live test 2026-11-30, item 8: a one-off command could only print
             // a library's version; item 19: a SQLite database ended «The command succeeded and printed nothing»).

@@ -272,7 +272,12 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
         return Ok(None);
     }
     let Some((root, receipt)) = branch_project(host, chat_id, Some(direct), headers).await? else { return Ok(None) };
-    Ok(program_for_route(&root, &receipt))
+    let cards = &receipt["cards"];
+    let mut program = program_for_route(&root, &receipt);
+    if cards.as_array().is_some_and(|cards| !cards.is_empty()) {
+        program.get_or_insert_with(|| json!({"root":root,"files":[]}))["cards"] = cards.clone();
+    }
+    Ok(program)
 }
 
 pub(crate) fn program_for_route(root: &std::path::Path, receipt: &Value) -> Option<Value> {
@@ -325,11 +330,36 @@ async fn branch_project(host: &Host, chat_id: &Value, direct: Option<&Value>, he
     let records = crate::developer_runtime::py::path_value(&owner.join(".earendel-jobs").to_string_lossy());
     let support = |v: &Value| Ok(crate::developer_runtime::support_receipt(v));
     // An invalid or forged receipt names nothing: the turn goes on without a delivered program.
-    let Ok(found) = crate::developer_runtime::ancestor_project(&records, chat_id, &messages, direct, &host.routes(), &support) else {
+    let Ok(mut found) = crate::developer_runtime::ancestor_project(&records, chat_id, &messages, direct, &host.routes(), &support) else {
         return Ok(None);
     };
     let Some(slug) = get(&found, "workspace_slug").as_str() else { return Ok(None) };
-    Ok(Some((owner.join(slug), found)))
+    let root = owner.join(slug);
+    let cards = original_cards(&found, &messages, |user| {
+        crate::developer_runtime::ancestor_project(&records, chat_id, &messages, user, &host.routes(), &support).ok()
+    });
+    if !cards.is_empty() { found["cards"] = json!(cards); }
+    Ok(Some((root, found)))
+}
+
+/// An interrupted edit still has the preceding successful delivery on this branch. Each lookup
+/// uses the same server-side receipt validation as the initial project binding.
+pub(super) fn original_cards(receipt: &Value, messages: &Value, mut ancestor: impl FnMut(&Value) -> Option<Value>) -> Vec<Value> {
+    let mut prior = receipt.clone();
+    let mut visited = std::collections::HashSet::new();
+    while prior["workspace_slug"] == receipt["workspace_slug"] {
+        if prior["unfinished"].is_null() {
+            if let Some(id) = prior["assistant_message_id"].as_str() {
+                return messages[id]["files"].as_array().into_iter().flatten().filter_map(saved_file_card).collect();
+            }
+            break;
+        }
+        let Some(user_id) = prior["user_message_id"].as_str() else { break };
+        if !visited.insert(user_id.to_owned()) { break; }
+        let Some(next) = ancestor(&messages[user_id]) else { break };
+        prior = next;
+    }
+    Vec::new()
 }
 
 /// `GET /earendel/chat-files?chat=<id>`: the files the composer's "@" picker offers for this chat,
@@ -971,6 +1001,15 @@ async fn save_pair(host: &Host, chat_id: &str, message_id: &str, headers: &Heade
     Ok(ex.status == 200)
 }
 
+/// The fields the host itself publishes. A saved message may contain inline player entries and
+/// external URLs; the download always uses the chat's authenticated file endpoint.
+fn saved_file_card(card: &Value) -> Option<Value> {
+    let id = card["id"].as_str().filter(|id| super::workspace::chat_id_ok(id))?;
+    let name = card["name"].as_str().filter(|name| !name.is_empty())?;
+    if card["type"] != "file" { return None; }
+    Some(json!({"type":"file", "id":id, "name":name, "size":card["size"], "content_type":card["content_type"]}))
+}
+
 /// What a request for the delivered file receives (`chat_agent::asks_for_the_delivered_file`), read
 /// from the project folder and never written: its one file `file`, else its sources
 /// ([`crate::chat_commands::delivered_sources`]) as `progetto.zip`, the name a job's ZIP has. Also how
@@ -1036,34 +1075,56 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
         .or_else(|| crate::developer_runtime::answer::request_english(&di::current(body)))
         .unwrap_or_else(crate::language::english);
     let file = get(get(route, "hand_over"), "file").as_str().map(str::to_string);
-    let folder = root.clone();
-    let payload = tokio::task::spawn_blocking(move || hand_over_payload(&folder, file.as_deref()))
-        .await
-        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
-    let card = match &payload {
-        Some((name, kind, data, _, _)) => store_file(host, headers, name, kind, data).await?,
-        None => None,
-    };
-    let slug = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let open = |page: &str| earendel_i18n::in_language(english, || crate::developer_runtime::answer::open_page(&slug, page));
-    let text = match (&payload, &card) {
-        (Some((name, _, _, count, page)), Some(_)) => {
-            let what = match (name.as_str(), count, english) {
-                ("progetto.zip", n, true) => format!("Here is `progetto.zip`, the project's {n} files: download it from the attachment below and unzip it"),
-                ("progetto.zip", n, false) => format!("Ecco `progetto.zip`, con i {n} file del progetto: scaricalo dall'allegato qui sotto ed estrailo"),
-                (name, _, true) => format!("Here is `{name}`, the project's file: download it from the attachment below"),
-                (name, _, false) => format!("Ecco `{name}`, il file del progetto: scaricalo dall'allegato qui sotto"),
-            };
-            match page {
-                Some(page) if english => format!("{what}, then open `{page}` in a browser. {}", open(page)),
-                Some(page) => format!("{what}, poi apri `{page}` nel browser. {}", open(page)),
-                None => format!("{what}."),
+    let (text, files) = if route["hand_over"]["original"] == true {
+        let mut files = Vec::new();
+        for card in body[crate::chat_agent::DELIVERED_KEY]["cards"].as_array().into_iter().flatten() {
+            if file.as_deref().is_some_and(|name| card["name"] != name) { continue; }
+            let Some(card) = saved_file_card(card) else { continue };
+            let id = card["id"].as_str().unwrap();
+            let content = host.exchange("GET", &format!("/api/v1/files/{}/content", web::quote(id)), &auth_from(headers), None, 20.0).await?;
+            if content.status != 200 || card["size"].as_u64().is_some_and(|size| size != content.payload.len() as u64) {
+                return Ok(false);
             }
+            files.push(card);
         }
-        _ if english => format!("I could not attach the file: it is in the project folder, `{}`.", root.display()),
-        _ => format!("Non riesco ad allegare il file: è nella cartella del progetto, `{}`.", root.display()),
+        if files.is_empty() { return Ok(false); }
+        let text = match (files.len(), english) {
+            (1, true) => "Download the original attachment below.",
+            (1, false) => "Scarica l’allegato originale qui sotto.",
+            (_, true) => "Download the original attachments below.",
+            (_, false) => "Scarica gli allegati originali qui sotto.",
+        };
+        (text.to_owned(), files)
+    } else {
+        let folder = root.clone();
+        let payload = tokio::task::spawn_blocking(move || hand_over_payload(&folder, file.as_deref()))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        let card = match &payload {
+            Some((name, kind, data, _, _)) => store_file(host, headers, name, kind, data).await?,
+            None => None,
+        };
+        let slug = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let open = |page: &str| earendel_i18n::in_language(english, || crate::developer_runtime::answer::open_page(&slug, page));
+        let text = match (&payload, &card) {
+            (Some((name, _, _, count, page)), Some(_)) => {
+                let what = match (name.as_str(), count, english) {
+                    ("progetto.zip", n, true) => format!("Here is `progetto.zip`, the project's {n} files: download it from the attachment below and unzip it"),
+                    ("progetto.zip", n, false) => format!("Ecco `progetto.zip`, con i {n} file del progetto: scaricalo dall'allegato qui sotto ed estrailo"),
+                    (name, _, true) => format!("Here is `{name}`, the project's file: download it from the attachment below"),
+                    (name, _, false) => format!("Ecco `{name}`, il file del progetto: scaricalo dall'allegato qui sotto"),
+                };
+                match page {
+                    Some(page) if english => format!("{what}, then open `{page}` in a browser. {}", open(page)),
+                    Some(page) => format!("{what}, poi apri `{page}` nel browser. {}", open(page)),
+                    None => format!("{what}."),
+                }
+            }
+            _ if english => format!("I could not attach the file: it is in the project folder, `{}`.", root.display()),
+            _ => format!("Non riesco ad allegare il file: è nella cartella del progetto, `{}`.", root.display()),
+        };
+        (text, card.into_iter().collect())
     };
-    let files: Vec<Value> = card.into_iter().collect();
     if !declare_message(host, &chat_id, &message_id, headers, &text, Declare { files: Some(files), file_event: true, ..Default::default() }).await? {
         return Ok(false);
     }
