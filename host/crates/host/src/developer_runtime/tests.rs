@@ -1863,13 +1863,13 @@ fn a_jobs_chat_has_a_title_and_the_page_hears_it() {
     assert_eq!(super::job_chat_title("New Chat", "Un metronomo"), crate::chat_commands::titled("Un metronomo", crate::language::tr("Progetto locale")));
     assert_eq!(super::job_chat_title("Nuova chat", "Un metronomo"), crate::chat_commands::titled("Un metronomo", crate::language::tr("Progetto locale")));
     assert_eq!(super::job_chat_title("Foto per data", long), "Foto per data", "a real title stays");
-    let owned = include_str!("owned.rs");
-    assert!(owned.contains("super::job_chat_title(") && owned.contains("\"chat:title\""), "admission sets it and sends the event");
+    let admission = include_str!("owned/admission.rs");
+    assert!(admission.contains("let title = job_chat_title(") && admission.contains("\"chat:title\""), "admission sets it and sends the event");
     // Live 2026-11-30 (dist-alpha-df00c486): a new chat's page learns its chat id only from the job's
     // response (Chat.svelte: `chatId.set(res.chat_id)`), which follows admission; Open WebUI drops an
     // event for another chat (`event.chat_id === $chatId`), so the header stayed «New Chat». The title is
     // told again with a live post once the page has had time to take its chat.
-    assert!(owned.contains("self.set(turn, \"chat_title_pending\", json!(title))?;"), "admission keeps the title for later");
+    assert!(admission.contains("self.set(turn, \"chat_title_pending\", json!(title))?;"), "admission keeps the title for later");
     let runtime = include_str!("../developer_runtime.rs");
     let post = &runtime[runtime.find("pub fn post_live").unwrap()..];
     let post = &post[..post.find("\n    }\n").unwrap()];
