@@ -126,7 +126,8 @@ fn r1_boundaries_the_image_size_limit_runs_before_the_vision_gate() {
     ws.outputs.lock().unwrap().insert(path.into(), vec![0; 10 * 1024 * 1024 + 1]);
     assert_eq!(view().to_string(), r#"{"ok":false,"reason":"image_too_large","path":"build/figure.png","detail":"The image is over 10 MB: save a smaller copy and view that."}"#);
     ws.outputs.lock().unwrap().get_mut(path).unwrap().pop();
-    assert_eq!(view()["reason"], "vision_unavailable");
+    assert_eq!(view().to_string(),
+        r#"{"ok":false,"reason":"vision_unavailable","path":"build/figure.png","detail":"No vision model can look at images in this job: do not call view_image again. For a page, check_web returns the text it shows, its controls and `drawing` (what each canvas really shows). For an image the program wrote (a chart), check the data that made it by running the program or reading its output; the text in the image, when there is some, is in `text`."}"#);
 }
 
 #[test]
@@ -159,5 +160,30 @@ fn r1_boundaries_clarification_and_empty_turn_limit_are_job_results() {
             assert_eq!(stopped["brief"], brief);
             assert!(actor.seen.lock().unwrap().is_empty());
         }
+    }
+}
+
+#[test]
+fn r1_boundaries_a_helper_asked_for_a_report_stops_without_one() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let job = tool_job(contract("python"));
+    let plain = host(&ws, &cancel, None, None, None);
+    block(job.init(&plain, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    for (final_turn, expected) in [
+        (turn(vec![]), r#"{"ok":false,"reason":"subagent_no_report","detail":"The helper stopped without a report or a word."}"#),
+        (turn(vec![call("list_files", json!({}))]), r#"{"ok":false,"reason":"subagent_no_report"}"#),
+    ] {
+        let handle = job.board().open("explore", "Inspect", "m");
+        let probe = crate::developer_subagent::Subagent::new(&job, &plain, "Inspect".into(), "explore", 1, handle.clone());
+        let turns = job.tcfg_no_tool_streak().min(probe.budget().0) as usize;
+        let mut replies = vec![turn(vec![]); turns];
+        replies.push(final_turn);
+        let chat = Script::new(replies);
+        let h = host(&ws, &cancel, Some(&chat), None, None);
+        let mut helper = crate::developer_subagent::Subagent::new(&job, &h, "Inspect".into(), "explore", 1, handle);
+        assert_eq!(block(helper.work()).unwrap().to_string(), expected);
+        assert_eq!(chat.seen.lock().unwrap().len(), turns + 1);
     }
 }
