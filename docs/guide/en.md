@@ -1,17 +1,10 @@
 # Earendel user guide
 
-> **This guide is behind the app in places.** It was written for the candidate of early November 2026.
-> Since then: Arc no longer checks or grades its own work (it shows what ran, you decide); the models
-> and their sizes changed; Arc's terminal is your own Mac's: Arc installs packages with the ordinary commands
-> and runs the project's own tests; a fenced level is an option in Settings › Security. The current facts are
-> in [the alpha's notes](../releases/0.3.1-alpha.md). Where this guide and the app differ, the app is right.
+For Earendel 0.3.1-alpha. [Italian quick guide](it.md) · [Release notes and trial results](../releases/0.3.1-alpha.md)
 
-For Earendel 0.3.1. [Release notes](../releases/0.3.1.md)
-
-Earendel is a workshop for your Mac. Its assistant, Arc, runs open-weight models on the Mac itself:
-it answers in the chat, reads your documents, and builds or changes programs in your projects,
-checking the result before it says the work is done. Cloud models are there if you want them, off
-until you turn them on.
+Earendel runs an assistant called Arc on your Mac. Use chat to ask questions, read documents,
+build programs or change files in a project. Arc can show the commands it ran and their output.
+Open the delivered file and tell Arc in the same chat if you want changes. Cloud models are optional.
 
 Labels below are the ones the app shows in English. Where a label is given with its Italian name in
 brackets, the English text was not checked on screen.
@@ -23,7 +16,7 @@ brackets, the English text was not checked on screen.
 3. [The window](#the-window)
 4. [Chat](#chat)
 5. [Attachments](#attachments)
-6. [Projects and verified work](#projects-and-verified-work)
+6. [Projects and delivered files](#projects-and-delivered-files)
 7. [Routines](#routines)
 8. [Memory](#memory)
 9. [Cloud models and what leaves the Mac](#cloud-models-and-what-leaves-the-mac)
@@ -35,13 +28,13 @@ brackets, the English text was not checked on screen.
 
 ## Install
 
-You need a Mac with Apple Silicon, macOS 14 or later, and about 70 GB of free disk. Memory decides
+You need an Apple Silicon Mac running macOS 14 or later. This alpha was tried on macOS 27 on a
+64 GB M2 Max. Allow about 48 GB of free disk on that configuration. Memory decides
 which models stay loaded: see [Memory and models](#memory-and-models).
 
-1. Download `Earendel-0.3.1.zip` and check its SHA-256 against the one published with it.
+1. Download `Earendel-0.3.1-alpha.zip` and check its SHA-256 against the one published with it.
 2. Open the ZIP and drag `Earendel.app` to Applications.
-3. Open Earendel. The app is signed with a Developer ID and notarized by Apple, so macOS opens it
-   without warnings.
+3. Open Earendel. If macOS reports a problem, keep the exact message for your report.
 
 Earendel needs nothing else installed: the chat, the model engine (llama.cpp) and web search are
 inside the app. Arc's projects use the tools already on your Mac, as your own terminal finds them.
@@ -54,15 +47,17 @@ python3; on a Mac with no Python but Apple's, Arc offers Apple's command line to
 The first start shows a setup screen with five steps: This Mac, the AI engine, Models, Your chat and
 Web search. It needs the internet once, to download the models:
 
-| Model | What it is for | Download |
-|---|---|---|
-| Arc Light | quick answers, and choosing how to handle each request | 6.55 GB |
-| Arc Medium | a middle size, on request | 17.74 GB |
-| Arc Heavy | the default for chat and projects | 22.62 GB |
-| Vision | reading images | 6.19 GB |
-| Documents | searching long attached documents | 2.5 GB |
+| Default chat slot | Model | Approximate download |
+|---|---|---:|
+| Light | Gemma 4 E4B with its MTP weights | 8.1 GB |
+| Medium | Qwen3.8 27B | 29.0 GB |
+| Heavy | Inkling 2 Mini | 27.8 GB |
 
-The work window opens as soon as Arc Light is ready. The other models keep downloading in the
+Setup downloads Light, then the working model selected for the Mac, followed by models for documents
+and images. Other chat models download when selected. The measured first start on the 64 GB Mac
+downloaded 44.6 GB. Settings › Models shows the assignments and available alternatives.
+
+The work window opens as soon as Arc Light is ready. The remaining setup downloads continue in the
 background: the status bar shows the model, its percentage, speed and time left, with Pause and
 Resume. A notification tells you when a model becomes usable.
 
@@ -75,20 +70,19 @@ see it again from Help › See the introduction again.
 
 ### Memory and models
 
-Earendel keeps part of the memory for macOS and your apps (40 %, at least 16 GB) and loads models
-only in the rest, so it does not push the Mac into swap.
+The automatic plan uses the Mac’s memory to select the working model and, when there is room,
+a second chat model. The same model can handle both routing and the job.
 
-| Mac memory | For models | What stays loaded |
+| Unified memory | Working model | Other resident chat model |
 |---|---|---|
-| 32 GB | 18.4 GB | Light and the documents model. Heavy does not fit: Light answers for it, with a note. |
-| 64 GB | 41.2 GB | Light and Heavy together. With many apps open, Heavy stays and Light steps aside until there is room. |
-| 128 GB | 82.5 GB | Light, Heavy (more parallel work) and the documents model. |
+| 16–24 GB | Gemma 4 E4B | None |
+| 32 GB | Gemma 4 12B | None |
+| 36 and 48 GB | Gemma 4 12B | Gemma 4 E4B |
+| 64 GB | Inkling 2 Mini | None |
+| 96 GB and above | Inkling 2 Mini | Gemma 4 E4B |
 
-Only 64 GB has been tested on a real Mac; the other rows are computed by the same rule. Below 32 GB
-the reserve leaves no room for Arc Light.
-
-When a model must wait for memory, the chat says so with the numbers that decided it, and another
-loaded model answers meanwhile.
+The 64 GB configuration ran on a physical Mac. The other rows describe the engine’s automatic
+plan. Changing model assignments or memory mode in Settings can change what loads.
 
 ## The window
 
@@ -121,15 +115,14 @@ Write and press Return. Arc decides whether the request is a chat answer, a calc
 about an attachment, or work on a project, and shows a status line while it works.
 
 - **Model**: the selector lists «On the Mac» (Arc Light, Arc Medium, Arc Heavy) and, once you turn
-  them on, «In the cloud». Heavy is the default.
+  them on, «In the cloud». Settings › Models shows the model assigned to each local slot.
 - **Reasoning**: beside the model. Automatic, or a fixed level: Quick, Balanced, Accurate, Deep.
   Saved per chat; a new chat starts from your last choice.
 - **Web search**: on by default (Integrations menu). Ask «search the web for…»: a status line shows each
   search and each page read, and the answer names its source. Without a network,
   a search already made is answered from the cache with its date.
 - **Calculations** asked in words are computed and checked on the Mac, with the steps.
-- **Stop** ends the answer at once. An answer that runs too long stops by itself at 16,384 tokens or
-  15 minutes and says so.
+- **Stop** lets you interrupt the answer.
 - Under each answer: copy, and details of the run.
 - **Voice**: dictation in the chat and in Quick Entry, Italian and English; the spoken text goes in
   the field and is never sent by itself. Arc can answer aloud; speaking over it stops it. All on the
@@ -151,10 +144,11 @@ from the same menu.
 - **Images** are seen by the vision model on the Mac.
 - A follow-up question keeps the document; you do not need to attach it again.
 
-## Projects and verified work
+## Projects and delivered files
 
-A project is a folder Arc works in. Arc never works in your original folder: it works on a copy that
-Earendel keeps.
+Importing a folder creates a project copy for Arc to work in. With the default Open terminal,
+commands run with your account’s file permissions and network access. Settings › Security offers
+the fenced Protected and Ask modes.
 
 **Start a project**
 - Ask for a program in the chat («write a script that…»): Arc makes a new project.
@@ -165,7 +159,7 @@ Earendel keeps.
   Project switch in the composer ties the open session to its project.
 
 **While Arc works**
-- Above the composer: the goal, the checks it will judge the result by, and the current step.
+- Above the composer: the goal and the current step.
 - Arc's plan heads the message; each change shows its diff.
 - With Settings › Security › Command approval set to «Only risky» (Solo rischiosi) or «Always», a
   command waits for your card: Allow, Deny or always allow (Consenti sempre). The default is «Never».
@@ -174,11 +168,8 @@ Earendel keeps.
 - The Mac stays awake while Arc works (the display may still turn off).
 
 **The delivery**
-- Before writing code, Arc lists 2 to 4 checks («given this input, you see this»), so a
-  misunderstanding can be corrected early.
-- At the end an independent checker, which sees neither the code nor Arc's tests, runs the program
-  the way you would. «Project verified» means it saw every check pass. Otherwise the delivery says
-  «Delivered with reservations» and why, or «Job not completed».
+- The delivery reports the files produced, commands run and their results. Download the file,
+  open it and try it with your own input. Ask for changes in the same chat.
 - Each changed file shows as a card with lines added and removed. «Review or undo», or Undo this
   job… in the Projects window, brings the project back to before the job. It refuses, touching
   nothing, if a file was changed afterwards outside Arc.
@@ -189,7 +180,7 @@ Earendel keeps.
   comes with a proposed fix that is not applied.
 - «Find where the CSV is read» reads the project and answers.
 
-A project job takes minutes: 3 to 11 in our tests.
+Job duration depends on the request, the selected model and the available memory.
 
 ## Routines
 
@@ -201,7 +192,7 @@ A routine is a request Arc repeats on a project.
 3. Save.
 
 The list shows the next run, the last outcome and the history. Each routine can be run now, paused,
-edited or deleted. Each run is a new session with the usual checks, label and notification. Runs
+edited or deleted. Each run is a new session with the usual job reporting and notification. Runs
 wait for any job in progress and go one at a time. A run missed while the Mac slept or Earendel was
 closed runs once at the next start, marked as late. Routines are saved in the project
 (`.earendel/routines.json`) and work offline.
@@ -259,8 +250,7 @@ A project's files never go to a cloud model unless you allow it for that folder.
 
 Before the job starts, Earendel sets aside its estimated cost (turns × 20,000 input and 800 output
 tokens at the model's price). If the project has no consent or the budget cannot cover the estimate,
-the job runs on Arc's local model and the delivery says which folder would have left the Mac. The
-final review still runs on the Mac. Withdraw cloud consent takes the permission back. The consent
+the job runs on Arc's local model and the delivery says which folder would have left the Mac. Withdraw cloud consent takes the permission back. The consent
 is saved in the project's `.earendel/cloud.json`.
 
 ## Languages
@@ -269,16 +259,15 @@ Settings › General › Language / Language: Italiano, English, or Same as the 
 Mac's languages that is Italian or English, otherwise Italian).
 
 The chat changes at once. Windows and menus change when Earendel restarts: press Restart now. Arc
-answers in the language you write in. In English, some texts from Arc's work (job cards, checker
-results, Capabilities rows, model badges, connectors) are still Italian.
+answers in the language you write in. In English, some texts from Arc's work (job cards,
+Capabilities rows, model badges, connectors) are still Italian.
 
 ## Privacy and your data
 
 Earendel runs on your Mac. What goes out, and only then:
 
-- **Model downloads**: from Ollama's registry (`registry.ollama.ai`) at pinned checksums, and from
-  Hugging Face if you download another model from Settings › Providers › Arc. The Ollama app is not
-  used.
+- **Model downloads** come from pinned Hugging Face files for the default chat models and from
+  Ollama’s registry for the image and document models. The app runs them through its bundled engine.
 - **Web search**: your search goes to DuckDuckGo (or to a SearXNG, Brave or Tavily you configure),
   and the pages Arc reads are fetched from their sites. Local and private addresses are never read.
 - **Cloud models**: only when you turn them on, as described above.
@@ -312,8 +301,9 @@ Docker.
 **The chat does not start and the window names another program on port 47322.** Another program
 holds the chat's port. Quit the program the window names and press Try again.
 
-**The engine does not start.** If the Ollama app is running, it holds the port Earendel's engine
-uses (11434). Quit Ollama and open Earendel again.
+**The engine does not start.** Earendel tries local ports starting at 11434 and records the one it
+uses in `~/Library/Application Support/Earendel/engine-port`. Check the setup error and the engine
+logs listed below. Another program can use 11434 while Earendel uses the next available port.
 
 **A note says Arc Heavy is waiting for memory.** Another model answers meanwhile. Heavy loads
 by itself once there is room; quitting large apps makes room sooner.
@@ -345,7 +335,7 @@ Logs are in `~/Library/Application Support/Earendel`: `engine.log`, `engine/llam
 1. Quit Earendel (⌘Q). The engine and the models stop within about 10 seconds.
 2. Move `Earendel.app` from Applications to the Trash.
 3. To remove your data too, move `~/Library/Application Support/Earendel` to the Trash. It holds your
-   chats, projects, memory, backups and the models (about 56 GB). Keep `backups/` and `backup.key`
+   chats, projects, memory, backups and the downloaded models. Keep `backups/` and `backup.key`
    elsewhere first if you may want them.
 4. Settings: `~/Library/Preferences/com.formray.earendel.plist`.
 5. Keys: in Keychain Access, search for `it.formray.earendel` and delete the entries for cloud keys
@@ -353,4 +343,4 @@ Logs are in `~/Library/Application Support/Earendel`: `engine.log`, `engine/llam
 6. If you used developer scripts from the source, check `~/Library/LaunchAgents` for files starting
    with `com.formray.earendel`.
 
-Folders you imported as projects are never changed by Earendel, so they stay as they are.
+Removing the Earendel support folder also removes the imported project copies. Your original folders remain in their original locations.

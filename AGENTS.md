@@ -1,7 +1,7 @@
 # Earendel — operating manual for any AI working on this project
 
 Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs open-weight
-models through Ollama on the founder's Mac. Its host (task module, developer job, tools, the
+models through its bundled llama.cpp engine on the Mac. Its host (task module, developer job, tools, the
 build and tests run at finish) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
 2026-10-30 there is no Python rollback host, and since 2026-11-29 its frozen sources and their tests
 are out of the repository (their tests of shipped behaviour were first ported to Rust). The only Python in the app is the
@@ -30,7 +30,7 @@ Bench results decide everything in between.
 3. Read [docs/LEARNINGS.md](docs/LEARNINGS.md) completely and the last three entries of
    [docs/PROGRESS.md](docs/PROGRESS.md). They hold what earlier sessions paid to learn.
 4. Check for concurrent work: `ps -axo pid,etime,command | grep -E "bench/run|developer_evaluation|review_evaluation"`
-   and `curl -s localhost:11434/api/ps`. Another session's inference run means: do
+   and `curl -s "$(python3 -B scripts/engine_address.py)/api/ps"`. Another session's inference run means: do
    non-inference work, or wait for it in the background — never run two model jobs at once,
    because timings and memory become meaningless.
 5. Run `scripts/check.sh` (Python, Node and the Rust host). If it is red on `main`, making it
@@ -64,7 +64,8 @@ revert before merging. This is what makes the system improve on its own instead 
 
 ## 4. Verification rules (non-negotiable)
 
-- **Read the actual error before forming a hypothesis.** Ollama: `~/.ollama/logs/server.log`;
+- **Read the actual error before forming a hypothesis.** Bundled engine: `~/Library/Application Support/Earendel/engine.log` and
+  `engine/llama-server.log` in the same support folder;
   developer jobs: their evidence/plan/invalid files. In October 2026 a whole month was lost
   because an engine crash was retried twelve times without anyone reading its message.
 - **Verify in the real world.** A result counts only when the delivered artifact was used
@@ -171,7 +172,8 @@ release builds; cleaning artifacts your own sessions created.
   they alone keep the local package copy, `install_package`, the host-made venv and leased ports. The app,
   the bench runner and every job test that names no level run at the open level (`DEFAULT_LEVEL`); the
   sandbox crate's own tests and the chat's sandbox keep Strict as their default.
-- Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
+- The bundled engine serves the Ollama-compatible API on loopback. It tries ports from 11434 upward;
+  `python3 -B scripts/engine_address.py` prints its resolved URL. The task module uses `47321` (`earendel-host`, Rust, the only host);
   Open WebUI `47322` (run by the host from the app bundle, SQLite and Chroma in Application Support;
   no Docker, [docs/chat.md](docs/chat.md)). An install from before 0.3.1 may still have Docker
   containers and volumes with real user data (Postgres, Qdrant, SearXNG): never touch them; only the

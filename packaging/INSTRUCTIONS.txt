@@ -9,8 +9,8 @@ and you say what to change in the same chat.
 WHAT IT NEEDS
 - A Mac with Apple Silicon (Intel Macs are not supported) and macOS 14 or later. Tried only on
   macOS 27, on a MacBook Pro M2 Max with 64 GB.
-- Disk: the first start on a 64 GB Mac uses about 45 GB. Heavy adds about 42 GB if you choose
-  it.
+- Disk: allow about 48 GB on the tested 64 GB Mac. Its first start downloaded 44.6 GB of
+  models including Inkling 2 Mini. Other memory configurations and optional models use different amounts.
 - The internet for the first start (to download the models), for web search and for cloud models.
   Local chat and projects work without it afterwards.
 - Arc's projects use the tools already on the Mac, in the Mac's own terminal (Settings ›
