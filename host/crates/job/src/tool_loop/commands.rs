@@ -48,7 +48,7 @@ impl Job {
     /// path (python -I, argument checks); with the shell on, anything else is a shell line,
     /// including what shlex cannot split (a here-document with an apostrophe). ValueError when
     /// neither fits.
-    pub fn command_argv(&self, command: &str) -> JR<Vec<Value>> {
+    fn command_words(&self, command: &str) -> JR<Vec<String>> {
         let argv = pycompat::shlex::split(command, false).ok();
         let plain = argv.as_ref().is_some_and(|a| !a.is_empty() && (dt::COMMAND_TOOLS.contains(&a[0].as_str()) || a[0] == "build/app"));
         if self.a().shell && !text::strip(command).is_empty() && (argv.is_none() || !plain || dt::shell_syntax(command)) {
@@ -57,12 +57,17 @@ impl Job {
             if argv.as_ref().is_some_and(|a| a.is_empty()) {
                 return Err(JobError::raise("IndexError", "list index out of range"));
             }
-            return Ok(vec![s(dt::SHELL_ARGV[0]), s(dt::SHELL_ARGV[1]), s(command)]);
+            return Ok(vec![dt::SHELL_ARGV[0].into(), dt::SHELL_ARGV[1].into(), command.into()]);
         }
         match argv {
             None => Err(JobError::value(Reason::InvalidCommand.as_str())),
-            Some(a) => Ok(a.into_iter().map(Value::String).collect()),
+            Some(a) => Ok(a),
         }
+    }
+
+    /// Saved commands cross the workspace interface as JSON argument arrays.
+    pub fn command_argv(&self, command: &str) -> JR<Vec<Value>> {
+        Ok(self.command_words(command)?.into_iter().map(Value::String).collect())
     }
 
     /// `own`: Arc's own call (a helper's command never moves to the background).
@@ -78,7 +83,7 @@ impl Job {
             let row = self.run_one_check(h, &check, turn, "actor").await?;
             let mut feedback = self.check_feedback(h, &check, &row)?;
             feedback["host_note"] = Value::String(format!("The host ran `{}` as run_check {profile} (offline, crates from the mirror).", command.trim()));
-            if verb == "run" && py::truthy(get(&row, "ok")) {
+            if verb == "run" && WorkspaceReply::read(&row).flag("ok") {
                 let ran = self.run_command_with(h, &format!("./build/app {rest}").trim().to_string(), turn, stdin, true, own).await?;
                 feedback["run"] = ran;
             }
@@ -201,7 +206,7 @@ impl Job {
         if !stdin.is_null() && !py::is_str(stdin) {
             return Ok(Reason::InvalidCommandInput.with_detail("stdin is the text the program reads, as one string."));
         }
-        let argv = match self.command_argv(command) {
+        let argv = match self.command_words(command) {
             Ok(argv) => argv,
             Err(e) if e.is_exception() => return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\".")),
             Err(e) => return Err(e),
@@ -321,15 +326,16 @@ impl Job {
             out["remaining_bytes"] = json!(raw.len() - shown);
         }
         if let Some(result) = ended {
+            let report = WorkspaceReply::read(&result);
             for key in ["exit_code", "timed_out", "cancelled", "reason"] {
-                if !get(&result, key).is_null() {
-                    out[key] = get(&result, key).clone();
+                if !report.field(key).is_null() {
+                    out[key] = report.field(key).clone();
                 }
             }
             // A run moved to the background that the sandbox stopped: why, from all it printed.
             let (all, _, _) = run.handle.bytes_since(0);
             let printed = String::from_utf8_lossy(&all).into_owned();
-            if let Some(note) = still_open_note(&printed, py::truthy(get(&result, "timed_out")) && !stop, get(&result, "reason").as_str()) {
+            if let Some(note) = still_open_note(&printed, report.flag("timed_out") && !stop, report.field("reason").as_str()) {
                 out["still_open"] = s(&note);
             }
             // Arc's own command, moved because it ran long: once it ends it is a fact of what ran, as
@@ -337,7 +343,7 @@ impl Job {
             if run.moved && !run.noted {
                 let ran = dt::without_comments(&run.command);
                 if !ran.is_empty() {
-                    let mut fact = Value::from_iter([("ok", json!(py::truthy(get(&result, "ok")))), ("exit_code", get(&result, "exit_code").clone())]);
+                    let mut fact = Value::from_iter([("ok", json!(report.flag("ok"))), ("exit_code", report.field("exit_code").clone())]);
                     fact["stdout"] = s(&without_root(&s(&printed), &root));
                     self.note_ran(&ran_key(&ran), &ran, &fact);
                 }
@@ -353,15 +359,14 @@ impl Job {
 
     /// Impostazioni › Sicurezza › Approvazione dei comandi for one command: None when it may run,
     /// else the result the model reads.
-    async fn approve(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64) -> JR<Option<Value>> {
+    async fn approve(&self, h: &Host<'_>, words: &[String], command: &str, turn: i64) -> JR<Option<Value>> {
         let Some(gate) = crate::command_approval::installed() else { return Ok(None) };
-        let words: Vec<String> = argv.iter().map(py::str_of).collect();
         let left = (self.remaining(h)? - 30.0).max(0.0).min(self.tcfg().person_wait_s);
         let cancel = h.cancel;
         let chat = self.with_state(|st| st.tl.chat_id.clone());
         let asked = monotonic();
         self.in_flight_waiting(true);
-        let yes = crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await;
+        let yes = crate::command_approval::approved_with(gate, words, "lavoro", &chat, left, &|| cancel.is_set()).await;
         self.in_flight_waiting(false);
         self.pause_clock(monotonic() - asked, "approval");
         if yes {
@@ -376,15 +381,14 @@ impl Job {
 
     /// «Chiedi» (Impostazioni › Sicurezza › Terminale di Arc): the person's yes for one command that
     /// goes outside the project. No gate (bench, tests) is a no: nobody can be asked.
-    async fn approve_outside(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64, why: &str) -> JR<bool> {
-        let words: Vec<String> = argv.iter().map(py::str_of).collect();
+    async fn approve_outside(&self, h: &Host<'_>, words: &[String], command: &str, turn: i64, why: &str) -> JR<bool> {
         let left = (self.remaining(h)? - 30.0).max(0.0).min(self.tcfg().person_wait_s);
         let cancel = h.cancel;
         let chat = self.with_state(|st| st.tl.chat_id.clone());
         let asked = monotonic();
         self.in_flight_waiting(true);
         let yes = match crate::command_approval::installed() {
-            Some(gate) => crate::command_approval::approved_outside(gate, &words, why, "lavoro", &chat, left, &|| cancel.is_set()).await,
+            Some(gate) => crate::command_approval::approved_outside(gate, words, why, "lavoro", &chat, left, &|| cancel.is_set()).await,
             None => false,
         };
         self.in_flight_waiting(false);
@@ -397,25 +401,17 @@ impl Job {
         Ok(yes)
     }
 
-    /// One command in the open terminal (the open level, or a yes in «Chiedi»).
-    async fn run_argv_open(&self, h: &Host<'_>, argv: &[Value], timeout: Value, stdin: Value) -> JR<Value> {
-        let line = if argv.len() == 3 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]) {
-            py::str_of(&argv[2])
-        } else {
-            argv.iter().map(|a| earendel_sandbox::terminal::shell_quote(&py::str_of(a))).collect::<Vec<_>>().join(" ")
-        };
-        h.workspace.run_shell_open(s(&line), h.cancel.as_value(), timeout, stdin).await
+    /// An existing shell line stays verbatim. Escape individual arguments only for
+    /// a direct command being sent to a shell.
+    fn shell_line(words: &[String]) -> String {
+        match words {
+            [shell, flag, line] if shell == dt::SHELL_ARGV[0] && flag == dt::SHELL_ARGV[1] => line.clone(),
+            _ => words.iter().map(|arg| earendel_sandbox::terminal::shell_quote(arg)).collect::<Vec<_>>().join(" "),
+        }
     }
 
-    /// The shell line a foreground command runs as when it may move to the background: the shell's
-    /// own line, or in a normal terminal a program with its arguments quoted (as the sandbox runs it);
-    /// None for the strict terminal's direct program runs, which keep their own path.
-    fn handover_line(&self, h: &Host<'_>, argv: &[Value]) -> Option<String> {
-        if argv.len() == 3 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]) {
-            return argv[2].as_str().map(str::to_string);
-        }
-        (h.workspace.terminal() != "strict" && !argv.is_empty())
-            .then(|| argv.iter().map(|a| earendel_sandbox::terminal::shell_quote(&py::str_of(a))).collect::<Vec<_>>().join(" "))
+    async fn run_argv_open(&self, h: &Host<'_>, words: &[String], timeout: Value, stdin: Value) -> JR<Value> {
+        h.workspace.run_shell_open(Value::String(Self::shell_line(words)), h.cancel.as_value(), timeout, stdin).await
     }
 
     /// A foreground command (founder decision 2026-11-29): run as a background run the job waits for
@@ -424,17 +420,27 @@ impl Job {
     /// beside a running background command (there is one background slot), without a shell, or for
     /// the strict terminal's direct program runs: those run to their end on the job's own path, with
     /// only the sandbox's idle stop.
-    pub(super) async fn run_or_hand_over(&self, h: &Host<'_>, argv: &[Value], command: &str, timeout: Value, stdin: Value, handover: bool, turn: i64) -> JR<Ran> {
-        let line = self.handover_line(h, argv);
-        let ready = handover && self.a().shell && h.workspace.has(dt::HANDOVER) && self.background_running().is_none();
-        let Some(line) = line.filter(|_| ready) else {
-            return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?, None));
+    async fn run_or_hand_over(&self, h: &Host<'_>, words: &[String], command: &str, timeout: Value, stdin: Value, handover: bool, turn: i64) -> JR<Ran> {
+        let foreground = |timeout, stdin| async move {
+            let result = match words {
+                [shell, flag, line] if shell == dt::SHELL_ARGV[0] && flag == dt::SHELL_ARGV[1] => {
+                    h.workspace.run_shell(s(line), h.cancel.as_value(), timeout, stdin).await?
+                }
+                _ => h.workspace.run_command(json!(words), Some(h.cancel.as_value()), timeout, Some(stdin)).await?,
+            };
+            Ok(Ran::Done(result, None))
         };
+        let shell_line = matches!(words, [shell, flag, _] if shell == dt::SHELL_ARGV[0] && flag == dt::SHELL_ARGV[1]);
+        let can_start = shell_line || (h.workspace.terminal() != "strict" && !words.is_empty());
+        let ready = handover && self.a().shell && h.workspace.has(dt::HANDOVER) && self.background_running().is_none();
+        if !can_start || !ready {
+            return foreground(timeout, stdin).await;
+        }
+        let line = Self::shell_line(words);
         let limit = py::num(&timeout).unwrap_or(1.0).max(1.0);
-        // The venv first, off the event loop, as for a background command.
         h.workspace.prepare_background(&line).await?;
         let Some(handle) = h.workspace.start_shell_idle(&line, limit, py::bytes_of(&stdin), earendel_sandbox::runs::IDLE_STOP_S)? else {
-            return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?, None));
+            return foreground(timeout, stdin).await;
         };
         let wait = self.tcfg().command_wait_s;
         let started = monotonic();
@@ -491,7 +497,7 @@ impl Job {
     /// `run_command(command, turn, stdin, rebuild)`; `handover`: Arc's own command, which may move to
     /// the background ([`Self::run_or_hand_over`]).
     pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool, handover: bool) -> JR<Value> {
-        let argv = match self.command_argv(command) {
+        let argv = match self.command_words(command) {
             Ok(argv) => argv,
             Err(e) if e.is("ValueError") => return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\".")),
             Err(e) => return Err(e),
@@ -556,8 +562,9 @@ impl Job {
                         }
                         Ran::Moved(out) => return Ok(out),
                     };
-                    let output = format!("{}\n{}", py::str_or_empty(get(&first, "stdout")), py::str_or_empty(get(&first, "stderr")));
-                    let sign = if py::truthy(get(&first, "ok")) || py::truthy(get(&first, "cancelled")) || h.cancel.is_set() { None } else { wall_sign_in(&output, &root) };
+                    let attempt = WorkspaceReply::read(&first);
+                    let output = format!("{}\n{}", attempt.text("stdout"), attempt.text("stderr"));
+                    let sign = if attempt.flag("ok") || attempt.flag("cancelled") || h.cancel.is_set() { None } else { wall_sign_in(&output, &root) };
                     match sign {
                         Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
                             opened = true;
@@ -582,8 +589,8 @@ impl Job {
         if opened && report.field("backend").as_str() == Some("open") {
             self.delivery_note(tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
         }
-        let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
-        let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };
+        let is_shell = matches!(argv.as_slice(), [shell, flag, ..] if shell == dt::SHELL_ARGV[0] && flag == dt::SHELL_ARGV[1]);
+        let program = if is_shell { s("sh") } else { s(argv.first().map_or("", String::as_str)) };
         let root = self.root_prefix(h)?;
         let mut row = Value::from_iter([("step", json!(turn)), ("phase", s("command")), ("program", program)]);
         if let Some(m) = report.0 {
@@ -606,11 +613,12 @@ impl Job {
         }
         let blocked = ["command_not_allowed", "invalid_command", "command_too_long", "missing_built_program", "command_path_outside_project", "workspace_busy"];
         if !argv.is_empty() && !report.field("reason").as_str().is_some_and(|r| blocked.contains(&r)) {
-            self.note_input_run(h, &argv, stdin)?;
-            if argv.len() > 1 && argv[0].as_str().is_some_and(|p| ["python3", "python", "node"].contains(&p)) {
+            let recorded: Vec<Value> = argv.iter().cloned().map(Value::String).collect();
+            self.note_input_run(h, &recorded, stdin)?;
+            if argv.len() > 1 && matches!(argv[0].as_str(), "python3" | "python" | "node") {
                 let snapshot = self.source_snapshot(h)?;
-                if argv[1].as_str().is_some_and(|path| snapshot.contains_key(path)) {
-                    let run = Value::from_iter([("argv", Value::Array(argv.clone())), ("stdin", stdin.clone())]);
+                if snapshot.contains_key(&argv[1]) {
+                    let run = Value::from_iter([("argv", Value::Array(recorded)), ("stdin", stdin.clone())]);
                     self.tl(|t| t.program_run = Some(run));
                 }
             }
@@ -850,6 +858,14 @@ impl Job {
 mod workspace_reply_tests {
     use super::*;
     use earendel_core::developer_context::pyobj::PY;
+
+    #[test]
+    fn shell_lines_keep_the_original_text_and_direct_commands_quote_each_argument() {
+        let line = "printf '%s' \"a b\"\n";
+        assert_eq!(Job::shell_line(&["/bin/sh".into(), "-c".into(), line.into()]), line);
+        let direct = ["python3", "a b.py", "", "it's"].map(String::from);
+        assert_eq!(Job::shell_line(&direct), r"python3 'a b.py' '' 'it'\''s'");
+    }
 
     #[test]
     fn native_output_borrows_strings_and_preserves_legacy_wire_fields() {
