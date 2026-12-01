@@ -7,7 +7,8 @@
 //! the same source, a further finish gets the host's "review_no_progress" stop instead of the
 //! cached rejection again (u05, 2026-10-19: 60 finishes on one unchanged source).
 
-use crate::developer_job::{Generator, Host, Job};
+use earendel_core::developer_contract::Field;
+use crate::developer_job::{RequiredField, Generator, Host, Job};
 use crate::developer_review_v2::{self as v2, Generate, Validator};
 use crate::pyshared::{Fut, Generated, PyFail};
 use crate::jobs_host::{Callable, JobError, Scope, JR};
@@ -103,16 +104,16 @@ impl Generate for V2Generate<'_> {
 
 impl Job {
     fn review_v2_fingerprint(&self, h: &Host<'_>) -> JR<String> {
-        let contract = self.contract();
+        let contract = &self.inputs;
         let snapshot = Value::Object(self.source_snapshot(h)?);
         let support = self.with_state(|st| st.support.clone());
-        v2::fingerprint(py::idx(&contract, "request")?, py::idx(&contract, "runtime")?, py::idx(&contract, "role")?, &snapshot, &support)
+        v2::fingerprint(contract.required(Field::Request)?, contract.required(Field::Runtime)?, contract.required(Field::Role)?, &snapshot, &support)
             .map_err(JobError::from)
     }
 
     /// Only complete observations on the exact delivered page qualify for a single-call review.
     fn observed_web_checks(&self, h: &Host<'_>, source: &Map<String, Value>) -> JR<Option<Value>> {
-        if self.contract_get("static_format") != "html" || source.len() != 1 {
+        if self.inputs.field(Field::StaticFormat) != "html" || source.len() != 1 {
             return Ok(None);
         }
         let path = source.keys().next().expect("one source").to_ascii_lowercase();
@@ -143,7 +144,7 @@ impl Job {
     }
 
     fn observed_cli_checks(&self, h: &Host<'_>, source: &Map<String, Value>) -> JR<Option<Value>> {
-        if source.len() != 1 || !self.script_only() || ReviewBudget::for_source(source, &self.contract_get("request")).tokens > 1600
+        if source.len() != 1 || !self.script_only() || ReviewBudget::for_source(source, self.inputs.field(Field::Request)).tokens > 1600
             || h.workspace.read_recipe()?.is_some() {
             return Ok(None);
         }
@@ -295,9 +296,9 @@ impl Job {
         self.progress_event(h, Some("review"), true, vec![]);
         self.phase(h, earendel_i18n::tr("Progetto: controllo i requisiti uno per uno.")).await?;
         let fingerprint_before = self.review_v2_fingerprint(h)?;
-        let contract = self.contract();
+        let contract = &self.inputs;
         let source = self.source_snapshot(h)?;
-        let request = py::idx(&contract, "request")?;
+        let request = contract.required(Field::Request)?;
         let budget = ReviewBudget::for_source(&source, request);
         let generate = V2Generate { job: self, h, model, remaining_tokens: Cell::new(budget.tokens) };
         let web_evidence = self.observed_web_checks(h, &source)?;
@@ -322,9 +323,9 @@ impl Job {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(budget.seconds);
         let result = v2::run_review_v2(
             &generate,
-            py::idx(&contract, "request")?,
-            py::idx(&contract, "runtime")?,
-            py::idx(&contract, "role")?,
+            contract.required(Field::Request)?,
+            contract.required(Field::Runtime)?,
+            contract.required(Field::Role)?,
             &snapshot,
             &support,
             &Value::Array(checks),
@@ -378,7 +379,7 @@ impl Job {
             ("reviewer", s("v2")),
             ("review_fingerprint", fingerprint.clone()),
             ("source_fingerprint", fingerprint.clone()),
-            ("request_sha256", s(&py::sha_text(py::idx(&contract, "request")?)?)),
+            ("request_sha256", s(&py::sha_text(contract.required(Field::Request)?)?)),
             ("summary_sha256", s(&py::sha_text(&summary)?)),
         ]);
         if let Some(hash) = evidence_hash.filter(|_| result["metrics"].get("web_review").is_some()) {

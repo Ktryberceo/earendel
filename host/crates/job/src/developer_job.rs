@@ -8,6 +8,7 @@
 //! mutex that is never held across a call into the host, so a progress read can run while a
 //! generation is awaited (the Python job is read the same way from the event loop).
 
+use earendel_core::developer_contract::{Contract, Field, Runtime};
 use crate::developer_jobs::{self as dj, JobsConfig};
 use crate::pyshared::Fut;
 use crate::jobs_host::{monotonic, Callable, Cancel, JobError, Scope, Workspace, JR};
@@ -173,7 +174,6 @@ pub struct ReviewAttempt {
 /// Every attribute of the Python job.
 #[derive(Debug, Clone)]
 pub struct State {
-    pub contract: Value,
     pub model: Value,
     pub review_report: Value,
     pub report_gen: u64,
@@ -242,6 +242,7 @@ impl Drop for StateAccess {
 }
 
 pub struct Job {
+    pub inputs: Contract,
     pub kind: Kind,
     /// Class attributes, refreshed by each bridge call (an instance may set one).
     pub attrs: Mutex<ClassAttrs>,
@@ -276,6 +277,17 @@ pub fn py_max(a: Value, b: Value) -> Value {
     }
 }
 
+/// Required fields keep the job's dictionary errors for malformed historical contracts.
+pub(crate) trait RequiredField {
+    fn required(&self, field: Field) -> JR<&Value>;
+}
+
+impl RequiredField for Contract {
+    fn required(&self, field: Field) -> JR<&Value> {
+        py::idx(self.as_value(), field.name())
+    }
+}
+
 impl Job {
     /// Run one synchronous operation on this job's state. References to its fields stay
     /// inside the closure; compute values needed by another job operation before entering it.
@@ -304,17 +316,16 @@ impl Job {
     }
 
     pub fn contract(&self) -> Value {
-        self.with_state(|st| st.contract.clone())
+        self.inputs.as_value().clone()
     }
 
     pub fn contract_get(&self, key: &str) -> Value {
-        self.with_state(|st| get(&st.contract, key).clone())
+        get(self.inputs.as_value(), key).clone()
     }
 
     /// `self.contract[key]` (KeyError when missing).
     pub fn contract_idx(&self, key: &str) -> JR<Value> {
-        let contract = self.contract();
-        py::idx(&contract, key).cloned()
+        py::idx(self.inputs.as_value(), key).cloned()
     }
 
     pub fn history_push(&self, row: Value) {
@@ -365,12 +376,11 @@ impl Job {
     /// `DeveloperJob.__init__` (and `ToolLoopJob.__init__` for a tool loop). `limit_s` arrives
     /// as the contract's value; `round_limit` as MAX_ROUNDS at construction.
     pub fn new(kind: Kind, attrs: ClassAttrs, cfg: JobsConfig, mut contract: Value, model: Value, prepared_support: Value) -> Job {
-        if let Some(format) = contract["request"].as_str().and_then(crate::static_delivery::format) {
-            contract["static_format"] = json!(format);
+        if let Some(format) = contract[Field::Request.name()].as_str().and_then(crate::static_delivery::format) {
+            contract[Field::StaticFormat.name()] = json!(format);
         }
         let started = monotonic();
         let state = State {
-            contract,
             model,
             review_report: Value::Null,
             report_gen: 0,
@@ -409,15 +419,15 @@ impl Job {
             journal_fields: None,
             board: std::sync::Arc::default(),
         };
-        Job { kind, attrs: Mutex::new(attrs), cfg: Mutex::new(cfg), state: Mutex::new(state) }
+        Job { inputs: Contract::from(contract), kind, attrs: Mutex::new(attrs), cfg: Mutex::new(cfg), state: Mutex::new(state) }
     }
 
     /// The body of `DeveloperJob.__init__` that talks to the workspace.
     pub async fn init(&self, h: &Host<'_>, migration_binding: Value) -> JR<()> {
         let cfg = self.cfg();
-        let contract = self.contract();
+        let contract = &self.inputs;
         self.with_state(|st| {
-            let limit = if py::has(&contract, "limit_s") { get(&contract, "limit_s").clone() } else { json!(cfg.developer_limit_s as i64) };
+            let limit = contract.optional(Field::LimitS).cloned().unwrap_or_else(|| json!(cfg.developer_limit_s as i64));
             let limit = py_min(limit, json!(cfg.developer_limit_s as i64));
             st.deadline = st.started + py::num(&limit).unwrap_or(f64::NAN);
             let mut progress = Map::new();
@@ -437,16 +447,16 @@ impl Job {
             st.progress = progress;
         });
         if !migration_binding.is_null() {
-            if get(&contract, "needs_migration") != &json!(true) {
+            if !contract.needs_migration() {
                 return Err(JobError::value("migration_not_requested"));
             }
             self.with_state(|st| st.migration_binding = migration_binding);
             self.validate_migration_binding(h)?;
-        } else if get(&contract, "needs_migration") == &json!(true) {
+        } else if contract.needs_migration() {
             return Err(JobError::value("copied_data_selection_required"));
         }
-        let readonly = get(&contract, "source_readonly") == &json!(true)
-            && get(&contract, "runtime").as_str().is_some_and(|r| r == "node" || r == "python");
+        let readonly = contract.source_readonly()
+            && matches!(contract.runtime(), Some(Runtime::Node | Runtime::Python));
         self.with_state(|st| st.source_readonly = readonly);
         if readonly {
             // Unbounded here: past the plan engine's limits the job's first context says why,
@@ -573,13 +583,13 @@ impl Job {
 
     /// Seed empty projects or recognize an exact imported graphical Rust tool.
     pub fn prepare_support(&self, h: &Host<'_>, imported_only: bool) -> JR<()> {
-        let contract = self.contract();
+        let contract = &self.inputs;
         let prepared = self.with_state(|st| st.prepared_support.clone());
-        let runtime = py::idx(&contract, "runtime")?.clone();
+        let runtime = contract.required(Field::Runtime)?.clone();
         if !prepared.is_null() && runtime.as_str() != Some("rust") {
             return Err(JobError::value("host_support_runtime_mismatch"));
         }
-        if prepared.is_null() && (runtime.as_str() != Some("rust") || !py::truthy(get(&contract, "needs_launch"))) {
+        if prepared.is_null() && (runtime.as_str() != Some("rust") || !py::truthy(contract.field(Field::NeedsLaunch))) {
             return Ok(());
         }
         let paths = h.workspace.list_files()?;
@@ -768,7 +778,7 @@ impl Job {
         // names the ones left out ([`State::frame_omitted`]). Until then a project that grew past the
         // frame during the job (its own migration.sql included) stopped with source_limit.
         let cfg = self.cfg();
-        let request = py::str_of(&self.contract_get("request"));
+        let request = py::str_of(self.inputs.field(Field::Request));
         let binding = self.with_state(|st| py::str_of(&st.migration_binding));
         let (selected, omitted) = dj::frame_selection(snapshot, &[request.as_str(), binding.as_str()], &cfg);
         self.with_state(|st| st.frame_omitted = omitted);
@@ -790,15 +800,15 @@ impl Job {
         // Bind both immutable prepared bytes and the authoritative host SDK
         // version; the API description alone never certifies that identity.
         self.support_check()?;
-        let contract = self.contract();
+        let contract = &self.inputs;
         let snapshot = Value::Object(self.source_snapshot(h)?);
         let (support, binding) = self.with_state(|st| (st.support.clone(), st.migration_binding.clone()));
         let cfg = self.cfg();
         let migration = s(dj::SQLITE_MIGRATION_SPEC);
         let input = review::ReviewInput {
-            request: py::idx(&contract, "request")?,
-            runtime: py::idx(&contract, "runtime")?,
-            role: py::idx(&contract, "role")?,
+            request: contract.required(Field::Request)?,
+            runtime: contract.required(Field::Runtime)?,
+            role: contract.required(Field::Role)?,
             source: &snapshot,
             host_support: &support,
             context_bytes: &Value::Null,
@@ -1137,7 +1147,7 @@ impl Job {
                 && self.a().shell
                 && !loose
                 && !py::truthy(&st.support)
-                && !rust_single_file(st.contract["request"].as_str().unwrap_or(""))
+                && !rust_single_file(self.inputs.as_value()[Field::Request.name()].as_str().unwrap_or(""))
         })
     }
 
@@ -1145,8 +1155,8 @@ impl Job {
         if let Some(f) = h.overrides.get("mandatory_checks") {
             return Ok(py::list(&f.call_sync(vec![], Map::new())?).to_vec());
         }
-        let contract = self.contract();
-        let runtime = py::idx(&contract, "runtime")?.clone();
+        let contract = &self.inputs;
+        let runtime = contract.required(Field::Runtime)?.clone();
         let mut checks = Vec::new();
         // An imported project is built and tested the way its own files say (its recipe), not
         // with the profiles of a project Arc writes from scratch.
@@ -1154,10 +1164,10 @@ impl Job {
         let steps: Vec<&str> = ["build", "test"].into_iter().filter(|step| recipe.as_ref().is_some_and(|r| r["commands"].get(*step).is_some())).collect();
         if !steps.is_empty() {
             checks.extend(steps.into_iter().map(|step| json!({"profile": RECIPE_PROFILE, "path": step})));
-        } else if let Some(format) = contract["static_format"].as_str().filter(|_| recipe.is_none()) {
+        } else if let Some(format) = contract.as_value()[Field::StaticFormat.name()].as_str().filter(|_| recipe.is_none()) {
             let paths = crate::developer_checker::source_paths(h.workspace);
             let profile = if format == "html" { "check_web" } else { "check_static_file" };
-            let path = crate::static_delivery::entry(format, &paths, contract["request"].as_str().unwrap_or(""));
+            let path = crate::static_delivery::entry(format, &paths, contract.as_value()[Field::Request.name()].as_str().unwrap_or(""));
             // A data file of a name the host made up (no such file, none named in the request) is not a
             // deliverable to check: collaudo-f72833bb e4 reported «file output.json: no» in a Python
             // project whose request said only «the data saved in a JSON file».
@@ -1227,7 +1237,7 @@ impl Job {
         }
         match get(check, "profile").as_str() {
             Some("check_web") => {
-                let request = self.contract_get("request");
+                let request = self.inputs.field(Field::Request);
                 let print = crate::static_delivery::print_requested(request.as_str().unwrap_or(""));
                 let result = h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value(), print).await?;
                 let mut result = crate::static_delivery::internet_as_requested(request.as_str().unwrap_or(""), result);
@@ -1315,13 +1325,13 @@ impl Job {
         for (path, text_value) in &source {
             hashes.insert(path.clone(), s(&py::sha_text(text_value)?));
         }
-        let contract = self.contract();
+        let contract = &self.inputs;
         let (model, support) = self.with_state(|st| (st.model.clone(), st.support.clone()));
         let value = dict(vec![
             ("source", Value::Object(hashes)),
-            ("request", py::idx(&contract, "request")?.clone()),
-            ("runtime", py::idx(&contract, "runtime")?.clone()),
-            ("role", py::idx(&contract, "role")?.clone()),
+            ("request", contract.required(Field::Request)?.clone()),
+            ("runtime", contract.required(Field::Runtime)?.clone()),
+            ("role", contract.required(Field::Role)?.clone()),
             ("model", model),
             ("host_support", support),
             ("prerequisites", h.workspace.prerequisites()?),

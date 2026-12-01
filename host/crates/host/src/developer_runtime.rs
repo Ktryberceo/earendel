@@ -24,6 +24,7 @@
 //!   expired scope surfaces as [`RtErr::Expired`] until its own scope turns it into TimeoutError,
 //!   so an inner `except TimeoutError` never catches an outer deadline, as in Python.
 
+use earendel_core::developer_contract::Field;
 pub mod answer;
 pub mod jobs;
 pub mod learn;
@@ -603,7 +604,7 @@ pub fn project_request(body: &Value, routes: &di::Routes) -> Value {
 
 /// `is_rea(contract)`.
 pub fn is_rea(contract: &Value) -> bool {
-    py::is_dict(contract) && py::dget(contract, "skill_id").is_ok_and(|v| v == json!("rea.static.feature"))
+    py::is_dict(contract) && py::dget(contract, Field::SkillId.name()).is_ok_and(|v| v == json!("rea.static.feature"))
 }
 
 /// `support_receipt(value)`: persist host tool identities only, never model instructions or
@@ -1625,10 +1626,10 @@ fn window_bundle(root: &std::path::Path) -> Option<String> {
 /// folder included (founder, 2026-11-30: «a me interessa sempre il risultato in chat»). No remark that
 /// does not apply to this kind of project, no internal terms.
 pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<(String, Vec<String>)> {
-    let runtime = py::dget(contract, "runtime")?;
-    let packaged_window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
-    let open = contract["open_terminal"] == true;
-    let window = packaged_window || (open && contract["window_app"] == true);
+    let runtime = py::dget(contract, Field::Runtime.name())?;
+    let packaged_window = py::truthy(&py::dget(contract, Field::NeedsLaunch.name())?) && runtime.as_str() == Some("rust");
+    let open = contract[Field::OpenTerminal.name()] == true;
+    let window = packaged_window || (open && contract[Field::WindowApp.name()] == true);
     // A web page at the project's top (prova guidata 2026-11-27, «pong»: an index.html and a
     // small server.py read as a Python command-line program): the page opens by itself beside the
     // chat (ChatBrowser.swift), so the delivery says that, and no Terminal command.
@@ -1636,7 +1637,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     let has_page = root.as_ref().and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|entries| {
         entries.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.to_ascii_lowercase().ends_with(".html")) && e.path().is_file())
     });
-    if !window && (has_page || py::dget(contract, "role")?.as_str() == Some("frontend")) {
+    if !window && (has_page || py::dget(contract, Field::Role.name())?.as_str() == Some("frontend")) {
         return Ok((tr("È una pagina web: si apre da sola nel browser accanto alla chat; il globo in alto la riapre, e la trovi anche in Artifacts.").to_string(), Vec::new()));
     }
     let swift_sources = open && window && root.as_ref().and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|entries|
@@ -1644,7 +1645,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     let kind = if window {
         tr("un’app con finestra")
     } else {
-        match py::dget(contract, "role")?.as_str() {
+        match py::dget(contract, Field::Role.name())?.as_str() {
             // A project the job started and kept running as a service is one, whatever the request said.
             Some("backend") => tr("un servizio"),
             _ if example.get("service") == Some(&json!(true)) => tr("un servizio"),
@@ -1693,7 +1694,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     }
     // A Cargo package the open level built with cargo (`cargo_run`, from the job's checks): the person
     // runs it with `cargo run`, as anyone does a Rust project; build/app is the same program.
-    let cargo = runtime.as_str() == Some("rust") && contract.get("cargo_run") == Some(&json!(true));
+    let cargo = runtime.as_str() == Some("rust") && contract.get(Field::CargoRun.name()) == Some(&json!(true));
     let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
     let (recorded, printed) = (field("command")?, field("output")?);
     let (mut command, mut output) = (None, None);
@@ -1722,7 +1723,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     }
     // A service starts with the project's own start script (package.json), unless the job started it
     // with another run, the one that answered at the address (live 2026-11-30, J7).
-    let role = py::dget(contract, "role")?;
+    let role = py::dget(contract, Field::Role.name())?;
     let service = example.get("service") == Some(&json!(true));
     let starts = service || role.as_str() == Some("backend");
     let address = example.get("address").and_then(Value::as_str).filter(|_| service);
@@ -2320,13 +2321,13 @@ impl<'e> Rt<'e> {
         }
         let contract = self.get(turn, "developer_contract")?;
         let contract = if py::truthy(&contract) { contract } else { json!({}) };
-        if !(py::truthy(&self.get(&contract, "export_desktop")?)
-            && py::truthy(&self.get(&contract, "needs_launch")?)
-            && self.get(&contract, "runtime")? == json!("rust"))
+        if !(py::truthy(&self.get(&contract, Field::ExportDesktop.name())?)
+            && py::truthy(&self.get(&contract, Field::NeedsLaunch.name())?)
+            && self.get(&contract, Field::Runtime.name())? == json!("rust"))
         {
             return Ok(Value::Null);
         }
-        let slug = self.get(&contract, "project_slug")?;
+        let slug = self.get(&contract, Field::ProjectSlug.name())?;
         let name = if py::slug_ok(&slug) { slug } else { s("Progetto") };
         let desktop = if py::truthy(desktop) { desktop.clone() } else { py::path_value(&py::join(&self.env.home()?, "Desktop")) };
         // The verified ZIP remains the deliverable; never claim a Desktop copy.
@@ -2717,7 +2718,7 @@ impl<'e> Rt<'e> {
         // «Review or undo» stays in sight for a change to a project that was there before: in the app the
         // closed line's contents are only read by the panel, where a link is text (founder, 2026-11-30).
         let contract = self.get(turn, "developer_contract")?;
-        let change = py::is_dict(&contract) && py::dget(&contract, "continues")? == json!(true);
+        let change = py::is_dict(&contract) && py::dget(&contract, Field::Continues.name())? == json!(true);
         let (diffs, undo) = if change { (diffs, undo) } else { ([diffs, undo].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n"), String::new()) };
         Ok(answer::message(result, facts, details, &title, &blocks, &diffs, &undo))
     }
@@ -3090,8 +3091,8 @@ impl<'e> Rt<'e> {
     pub fn job_choice(&self, contract: &Value) -> R<JobChoice> {
         let engine = self.env.engine()?;
         if engine != json!("tools")
-            || self.get(contract, "needs_migration")? == json!(true)
-            || self.get(contract, "source_readonly")? == json!(true)
+            || self.get(contract, Field::NeedsMigration.name())? == json!(true)
+            || self.get(contract, Field::SourceReadonly.name())? == json!(true)
         {
             return Ok(JobChoice::Plan);
         }

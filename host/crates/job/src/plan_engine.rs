@@ -3,6 +3,7 @@
 //! applies it through the guarded writer, runs the mandatory checks and, on finish, the static
 //! review, packaging and export.
 
+use earendel_core::developer_contract::{Field, Runtime};
 use crate::developer_job::{CallableGenerator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
 use crate::jobs_host::{monotonic, JobError, JR};
@@ -289,8 +290,8 @@ impl Job {
                     continue;
                 }
                 self.remaining(h)?;
-                let contract = self.contract();
-                if get(&contract, "runtime").as_str() == Some("rust") && py::truthy(get(&contract, "needs_launch")) {
+                let contract = &self.inputs;
+                if contract.runtime() == Some(Runtime::Rust) && py::truthy(contract.field(Field::NeedsLaunch)) {
                     h.workspace.package_app()?;
                 }
                 self.progress_event(h, Some("export"), true, vec![]);

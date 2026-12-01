@@ -1,6 +1,7 @@
 //! `/api/chat/completions`: routing first, then commands, developer jobs, file actions and the
 //! ordinary chat forward with its watcher.
 
+use earendel_core::developer_contract::Field;
 use crate::language::tr;
 use super::http::{reply_json, Exchanged};
 use super::recall::{created_text, declare_message, fetch_message, file_proof, Declare};
@@ -278,9 +279,9 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
 pub(crate) fn program_for_route(root: &std::path::Path, receipt: &Value) -> Option<Value> {
     let files = crate::chat_commands::delivered_sources(root);
     if let Some(request) = receipt["unfinished"]["request"].as_str() {
-        let contract = di::contract(request);
-        return Some(json!({"root":root,"files":files,"unfinished":true,"runtime":contract["runtime"],
-            "graphical":di::asks_for_window(request),"desktop":contract["export_desktop"]}));
+        let contract = di::typed_contract(request);
+        return Some(json!({"root":root,"files":files,"unfinished":true,"runtime":contract.field(Field::Runtime),
+            "graphical":di::asks_for_window(request),"desktop":contract.field(Field::ExportDesktop)}));
     }
     (!files.is_empty()).then(|| json!({"root":root,"files":files}))
 }

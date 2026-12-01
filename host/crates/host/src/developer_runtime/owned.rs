@@ -2,6 +2,7 @@
 //! the request side, `dispatch` → `_dispatch` → `_admit` (claim, saved branch, admission lock,
 //! owner directories, job records and replays, the saved chat, the workspace and the job).
 
+use earendel_core::developer_contract::Field;
 use crate::language::{tr, trf};
 
 /// The brief, folded among a delivered job's steps (in the person's language).
@@ -221,7 +222,7 @@ impl<'e> Rt<'e> {
         let started = self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?;
         let contract = self.item(turn, "developer_contract")?;
         let limit = json!(di::DEVELOPER_LIMIT_S);
-        let requested = self.dict_get_default(&contract, "limit_s", limit.clone())?;
+        let requested = self.dict_get_default(&contract, Field::LimitS.name(), limit.clone())?;
         let limit = py::py_min(&requested, &limit)?;
         // Room for a slow model's stretched job deadline (developer_tools.DEADLINE_STRETCH); the job keeps its own.
         let limit = pycompat::json::float(py::number(&limit)? * earendel_job::developer_tools::DEADLINE_STRETCH);
@@ -249,7 +250,7 @@ impl<'e> Rt<'e> {
         let key = py::str_of(&self.item(turn, "message_id")?);
         // Every text of this job (its steps, its answer, a stop or a failure) in the request's language.
         let contract = self.get(turn, "developer_contract")?;
-        let request = if py::is_dict(&contract) { py::str_of(&py::dget(&contract, "request")?) } else { String::new() };
+        let request = if py::is_dict(&contract) { py::str_of(&py::dget(&contract, Field::Request.name())?) } else { String::new() };
         // The live line, the line above the composer and the panel's card say it in that language too.
         if let Some(english) = super::answer::request_english(&request) {
             self.set(turn, "english", json!(english))?;
@@ -526,7 +527,7 @@ impl<'e> Rt<'e> {
             return Err(RtErr::value("project_confinement_unavailable"));
         }
         let tools = self.item(&self.item(&admission, "prerequisites")?, "tools")?;
-        let runtime = self.item(&self.item(turn, "developer_contract")?, "runtime")?;
+        let runtime = self.item(&self.item(turn, "developer_contract")?, Field::Runtime.name())?;
         if let Err(missing) = self.check_prerequisites(&runtime, &tools) {
             let since = monotonic();
             self.offer_missing_tools(lp, turn, workspace, &runtime, missing)?;
@@ -589,10 +590,10 @@ impl<'e> Rt<'e> {
                 identity,
                 "needs_clarification",
                 vec![
-                    ("request", self.item(&contract, "request")?),
-                    ("runtime", self.item(&contract, "runtime")?),
-                    ("graphical", json!(py::truthy(&self.get(&contract, "needs_launch")?))),
-                    ("desktop", json!(py::truthy(&self.get(&contract, "export_desktop")?))),
+                    ("request", self.item(&contract, Field::Request.name())?),
+                    ("runtime", self.item(&contract, Field::Runtime.name())?),
+                    ("graphical", json!(py::truthy(&self.get(&contract, Field::NeedsLaunch.name())?))),
+                    ("desktop", json!(py::truthy(&self.get(&contract, Field::ExportDesktop.name())?))),
                     ("brief", brief),
                 ],
             )?;
@@ -615,14 +616,14 @@ impl<'e> Rt<'e> {
                 return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'startswith'", py::type_name(&reason))));
             };
             let contract = self.item(turn, "developer_contract")?;
-            if py::dget(&contract, "run_only")? == json!(true) {
+            if py::dget(&contract, Field::RunOnly.name())? == json!(true) {
                 // A question or a run changed nothing: no archive of the sources (live final27t).
                 let text = super::run_only_failure_text(reason_text);
                 self.terminal_message(lp, turn, &s(&text))?;
                 self.update(turn, vec![("outcome", s("fallita")), ("phase", s("fallita")), ("notice", s(&text)), ("settled", json!(true))])?;
                 return Ok(Ended::Done);
             }
-            let request = py::str_of(&py::dget(&contract, "request")?);
+            let request = py::str_of(&py::dget(&contract, Field::Request.name())?);
             let mut text = super::failure_with_helpers(reason_text, &result_ref, &rows, &request)?;
             // A model error while the job's model is still downloading says so, not «try another model».
             let model = py::str_of(&self.answering_model(turn, body)?);
@@ -684,8 +685,8 @@ impl<'e> Rt<'e> {
         let acceptance = self.get(&result_ref, "acceptance")?;
         let files = self.get(&result_ref, "delivered_files")?;
         // The job's own mode when it says it: a run-only contract on an empty project made files.
-        let run_only = py::dget(&contract, "run_only")? == json!(true) && self.dict_get_default(&result_ref, "run_only", json!(true))? != json!(false);
-        let request = py::str_of(&py::dget(&contract, "request")?);
+        let run_only = py::dget(&contract, Field::RunOnly.name())? == json!(true) && self.dict_get_default(&result_ref, "run_only", json!(true))? != json!(false);
+        let request = py::str_of(&py::dget(&contract, Field::Request.name())?);
         let brief = self.attr_or_none(&job, "brief")?;
         let live = self.get(turn, "developer_live")?;
         if py::truthy(&brief) && !live.is_null() {
@@ -941,15 +942,15 @@ impl<'e> Rt<'e> {
         if contract.is_null() {
             return Ok(false);
         }
-        let skill_error = self.get(&contract, "skill_error")?;
+        let skill_error = self.get(&contract, Field::SkillError.name())?;
         if py::truthy(&skill_error) {
             let detail = if self.is_rea(&contract)? {
-                let help = self.get(&contract, "help")?;
+                let help = self.get(&contract, Field::Help.name())?;
                 if py::truthy(&help) { help } else { s(tr("Seleziona il progetto in Progetti locali e indica la caratteristica dopo i due punti.")) }
             } else {
                 s(di::DEVELOPER_INPUT_HELP)
             };
-            return self.respond(lp, writer, 400, &json!({"reason": self.item(&contract, "skill_error")?, "detail": detail}));
+            return self.respond(lp, writer, 400, &json!({"reason": self.item(&contract, Field::SkillError.name())?, "detail": detail}));
         }
         let auth = self.sync(lp, Some("auth_from"), vec![headers.clone()])?;
         let window = self.window_of(lp, headers)?;
@@ -1133,7 +1134,7 @@ impl<'e> Rt<'e> {
         if py::is_symlink(&record) {
             return Err(RtErr::value("unsafe_job_record"));
         }
-        let identity = json!({"request_sha256": py::ditem(contract, "request_sha256")?, "model": py::ditem(body, "model")?, "window": window});
+        let identity = json!({"request_sha256": py::ditem(contract, Field::RequestSha256.name())?, "model": py::ditem(body, "model")?, "window": window});
         if py::exists(&record) {
             return self.replay(lp, writer, body, &record, &identity, auth, message_id, direct, turn);
         }
@@ -1143,7 +1144,7 @@ impl<'e> Rt<'e> {
             direct.clone()
         } else {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            json!({"id": uuid4(), "role": "user", "content": py::ditem(contract, "request")?, "parentId": null, "timestamp": now})
+            json!({"id": uuid4(), "role": "user", "content": py::ditem(contract, Field::Request.name())?, "parentId": null, "timestamp": now})
         };
         let user_id_value = py::dget(&user, "id")?;
         if !py::is_str(&user_id_value)
@@ -1233,7 +1234,7 @@ impl<'e> Rt<'e> {
         let previous = if !rea
             && (self.project_continuation(&content)?
                 || py::truthy(&self.get(&current, "project_slug")?)
-                || py::truthy(&self.get(contract, "continues")?)
+                || py::truthy(&self.get(contract, Field::Continues.name())?)
                 || !content.as_str().is_some_and(di::asks_for_new_program))
         {
             self.ancestor_project(&py::path_value(&records), &chat_id, &history, &user)?
@@ -1246,7 +1247,7 @@ impl<'e> Rt<'e> {
             slug = self.get(&previous_or, "workspace_slug")?;
         }
         if !py::truthy(&slug) {
-            slug = self.get(contract, "project_slug")?;
+            slug = self.get(contract, Field::ProjectSlug.name())?;
         }
         if !py::truthy(&slug) {
             slug = Value::String(format!("progetto-{}", &py::sha_text(message_id)?[..12]));
@@ -1282,7 +1283,7 @@ impl<'e> Rt<'e> {
             if !brief.is_empty() && !request.starts_with(&brief) {
                 let request = format!("{brief}{}{request}", di::follow_label());
                 let mut resumed = di::routed_contract(&request, &body[crate::chat_agent::ROUTE_KEY]);
-                if let Some(thinking) = contract.get("thinking") { resumed["thinking"] = thinking.clone(); }
+                if let Some(thinking) = contract.get(Field::Thinking.name()) { resumed["thinking"] = thinking.clone(); }
                 admitted = continued_contract(&resumed, &root);
             }
             let ending = crate::task_loop::recall::project_ending(unfinished["state"].as_str().unwrap_or(""), unfinished["reason"].as_str().unwrap_or(""));
@@ -1298,7 +1299,7 @@ impl<'e> Rt<'e> {
             self.env.sessions_stop_project(&root)?;
             workspace = self.env.workspace(&root)?;
         }
-        if self.get(contract, "needs_migration")? == json!(true) {
+        if self.get(contract, Field::NeedsMigration.name())? == json!(true) {
             let selected = match self.env.sessions_migration_binding(&user_id, &slug) {
                 Ok(v) if v.is_null() => Err(RtErr::value("copied_data_selection_required")),
                 other => other,
@@ -1427,7 +1428,7 @@ impl<'e> Rt<'e> {
         self.set(turn, "chat_id", chat_id.clone())?;
         let binding = self.activity_identity(turn)?;
         self.set(turn, "developer_activity_binding", binding)?;
-        self.set_attr(trace, "skill", json!({"skill_id": py::ditem(contract, "skill_id")?, "skill_version": py::ditem(contract, "skill_version")?}))?;
+        self.set_attr(trace, "skill", json!({"skill_id": py::ditem(contract, Field::SkillId.name())?, "skill_version": py::ditem(contract, Field::SkillVersion.name())?}))?;
         let task_id = format!("earendel-project-{}", uuid4_hex());
         let response = json!({"status": true, "chat_id": chat_id, "task_ids": [task_id]});
         self.set(turn, "developer_response", response.clone())?;

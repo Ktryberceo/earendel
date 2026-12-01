@@ -2,7 +2,8 @@
 //!
 //! Every byte here is what the model reads; the strings are Python's, in Python's order.
 
-use crate::developer_job::{edit_path_field, Host, Job};
+use earendel_core::developer_contract::Field;
+use crate::developer_job::{RequiredField, edit_path_field, Host, Job};
 use crate::developer_jobs::{self as dj};
 use crate::jobs_host::{JobError, JR};
 use crate::jobs_py::{self as py, dict, get, s};
@@ -87,8 +88,8 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
     let review_repair_required = job.review_repair_required(h)?;
     let actual_prerequisites = h.workspace.prerequisites()?;
     let (history, feedback_rows, support, prepared, binding, readonly) = job.with_state(|st| (st.history.clone(), st.feedback.clone(), st.support.clone(), st.prepared_support.clone(), st.migration_binding.clone(), st.source_readonly));
-    let contract = job.contract();
-    let runtime = py::idx(&contract, "runtime")?.clone();
+    let contract = &job.inputs;
+    let runtime = contract.required(Field::Runtime)?.clone();
     // Only this job's observed consecutive source failures count. A resume
     // receipt supplies feedback, not a fabricated history of rejected edits.
     let streak = |reason: &str| {
@@ -142,7 +143,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
     let example = py::truthy(&support)
         && prepared.is_null()
         && rust
-        && py::truthy(get(&contract, "needs_launch"))
+        && py::truthy(contract.field(Field::NeedsLaunch))
         && snapshot.is_empty()
         && feedback_rows.is_empty()
         && history.is_empty();
@@ -323,10 +324,10 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
             prerequisites.insert("frontend_preview".into(), s(dj::NODE_PREVIEW_SPEC));
         }
         c.insert("prerequisites".into(), Value::Object(prerequisites));
-        c.insert("request".into(), py::idx(&contract, "request")?.clone());
-        if let Some(context) = contract.get("resume_context") { c.insert("previous_job".into(), context.clone()); }
+        c.insert("request".into(), contract.required(Field::Request)?.clone());
+        if let Some(context) = contract.as_value().get(Field::ResumeContext.name()) { c.insert("previous_job".into(), context.clone()); }
         c.insert("runtime".into(), runtime.clone());
-        c.insert("role".into(), py::idx(&contract, "role")?.clone());
+        c.insert("role".into(), contract.required(Field::Role)?.clone());
         c.insert("source".into(), Value::Object(snapshot.clone()));
         // A project larger than this message: the sources left out are named, so the plan neither
         // recreates nor deletes them by mistake (coordinator, 2026-11-29).

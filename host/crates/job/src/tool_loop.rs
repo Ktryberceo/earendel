@@ -6,8 +6,9 @@
 //! review, packaging and export. The conversation keeps a stable prefix (system prompt and
 //! opening never change) and is shortened by sticky elision of whole old exchanges.
 
+use earendel_core::developer_contract::{Field, Runtime};
 use earendel_i18n::{tr, trf};
-use crate::developer_job::{py_min, Generator, Host, Job};
+use crate::developer_job::{RequiredField, py_min, Generator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
 use crate::pyshared::Fut;
 use crate::developer_tools::{self as dt, ToolsConfig};
@@ -966,7 +967,7 @@ fn arguments_key(arguments: &Value) -> JR<String> {
 /// Recover only a new standalone page. Existing project files and attachments require
 /// the actor's normal tools and conversation to preserve the user's source material.
 fn missing_html_delivery(job: &Job, h: &Host<'_>) -> Option<String> {
-    let request = job.contract_get("request");
+    let request = job.inputs.field(Field::Request);
     let request = request.as_str()?;
     if !job.fresh_single_html(h) {
         return None;
@@ -1099,7 +1100,7 @@ struct BriefGenerator<'a> {
 impl Generator for BriefGenerator<'_> {
     fn generate<'a>(&'a self, model: Value, _messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
-            let contract = self.job.contract();
+            let contract = &self.job.inputs;
             let limit = py_min(timeout, json!(crate::developer_brief::BRIEF_LIMIT_S));
             let previews = self.job.input_previews();
             let files: Value = Value::Array(
@@ -1108,9 +1109,9 @@ impl Generator for BriefGenerator<'_> {
                     .map(|(path, lines)| py::tuple(vec![s(path.rsplit('/').next().unwrap_or(path)), s(lines)]))
                     .collect(),
             );
-            let request = py::idx(&contract, "request")?.clone();
+            let request = contract.required(Field::Request)?.clone();
             // A page is briefed as a page, whatever runtime holds its workspace.
-            let runtime = if get(&contract, "static_format").as_str() == Some("html") { s("html") } else { py::idx(&contract, "runtime")?.clone() };
+            let runtime = if contract.static_format() == Some("html") { s("html") } else { contract.required(Field::Runtime)?.clone() };
             match self.h.briefer {
                 Some(briefer) => {
                     let mut kwargs = Map::new();
@@ -1430,7 +1431,7 @@ impl Job {
     /// (regular files only, never through a link, same limits as add_inputs).
     pub fn reuse_inputs(&self, h: &Host<'_>) -> JR<()> {
         let has_inputs = !self.with_state(|st| st.tl.inputs.is_empty());
-        if has_inputs || !py::truthy(&self.contract_get("continues")) {
+        if has_inputs || !py::truthy(self.inputs.field(Field::Continues)) {
             return Ok(());
         }
         let root = if h.workspace.has("root") { h.workspace.root()? } else { None };
@@ -1585,7 +1586,7 @@ impl Job {
     /// two right lines).
     pub async fn capture_previous_output(&self, h: &Host<'_>) -> JR<()> {
         let memory = self.with_state(|st| st.tl.memory_text.clone());
-        if !py::truthy(&self.contract_get("continues")) || self.copied_inputs().is_empty() || !py::truthy(&memory) {
+        if !py::truthy(self.inputs.field(Field::Continues)) || self.copied_inputs().is_empty() || !py::truthy(&memory) {
             return Ok(());
         }
         let parsed = earendel_core::developer_memory::parse(&memory).map_err(JobError::value)?;
@@ -1765,7 +1766,7 @@ impl Job {
     pub fn real_input_gate(&self, h: &Host<'_>) -> JR<Option<Value>> {
         // A datasheet or a manual is read, not run on (no offline parser in the sandbox).
         let copied = self.data_inputs();
-        if copied.is_empty() || py::truthy(&self.contract_get("needs_launch")) {
+        if copied.is_empty() || py::truthy(self.inputs.field(Field::NeedsLaunch)) {
             return Ok(None);
         }
         let run = self.with_state(|st| st.tl.input_run.clone());
@@ -1922,8 +1923,8 @@ impl Job {
             }
             files.push(item);
         }
-        let contract = self.contract();
-        let request = py::idx(&contract, "request")?.clone();
+        let contract = &self.inputs;
+        let request = contract.required(Field::Request)?.clone();
         let preferences = self.with_state(|st| st.tl.preferences.clone());
         let language: Value = match crate::developer_brief::request_language(&request) {
             Some(l) => s(l),
@@ -1931,12 +1932,12 @@ impl Job {
         };
         let mut parts = vec![
             format!("<request>\n{}\n</request>", py::fstr(&request)),
-            format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(py::idx(&contract, "runtime")?), py::fstr(py::idx(&contract, "role")?)),
+            format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(contract.required(Field::Runtime)?), py::fstr(contract.required(Field::Role)?)),
         ];
-        if let Some(context) = contract.get("resume_context") {
+        if let Some(context) = contract.as_value().get(Field::ResumeContext.name()) {
             parts.push(format!("<previous_job>{context}</previous_job>"));
         }
-        if contract["static_format"] == "html" {
+        if contract.as_value()[Field::StaticFormat.name()] == "html" {
             parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
         }
         if earendel_core::developer_intent::asks_for_program_made_file(&py::str_of(&request)) {
@@ -2011,7 +2012,7 @@ impl Job {
         // The local package copy is the fenced levels' only source offline; the open terminal installs
         // as the Mac does, and hears of the copy only when a command finds no network.
         let open = h.workspace.terminal() == "open";
-        if let Some(note) = mirror_note(&facts, py::str_of(py::idx(&contract, "runtime")?).as_str(), &py::str_of(&request)).filter(|_| !open) {
+        if let Some(note) = mirror_note(&facts, py::str_of(contract.required(Field::Runtime)?).as_str(), &py::str_of(&request)).filter(|_| !open) {
             parts.push(note);
         }
         if let Some(today) = &h.today {
@@ -2081,8 +2082,8 @@ impl Job {
         if !runs.is_empty() {
             parts.push(format!("<check_commands>{}</check_commands>", runs.join(" ")));
         }
-        let window = open && contract["window_app"] == true;
-        if self.contract_get("runtime").as_str() == Some("shell") && !window {
+        let window = open && contract.as_value()[Field::WindowApp.name()] == true;
+        if self.inputs.runtime() == Some(Runtime::Shell) && !window {
             // What shell_check and shell_test run (collaudo-unica, 2026-11-25): the model has no other source.
             parts.push(crate::developer_agents::SHELL_RULES.replace('\n', " ").replace("Runtime: ", "<shell>").to_string() + "</shell>");
         }
@@ -2095,7 +2096,7 @@ impl Job {
                 parts.push(block);
             }
         }
-        if py::truthy(get(&contract, "continues")) {
+        if py::truthy(contract.field(Field::Continues)) {
             parts.push("<follow_up>The person already has the program from their earlier request in this project, and the last part of the request is their reply after using it. First read the current files, then reproduce what they report by running the program (on their file when attached) and see it fail; then change only what causes it and run it again. Keep what already works; do not rewrite the program from scratch.</follow_up>".to_string());
             let previous = self.with_state(|st| st.tl.previous_output.clone());
             if let Some(previous) = previous.as_str() {
@@ -3907,7 +3908,7 @@ impl Job {
     /// build/app older than the source (run 1b: rust_test does not rebuild it, and an old binary ran):
     /// the host runs rust_build first. Returns (note, failure feedback or None).
     pub async fn rebuild_if_stale(&self, h: &Host<'_>, turn: i64) -> JR<(Option<String>, Option<Value>)> {
-        if self.contract_get("runtime").as_str() != Some("rust") {
+        if self.inputs.runtime() != Some(Runtime::Rust) {
             return Ok((None, None));
         }
         let state = self.source_state(h)?;
@@ -3948,8 +3949,8 @@ impl Job {
     /// written during the job is offered from the next request on.
     pub fn web_job(&self, h: &Host<'_>) -> bool {
         h.workspace.has("check_web")
-            && (self.contract_get("static_format").as_str() == Some("html")
-                || self.contract_get("role").as_str() == Some("frontend")
+            && (self.inputs.static_format() == Some("html")
+                || self.inputs.field(Field::Role).as_str() == Some("frontend")
                 || self.with_state(|st| st.tl.start_files.iter().any(|p| {
                     let p = p.to_ascii_lowercase();
                     p.ends_with(".html") || p.ends_with(".htm")
@@ -3973,7 +3974,7 @@ impl Job {
             None => steps.clone(),
         };
         let path = if path.as_str() == Some("") {
-            let request = self.contract_get("request");
+            let request = self.inputs.field(Field::Request);
             let Some(path) = crate::static_delivery::entry("html", &crate::developer_checker::source_paths(h.workspace), request.as_str().unwrap_or("")) else {
                 return Ok(json!({"ok":false,"reason":Reason::AmbiguousStaticFile.as_str()}));
             };
@@ -3982,7 +3983,7 @@ impl Job {
             s(&py::str_of(path))
         };
         let started = monotonic();
-        let print = crate::static_delivery::print_requested(self.contract_get("request").as_str().unwrap_or(""));
+        let print = crate::static_delivery::print_requested(self.inputs.request().unwrap_or(""));
         let mut result = h.workspace.check_web(path.clone(), steps, h.cancel.as_value(), print).await?;
         if h.workspace.terminal() == "open" && result["reason"] == "not_a_leased_port" {
             result["reason"] = json!("project_page_required");
@@ -4051,8 +4052,8 @@ impl Job {
     }
 
     pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
-        if !py::truthy(&self.contract_get("needs_launch")) || !h.workspace.has("observe_app") {
-            if h.workspace.terminal() == "open" && self.contract_get("window_app") == true {
+        if !py::truthy(self.inputs.field(Field::NeedsLaunch)) || !h.workspace.has("observe_app") {
+            if h.workspace.terminal() == "open" && self.inputs.field(Field::WindowApp) == &json!(true) {
                 return Ok(Reason::ObservationUnavailable.with_detail("observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."));
             }
             return Ok(Reason::NotAWindowApp.with_detail("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."));
@@ -4994,7 +4995,7 @@ impl Job {
     /// pass (live test final17: a job rewrote main.py, the project's test_main.py then failed on an
     /// ImportError, and the delivery said "verificato"). Only tests that pass now are held to it.
     pub async fn measure_existing_tests(&self, h: &Host<'_>) {
-        if self.with_state(|st| st.tl.existing_measured) || self.contract_get("runtime").as_str() != Some("python") {
+        if self.with_state(|st| st.tl.existing_measured) || self.inputs.runtime() != Some(Runtime::Python) {
             return;
         }
         self.tl(|t| t.existing_measured = true);
@@ -5085,7 +5086,7 @@ impl Job {
         }
         // A picture, a sound or a video is the delivery (live test 2026-11-30, item 8 «redo»): finish
         // asks that one was made, new or changed during the job and not empty; once, with what to do.
-        let request = py::str_of(&self.contract_get("request"));
+        let request = py::str_of(self.inputs.field(Field::Request));
         if earendel_core::developer_intent::asks_for_program_made_file(&request) {
             let (rows, before) = self.media_rows(h)?;
             // The kind asked for counts: a chart is not done by a .db, nor a database by a picture.
@@ -5197,7 +5198,7 @@ impl Job {
         }
         // Qwen sometimes writes a comment in Chinese (rc1 trial row 37: "# Se il nuovo nome è uguale
         // al vecchio,跳过"): the person's language is the request's.
-        let request = py::str_of(&self.contract_get("request"));
+        let request = py::str_of(self.inputs.field(Field::Request));
         // Gates that guess a form or an intention never refuse finish (coordinator's rule, 2026-11-25:
         // a refusal must rest on an observed fact the model can fix). What they found is a note for the
         // person. Tonight's journals: ascii_words then data_helper refused 4 correct jobs back to back
@@ -5231,7 +5232,7 @@ impl Job {
             }
         }
         let observed = self.with_state(|st| st.tl.observed_state.clone());
-        if py::truthy(&self.contract_get("needs_launch")) && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
+        if py::truthy(self.inputs.field(Field::NeedsLaunch)) && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
             // Not seeing the window is not an observed defect: said to the person, not refused.
             self.history_push(json!({"step": turn, "phase": "observe_required", "ok": false, "noted": true}));
             self.delivery_note(tr("non ho visto aprirsi la finestra dell\u{2019}app su questo codice").to_string());
@@ -5373,8 +5374,8 @@ impl Job {
                 return Ok((None, Some(self.stop_result(Reason::MigrationNotVerified.as_str()))));
             }
         }
-        let contract = self.contract();
-        if get(&contract, "runtime").as_str() == Some("rust") && py::truthy(get(&contract, "needs_launch")) {
+        let contract = &self.inputs;
+        if contract.runtime() == Some(Runtime::Rust) && py::truthy(contract.field(Field::NeedsLaunch)) {
             h.workspace.package_app()?;
         }
         self.progress_event(h, Some("export"), true, vec![]);
@@ -5426,29 +5427,26 @@ impl Job {
     /// request can only be to make something (collaudo-f72833bb 2026-11-26: eighty turns of refused
     /// writes in an empty project).
     pub fn run_only(&self) -> bool {
-        self.with_state(|st| get(&st.contract, "run_only") == &json!(true) && !(st.tl.start_state.is_some() && st.tl.start_files.is_empty()) && !st.tl.run_only_lifted)
+        self.with_state(|st| self.inputs.field(Field::RunOnly) == &json!(true) && !(st.tl.start_state.is_some() && st.tl.start_files.is_empty()) && !st.tl.run_only_lifted)
     }
 
     /// A Python or Node command-line program: verified by running it, not by tests it wrote
     /// itself. The Claude Code comparison (2026-10-23) saw 80 turns lost fighting self-written
     /// tests.
     pub fn script_only(&self) -> bool {
-        self.with_state(|st| {
-            let c = &st.contract;
-            let role = if py::has(c, "role") { get(c, "role").clone() } else { s("development") };
-            get(c, "runtime").as_str().is_some_and(|r| r == "python" || r == "node")
-                && c["static_format"].is_null()
-                && role.as_str() == Some("development")
-                && !py::truthy(get(c, "needs_launch"))
-                && st.migration_binding.is_null()
-        })
+        let role = self.inputs.optional(Field::Role).map_or(Some("development"), Value::as_str);
+        matches!(self.inputs.runtime(), Some(Runtime::Python | Runtime::Node))
+            && self.inputs.as_value()[Field::StaticFormat.name()].is_null()
+            && role == Some("development")
+            && !py::truthy(self.inputs.field(Field::NeedsLaunch))
+            && self.with_state(|st| st.migration_binding.is_null())
     }
 
     /// A command-line job whose request asks for tests: its test check stays at finish and it is not
     /// told to skip tests (audit 2026-11-29). Tests the project already had are run again at finish by
     /// their own check ([`is_existing_test`], existing_tests_problem), not by this.
     pub fn tests_wanted(&self) -> bool {
-        self.with_state(|st| asks_for_tests(get(&st.contract, "request").as_str().unwrap_or_default()))
+        asks_for_tests(self.inputs.request().unwrap_or_default())
     }
 
     /// A Stop (final2, 2026-11-25: a stopped job was neither built nor checked). The host's own checks
@@ -5799,7 +5797,7 @@ impl Job {
         self.tl(|t| t.brief = brief.clone());
         self.history_push(dict(vec![("phase", s("brief")), ("ok", json!(true)), ("brief", brief.clone()), ("metrics", metrics)]));
         let blocking = crate::developer_brief::blocking_questions(&brief).map_err(JobError::from)?;
-        if !blocking.is_empty() && !py::truthy(&self.contract_get("clarified")) {
+        if !blocking.is_empty() && !py::truthy(self.inputs.field(Field::Clarified)) {
             let mut out = self.with_state(|st| dict(vec![
                 ("ok", json!(false)),
                 ("reason", Reason::NeedsClarification.value()),
@@ -5900,7 +5898,7 @@ impl Job {
         // description says so first, so the model need not generate it at all.
         let mut limit = 1;
         if lines >= EDIT_REQUIRED_LINES {
-            let request = self.contract_get("request");
+            let request = self.inputs.field(Field::Request);
             if person_asked_rewrite(request.as_str().unwrap_or_default()) {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_asked")), ("path", s(path)), ("reason", s(text::head(rewrite_reason, 200)))]));
                 return None;
@@ -6006,8 +6004,8 @@ impl Job {
     /// video, a database, an archive), the files of that kind present when the job started and byte for
     /// byte the same now: the earlier delivery, handed over again unchanged. Facts, no judgement.
     pub fn unchanged_media(&self, h: &Host<'_>) -> JR<Vec<String>> {
-        let request = py::str_of(&self.contract_get("request"));
-        if !py::truthy(&self.contract_get("continues")) || !earendel_core::developer_intent::asks_for_program_made_file(&request) {
+        let request = py::str_of(self.inputs.field(Field::Request));
+        if !py::truthy(self.inputs.field(Field::Continues)) || !earendel_core::developer_intent::asks_for_program_made_file(&request) {
             return Ok(Vec::new());
         }
         let (pictures, data) = MEDIA_EXTENSIONS.split_at(21);
@@ -6027,12 +6025,12 @@ impl Job {
     /// A continued turn reads the project's ARC.md, then the host records the person's reply in
     /// it, whatever this job's outcome. A new project never sees a note left in the same folder.
     pub fn load_memory(&self, h: &Host<'_>) -> JR<()> {
-        if !h.workspace.has("read_memory") || !py::truthy(&self.contract_get("continues")) {
+        if !h.workspace.has("read_memory") || !py::truthy(self.inputs.field(Field::Continues)) {
             return Ok(());
         }
         let memory = h.workspace.read_memory()?;
         self.tl(|t| t.memory_text = memory.clone());
-        let request = if py::has(&self.contract(), "request") { self.contract_get("request") } else { s("") };
+        let request = self.inputs.optional(Field::Request).cloned().unwrap_or_else(|| s(""));
         let reply = earendel_core::developer_memory::follow_up(&request).map_err(JobError::value)?;
         if let Some(reply) = reply {
             let written = earendel_core::developer_memory::with_correction(&memory, &s(&reply), &today())
@@ -6057,8 +6055,8 @@ impl Job {
     /// delivery of this project named (its ARC.md). None for a program run from the Terminal.
     pub fn delivered_entry(&self, h: &Host<'_>) -> Option<String> {
         let paths = crate::developer_checker::source_paths(h.workspace);
-        if let Some(format) = self.contract_get("static_format").as_str() {
-            let request = self.contract_get("request");
+        if let Some(format) = self.inputs.static_format() {
+            let request = self.inputs.field(Field::Request);
             if let Some(page) = crate::static_delivery::entry(format, &paths, request.as_str().unwrap_or("")) {
                 return Some(page);
             }
@@ -6103,7 +6101,7 @@ impl Job {
             return Ok(());
         }
         let outcome = (|| -> JR<()> {
-            let previous = if py::truthy(&self.contract_get("continues")) {
+            let previous = if py::truthy(self.inputs.field(Field::Continues)) {
                 Value::Object(earendel_core::developer_memory::parse(&h.workspace.read_memory()?).map_err(JobError::value)?)
             } else {
                 json!({})
@@ -6143,7 +6141,7 @@ impl Job {
         }
         let path = py::str_of(&path);
         let stored = crate::jobs_bridge::read_preferences(&path);
-        let request = if py::has(&self.contract(), "request") { self.contract_get("request") } else { s("") };
+        let request = self.inputs.optional(Field::Request).cloned().unwrap_or_else(|| s(""));
         let language = crate::developer_brief::request_language(&request).map(s).unwrap_or(Value::Null);
         let preferences = earendel_core::developer_memory::derive_preferences(&language, &stored);
         self.tl(|t| t.preferences = preferences.clone());
@@ -6163,13 +6161,12 @@ impl Job {
     /// (native tests 2026-10-20..23: data programs broke on real headers, date formats or
     /// separators).
     pub fn seed_data_helper(&self, h: &Host<'_>) -> JR<()> {
-        let runtime = self.contract_get("runtime");
-        let name = match runtime.as_str() {
-            Some("python") => "leggi_dati.py",
-            Some("node") => "leggi_dati.js",
+        let name = match self.inputs.runtime() {
+            Some(Runtime::Python) => "leggi_dati.py",
+            Some(Runtime::Node) => "leggi_dati.js",
             _ => return Ok(()),
         };
-        let request = if py::has(&self.contract(), "request") { py::str_of(&self.contract_get("request")) } else { String::new() };
+        let request = self.inputs.optional(Field::Request).map(py::str_of).unwrap_or_default();
         if self.with_state(|st| st.tl.inputs.is_empty()) && !dt::file_words(&request) {
             return Ok(());
         }
@@ -6314,8 +6311,8 @@ impl Job {
 
     fn single_html(&self) -> bool {
         // Also a page the contract chose because the request named no technology.
-        crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
-            || (self.contract_get("static_format").as_str() == Some("html") && self.contract_get("role").as_str() != Some("backend"))
+        crate::static_delivery::single_html_page(self.inputs.request().unwrap_or_default())
+            || (self.inputs.static_format() == Some("html") && self.inputs.field(Field::Role).as_str() != Some("backend"))
     }
 
     fn fresh_single_html(&self, h: &Host<'_>) -> bool {
@@ -6371,13 +6368,13 @@ impl Job {
         if self.a().brief_first && !run_only && self.with_state(|st| st.tl.brief.is_null()) {
             // An explicitly single-source deliverable has no modules to hand off. The actor
             // starts from the person's request and retains its normal tools, including questions.
-            let request = self.contract_get("request");
+            let request = self.inputs.field(Field::Request);
             // A picture, a sound or a video is one short script too (live test 2026-11-30, item 8 «redo»:
             // a 132 s brief turned a chart into a command-line program with options).
             let asked = request.as_str().unwrap_or_default();
             let one_file = earendel_core::developer_intent::single_source_request(asked)
                 || earendel_core::developer_intent::asks_for_program_made_file(asked);
-            let static_file = matches!(self.contract_get("static_format").as_str(), Some("json" | "csv" | "txt" | "md"));
+            let static_file = matches!(self.inputs.static_format(), Some("json" | "csv" | "txt" | "md"));
             let simple_new = self.single_html() || static_file || one_file || earendel_core::developer_intent::small_cli_request(asked);
             // The startup snapshot excludes the helper this job seeded. A fresh table tool
             // otherwise paid for a brief merely because its runtime supplied a parser.
@@ -6386,7 +6383,7 @@ impl Job {
             // Arc reads its files itself (live test 2026-11-30: briefs of 112-418 s before the first turn
             // of nine changes, programs and pages, each restating the first request). A change to a
             // project of several files keeps its brief.
-            let continues = py::truthy(&self.contract_get("continues"));
+            let continues = py::truthy(self.inputs.field(Field::Continues));
             let one_file_project = h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(|r| r.len() == 1));
             if !((simple_new && fresh) || (continues && (one_file || one_file_project))) {
                 if let Some(stopped) = self.make_brief(h).await? {
@@ -6397,7 +6394,7 @@ impl Job {
         // The brief's independent parts: the host starts a builder for each in the first turn. Not on a
         // read-only request: a builder's part is merged into the sources.
         if self.a().delegate && !run_only && !self.with_state(|st| st.source_readonly) {
-            let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
+            let runtime = self.inputs.field(Field::Runtime).as_str().unwrap_or("").to_string();
             let parallel = self.with_state(|st| st.tl.parallel);
             let brief = self.with_state(|st| st.tl.brief.clone());
             let calls = crate::developer_builder::host_build_calls(&brief, &runtime, parallel).unwrap_or_default();
@@ -6454,7 +6451,7 @@ impl Job {
             if let Some(path) = &recovery {
                 view = json!([
                     {"role":"system","content":format!("Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget. {}", earendel_sandbox::offline_html::AUTHOR_NOTE)},
-                    {"role":"user","content":json!({"request":self.contract_get("request"),"filename":path}).to_string()}
+                    {"role":"user","content":json!({"request":self.inputs.field(Field::Request),"filename":path}).to_string()}
                 ]);
             }
             let generator = ActorGenerator { job: self, h, thinks: thinks.clone(), direct_html: recovery.is_some() };

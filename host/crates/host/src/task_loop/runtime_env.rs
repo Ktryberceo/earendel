@@ -18,6 +18,7 @@
 //! `rea_job.run_owned` and `ReaJob` to this env, the sessions controller's project Workspace and
 //! the Rust `ReaAdapter`.
 
+use earendel_core::developer_contract::Field;
 use super::recall::{declare_message, Declare};
 use super::services::{DeveloperRuntime, Writer};
 use super::state::{lock, turn_busy, Host, LocalFuture, Task, TraceRef, TurnRef};
@@ -767,8 +768,8 @@ impl NativeEnv {
         let choice = &routed;
         let class = choice.class();
         let prepared = kwargs.get("prepared_support").cloned().unwrap_or(Value::Null);
-        let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request"),
-            "assistant_message_id":contract["assistant_message_id"]}));
+        let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, Field::Runtime.name()), "request": jget(&contract, Field::Request.name()),
+            "assistant_message_id":contract[Field::AssistantMessageId.name()]}));
         let model_name = earendel_job::jobs_py::str_of(&model);
         let job = choice.construct(cfg, contract, model, prepared);
         job.with_state(|st| st.tl.cfg = tools_cfg);
@@ -787,7 +788,7 @@ impl NativeEnv {
         job.with_state(|st| apply_limits(&mut st.tl.cfg, &arc));
         // How much Arc thinks while it works: the chat's choice for this job, else the model's
         // (Impostazioni › Modelli), else the measured rules (earendel_core::thinking).
-        let chosen = earendel_job::jobs_py::get(&job.contract(), "thinking").as_str().map(str::to_string);
+        let chosen = job.inputs.field(Field::Thinking).as_str().map(str::to_string);
         let think_level = arc.job_level(chosen.as_deref(), &model_name, engine_job_default(&model_name).as_deref());
         job.with_state(|st| st.tl.cfg.think_level = think_level);
         // Builder parts at once: as many as the engine's slots for this model (1 with Ollama), and
@@ -1624,7 +1625,7 @@ impl DeveloperRuntime for NativeRuntime {
         let job = env.job_of(turn)?;
         let tool = job.job.tool_in_flight(earendel_job::jobs_host::monotonic());
         job.job.with_state(|st| {
-            let request = earendel_job::jobs_py::get(&st.contract, "request").clone();
+            let request = job.job.inputs.field(Field::Request);
             Some(json!({"request": request, "connector_calls": st.tl.connector_calls, "brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict, "tool": tool}))
         })
     }
@@ -1637,7 +1638,8 @@ fn begin_board(job: &Arc<NativeJob>) {
     let board = job.job.board();
     let root = job.workspace.rust.root().ok().flatten().map(std::path::PathBuf::from);
     let journal = job.job.journal();
-    let (model, request) = job.job.with_state(|st| (earendel_job::jobs_py::str_of(&st.model), earendel_job::jobs_py::str_of(earendel_job::jobs_py::get(&st.contract, "request"))));
+    let model = job.job.with_state(|st| earendel_job::jobs_py::str_of(&st.model));
+    let request = earendel_job::jobs_py::str_of(job.job.inputs.field(Field::Request));
     board.begin(root.as_deref(), None, journal.as_ref().map(|j| j.job_id()), &model, &request);
     earendel_job::agent_board::remember(&board);
 }
@@ -2036,10 +2038,10 @@ fn today_and_person(job: &NativeJob) -> String {
 fn learned_block(job: &NativeJob) -> String {
     let root = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten();
     let chat = job.job.with_state(|st| st.tl.chat_id.clone());
-    let contract = job.job.contract();
-    let text = |k: &str| contract.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let contract = job.job.inputs.as_value();
+    let text = |field: Field| contract[field.name()].as_str().unwrap_or("");
     let scripts = crate::task_loop::app::scripts_dir();
-    root.map(|r| crate::lessons::job_context(&scripts, std::path::Path::new(&r), &chat, &text("request"), &text("runtime"))).unwrap_or_default()
+    root.map(|r| crate::lessons::job_context(&scripts, std::path::Path::new(&r), &chat, text(Field::Request), text(Field::Runtime))).unwrap_or_default()
 }
 
 /// The job's record for lessons.rs, once it ended (a native chat job only; never fails the job).
@@ -2049,7 +2051,7 @@ fn record_lesson_job(host: &Arc<Host>, job: &NativeJob, ran: &R<Value>) {
     if chat_id.is_empty() {
         return;
     }
-    let contract = job.job.contract();
+    let contract = job.job.inputs.as_value();
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let journal = job.job.journal();
     let (ok, reason) = match ran {
@@ -2059,8 +2061,8 @@ fn record_lesson_job(host: &Arc<Host>, job: &NativeJob, ran: &R<Value>) {
     let finished = crate::lessons::Finished {
         job_id: journal.as_ref().map(|j| j.job_id().to_string()).unwrap_or_default(),
         chat_id,
-        request: text(&contract, "request"),
-        runtime: text(&contract, "runtime"),
+        request: text(contract, Field::Request.name()),
+        runtime: text(contract, Field::Runtime.name()),
         ok,
         reason,
         journal: journal.as_ref().map(|j| j.path().to_path_buf()),

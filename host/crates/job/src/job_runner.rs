@@ -25,6 +25,7 @@
 //! (the plan engine's copied-data stage/promote path), chat-kind tasks (`run_chat_job`), and the
 //! person's attached files (`bench/run.py` passes none to developer jobs).
 
+use earendel_core::developer_contract::Field;
 use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
 use crate::developer_jobs::JobsConfig;
 use crate::pyshared::Fut;
@@ -199,7 +200,7 @@ pub struct JobClass {
 impl JobClass {
     pub fn select(contract: &Value, loop_name: &str, review_model: Option<&str>, brief: bool, acceptance: bool, shell: bool) -> JobClass {
         let engine = if loop_name == "plan" { "plan" } else { "tools" };
-        if engine != "tools" || py::get(contract, "needs_migration") == &json!(true) || py::get(contract, "source_readonly") == &json!(true) {
+        if engine != "tools" || py::get(contract, Field::NeedsMigration.name()) == &json!(true) || py::get(contract, Field::SourceReadonly.name()) == &json!(true) {
             return JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" };
         }
         Self::tools(review_model, brief, acceptance, shell)
@@ -1326,8 +1327,8 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     let Some(mut contract) = contract_for(&spec.task, &spec.request) else {
         return Outcome::Harness("request_not_selected: developer_request() returned no contract".into());
     };
-    if py::truthy(py::get(&contract, "skill_error")) {
-        return Outcome::Harness(format!("request_rejected: {}", py::str_of(py::get(&contract, "skill_error"))));
+    if py::truthy(py::get(&contract, Field::SkillError.name())) {
+        return Outcome::Harness(format!("request_rejected: {}", py::str_of(py::get(&contract, Field::SkillError.name()))));
     }
     let review = match &spec.review_model {
         Some(model) => Some(model.clone()),
@@ -1370,7 +1371,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         return Outcome::Harness(format!("workspace admission failed: {}", py::str_of(py::get(&admission, "reason"))));
     }
     let tools = py::get(py::get(&admission, "prerequisites"), "tools");
-    let runtime = py::str_of(py::get(&contract, "runtime"));
+    let runtime = py::str_of(py::get(&contract, Field::Runtime.name()));
     let required = REQUIRED_TOOLS.iter().find(|(r, _)| *r == runtime).map(|(_, t)| *t).unwrap_or(&[]);
     let missing: Vec<&str> = required.iter().copied().filter(|name| !py::truthy(py::get(tools, name))).collect();
     if !missing.is_empty() {
@@ -1594,6 +1595,29 @@ mod tests {
         assert_eq!(Endpoint::parse("http://localhost:5/").unwrap().port, 5);
         assert!(Endpoint::parse("http://10.0.0.2:11434").is_err());
         assert!(Endpoint::parse("https://127.0.0.1:1").is_err());
+    }
+
+    #[test]
+    fn public_bench_contracts_keep_their_serialized_bytes() {
+        let tasks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/tasks");
+        let mut count = 0;
+        for entry in std::fs::read_dir(tasks).unwrap() {
+            let folder = entry.unwrap().path();
+            if !folder.is_dir() {
+                continue;
+            }
+            let task: Value = serde_json::from_slice(&std::fs::read(folder.join("task.json")).unwrap()).unwrap();
+            if task["kind"] == "chat" {
+                continue;
+            }
+            let request = std::fs::read_to_string(folder.join("request.txt")).unwrap();
+            let wire = contract_for(&task, &request).unwrap_or_else(|| panic!("no developer contract for {}", folder.display()));
+            let bytes = serde_json::to_vec(&wire).unwrap();
+            let typed: earendel_core::developer_contract::Contract = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(serde_json::to_vec(&typed).unwrap(), bytes, "{}", folder.display());
+            count += 1;
+        }
+        assert!(count > 0);
     }
 
     #[test]
