@@ -239,6 +239,27 @@ fn existing_tests_are_found_and_timed_from_their_first_run() {
 }
 
 
+#[test]
+fn refused_parts_keep_their_replies_and_accept_a_corrected_assignment() {
+    use crate::developer_builder::Part;
+
+    let mut args = json!({"files": [], "check": null});
+    let too_many = json!(vec!["a.py"; 21]);
+    let cases = [
+        (json!([]), r#"{"ok":false,"reason":"part_files_required","detail":"A build part lists the files it may create or change, e.g. [\"parser.py\", \"tests/test_parser.py\"]."}"#),
+        (json!(["../a"]), r#"{"ok":false,"reason":"part_path_not_allowed","path":"../a"}"#),
+        (json!(["a.py"]), r#"{"ok":false,"reason":"part_check_required","detail":"A build part names the check that proves it: {\"profile\": \"python_test\", \"path\": \"tests\"} or {\"command\": \"python3 main.py sample.txt\"}."}"#),
+        (too_many, r#"{"ok":false,"reason":"part_too_large","limit":20}"#),
+    ];
+    for (files, expected) in cases {
+        args["files"] = files;
+        assert_eq!(Part::of(&args).unwrap_err().to_string(), expected);
+    }
+    args["files"] = json!(["a.py"]);
+    args["check"] = json!({"command": "python3 a.py"});
+    assert!(Part::of(&args).is_ok());
+}
+
 /// Live test final17: four parts failed their check on "NO TESTS RAN" or `import pytest`, causes a
 /// builder cannot guess from "it failed". The part says to write unittest tests in the check's
 /// folder, and a failure on either cause says what to do.
