@@ -28,14 +28,59 @@ struct AdmissionChat {
     json_headers: Value,
     path: String,
     saved: Value,
-    history: Value,
-    existing_user: Value,
 }
 
 struct ProjectBinding {
     slug: Value,
     root: String,
     contract: Value,
+}
+
+/// Chat history is updated in place only for ordinary JSON objects. A bridge tag
+/// (also a tagged dictionary) retains the legacy setdefault error at this boundary.
+fn saved_chat_object(value: &mut Value) -> R<&mut Map<String, Value>> {
+    match (pyobj::kind(value).is_none(), value) {
+        (true, Value::Object(map)) => Ok(map),
+        (_, other) => Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'setdefault'", py::type_name(other)))),
+    }
+}
+
+fn validate_saved_branch(saved: &mut Value, user_key: &str, user: &Value, message_id: &Value) -> R<()> {
+    let history = saved_chat_object(saved)?.entry("history").or_insert_with(|| json!({}));
+    let messages = saved_chat_object(history)?.entry("messages").or_insert_with(|| json!({}));
+    let messages = saved_chat_object(messages)?;
+    let existing_user = messages.get(user_key).unwrap_or(&Value::Null);
+    if !existing_user.is_null() {
+        let mismatch = !py::is_dict(existing_user) || {
+            let mut differs = false;
+            for key in ["role", "content", "parentId"] {
+                if !py::eq(&py::dget(existing_user, key)?, &py::dget(user, key)?) {
+                    differs = true;
+                    break;
+                }
+            }
+            differs
+        };
+        if mismatch {
+            return Err(RtErr::value("developer_turn_mismatch"));
+        }
+    }
+    py::hashable(message_id)?;
+    let existing_reply = message_id.as_str().and_then(|id| messages.get(id)).unwrap_or(&Value::Null);
+    if !existing_reply.is_null()
+        && (!py::is_dict(existing_reply)
+            || py::dget(existing_reply, "role")? != json!("assistant")
+            || !py::eq(&py::dget(existing_reply, "parentId")?, &py::ditem(user, "id")?))
+    {
+        return Err(RtErr::value("developer_turn_mismatch"));
+    }
+    let user_parent = py::dget(user, "parentId")?;
+    if !user_parent.is_null()
+        && (user_parent.as_str().is_none_or(|id| !messages.contains_key(id)) || py::eq(&user_parent, &py::ditem(user, "id")?))
+    {
+        return Err(RtErr::value("developer_parent_unavailable"));
+    }
+    Ok(())
 }
 
 impl<'e> Rt<'e> {
@@ -216,59 +261,13 @@ impl<'e> Rt<'e> {
             return Err(RtErr::value("project_chat_unavailable"));
         }
         let mut saved = py::ditem(&py::loads(&raw)?, "chat")?;
-        // saved.setdefault('history', {}).setdefault('messages', {})
-        let no_setdefault = |v: &Value| RtErr::raise("AttributeError", format!("'{}' object has no attribute 'setdefault'", py::type_name(v)));
-        if !py::is_dict(&saved) || pyobj::kind(&saved).is_some() {
-            return Err(no_setdefault(&saved));
-        }
-        {
-            let map = saved.as_object_mut().unwrap();
-            let history = map.entry("history").or_insert(json!({}));
-            if !py::is_dict(history) || pyobj::kind(history).is_some() {
-                return Err(no_setdefault(history));
-            }
-            let messages = history.as_object_mut().unwrap().entry("messages").or_insert(json!({}));
-            if !py::is_dict(messages) || pyobj::kind(messages).is_some() {
-                return Err(no_setdefault(messages));
-            }
-        }
-        let history = saved["history"]["messages"].clone();
-        let existing_user = py::dget(&history, &user_key)?;
-        if !existing_user.is_null() {
-            let mismatch = !py::is_dict(&existing_user) || {
-                let mut differs = false;
-                for key in ["role", "content", "parentId"] {
-                    if !py::eq(&py::dget(&existing_user, key)?, &py::dget(&user, key)?) {
-                        differs = true;
-                        break;
-                    }
-                }
-                differs
-            };
-            if mismatch {
-                return Err(RtErr::value("developer_turn_mismatch"));
-            }
-        }
-        let existing_reply = py::dget_any(&history, message_id)?;
-        if !existing_reply.is_null()
-            && (!py::is_dict(&existing_reply)
-                || py::dget(&existing_reply, "role")? != json!("assistant")
-                || !py::eq(&py::dget(&existing_reply, "parentId")?, &py::ditem(&user, "id")?))
-        {
-            return Err(RtErr::value("developer_turn_mismatch"));
-        }
-        let user_parent = py::dget(&user, "parentId")?;
-        if !user_parent.is_null()
-            && (!py::is_str(&user_parent) || !py::contains(&history, &user_parent)? || py::eq(&user_parent, &py::ditem(&user, "id")?))
-        {
-            return Err(RtErr::value("developer_parent_unavailable"));
-        }
-        Ok(AdmissionChat { chat_id, user, user_key, json_headers, path, saved, history, existing_user })
+        validate_saved_branch(&mut saved, &user_key, &user, message_id)?;
+        Ok(AdmissionChat { chat_id, user, user_key, json_headers, path, saved })
     }
 
     fn bind_admission_project(&self, request: &Admission, contract: &Value, owner: &str, records: &str, chat: &AdmissionChat, rea: bool) -> R<ProjectBinding> {
         let &Admission { body, message_id, turn, .. } = request;
-        let AdmissionChat { chat_id, history, user, .. } = chat;
+        let AdmissionChat { chat_id, saved, user, .. } = chat;
         // An explicit current name selects an owned project. Otherwise only a host receipt on
         // this saved branch can select a previous workspace.
         let content = py::ditem(user, "content")?;
@@ -282,7 +281,7 @@ impl<'e> Rt<'e> {
                 || py::truthy(&self.get(contract, Field::Continues.name())?)
                 || !content.as_str().is_some_and(di::asks_for_new_program))
         {
-            self.ancestor_project(&py::path_value(records), chat_id, history, user)?
+            self.ancestor_project(&py::path_value(records), chat_id, &saved["history"]["messages"], user)?
         } else {
             Value::Null
         };
@@ -431,9 +430,11 @@ impl<'e> Rt<'e> {
 
     fn save_admission_chat(&self, request: &Admission, chat: AdmissionChat) -> R<Value> {
         let &Admission { lp, turn, body, message_id, .. } = request;
-        let AdmissionChat { chat_id, user, user_key, json_headers, path, mut saved, existing_user, .. } = chat;
-        let existing = if py::truthy(&existing_user) { existing_user.clone() } else { json!({}) };
-        let children_value = py::dget(&existing, "childrenIds")?;
+        let AdmissionChat { chat_id, user, user_key, json_headers, path, mut saved } = chat;
+        let existing_user = &saved["history"]["messages"][&user_key];
+        let empty = json!({});
+        let existing = if py::truthy(existing_user) { existing_user } else { &empty };
+        let children_value = py::dget(existing, "childrenIds")?;
         let mut children: Vec<Value> = match &children_value {
             v if !py::truthy(v) => Vec::new(),
             Value::Array(items) => items.iter().filter(|c| c.is_string()).cloned().collect(),
@@ -446,7 +447,7 @@ impl<'e> Rt<'e> {
                 unique.push(child);
             }
         }
-        let mut merged = jp::plain_dict(&existing).cloned().unwrap_or_default();
+        let mut merged = jp::plain_dict(existing).cloned().unwrap_or_default();
         for (k, v) in jp::plain_dict(&user).cloned().unwrap_or_default() {
             merged.insert(k, v);
         }
@@ -522,5 +523,33 @@ impl<'e> Rt<'e> {
         self.set(turn, "task", task.clone())?;
         self.env.on_done_finish_owned(&task, vec![lp.clone(), turn.clone(), record_value, identity, chat_id, message_id.clone()])?;
         self.respond(lp, writer, 200, &response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_branch_keeps_legacy_error_precedence_and_initializes_missing_history() {
+        let user = json!({"role": "user", "content": "a", "id": "u", "parentId": null});
+        let mut saved = json!({});
+        validate_saved_branch(&mut saved, "u", &user, &json!("a")).unwrap();
+        assert_eq!(saved.to_string(), r#"{"history":{"messages":{}}}"#);
+
+        let error = |mut saved: Value, id: Value, parent: Value| {
+            let mut input = user.clone();
+            input["parentId"] = parent;
+            validate_saved_branch(&mut saved, "u", &input, &id).unwrap_err()
+        };
+        let invalid = json!({"history": {"messages": {"\u{0}py": "dict", "items": []}}});
+        let err = error(invalid, json!([]), json!("missing"));
+        assert!(err.is("AttributeError"));
+        assert_eq!(err.message(), "'dict' object has no attribute 'setdefault'");
+
+        let mismatch = json!({"history": {"messages": {"u": {"role":"assistant"}}}});
+        assert_eq!(error(mismatch, json!([]), json!("missing")).message(), "developer_turn_mismatch");
+        assert_eq!(error(json!({}), json!([]), json!("missing")).message(), "unhashable type: 'list'");
+        assert_eq!(error(json!({}), json!("a"), json!("missing")).message(), "developer_parent_unavailable");
     }
 }
