@@ -7,6 +7,7 @@
 //! paths. finish only requests the inherited mandatory checks, static review, packaging and
 //! export. `ToolLoopJob` itself is `tool_loop.rs`.
 
+use earendel_sandbox::check_profile::CheckProfile;
 use crate::jobs_host::JR;
 use crate::jobs_py::{self as py, get, s};
 use pycompat::pyre;
@@ -151,7 +152,7 @@ pub const GENERATION_RETRIES: usize = 1;
 /// long output is read in parts with command_status).
 pub const OUTPUT_EXCERPT_BYTES: usize = 16 * 1024;
 pub const NO_TOOL_STREAK_LIMIT: i64 = 3;
-pub const TOOL_PROFILES: [&str; 10] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test", "cargo_build", "cargo_test", "shell_check", "shell_test"];
+pub const TOOL_PROFILES: [&str; 10] = CheckProfile::names(CheckProfile::TOOL);
 pub const FAILURE_FOCUS_BYTES: usize = 6144;
 /// A continued turn (0.2.18 native round): the program's earlier output on the person's file,
 /// and what an edit changed in it. A correction must not lose lines the person did not ask to
@@ -1734,6 +1735,14 @@ mod file_words_tests {
 #[cfg(test)]
 mod skill_profile_tests {
     use super::TOOL_PROFILES;
+
+    #[test]
+    fn published_run_check_schemas_keep_the_profile_names_in_order() {
+        for tools in [super::tools(), super::no_shell_tools(), super::open_tools()] {
+            let check = tools.as_array().unwrap().iter().find(|t| t["function"]["name"] == "run_check").unwrap();
+            assert_eq!(check["function"]["parameters"]["properties"]["profile"]["enum"], serde_json::json!(TOOL_PROFILES));
+        }
+    }
 
     /// Revisione 2026-11-29: the sandbox-rules skill listed launch_cli and launch_gui, which run_check
     /// refuses (they are the host's own checks), and left out shell_check and shell_test.

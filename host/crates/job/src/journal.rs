@@ -16,6 +16,7 @@
 //! was before any job can be shown and restored. Journal failures never fail the job: the first
 //! one is reported on stderr and the journal stops writing.
 
+use earendel_sandbox::check_profile::CheckProfile;
 use crate::pyshared::Fut;
 use crate::jobs_host::{JobError, Workspace, JR};
 use crate::jobs_py as py;
@@ -775,7 +776,7 @@ impl Workspace for Journaled<'_> {
     }
     fn run<'a>(&'a self, profile: Value, path: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>> {
         // The Rust test binary and a window app start in an empty private folder (runs.rs).
-        let cwd = if matches!(profile.as_str(), Some("rust_test" | "launch_gui")) { "private" } else { "." };
+        let cwd = if matches!(profile.as_str().and_then(CheckProfile::from_name), Some(CheckProfile::RustTest | CheckProfile::LaunchGui)) { "private" } else { "." };
         let what = obj(vec![("profile", profile.clone()), ("path", path.clone())]);
         self.recorded(what, cwd, self.inner.run(profile, path, cancel, timeout))
     }

@@ -6,6 +6,7 @@
 //! review, packaging and export. The conversation keeps a stable prefix (system prompt and
 //! opening never change) and is shortened by sticky elision of whole old exchanges.
 
+use earendel_sandbox::check_profile::CheckProfile;
 use earendel_core::developer_contract::{Field, Runtime};
 use earendel_i18n::{tr, trf};
 use crate::developer_job::{RequiredField, py_min, Generator, Host, Job};
@@ -358,20 +359,16 @@ pub const QUIET_TURNS_AFTER_PASS: usize = 4;
 /// for the opening's `<check_commands>`; `open`: at the open level, where a check runs the project's
 /// own commands.
 pub fn check_runs(profile: &str, open: bool) -> Option<&'static str> {
-    if open {
-        match profile {
-            "node_test" => return Some("node_test runs `npm test` when package.json has a test script, else jest or vitest when installed, else `node --test` on every *.test.js, *.test.cjs, *.test.mjs; at least 1 test must run, none fail."),
-            "python_test" => return Some("python_test runs pytest -q on tests/ with the project's venv (.venv or venv) when it has pytest, else python3 -m unittest discovery in tests/; at least 1 test must run, none fail."),
-            _ => {}
-        }
-    }
-    Some(match profile {
-        "node_test" => "node_test runs jest (or vitest) from the project root when it is installed in node_modules/ or build/node_modules/ and the tests use it (any *.test.js or *.spec.js, tests/), else `node --test` on every *.test.js, *.test.cjs, *.test.mjs; it passes when at least 1 test ran and none failed.",
-        "python_test" => "python_test runs pytest -q on tests/ when build/venv has pytest, else unittest discovery in tests/; the project root is on sys.path; at least 1 test must run, none fail.",
-        "rust_test" => "rust_test compiles main.rs with --test and runs it; at least 1 test must run, none fail.",
-        "cargo_test" => "cargo_test runs cargo test; at least 1 test must run, none fail.",
-        "shell_test" => "shell_test runs each script in tests/; every one must exit 0.",
-        _ => return None,
+    Some(match CheckProfile::from_name(profile)? {
+        CheckProfile::NodeTest if open => "node_test runs `npm test` when package.json has a test script, else jest or vitest when installed, else `node --test` on every *.test.js, *.test.cjs, *.test.mjs; at least 1 test must run, none fail.",
+        CheckProfile::PythonTest if open => "python_test runs pytest -q on tests/ with the project's venv (.venv or venv) when it has pytest, else python3 -m unittest discovery in tests/; at least 1 test must run, none fail.",
+        CheckProfile::NodeTest => "node_test runs jest (or vitest) from the project root when it is installed in node_modules/ or build/node_modules/ and the tests use it (any *.test.js or *.spec.js, tests/), else `node --test` on every *.test.js, *.test.cjs, *.test.mjs; it passes when at least 1 test ran and none failed.",
+        CheckProfile::PythonTest => "python_test runs pytest -q on tests/ when build/venv has pytest, else unittest discovery in tests/; the project root is on sys.path; at least 1 test must run, none fail.",
+        CheckProfile::RustTest => "rust_test compiles main.rs with --test and runs it; at least 1 test must run, none fail.",
+        CheckProfile::CargoTest => "cargo_test runs cargo test; at least 1 test must run, none fail.",
+        CheckProfile::ShellTest => "shell_test runs each script in tests/; every one must exit 0.",
+        CheckProfile::NodeCheck | CheckProfile::PythonCheck | CheckProfile::RustBuild | CheckProfile::CargoBuild | CheckProfile::ShellCheck | CheckProfile::Diagnose | CheckProfile::LaunchGui | CheckProfile::LaunchCli
+        | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::Recipe | CheckProfile::SqliteMigrate => return None,
     })
 }
 
@@ -2405,7 +2402,7 @@ impl Job {
                 feedback[stream] = s(&shown);
             }
         }
-        if profile == "rust_build" && py::truthy(get(result, "ok")) {
+        if profile == CheckProfile::RustBuild.as_str() && py::truthy(get(result, "ok")) {
             // Run 2: an empty result could not tell "no warnings" from "output not shown".
             let stderr = py::str_or_empty(get(result, "stderr"));
             let warnings = pycompat::pyre!(r"^warning(\[\w+\])?: (?!\d+ warnings? emitted)", pycompat::re::M).finditer(&stderr).len();
@@ -2425,7 +2422,7 @@ impl Job {
         }
         let out = py::str_or_empty(get(result, "stdout"));
         if !py::truthy(get(result, "ok"))
-            && profile == "rust_test"
+            && profile == CheckProfile::RustTest.as_str()
             && pycompat::pyre!(r"running \d+ tests?").is_search(&out)
             && !out.contains("test result:")
         {
@@ -2464,7 +2461,7 @@ impl Job {
         }
         let row = py::merge(&dict(vec![("profile", get(check, "profile").clone()), ("path", get(check, "path").clone())]), &result);
         // cargo_build writes build/app too: a Cargo package is not rebuilt before every run of it.
-        if matches!(get(check, "profile").as_str(), Some("rust_build" | "cargo_build")) && py::truthy(get(&result, "ok")) && origin != "previous" {
+        if matches!(get(check, "profile").as_str().and_then(CheckProfile::from_name), Some(CheckProfile::RustBuild | CheckProfile::CargoBuild)) && py::truthy(get(&result, "ok")) && origin != "previous" {
             let state = self.source_state(h)?;
             self.tl(|t| t.app_state = Some(state));
         }
@@ -3918,7 +3915,7 @@ impl Job {
         // A Cargo package is rebuilt with cargo (build 22, m3: rust_build found no main.rs; build 23: a
         // Cargo.toml naming macroquad beside a root main.rs never went through cargo).
         let cargo = h.workspace.read_file(&s("Cargo.toml")).is_ok();
-        let check = dict(vec![("profile", s(if cargo { "cargo_build" } else { "rust_build" })), ("path", s(""))]);
+        let check = dict(vec![("profile", json!(if cargo { CheckProfile::CargoBuild } else { CheckProfile::RustBuild })), ("path", s(""))]);
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
         if !py::truthy(get(&row, "ok")) {
             let feedback = self.check_feedback(h, &check, &row)?;
@@ -4206,7 +4203,7 @@ impl Job {
         // Where the terminal is a normal one (protected, ask, open) cargo is cargo: no detour.
         let strict = h.workspace.terminal() == "strict";
         if let Some((verb, rest)) = cargo_verb(command).filter(|_| strict) {
-            let profile = if verb == "test" { "cargo_test" } else { "cargo_build" };
+            let profile = if verb == "test" { CheckProfile::CargoTest } else { CheckProfile::CargoBuild }.as_str();
             let check = json!({"profile": profile, "path": ""});
             self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
             let row = self.run_one_check(h, &check, turn, "actor").await?;

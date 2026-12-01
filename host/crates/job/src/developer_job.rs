@@ -8,6 +8,7 @@
 //! mutex that is never held across a call into the host, so a progress read can run while a
 //! generation is awaited (the Python job is read the same way from the event loop).
 
+use earendel_sandbox::check_profile::CheckProfile;
 use earendel_core::developer_contract::{Contract, Field, Runtime};
 use crate::developer_jobs::{self as dj, JobsConfig};
 use crate::pyshared::Fut;
@@ -1166,7 +1167,7 @@ impl Job {
             checks.extend(steps.into_iter().map(|step| json!({"profile": RECIPE_PROFILE, "path": step})));
         } else if let Some(format) = contract.as_value()[Field::StaticFormat.name()].as_str().filter(|_| recipe.is_none()) {
             let paths = crate::developer_checker::source_paths(h.workspace);
-            let profile = if format == "html" { "check_web" } else { "check_static_file" };
+            let profile = if format == "html" { CheckProfile::CheckWeb } else { CheckProfile::CheckStaticFile };
             let path = crate::static_delivery::entry(format, &paths, contract.as_value()[Field::Request.name()].as_str().unwrap_or(""));
             // A data file of a name the host made up (no such file, none named in the request) is not a
             // deliverable to check: collaudo-f72833bb e4 reported «file output.json: no» in a Python
@@ -1188,19 +1189,19 @@ impl Job {
             // the open level a new program is a Cargo package too (live 2026-11-30: a word counter came
             // as one loose main.rs, with no `cargo run` and no `cargo test`): see [`Job::cargo_form`].
             if !has("Cargo.toml") && !self.cargo_form(h) {
-                checks.push(json!({"profile": "rust_build", "path": "main.rs"}));
-                checks.push(json!({"profile": "rust_test", "path": "main.rs"}));
+                checks.push(json!({"profile": CheckProfile::RustBuild, "path": "main.rs"}));
+                checks.push(json!({"profile": CheckProfile::RustTest, "path": "main.rs"}));
             } else {
-                checks.push(json!({"profile": "cargo_build", "path": ""}));
-                checks.push(json!({"profile": "cargo_test", "path": ""}));
+                checks.push(json!({"profile": CheckProfile::CargoBuild, "path": ""}));
+                checks.push(json!({"profile": CheckProfile::CargoTest, "path": ""}));
             }
         } else if runtime.as_str() == Some("python") {
-            checks.push(json!({"profile": "python_check", "path": ""}));
-            checks.push(json!({"profile": "python_test", "path": ""}));
+            checks.push(json!({"profile": CheckProfile::PythonCheck, "path": ""}));
+            checks.push(json!({"profile": CheckProfile::PythonTest, "path": ""}));
         } else if runtime.as_str() == Some("shell") {
             // Syntax of every script, then the test scripts that run it on test data (collaudo-unica).
-            checks.push(json!({"profile": "shell_check", "path": ""}));
-            checks.push(json!({"profile": "shell_test", "path": ""}));
+            checks.push(json!({"profile": CheckProfile::ShellCheck, "path": ""}));
+            checks.push(json!({"profile": CheckProfile::ShellTest, "path": ""}));
         } else {
             let files = h.workspace.list_files()?;
             let mut paths = Vec::new();
@@ -1215,12 +1216,12 @@ impl Job {
                 paths.push(s("main.js"));
             }
             for path in paths {
-                checks.push(dict(vec![("profile", s("node_check")), ("path", path)]));
+                checks.push(dict(vec![("profile", s(CheckProfile::NodeCheck.as_str())), ("path", path)]));
             }
-            checks.push(json!({"profile": "node_test", "path": ""}));
+            checks.push(json!({"profile": CheckProfile::NodeTest, "path": ""}));
         }
         if !self.with_state(|st| st.migration_binding.is_null()) {
-            checks.push(json!({"profile": "sqlite_migrate", "path": "migration.sql"}));
+            checks.push(json!({"profile": CheckProfile::SqliteMigrate, "path": "migration.sql"}));
         }
         if self.kind.tool_loop && self.script_only() && !self.tests_wanted() {
             checks.retain(|c| !py::str_of(&c["profile"]).ends_with("_test"));
@@ -1232,11 +1233,12 @@ impl Job {
         if let Some(f) = h.overrides.get("check") {
             return f.call(vec![check.clone(), py::float(remaining)], Map::new(), Scope::default()).await;
         }
-        if matches!(check["profile"].as_str(), Some("check_web" | "check_static_file")) && check["path"].is_null() {
+        let profile = get(check, "profile").as_str().and_then(CheckProfile::from_name);
+        if matches!(profile, Some(CheckProfile::CheckWeb | CheckProfile::CheckStaticFile)) && check["path"].is_null() {
             return Ok(json!({"ok":false,"reason":"ambiguous_static_file"}));
         }
-        match get(check, "profile").as_str() {
-            Some("check_web") => {
+        match profile {
+            Some(CheckProfile::CheckWeb) => {
                 let request = self.inputs.field(Field::Request);
                 let print = crate::static_delivery::print_requested(request.as_str().unwrap_or(""));
                 let result = h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value(), print).await?;
@@ -1255,25 +1257,27 @@ impl Job {
                 }
                 return Ok(result);
             }
-            Some("check_static_file") => return crate::static_delivery::check_text(h.workspace, check["path"].as_str().unwrap_or("")),
-            _ => {}
-        }
-        if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
-            // No wall-clock limit of its own (founder decision 2026-11-29): the job's remaining time;
-            // the sandbox stops a run only when it printed nothing and used no CPU for a while.
-            let timeout = py::float(remaining);
-            let result = h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
-            return Ok(with_limit_had(result, &timeout));
-        }
-        if get(check, "profile").as_str() != Some("sqlite_migrate") {
-            let timeout = py::float(remaining);
-            let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
-            // At the open level a check runs without the sandbox, as the open commands do: the
-            // delivery says so (audit 2026-11-29).
-            if get(&result, "backend").as_str() == Some("open") {
-                self.delivery_note(earendel_i18n::tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
+            Some(CheckProfile::CheckStaticFile) => return crate::static_delivery::check_text(h.workspace, check["path"].as_str().unwrap_or("")),
+            Some(CheckProfile::Recipe) => {
+                // No wall-clock limit of its own (founder decision 2026-11-29): the job's remaining time;
+                // the sandbox stops a run only when it printed nothing and used no CPU for a while.
+                let timeout = py::float(remaining);
+                let result = h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+                return Ok(with_limit_had(result, &timeout));
             }
-            return Ok(with_limit_had(result, &timeout));
+            None | Some(CheckProfile::NodeCheck | CheckProfile::NodeTest | CheckProfile::PythonCheck | CheckProfile::PythonTest | CheckProfile::RustBuild |
+                CheckProfile::RustTest | CheckProfile::CargoBuild | CheckProfile::CargoTest | CheckProfile::ShellCheck | CheckProfile::ShellTest |
+                CheckProfile::LaunchGui | CheckProfile::LaunchCli | CheckProfile::Diagnose) => {
+                let timeout = py::float(remaining);
+                let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+                // At the open level a check runs without the sandbox, as the open commands do: the
+                // delivery says so (audit 2026-11-29).
+                if get(&result, "backend").as_str() == Some("open") {
+                    self.delivery_note(earendel_i18n::tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
+                }
+                return Ok(with_limit_had(result, &timeout));
+            }
+            Some(CheckProfile::SqliteMigrate) => {}
         }
         let binding = self.with_state(|st| st.migration_binding.clone());
         if binding.is_null() {
@@ -1353,7 +1357,7 @@ impl Job {
 }
 
 /// The check profile of an imported project's recipe step (`path` is the step: build or test).
-pub const RECIPE_PROFILE: &str = "recipe";
+pub const RECIPE_PROFILE: &str = CheckProfile::Recipe.as_str();
 
 /// A Rust request that asks for one file: it names a root `main.rs` (not `src/main.rs`: «Un solo file
 /// main.rs, senza crate esterni», «main.rs, no external crates», as every Rust task of the bench with a

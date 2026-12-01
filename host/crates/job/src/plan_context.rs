@@ -2,6 +2,7 @@
 //!
 //! Every byte here is what the model reads; the strings are Python's, in Python's order.
 
+use earendel_sandbox::check_profile::CheckProfile;
 use earendel_core::developer_contract::Field;
 use crate::developer_job::{RequiredField, edit_path_field, Host, Job};
 use crate::developer_jobs::{self as dj};
@@ -235,9 +236,9 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         missing.dedup();
         if !missing.is_empty() {
             // The check names only the reason; say where the host looks for tests.
-            let where_ = |name: &str| match name {
-                "python_test" => Some("Python tests are unittest files named test_*.py inside a tests/ directory (tests/test_<name>.py), not at the project root."),
-                "node_test" => Some("Node tests are files ending in .test.js, .test.cjs or .test.mjs."),
+            let where_ = |name: &str| match CheckProfile::from_name(name) {
+                Some(CheckProfile::PythonTest) => Some("Python tests are unittest files named test_*.py inside a tests/ directory (tests/test_<name>.py), not at the project root."),
+                Some(CheckProfile::NodeTest) => Some("Node tests are files ending in .test.js, .test.cjs or .test.mjs."),
                 _ => None,
             };
             let notes: Vec<&str> = missing.iter().filter_map(|name| where_(name)).collect();
@@ -402,7 +403,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         for (index, mut row) in rows.into_iter().enumerate() {
             if let Some(original) = feedback_rows.get(index) {
                 let profile = get(original, "profile");
-                let applies = profile.as_str().is_some_and(|p| p == "python_test" || p == "python_check")
+                let applies = matches!(profile.as_str().and_then(CheckProfile::from_name), Some(CheckProfile::PythonTest | CheckProfile::PythonCheck))
                     && ok_false(original)
                     && !py::has(&row, "stderr_same_as_sha256");
                 if applies {

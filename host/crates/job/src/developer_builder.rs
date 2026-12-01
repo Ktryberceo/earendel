@@ -16,6 +16,7 @@
 //! host sets from the engine's free slots and memory ([`run_bounded`], tool_loop.rs).
 
 use crate::refusals::{refusal, Reason};
+use earendel_sandbox::check_profile::CheckProfile;
 use crate::developer_job::{Host, Job};
 use crate::developer_subagent::Subagent;
 use crate::jobs_host::{JobError, Workspace, JR};
@@ -98,7 +99,7 @@ impl Part {
 
     /// What the builder reads about its part.
     pub fn opening(&self, open: bool) -> String {
-        let tests = if self.check["profile"] == "python_test" {
+        let tests = if self.check["profile"] == CheckProfile::PythonTest.as_str() {
             let folder = self.check["path"].as_str().filter(|p| !p.is_empty()).unwrap_or("tests");
             let runner = if open {
                 "with pytest when installed in your project venv (python3 -m venv .venv, then .venv/bin/python -m pip install pytest), otherwise with unittest"
@@ -143,7 +144,7 @@ impl Part {
         }
         let left: Vec<String> = self.files.iter().filter(|f| !keep.contains(f)).cloned().collect();
         let path = if keep.len() == 1 { keep[0].clone() } else { String::new() };
-        Some((Part { files: keep, check: json!({"profile": "python_check", "path": path}) }, left))
+        Some((Part { files: keep, check: json!({"profile": CheckProfile::PythonCheck, "path": path}) }, left))
     }
 
     /// The tool call that runs the check, and its arguments.
@@ -184,7 +185,7 @@ pub fn sandbox_check(command: &str) -> Option<Value> {
         }
     }?;
     let clean = !folder.is_empty() && !folder.starts_with('/') && folder.split('/').all(|c| !c.is_empty() && c != ".." && c != ".");
-    clean.then(|| json!({"profile": "python_test", "path": folder}))
+    clean.then(|| json!({"profile": CheckProfile::PythonTest, "path": folder}))
 }
 
 /// The check a brief's part is proved by, decided by the host: its test command, else the Python
@@ -202,7 +203,7 @@ pub fn part_check(part: &Value, runtime: &str) -> Option<Value> {
             name.starts_with("test_") && name.ends_with(".py")
         }) {
             let folder = test.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default();
-            return Some(json!({"profile": "python_test", "path": folder}));
+            return Some(json!({"profile": CheckProfile::PythonTest, "path": folder}));
         }
     }
     let runner = ["python3 ", "python ", "node ", "npm ", "cargo ", "go ", "bash ", "sh ", "./"];
