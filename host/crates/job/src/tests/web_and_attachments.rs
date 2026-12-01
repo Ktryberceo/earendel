@@ -549,3 +549,58 @@ fn capability_lookup_preserves_the_full_native_window_schema_for_gui_jobs() {
         assert_eq!(gui, &expected, "{level}");
     }
 }
+
+#[test]
+fn add_inputs_preserves_tagged_pairs_and_rejects_malformed_entries_in_order() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    let pair = py::tuple(vec![s("a.txt"), py::bytes_value(b"abc")]);
+    let valid = py::tuple(vec![pair.clone(), json!(["a.txt", null])]);
+    job.add_inputs(&h, &valid).unwrap();
+    let inputs = job.with_state(|st| st.tl.inputs.clone());
+    assert_eq!(inputs[0]["data"], py::bytes_value(b"abc"));
+    assert_eq!(inputs[0]["text"], "abc");
+    assert_eq!(inputs[1]["name"], "a-2.txt");
+    assert_eq!(inputs[1]["skipped"], "unreadable");
+
+    let history = job.history();
+    let tag = earendel_core::developer_context::pyobj::PY;
+    for invalid in [Value::Null, json!([]), json!(["one"]), py::tuple(vec![json!(1), json!(2), json!(3)]),
+        json!({(tag): "tuple", "items":"ab"}), json!({(tag):"dict","items":[1,2]})] {
+        let error = job.add_inputs(&h, &json!([pair, invalid])).unwrap_err();
+        assert!(error.is("ValueError"));
+        assert_eq!(error.message(), "not enough values to unpack (expected 2)");
+        assert_eq!(job.history(), history);
+        assert_eq!(job.with_state(|st| st.tl.inputs.clone()), inputs);
+    }
+    for empty in [Value::Null, json!("xy"), json!([]), py::tuple(vec![]), json!({(tag):"tuple","items":"ab"})] {
+        job.add_inputs(&h, &empty).unwrap();
+        assert!(job.with_state(|st| st.tl.inputs.is_empty()));
+        assert_eq!(job.history().last().unwrap()["files"], json!([]));
+    }
+}
+
+#[test]
+#[ignore = "manual paired latency measurement for add_inputs"]
+fn measure_add_inputs_with_four_128_kib_files() {
+    let payload = py::bytes_value(&vec![b'A'; 128 * 1024]);
+    let files = py::tuple((0..6).map(|i| {
+        let data = if i < 4 { payload.clone() } else { Value::Null };
+        py::tuple(vec![s(&format!("f{i}.txt")), data])
+    }).collect());
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    for pass in 0..4 {
+        let job = tool_job(contract("python"));
+        let start = std::time::Instant::now();
+        job.add_inputs(&h, std::hint::black_box(&files)).unwrap();
+        let elapsed_us = start.elapsed().as_micros();
+        assert_eq!(job.with_state(|st| st.tl.inputs.len()), 6);
+        if pass > 0 {
+            println!("add_inputs_us {elapsed_us}");
+        }
+    }
+}
