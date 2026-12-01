@@ -427,11 +427,7 @@ impl ActorGenerator<'_> {
 /// The tools the actor is offered on a turn that may call tools: the table for the job's terminal,
 /// then what this job and this host add (delegate, the web, check_web, connectors, ask_person).
 pub(crate) fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
-    let mut tools = catalog_tools(job, h, false);
-    if let Some(list) = tools.as_array_mut() {
-        list.extend(discovery::schemas());
-    }
-    tools
+    catalog_tools(job, h, false)
 }
 
 /// Only the projection changes: both forms use this job's host, permissions and native schemas.

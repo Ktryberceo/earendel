@@ -440,6 +440,17 @@ pub fn query_table_tool() -> Value {
         }, "required": ["path"]}}})
 }
 
+fn discovery_schemas() -> [Value; 2] {
+    [
+        json!({"type":"function","function":{"name":"find_tools",
+            "description":"Find an available capability by name or English keywords before searching for external software. Returns matching tool schemas.",
+            "parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}}),
+        json!({"type":"function","function":{"name":"use_tool",
+            "description":"Call a deferred tool that find_tools lists with via=use_tool.",
+            "parameters":{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"]}}}),
+    ]
+}
+
 /// The tools added after the port (docs/design/tool-parity.md), each defined once in its own
 /// module, placed after read_file in both tables.
 fn with_shared_tools(mut table: Value) -> Value {
@@ -450,6 +461,7 @@ fn with_shared_tools(mut table: Value) -> Value {
         list.insert(at + 2, query_table_tool());
         let edit = list.iter().position(|t| t["function"]["name"] == "apply_edit").map_or(list.len(), |i| i + 1);
         list.insert(edit, crate::notebook_edit::tool().clone());
+        list.extend(discovery_schemas());
     }
     table
 }

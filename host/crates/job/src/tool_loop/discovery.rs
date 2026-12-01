@@ -4,17 +4,6 @@ use super::*;
 use earendel_core::tool_search::{rank, words};
 use std::cmp::Reverse;
 
-pub(super) fn schemas() -> [Value; 2] {
-    [
-        json!({"type":"function","function":{"name":"find_tools",
-            "description":"Find an available capability by name or English keywords before searching for external software. Returns matching tool schemas.",
-            "parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}}),
-        json!({"type":"function","function":{"name":"use_tool",
-            "description":"Call a deferred tool that find_tools lists with via=use_tool.",
-            "parameters":{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"]}}}),
-    ]
-}
-
 /// The native browser is the first capability omitted by an imperfect route.
 /// This allowlist only affects the gateway. Native tools retain their own paths.
 pub(super) fn gateway_allows(h: &Host<'_>, name: &str) -> bool {
@@ -29,6 +18,9 @@ pub(super) fn find(job: &Job, h: &Host<'_>, query: &str) -> Value {
     for tool in py::list(&catalog_tools(job, h, true)) {
         let spec = &tool["function"];
         let name = spec["name"].as_str().unwrap_or("");
+        if matches!(name, "find_tools" | "use_tool") {
+            continue;
+        }
         if name == "observe_app" && !(job.inputs.needs_launch() && h.workspace.has("observe_app")) {
             continue;
         }
