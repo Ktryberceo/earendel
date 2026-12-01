@@ -1,7 +1,7 @@
 """Bound requests without guessing which facts matter.
 
-Only consecutive, exact repetitions in plain prose are compacted, with an
-explicit repetition count. Code, tool exchanges and multimodal messages are
+Only when the history exceeds its budget, repeated assistant prose may be compacted with an
+explicit repetition count. User messages, tool exchanges and multimodal messages are
 kept intact. If the request still does not fit, reject it explicitly instead
 of silently deleting the question, decisions, or history. Saved chats never
 change. UTF-8 bytes are a conservative text-token bound, not a tokenizer.
@@ -41,7 +41,6 @@ def prompt_budget(model=None):
     return context - min(4096, context // 4) - 1024
 
 
-WORKING = min(6000, PROMPT_BUDGET)
 IMAGE_RESERVE = 4096
 TOO_LONG = (
     "Questa richiesta supera il contesto disponibile. La conversazione originale "
@@ -92,7 +91,7 @@ def text_of(message):
 def compact_repetitions(text):
     # Never rewrite code or indentation-sensitive data. Long unique prose is
     # also retained; no keywords, head/tail clipping, or guessed salience.
-    if "```" in text or re.search(r"(?m)^(?:    |\t)", text):
+    if not re.fullmatch(r"[\w .,!?'’\n–—-]+", text) or re.search(r"(?m)^(?:    |\t)", text):
         return text
     chunks = re.findall(r"[^.!?\n]+[.!?\n]+\s*|[^.!?\n]+$", text)
     if "".join(chunks) != text:
@@ -101,20 +100,18 @@ def compact_repetitions(text):
     i = 0
     while i < len(chunks):
         end = i + 1
-        while end < len(chunks) and chunks[end].strip() == chunks[i].strip():
+        while end < len(chunks) and chunks[end] == chunks[i]:
             end += 1
         count = end - i
-        if count >= 4 and len(chunks[i]) * count > 200:
+        # Only complete multiword sentences qualify. An unmarked repetitive token stream
+        # (numeric samples, a command, or a program) can itself be the requested data.
+        if (count >= 4 and len(chunks[i]) * count > 200
+                and re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)+[.!?]", chunks[i].strip())):
             result.append(chunks[i].rstrip() + f" [Ripetizione consecutiva identica: {count} volte.]\n")
         else:
             result.extend(chunks[i:end])
         i = end
     compacted = "".join(result)
-    # Covers synthetic repeated-word histories without punctuation as well.
-    def words(match):
-        count = len(match.group(0).split())
-        return match.group(1) + f" [Ripetizione consecutiva identica: {count} volte.]"
-    compacted = re.sub(r"\b(\w{1,40})(?:[ \t]+\1\b){31,}", words, compacted)
     return compacted if len(compacted) < len(text) else text
 
 
@@ -990,12 +987,12 @@ def answer_documents_directly(body):
 
 def fit_messages(messages, extra_tokens=0, budget=None):
     budget = PROMPT_BUDGET if budget is None else budget
-    if estimate_messages(messages) + extra_tokens <= WORKING:
+    if estimate_messages(messages) + extra_tokens <= budget:
         return messages, "ok"
     fitted = []
     changed = False
     for message in messages:
-        if (isinstance(message, dict) and message.get("role") in ("user", "assistant")
+        if (isinstance(message, dict) and message.get("role") == "assistant"
                 and isinstance(message.get("content"), str) and not message.get("tool_calls")
                 and not message.get("function_call")):
             content = compact_repetitions(message["content"])
@@ -1395,7 +1392,10 @@ def _check():
     original = [{"role": "user", "content": "Preferisco il tè. " + "nota senza cifre. " * 2000 + " Ora scelgo il caffè."},
                 {"role": "user", "content": "Qual è la scelta attuale?"}]
     fitted, action = fit_messages(original)
-    assert action == "ripetizioni"
+    assert action == "ok" and fitted == original
+    assistant_history = [{**original[0], "role": "assistant"}, original[1]]
+    shortened, action = fit_messages(assistant_history, budget=4096)
+    assert action == "ripetizioni" and shortened[-1] == original[-1]
     assert "Preferisco il tè." in fitted[0]["content"]
     assert "Ora scelgo il caffè." in fitted[0]["content"]
     assert original[0]["content"].count("nota senza cifre") == 2000

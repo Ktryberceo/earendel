@@ -120,6 +120,8 @@ pub struct ToolState {
     pub questions_asked: usize,
     /// What the person wrote in the job's chat while it runs, not yet given to the model.
     pub corrections: Vec<String>,
+    /// Delivered corrections, in arrival order, with the exchange that contains each one.
+    pub delivered_corrections: Vec<(usize, String)>,
     /// connector_write calls this job made (never reset: `connector_calls` keeps only the last 50).
     pub connector_writes: usize,
     /// Background commands not yet reported as ended, and the last id given.
@@ -975,6 +977,7 @@ impl Job {
         self.tl(|t| {
             t.opening = py::list(&opening).to_vec();
             t.exchanges.clear();
+            t.delivered_corrections.clear();
             t.elided.clear();
             t.dropped = 0;
         });

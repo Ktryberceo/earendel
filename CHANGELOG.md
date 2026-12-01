@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Chat keeps literal user data intact when fitting its context. Running jobs keep the person’s corrections visible when earlier tool steps drop out of the model’s window.
+
 - The macOS packaging step stages five OpenCV libraries from pinned arm64 bottles. The codec inventory lists the matching executable sections for all 116 shipped libraries and the source archive supplies their source packages and build recipes.
 
 - When a model has a measured reasoning floor at Off, a direct page uses its native effort setting. An implicit zero-token sampler budget could consume the whole turn before returning any content.

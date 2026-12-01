@@ -4,6 +4,12 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Keep literal chat input and in-flight job corrections
+
+- A real chat inlet replay and direct budget checks reproduced six failures on the previous filter. All 53 targeted Python tests passed after the change.
+- A Rust regression previously lost corrections once fifteen tool exchanges filled a 5,000-byte test window. It now retains both exactly once in arrival order, and reports an oversized view when the remaining content cannot fit.
+- Next: run the full candidate gate and repeat file handoff in the signed app.
+
 ## 2026-12-01 — Explicit delivery paths and Inkling direct generation
 
 - With identical inputs and seed, two direct Inkling runs with a synthetic zero reasoning budget produced zero bytes. Two runs using native Off produced working HTML in 50–64 seconds. The candidate now preserves the model-family control.
