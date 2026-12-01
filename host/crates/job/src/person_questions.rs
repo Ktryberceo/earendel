@@ -7,6 +7,7 @@
 //! a question nobody answers in time is «Decidi tu».
 //! At most [`PER_JOB`] questions a job: a model that asks instead of working is stopped.
 
+use crate::refusals::Reason;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -67,10 +68,14 @@ pub fn tool() -> &'static Value {
 /// The options as the card shows them: a list of strings (or one string split on `|` or new
 /// lines), trimmed, without empties and repeats; Err with the reason the model reads.
 pub fn options(value: &Value) -> Result<Vec<String>, &'static str> {
+    validated_options(value).map_err(Reason::as_str)
+}
+
+pub(crate) fn validated_options(value: &Value) -> Result<Vec<String>, Reason> {
     let raw: Vec<String> = match value {
-        Value::Array(items) => items.iter().map(|v| v.as_str().map(str::to_string).ok_or("options_not_strings")).collect::<Result<_, _>>()?,
+        Value::Array(items) => items.iter().map(|v| v.as_str().map(str::to_string).ok_or(Reason::OptionsNotStrings)).collect::<Result<_, _>>()?,
         Value::String(text) => text.split(['|', '\n']).map(str::to_string).collect(),
-        _ => return Err("options_not_strings"),
+        _ => return Err(Reason::OptionsNotStrings),
     };
     let mut out: Vec<String> = Vec::new();
     for option in raw {
@@ -80,10 +85,10 @@ pub fn options(value: &Value) -> Result<Vec<String>, &'static str> {
         }
     }
     if out.len() < 2 || out.len() > MAX_OPTIONS {
-        return Err("two_or_three_options");
+        return Err(Reason::TwoOrThreeOptions);
     }
     if out.iter().any(|o| o.chars().count() > OPTION_CHARS) {
-        return Err("option_too_long");
+        return Err(Reason::OptionTooLong);
     }
     Ok(out)
 }

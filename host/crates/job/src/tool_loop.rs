@@ -3469,17 +3469,16 @@ impl Job {
     /// [`Self::ask_person`] through `gate` (tests pass their own).
     pub(crate) async fn ask_person_with(&self, gate: &dyn crate::person_questions::Questions, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         use crate::person_questions as pq;
-        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("detail", s(detail))]);
         if self.st().tl.questions_asked >= pq::PER_JOB {
-            return Ok(refused("too_many_questions", "You already asked the person the most questions a job may: decide yourself and say which and why in finish."));
+            return Ok(Reason::TooManyQuestions.with_detail("You already asked the person the most questions a job may: decide yourself and say which and why in finish."));
         }
         let question = text::strip(&py::str_or_empty(get(arguments, "question"))).to_string();
         if question.is_empty() || question.chars().count() > pq::QUESTION_CHARS {
-            return Ok(refused("invalid_question", "Ask one short question (at most 500 characters)."));
+            return Ok(Reason::InvalidQuestion.with_detail("Ask one short question (at most 500 characters)."));
         }
-        let options = match pq::options(get(arguments, "options")) {
+        let options = match pq::validated_options(get(arguments, "options")) {
             Ok(options) => options,
-            Err(reason) => return Ok(refused(reason, "Give 2 or 3 different short options (at most 80 characters each).")),
+            Err(reason) => return Ok(reason.with_detail("Give 2 or 3 different short options (at most 80 characters each).")),
         };
         self.tl(|t| t.questions_asked += 1);
         let chat = self.st().tl.chat_id.clone();

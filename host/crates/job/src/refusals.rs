@@ -114,9 +114,23 @@ reasons! {
     MediaUnreadable => "media_unreadable",
     /// The suffix is unsupported by query_table. The detail lists supported formats.
     NotATable => "not_a_table",
+    /// The job has already shown PER_JOB questions. Decide and explain the choice at finish.
+    TooManyQuestions => "too_many_questions",
+    /// A blank question or one over QUESTION_CHARS. Shorten it before retrying.
+    InvalidQuestion => "invalid_question",
+    /// Options must be strings. Supply a string list or delimited text.
+    OptionsNotStrings => "options_not_strings",
+    /// After trimming and deduplication, supply two or three distinct, nonempty options.
+    TwoOrThreeOptions => "two_or_three_options",
+    /// An option exceeds OPTION_CHARS. Shorten it before retrying.
+    OptionTooLong => "option_too_long",
 }
 
 impl Reason {
+    pub(crate) fn with_detail(self, detail: &str) -> Value {
+        serde_json::json!({"ok": false, "reason": self.as_str(), "detail": detail})
+    }
+
     /// A reader's refusal, in the field order consumed by the model.
     pub(crate) fn at_path(self, path: &str, detail: &str) -> Value {
         serde_json::json!({"ok": false, "reason": self.as_str(), "path": path, "detail": detail})
@@ -146,6 +160,7 @@ mod tests {
             "input_not_in_command", "unreadable_input",
             "not_an_image", "image_outside_build", "image_too_large", "vision_unavailable",
             "media_unreadable", "not_a_table",
+            "too_many_questions", "invalid_question", "options_not_strings", "two_or_three_options", "option_too_long",
         ];
         let got: Vec<&str> = Reason::ALL.iter().map(|r| r.as_str()).collect();
         assert_eq!(got, expected);
