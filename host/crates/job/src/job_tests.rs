@@ -557,3 +557,6 @@ include!("tests/finish_limits.rs");
 include!("tests/terminal_commands.rs");
 include!("tests/turns_and_output.rs");
 include!("tests/terminal_levels_and_delivery.rs");
+
+#[path = "tests/run_refusal_bytes.rs"]
+mod run_refusal_bytes;
