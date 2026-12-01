@@ -23,13 +23,12 @@ impl Job {
             Err(e) if e.is("OSError") || e.is("ValueError") => false,
             Err(e) => return Err(e),
         };
-        let entries = if py::truthy(files) { py::items(files).cloned().unwrap_or_default() } else { Vec::new() };
-        for (index, entry) in entries.into_iter().enumerate() {
-            let (name, data) = match py::items(&entry) {
-                Some(pair) if pair.len() == 2 => (pair[0].clone(), pair[1].clone()),
-                _ => return Err(JobError::value("not enough values to unpack (expected 2)")),
+        let entries = py::items(files).map(Vec::as_slice).unwrap_or_default();
+        for (index, entry) in entries.iter().enumerate() {
+            let Some([name, data]) = py::items(entry).map(Vec::as_slice) else {
+                return Err(JobError::value("not enough values to unpack (expected 2)"));
             };
-            let safe = dj::safe_name(&name, &taken);
+            let safe = dj::safe_name(name, &taken);
             taken.push(safe.clone());
             let path = format!("{}/{}", a.input_dir, safe);
             if index >= a.max_input_files {
@@ -40,8 +39,8 @@ impl Job {
                 inputs.push(json!({"name": safe, "path": path, "bytes": 0, "skipped": reason}));
                 continue;
             }
-            let bytes = py::bytes_of(&data);
-            let size = if data.is_null() { 0 } else { bytes.as_ref().map(|b| b.len()).unwrap_or_else(|| py::str_of(&data).chars().count()) };
+            let bytes = py::bytes_of(data);
+            let size = if data.is_null() { 0 } else { bytes.as_ref().map(|b| b.len()).unwrap_or_else(|| py::str_of(data).chars().count()) };
             let mut item = json!({"name": safe, "path": path, "bytes": size});
             let document = earendel_documents::Kind::of(&safe);
             let media = earendel_media::Kind::of(&safe);
@@ -70,7 +69,7 @@ impl Job {
                     documents.insert(text::sha256_hex(raw), doc);
                 }
             } else {
-                let written = if ready { h.workspace.write_output(&path, &data) } else { Err(JobError::value("unsafe_path")) };
+                let written = if ready { h.workspace.write_output(&path, data) } else { Err(JobError::value("unsafe_path")) };
                 match written {
                     Ok(()) => {}
                     Err(e) if e.is("OSError") || e.is("ValueError") => {
