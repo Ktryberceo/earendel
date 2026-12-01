@@ -1,4 +1,5 @@
 use super::*;
+use super::project_files::workspace_text;
 use std::borrow::Cow;
 
 /// The sandbox returns a JSON object with boolean flags and text streams. Older
@@ -769,7 +770,7 @@ impl Job {
                 ("detail", Value::String(format!("{path_text} must appear as its own argument of command, or pass how=stdin."))),
             ]));
         }
-        let read = if in_files { h.workspace.read_file(path).map(|t| Some(py::str_of(&t))) } else { self.build_text(h, path) };
+        let read = if in_files { h.workspace.read_file(path).map(workspace_text).map(Some) } else { self.build_text(h, path) };
         let content = match read {
             Ok(Some(t)) => t,
             // str(None) of a build/ file that went away between the two reads, as Python would use it.

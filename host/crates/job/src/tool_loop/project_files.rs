@@ -1,6 +1,15 @@
 use super::*;
 use super::commands::WorkspaceReply;
 
+/// Rust workspaces return owned text. Legacy adapters may return a tagged
+/// string or another value whose historical text is part of the tool reply.
+pub(super) fn workspace_text(value: Value) -> String {
+    match value {
+        Value::String(text) => text,
+        legacy => py::str_of(&legacy),
+    }
+}
+
 impl Job {
     /// Remove one project source (run 1b: a sample written for try_input_variants shipped in the zip).
     /// Only sources: the workspace refuses build/, host files and anything that is not a regular file.
@@ -12,8 +21,8 @@ impl Job {
         }
         paths.sort();
         paths.dedup();
-        let support = self.with_state(|st| st.support.clone());
-        if py::truthy(&support) && py::eq(path, py::idx(&support, "path")?) {
+        // prepare_support validates imported receipts, then stores its own definition.
+        if self.with_state(|st| st.support.get("path") == Some(path)) {
             return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::ReadOnlyHostSupport.value()), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
         }
         let Some(wanted) = path.as_str().filter(|p| paths.iter().any(|q| q == *p)) else {
@@ -131,7 +140,7 @@ impl Job {
             return Ok(None);
         }
         match h.workspace.read_output(path, self.a().max_input_bytes) {
-            Ok(text) => Ok(Some(py::str_of(&text))),
+            Ok(text) => Ok(Some(workspace_text(text))),
             Err(error) if error.is("OSError") || error.is("ValueError") || error.is("UnicodeError") => Ok(None),
             Err(error) => Err(error),
         }

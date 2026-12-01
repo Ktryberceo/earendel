@@ -1,6 +1,28 @@
 use super::*;
 use super::commands::argument_text;
 
+/// The job retains the attachment contents in memory. Look up only the requested
+/// record; other attachments can be large recordings.
+fn attachment_data<'a>(inputs: &'a [Value], path: &str) -> Option<&'a Value> {
+    inputs.iter().find_map(|item| {
+        let fields = py::plain_dict(item)?;
+        let data = fields.get("data")?;
+        let file = fields.get("path").unwrap_or(&Value::Null);
+        let matches = match file.as_str() {
+            Some(name) => name == path,
+            None => py::str_of(file) == path,
+        };
+        matches.then_some(data)
+    })
+}
+
+fn attachment_bytes(data: Value) -> Vec<u8> {
+    match data {
+        Value::String(text) => text.into_bytes(),
+        legacy => py::bytes_of(&legacy).unwrap_or_else(|| py::str_of(&legacy).into_bytes()),
+    }
+}
+
 impl Job {
     /// `view_image`: an image under build/ through the checker's vision path (the host's vision
     /// model, qwen3-vl). A vision failure is a result the model reads, never the job's error.
@@ -133,8 +155,8 @@ impl Job {
     /// [`Self::table_file`] for any file a host engine reads by path, with the person's files
     /// written once under `dir`.
     fn input_file(&self, h: &Host<'_>, path: &str, listed: bool, dir: std::path::PathBuf) -> JR<Option<std::path::PathBuf>> {
-        if let Some(item) = self.readable_inputs().into_iter().find(|i| py::str_of(get(i, "path")) == path) {
-            let bytes = py::bytes_of(get(&item, "data")).unwrap_or_else(|| py::str_of(get(&item, "data")).into_bytes());
+        if let Some(data) = self.with_state(|st| attachment_data(&st.tl.inputs, path).cloned()) {
+            let bytes = attachment_bytes(data);
             let name = path.rsplit('/').next().unwrap_or("input");
             let file = dir.join(format!("{}-{name}", &text::sha256_hex(&bytes)[..16]));
             if !file.is_file() && (std::fs::create_dir_all(&dir).is_err() || std::fs::write(&file, &bytes).is_err()) {
@@ -152,5 +174,28 @@ impl Job {
             return Ok(None);
         };
         Ok((file.starts_with(&root) && file.is_file()).then_some(file))
+    }
+}
+
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+    use earendel_core::developer_context::pyobj::PY;
+
+    #[test]
+    fn attachment_lookup_keeps_first_readable_record_and_legacy_bytes() {
+        let inputs = [
+            json!({"path":"track.wav","skipped":"unreadable"}),
+            json!({(PY):"dict","path":"track.wav","data":"tagged record"}),
+            json!({"path":"track.wav","data":{(PY):"bytes","hex":"00ff41"}}),
+            json!({"path":"track.wav","data":"duplicate"}),
+            json!({"path":42,"data":"città"}),
+            json!({"data":null}),
+        ];
+        assert_eq!(attachment_bytes(attachment_data(&inputs, "track.wav").unwrap().clone()), [0, 255, 65]);
+        assert_eq!(attachment_bytes(attachment_data(&inputs, "42").unwrap().clone()), "città".as_bytes());
+        assert_eq!(attachment_data(&inputs, "None"), Some(&Value::Null));
+        assert_eq!(attachment_data(&inputs, "missing"), None);
     }
 }
