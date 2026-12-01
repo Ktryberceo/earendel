@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- English and Italian requests to send a delivered file again reuse its saved attachment in the same chat.
+
 - Developer jobs can search the tools available in the current workspace and open a newly generated HTML report in the built-in browser during the same job. The journal records which tool names the actor actually received before each generation.
 - Chat file delivery embeds supported pinned scripts into standalone HTML attachments. Downloading a page with the bundled Three.js library works outside the project folder. Existing attachment links continue to return their original bytes.
 
