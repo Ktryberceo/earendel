@@ -317,3 +317,14 @@ Verified on `6c9994fea`: seven byte comparisons passed, and the isolated job lib
 
 Estimate for the complete implementation and tests: 3–6 person-weeks, not a measured duration.
 R3 and R5 dominate uncertainty. The main chat owns the live comparisons, single build and final merge.
+
+### R7 journal baseline from the archived November 26 app trial
+
+Five archived jobs of `output/collaudo-02b1e52a/out/n*/.earendel/journal/*.jsonl`
+identify the engine as `ToolLoopJobReviewV2`. Counting the `role` on each row with
+`kind == "model"` gives 286 actor calls and zero reviewer calls. Counts by job are
+80 (n1-bash), 23 (n2-pandas), 70 (n3-express), 80 (n4-pyproj), and 33 (n5-rust).
+The final journal row records failure for n1 and delivery for n2–n5. The other
+requests in the series have no project journal at this location. This measures
+recorded calls on the earlier build. It cannot certify a new build or the Plan
+engine. The Plan engine still calls review when its checks reach that step.
