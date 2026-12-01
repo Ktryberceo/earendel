@@ -1,0 +1,160 @@
+use super::*;
+
+impl Job {
+    /// `spent(phase, since)`.
+    pub fn spent(&self, phase: &str, since: f64) {
+        let now = monotonic();
+        self.tl(|t| *t.phase_seconds.entry(phase.to_string()).or_insert(0.0) += now - since);
+    }
+
+    /// The latest deadline the job may reach: its first limit stretched once (DEADLINE_STRETCH), the
+    /// room developer_runtime gives the chat turn.
+    fn deadline_ceiling(st: &mut crate::developer_job::State) -> f64 {
+        let base = *st.tl.base_limit.get_or_insert(st.deadline - st.started);
+        st.started + base * dt::DEADLINE_STRETCH
+    }
+
+    /// Builder parts that ran one after another for memory give the job back the time they waited,
+    /// up to [`Self::deadline_ceiling`]. final22 gym: four parts in series took 30 of the 60 minutes
+    /// (the longest 18), and the job ran out of time with a program right on all four modules.
+    pub fn extend_deadline(&self, waited: f64) {
+        self.with_state(|st| {
+            let ceiling = Self::deadline_ceiling(st);
+            let extended = (st.deadline + waited).min(ceiling);
+            if extended <= st.deadline {
+                return;
+            }
+            let gained = extended - st.deadline;
+            st.deadline = extended;
+            let limit = (st.deadline - st.started).round_ties_even();
+            st.history.push(dict(vec![
+                ("phase", s("deadline_extended")),
+                ("waited_s", json!(gained.round_ties_even() as i64)),
+                ("limit_s", json!(limit as i64)),
+            ]));
+        })
+    }
+
+    /// Time the job spent waiting, not working (the person's answer to a question or an approval, the
+    /// engine loading the model) is given back to its deadline, beyond the stretch ceiling (audit
+    /// 2026-11-29: it was charged to the job's hour); the host moves its turn's ceiling after the job
+    /// (developer_runtime/owned.rs).
+    pub fn pause_clock(&self, waited: f64, why: &str) {
+        if !(waited >= 1.0) {
+            return;
+        }
+        self.with_state(|st| {
+            st.deadline += waited;
+            st.history.push(dict(vec![("phase", s("clock_paused")), ("why", s(why)), ("waited_s", json!(waited.round() as i64))]));
+        })
+    }
+
+    /// Once, when every measured turn so far was slower than SLOW_ACTOR_TOKENS_PER_S.
+    pub fn stretch_deadline(&self) {
+        self.with_state(|st| {
+            let speeds = st.tl.speeds.clone();
+            let fastest = speeds.iter().copied().fold(f64::NAN, |a, b| if a.is_nan() || b > a { b } else { a });
+            if st.tl.stretched || speeds.len() < 2 || fastest >= dt::SLOW_ACTOR_TOKENS_PER_S {
+                return;
+            }
+            st.tl.stretched = true;
+            st.deadline = Self::deadline_ceiling(st);
+            let limit = (st.deadline - st.started).round_ties_even();
+            st.history.push(dict(vec![
+                ("phase", s("deadline_stretched")),
+                ("tokens_per_s", py::float(dt::round1(fastest))),
+                ("limit_s", json!(limit as i64)),
+            ]));
+        })
+    }
+
+    pub(super) fn with_summary(&self, mut value: Value) -> Value {
+        for (k, v) in self.summary_fields() {
+            py::set(&mut value, k, v);
+        }
+        value
+    }
+
+    /// A read-only request's sources a command changed, added or removed since the job started
+    /// (sorted paths); empty for any other request.
+    pub(super) fn readonly_changes(&self, h: &Host<'_>) -> JR<Vec<String>> {
+        if !self.with_state(|st| st.source_readonly) {
+            return Ok(Vec::new());
+        }
+        let now = file_hashes(&h.workspace.list_files()?);
+        let start = self.with_state(|st| st.tl.start_hashes.clone());
+        let mut changed: BTreeSet<String> = now.iter().filter(|(path, hash)| start.get(*path) != Some(hash)).map(|(path, _)| path.clone()).collect();
+        changed.extend(start.keys().filter(|path| !now.contains_key(*path)).cloned());
+        Ok(changed.into_iter().collect())
+    }
+
+    pub(super) fn stop_result(&self, reason: &str) -> Value {
+        self.with_state(|st| {
+            dict(vec![
+                ("ok", json!(false)),
+                ("reason", s(reason)),
+                ("history", Value::Array(st.history.clone())),
+                ("review_status", s(&st.review_status)),
+                ("model_review", st.review_report.clone()),
+            ])
+        })
+    }
+
+    /// The person wrote in the job's chat while it runs (final2, 2026-11-25: the correction waited
+    /// until the job ended). It reaches the model at its next turn ([`Self::take_corrections`]).
+    pub fn add_correction(&self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        self.tl(|t| t.corrections.push(text.to_string()));
+        self.history_push(dict(vec![("phase", s("person_message")), ("chars", json!(text.chars().count()))]));
+    }
+
+    /// The person's messages the model never saw (they came during its last turn, or at a Stop): named
+    /// in the delivery as not applied, so the chat's «lo passo al lavoro» is not left unkept.
+    pub(super) fn unread_corrections(&self, acceptance: &mut Value) {
+        for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
+            let note = trf!("mi hai scritto «{}» quando avevo già finito: non l\u{2019}ho applicato. Rimandamelo e continuo dallo stesso progetto", text);
+            self.delivery_note(note.clone());
+            if !acceptance["notes"].is_array() {
+                acceptance["notes"] = json!([]);
+            }
+            if let Some(notes) = acceptance["notes"].as_array_mut().filter(|n| !n.contains(&json!(note))) {
+                notes.push(json!(note));
+            }
+        }
+    }
+
+    /// The person's messages not yet seen by the model, as their own words in its context.
+    pub(super) fn take_corrections(&self) {
+        for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
+            // The person's words may ask for a change: quiet turns count again from there.
+            self.tl(|t| t.quiet_turns = 0);
+            self.host_note(&format!("The person wrote in the chat while you work: «{text}». These are the person's own words: follow them from now on; where they differ from the request, they win."));
+        }
+    }
+
+    /// A host note rides on the latest tool result, not yet sent to the model. As a user message
+    /// it made Qwen's renderer drop every earlier reasoning block and re-read the whole prompt
+    /// (M1.15); a user message is used only when the last exchange has no tool result.
+    pub fn host_note(&self, t: &str) {
+        self.with_state(|st| {
+            if let Some(last) = st.tl.exchanges.last_mut() {
+                if let Some((full, elided)) = last.last_mut() {
+                    if get(full, "role").as_str() == Some("tool") {
+                        let content = py::str_of(get(full, "content"));
+                        full["content"] = Value::String(format!("{content}\n[host] {t}"));
+                        if let Some(elided) = elided {
+                            let content = py::str_of(get(elided, "content"));
+                            elided["content"] = Value::String(format!("{content}\n[host] {t}"));
+                        }
+                        return;
+                    }
+                }
+            }
+            let message = dict(vec![("role", s("user")), ("content", Value::String(format!("[host] {t}")))]);
+            st.tl.exchanges.push(vec![(message, None)]);
+        })
+    }
+}

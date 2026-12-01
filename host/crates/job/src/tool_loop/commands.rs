@@ -1,0 +1,809 @@
+use super::*;
+
+impl Job {
+    /// A recorded run: ['/bin/sh', '-c', line] goes through the shell, anything else is one
+    /// program.
+    pub async fn run_argv(&self, h: &Host<'_>, argv: &[Value], timeout: Value, stdin: Value) -> JR<Value> {
+        if argv.len() == 3 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]) {
+            return h.workspace.run_shell(argv[2].clone(), h.cancel.as_value(), timeout, stdin).await;
+        }
+        h.workspace.run_command(Value::Array(argv.to_vec()), Some(h.cancel.as_value()), timeout, Some(stdin)).await
+    }
+
+    /// The run for a command line: one allowlisted program with plain arguments keeps the direct
+    /// path (python -I, argument checks); with the shell on, anything else is a shell line,
+    /// including what shlex cannot split (a here-document with an apostrophe). ValueError when
+    /// neither fits.
+    pub fn command_argv(&self, command: &str) -> JR<Vec<Value>> {
+        let argv = pycompat::shlex::split(command, false).ok();
+        let plain = argv.as_ref().is_some_and(|a| !a.is_empty() && (dt::COMMAND_TOOLS.contains(&a[0].as_str()) || a[0] == "build/app"));
+        if self.a().shell && !text::strip(command).is_empty() && (argv.is_none() || !plain || dt::shell_syntax(command)) {
+            // argv[0] of an empty split raises IndexError in Python; an empty command line never
+            // reaches here (strip() is empty).
+            if argv.as_ref().is_some_and(|a| a.is_empty()) {
+                return Err(JobError::raise("IndexError", "list index out of range"));
+            }
+            return Ok(vec![s(dt::SHELL_ARGV[0]), s(dt::SHELL_ARGV[1]), s(command)]);
+        }
+        match argv {
+            None => Err(JobError::value(Reason::InvalidCommand.as_str())),
+            Some(a) => Ok(a.into_iter().map(Value::String).collect()),
+        }
+    }
+
+    /// `own`: Arc's own call (a helper's command never moves to the background).
+    pub async fn run_command(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, own: bool) -> JR<Value> {
+        // `cargo build|test|run` is not a program the sandbox starts by name (build 22, m3: exit 127):
+        // it runs as the cargo checks, offline on the mirror, and `cargo run` then runs build/app.
+        // Where the terminal is a normal one (protected, ask, open) cargo is cargo: no detour.
+        let strict = h.workspace.terminal() == "strict";
+        if let Some((verb, rest)) = cargo_verb(command).filter(|_| strict) {
+            let profile = if verb == "test" { CheckProfile::CargoTest } else { CheckProfile::CargoBuild }.as_str();
+            let check = json!({"profile": profile, "path": ""});
+            self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
+            let row = self.run_one_check(h, &check, turn, "actor").await?;
+            let mut feedback = self.check_feedback(h, &check, &row)?;
+            py::set(&mut feedback, "host_note", Value::String(format!("The host ran `{}` as run_check {profile} (offline, crates from the mirror).", command.trim())));
+            if verb == "run" && py::truthy(get(&row, "ok")) {
+                let ran = self.run_command_with(h, &format!("./build/app {rest}").trim().to_string(), turn, stdin, true, own).await?;
+                py::set(&mut feedback, "run", ran);
+            }
+            return Ok(feedback);
+        }
+        self.run_command_with(h, command, turn, stdin, true, own).await
+    }
+
+    /// The open terminal installs as the Mac does; only when an install found no network (the Mac is
+    /// offline) is it told of the local copy of common packages, where it is and how npm, pip and cargo
+    /// read it (founder decision 2026-11-30). None otherwise, or without the copy.
+    pub fn offline_copy_note(&self, h: &Host<'_>, command: &str, output: &str) -> Option<String> {
+        let installs = command.split(|c: char| c.is_whitespace() || ";&|()".contains(c)).any(|w| matches!(w.rsplit('/').next().unwrap_or(w), "npm" | "npx" | "pip" | "pip3" | "cargo" | "pnpm" | "yarn") || w == "pip");
+        let lower = output.to_lowercase();
+        let offline = ["enotfound", "eai_again", "could not resolve host", "couldn't resolve host", "temporary failure in name resolution",
+            "nodename nor servname", "failed to establish a new connection", "network is unreachable", "getaddrinfo"].iter().any(|sign| lower.contains(sign));
+        if !installs || !offline || !h.workspace.has("commands") {
+            return None;
+        }
+        let facts = h.workspace.commands().ok()?;
+        let manifest = std::path::PathBuf::from(facts["mirror_manifest"].as_str()?);
+        let root = manifest.parent()?;
+        let mut ways = Vec::new();
+        // The wheels of the Python this terminal runs (python3 3.12 reads python/cp312).
+        let tag = facts["versions"]["python3"].as_str().and_then(|v| v.split_whitespace().last()).and_then(|v| {
+            let mut parts = v.split('.');
+            Some(format!("cp{}{}", parts.next()?, parts.next()?))
+        });
+        if let Some(wheels) = tag.map(|tag| root.join("python").join(tag)).filter(|dir| dir.is_dir()) {
+            ways.push(format!("pip install --no-index --find-links '{}' NAME", wheels.display()));
+        }
+        if root.join("npm/cache").is_dir() {
+            ways.push(format!("cp -Rc '{}' .npm-copy && npm install --offline --cache .npm-copy NAME", root.join("npm/cache").display()));
+        }
+        if root.join("cargo/vendor").is_dir() {
+            ways.push(format!("cargo build --offline --config 'source.crates-io.replace-with=\"copy\"' --config 'source.copy.directory=\"{}\"'", root.join("cargo/vendor").display()));
+        }
+        (!ways.is_empty()).then(|| format!(
+            "The Mac has no network now. Earendel keeps a local copy of common packages at {} (the list with versions: {}). Install from it: {}. A package not in it cannot be installed until the network is back: do without it and say so.",
+            root.display(), manifest.display(), ways.join("; ")
+        ))
+    }
+
+    /// A command that could not reach a port a running background server asked for: in the
+    /// protected terminal that server is served on a leased port and said which in its output
+    /// (`earendel: port N is served on 127.0.0.1:X`, the sandbox's preloads). The note names it, so
+    /// the next request goes there (audit 2026-11-29: Express on 3000, curl localhost:3000).
+    pub fn served_port_note(&self, output: &str) -> Option<String> {
+        let served = pycompat::pyre!(r"earendel: port (\d+) is served on 127\.0\.0\.1:(\d+)");
+        let runs: Vec<String> = self.with_state(|st| st.tl.background.iter().filter(|r| r.handle.finished().is_none()).map(|r| r.handle.output_since(0).0).collect());
+        for printed in runs {
+            for found in served.finditer(&printed) {
+                let (Some(asked), Some(port)) = (found.group(1), found.group(2)) else { continue };
+                let named = [format!(":{asked}"), format!("port {asked}"), format!("Port {asked}")];
+                if named.iter().any(|n| output.contains(n.as_str())) {
+                    return Some(format!(
+                        "The background server that asked for port {asked} is served on 127.0.0.1:{port} in this job (only the ports in $EARENDEL_TEST_PORTS listen here): connect to http://127.0.0.1:{port}/ instead. On the person's Mac it keeps port {asked}."
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// An ended run whose output was cut, kept so command_status reads all of it: its id. Only the
+    /// last [`KEPT_OUTPUTS`] such runs are kept (each holds up to 4 MiB).
+    pub(crate) fn keep_output(&self, command: &str, handle: std::sync::Arc<dyn crate::jobs_host::Background>) -> u64 {
+        self.tl(|t| {
+            t.background_ids += 1;
+            let id = t.background_ids;
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: true, kept: true, moved: false, noted: false });
+            // Only kept outputs give way: a background command's unread end stays.
+            let kept: Vec<u64> = t.background.iter().filter(|r| r.kept).map(|r| r.id).collect();
+            if kept.len() > KEPT_OUTPUTS {
+                let drop: BTreeSet<u64> = kept[..kept.len() - KEPT_OUTPUTS].iter().copied().collect();
+                t.background.retain(|r| !drop.contains(&r.id));
+            }
+            id
+        })
+    }
+
+    /// Whether this job changed the project's files (a delivery made at an engine failure or an error
+    /// carries only what the job did; an unchanged project keeps the failure's own words).
+    pub fn changed_since_start(&self, h: &Host<'_>) -> JR<bool> {
+        let start = self.with_state(|st| st.tl.start_state.clone());
+        Ok(start.is_none() || start.as_deref() != Some(self.source_state(h)?.as_str()))
+    }
+
+    /// The id of a background command that has not ended yet.
+    pub fn background_running(&self) -> Option<u64> {
+        self.with_state(|st| st.tl.background.iter().find(|r| r.handle.finished().is_none()).map(|r| r.id))
+    }
+
+    /// Stop every background command (finish, the job's end); their results are no longer read.
+    pub fn stop_background(&self) {
+        let runs = self.with_state(|st| std::mem::take(&mut st.tl.background));
+        for run in &runs {
+            run.handle.stop();
+        }
+        // The sandbox is free again only once each run has ended (its process group is killed at once).
+        let started = std::time::Instant::now();
+        while runs.iter().any(|r| r.handle.finished().is_none()) && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// `run_command` with background "true": the same approval and sandbox, and the turn goes on;
+    /// command_status reads it. It runs until it ends, until finish or the job's end, or until the
+    /// model stops it: no wall clock and no idle stop (a server waits for requests by design).
+    pub async fn start_background(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value) -> JR<Value> {
+        if !self.a().shell {
+            return Ok(Reason::BackgroundUnavailable.with_detail("This job runs one program at a time without a shell: run the command without background."));
+        }
+        if let Some(id) = self.background_running() {
+            return Ok(Reason::BackgroundRunning.with_detail(&format!("Background command {id} is still running: read it with command_status, or stop it first.")));
+        }
+        if text::strip(command).is_empty() || command.contains('\0') {
+            return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."));
+        }
+        if !stdin.is_null() && !py::is_str(stdin) {
+            return Ok(Reason::InvalidCommandInput.with_detail("stdin is the text the program reads, as one string."));
+        }
+        let argv = match self.command_argv(command) {
+            Ok(argv) => argv,
+            Err(e) if e.is_exception() => return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\".")),
+            Err(e) => return Err(e),
+        };
+        if let Some(denied) = self.approve(h, &argv, command, turn).await? {
+            return Ok(denied);
+        }
+        let stdin_bytes = if stdin.is_null() { None } else { Some(py::encode(stdin)?) };
+        let limit = self.remaining(h)?.max(1.0);
+        // The venv first, off the event loop (it may take a minute with pytest from the mirror).
+        h.workspace.prepare_background(command).await?;
+        let Some(handle) = h.workspace.start_shell(command, limit, stdin_bytes)? else {
+            return Ok(Reason::BackgroundUnavailable.with_detail("This workspace cannot run commands in the background: run the command without background."));
+        };
+        // A background command runs at the workspace's level («Chiedi» keeps it protected: it is not asked).
+        if h.workspace.terminal() == "open" {
+            self.delivery_note(tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
+        }
+        let ports = handle.ports();
+        let id = self.tl(|t| {
+            t.background_ids += 1;
+            let id = t.background_ids;
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, moved: false, noted: false });
+            id
+        });
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        let mut detail = format!("Started. Read its output with command_status id=\"{id}\". It runs until it ends, until finish, or until you stop it with command_status stop=\"true\"; run_command and file edits can go on beside it.");
+        // The open terminal is the Mac's: a server listens where it likes, and no port is leased to it.
+        let ports = if h.workspace.terminal() == "open" { Vec::new() } else { ports };
+        if let Some(first) = ports.first() {
+            detail.push_str(&format!(" A server it starts must listen on 127.0.0.1 at one of ports (its $EARENDEL_TEST_PORTS); a Node or Python server that asks for another port is served on one of them and prints which (read it with command_status). While it runs, run_command can connect to these numbers, e.g. http://127.0.0.1:{first}/ (a later command's own $EARENDEL_TEST_PORTS are other ports)."));
+        }
+        let mut out = json!({"ok": true, "id": id, "running": true, "detail": detail});
+        if !ports.is_empty() {
+            out["ports"] = json!(ports);
+        }
+        Ok(out)
+    }
+
+    /// `command_status`: what a background command printed since the last call and, once it has
+    /// ended, how; `stop` ends it first. An ended command is reported once, then forgotten.
+    pub fn command_status(&self, h: &Host<'_>, id: &str, stop: bool) -> Value {
+        let found = id.trim().parse::<u64>().ok().and_then(|n| self.with_state(|st| st.tl.background.iter().find(|r| r.id == n).cloned()));
+        let Some(run) = found else {
+            let ids: Vec<u64> = self.with_state(|st| st.tl.background.iter().map(|r| r.id).collect());
+            return json!({"ok": false, "reason": Reason::UnknownCommandId.as_str(), "running": ids});
+        };
+        if stop {
+            run.handle.stop();
+            // The process group is killed at once; wait briefly for the run to report.
+            let started = std::time::Instant::now();
+            while run.handle.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(5) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+        let ended = run.handle.finished();
+        let (raw, next, missed) = run.handle.bytes_since(run.read);
+        let root = self.root_prefix(h).unwrap_or_default();
+        let cap = self.tcfg().output_excerpt_bytes.max(1);
+        // Audit 2026-11-29: the middle of a long output was cut and the read moved past it, so it could
+        // never be read. Now one part at a time (ending at a line when one ends in the second half),
+        // and the read moves only past what was shown. The cut is made in the raw bytes the offsets
+        // count (review 2026-11-29: text decoded lossily is longer than non-UTF-8 bytes, and the read
+        // went backwards).
+        let shown = if raw.len() > cap {
+            match raw[..cap].iter().rposition(|&b| b == b'\n') {
+                Some(line) if line + 1 > cap / 2 => line + 1,
+                _ => {
+                    // Do not split a UTF-8 character: back off over at most 3 continuation bytes.
+                    let mut end = cap;
+                    while end > cap.saturating_sub(3).max(1) && raw[end] & 0xC0 == 0x80 {
+                        end -= 1;
+                    }
+                    end
+                }
+            }
+        } else {
+            raw.len()
+        };
+        let more = shown < raw.len();
+        let read = next - raw.len() + shown;
+        let mut out = dict(vec![("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
+        out["output"] = s(&without_root(&s(&String::from_utf8_lossy(&raw[..shown])), &root));
+        // Review 2026-11-29: a failed build's error is at the end of its log, many parts away. Once the
+        // command has ended, its last lines come with the first part, once; the read does not move.
+        let tail = (more && ended.is_some() && !run.tail_shown).then(|| {
+            let rest = &raw[shown..];
+            let want = (cap / 2).max(1).min(rest.len());
+            let from = rest.len() - want;
+            let from = match rest[from..].iter().position(|&b| b == b'\n') {
+                Some(line) if from > 0 && line + 1 < want / 2 => from + line + 1,
+                _ => from,
+            };
+            String::from_utf8_lossy(&rest[from..]).into_owned()
+        });
+        if more {
+            out["more"] = json!(true);
+            out["detail"] = s("More output follows: call command_status again to read the next part.");
+        }
+        if let Some(tail) = &tail {
+            out["tail"] = s(&without_root(&s(tail), &root));
+            out["detail"] = s("The command has ended: `tail` holds the last lines of its output. More output follows the part shown; call command_status again to read it in order if you need it.");
+        }
+        if missed > 0 {
+            out["missed_bytes"] = json!(missed);
+        }
+        self.tl(|t| {
+            if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
+                r.read = read;
+                r.tail_shown |= tail.is_some();
+            }
+            if ended.is_some() && !more {
+                t.background.retain(|r| r.id != run.id);
+            }
+        });
+        if more {
+            out["remaining_bytes"] = json!(raw.len() - shown);
+        }
+        if let Some(result) = ended {
+            for key in ["exit_code", "timed_out", "cancelled", "reason"] {
+                if !get(&result, key).is_null() {
+                    out[key] = get(&result, key).clone();
+                }
+            }
+            // A run moved to the background that the sandbox stopped: why, from all it printed.
+            let (all, _, _) = run.handle.bytes_since(0);
+            let printed = String::from_utf8_lossy(&all).into_owned();
+            if let Some(note) = still_open_note(&printed, py::truthy(get(&result, "timed_out")) && !stop, get(&result, "reason").as_str()) {
+                out["still_open"] = s(&note);
+            }
+            // Arc's own command, moved because it ran long: once it ends it is a fact of what ran, as
+            // a foreground run is (review 2026-11-29: the longest runs were missing from the delivery).
+            if run.moved && !run.noted {
+                let ran = dt::without_comments(&run.command);
+                if !ran.is_empty() {
+                    let mut fact = dict(vec![("ok", json!(py::truthy(get(&result, "ok")))), ("exit_code", get(&result, "exit_code").clone())]);
+                    fact["stdout"] = s(&without_root(&s(&printed), &root));
+                    self.note_ran(&ran_key(&ran), &ran, &fact);
+                }
+                self.tl(|t| {
+                    if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
+                        r.noted = true;
+                    }
+                });
+            }
+        }
+        out
+    }
+
+    /// Impostazioni › Sicurezza › Approvazione dei comandi for one command: None when it may run,
+    /// else the result the model reads.
+    async fn approve(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64) -> JR<Option<Value>> {
+        let Some(gate) = crate::command_approval::installed() else { return Ok(None) };
+        let words: Vec<String> = argv.iter().map(py::str_of).collect();
+        let left = (self.remaining(h)? - 30.0).max(0.0).min(self.tcfg().person_wait_s);
+        let cancel = h.cancel;
+        let chat = self.with_state(|st| st.tl.chat_id.clone());
+        let asked = monotonic();
+        self.in_flight_waiting(true);
+        let yes = crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await;
+        self.in_flight_waiting(false);
+        self.pause_clock(monotonic() - asked, "approval");
+        if yes {
+            return Ok(None);
+        }
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        if h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        Ok(Some(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(earendel_i18n::tr(crate::command_approval::DENIED_DETAIL)))])))
+    }
+
+    /// «Chiedi» (Impostazioni › Sicurezza › Terminale di Arc): the person's yes for one command that
+    /// goes outside the project. No gate (bench, tests) is a no: nobody can be asked.
+    async fn approve_outside(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64, why: &str) -> JR<bool> {
+        let words: Vec<String> = argv.iter().map(py::str_of).collect();
+        let left = (self.remaining(h)? - 30.0).max(0.0).min(self.tcfg().person_wait_s);
+        let cancel = h.cancel;
+        let chat = self.with_state(|st| st.tl.chat_id.clone());
+        let asked = monotonic();
+        self.in_flight_waiting(true);
+        let yes = match crate::command_approval::installed() {
+            Some(gate) => crate::command_approval::approved_outside(gate, &words, why, "lavoro", &chat, left, &|| cancel.is_set()).await,
+            None => false,
+        };
+        self.in_flight_waiting(false);
+        self.pause_clock(monotonic() - asked, "approval");
+        let phase = if yes { "command_opened" } else { "command_denied" };
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s(phase)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        if !yes && h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        Ok(yes)
+    }
+
+    /// One command in the open terminal (the open level, or a yes in «Chiedi»).
+    async fn run_argv_open(&self, h: &Host<'_>, argv: &[Value], timeout: Value, stdin: Value) -> JR<Value> {
+        let line = if argv.len() == 3 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]) {
+            py::str_of(&argv[2])
+        } else {
+            argv.iter().map(|a| earendel_sandbox::terminal::shell_quote(&py::str_of(a))).collect::<Vec<_>>().join(" ")
+        };
+        h.workspace.run_shell_open(s(&line), h.cancel.as_value(), timeout, stdin).await
+    }
+
+    /// The shell line a foreground command runs as when it may move to the background: the shell's
+    /// own line, or in a normal terminal a program with its arguments quoted (as the sandbox runs it);
+    /// None for the strict terminal's direct program runs, which keep their own path.
+    fn handover_line(&self, h: &Host<'_>, argv: &[Value]) -> Option<String> {
+        if argv.len() == 3 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]) {
+            return argv[2].as_str().map(str::to_string);
+        }
+        (h.workspace.terminal() != "strict" && !argv.is_empty())
+            .then(|| argv.iter().map(|a| earendel_sandbox::terminal::shell_quote(&py::str_of(a))).collect::<Vec<_>>().join(" "))
+    }
+
+    /// A foreground command (founder decision 2026-11-29): run as a background run the job waits for
+    /// up to [`dt::COMMAND_WAIT_S`]; one still running then is moved to the background instead of
+    /// stopped, and the model is told so. Not for a helper's command (it would outlive its report),
+    /// beside a running background command (there is one background slot), without a shell, or for
+    /// the strict terminal's direct program runs: those run to their end on the job's own path, with
+    /// only the sandbox's idle stop.
+    pub(super) async fn run_or_hand_over(&self, h: &Host<'_>, argv: &[Value], command: &str, timeout: Value, stdin: Value, handover: bool, turn: i64) -> JR<Ran> {
+        let line = self.handover_line(h, argv);
+        let ready = handover && self.a().shell && h.workspace.has(dt::HANDOVER) && self.background_running().is_none();
+        let Some(line) = line.filter(|_| ready) else {
+            return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?, None));
+        };
+        let limit = py::num(&timeout).unwrap_or(1.0).max(1.0);
+        // The venv first, off the event loop, as for a background command.
+        h.workspace.prepare_background(&line).await?;
+        let Some(handle) = h.workspace.start_shell_idle(&line, limit, py::bytes_of(&stdin), earendel_sandbox::runs::IDLE_STOP_S)? else {
+            return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?, None));
+        };
+        let wait = self.tcfg().command_wait_s;
+        let started = monotonic();
+        loop {
+            if let Some(result) = handle.finished() {
+                return Ok(Ran::Done(result, Some(handle)));
+            }
+            if h.cancel.is_set() {
+                handle.stop();
+                let asked = std::time::Instant::now();
+                while handle.finished().is_none() && asked.elapsed() < std::time::Duration::from_secs(5) {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                return Err(JobError::cancelled());
+            }
+            if monotonic() - started >= wait {
+                // It may have ended right now: then it is a result, not a run to move.
+                if let Some(result) = handle.finished() {
+                    return Ok(Ran::Done(result, Some(handle)));
+                }
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        if h.workspace.terminal() == "open" {
+            self.delivery_note(tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
+        }
+        let ports = if h.workspace.terminal() == "open" { Vec::new() } else { handle.ports() };
+        let id = self.tl(|t| {
+            t.background_ids += 1;
+            let id = t.background_ids;
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, moved: true, noted: false });
+            id
+        });
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("moved", json!(true)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        let mut out = self.command_status(h, &id.to_string(), false);
+        let minutes = (wait / 60.0).round() as i64;
+        let mut detail = format!(
+            "Still running after {} so the host moved it to the background instead of stopping it: it goes on. Read the rest of its output and its exit code with command_status id=\"{id}\"; stop it with stop=\"true\". Files can be edited while it runs. It is stopped only if it prints nothing and uses no CPU for {} s.",
+            if minutes >= 1 { format!("{minutes} minutes,") } else { format!("{} s,", wait.round() as i64) },
+            earendel_sandbox::runs::IDLE_STOP_S.round() as i64
+        );
+        if py::truthy(get(&out, "more")) {
+            detail.push_str(" More of what it printed so far follows: command_status reads it in order.");
+        }
+        py::set(&mut out, "moved_to_background", json!(true));
+        py::set(&mut out, "detail", s(&detail));
+        if !ports.is_empty() {
+            py::set(&mut out, "ports", json!(ports));
+        }
+        Ok(Ran::Moved(out))
+    }
+
+    /// `run_command(command, turn, stdin, rebuild)`; `handover`: Arc's own command, which may move to
+    /// the background ([`Self::run_or_hand_over`]).
+    pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool, handover: bool) -> JR<Value> {
+        let argv = match self.command_argv(command) {
+            Ok(argv) => argv,
+            Err(e) if e.is("ValueError") => return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\".")),
+            Err(e) => return Err(e),
+        };
+        if !stdin.is_null() && !py::is_str(stdin) {
+            return Ok(Reason::InvalidCommandInput.with_detail("stdin is the text the program reads, as one string."));
+        }
+        // A library is installed with install_package: it prepares build/venv with its own Python,
+        // the one the delivery tells the person to use. `pip install --target` (i2) left the person's
+        // python3 without the library.
+        let level = h.workspace.terminal();
+        // In a normal terminal there is one Python (build/venv, first on the PATH): a plain
+        // `pip install x` installs there, as the model expects. Only an install somewhere else
+        // (--target, --user) would leave python3 and the person without the library.
+        if matches!(level.as_str(), "protected" | "ask") && pip_install(command) && pip_elsewhere(command) {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("pip_install_elsewhere")), ("command", s(text::head(command, 200)))]));
+            return Ok(Reason::PipInstallElsewhere.with_detail("Install with a plain `pip install NAME` (no --target, --user or --prefix): it goes into the project's own Python, build/venv, which is the python3 of this terminal and the one the person is told to use."));
+        }
+        if level == "strict" && pip_install(command) {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("use_install_package")), ("command", s(text::head(command, 200)))]));
+            return Ok(Reason::UseInstallPackage.with_detail("Install libraries with the install_package tool (ecosystem \"pip\", one name per call), not with pip in a command: it prepares build/venv with its own Python, and the person is told to run the program with build/venv/bin/python3. Then run your program with build/venv/bin/python3 too."));
+        }
+        let mut rebuilt = None;
+        if rebuild && dt::runs_app(command) {
+            let (note, failure) = self.rebuild_if_stale(h, turn).await?;
+            if let Some(failure) = failure {
+                return Ok(failure);
+            }
+            rebuilt = note;
+        }
+        // Impostazioni › Sicurezza › Approvazione dei comandi: the job waits for the person's yes
+        // (never past its deadline); a no is a result the model reads, and nothing runs.
+        if let Some(denied) = self.approve(h, &argv, command, turn).await? {
+            return Ok(denied);
+        }
+        let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
+        // No wall-clock limit of the command's own (founder decision 2026-11-29; it had 120 s, builds and
+        // tests 600 s): the job's remaining time. The sandbox stops a run only once it printed nothing and
+        // used no CPU for a while, and a run still going after COMMAND_WAIT_S is moved to the background.
+        let timeout = py::float(self.remaining(h)?);
+        // «Chiedi»: a command that names the network or a folder outside the project is asked
+        // before it runs; one that stops at the wall is asked afterwards. A yes runs that one
+        // command in the open terminal; a no leaves it where the protected terminal left it.
+        let mut opened = level == "open";
+        let mut ran: Option<std::sync::Arc<dyn crate::jobs_host::Background>> = None;
+        let denied = |why: &str| dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", Value::String(format!("The person did not allow this command outside the project ({why}). Do the work inside the project folder, without the network, or explain in your answer why it is needed.")))]);
+        let result = if level == "ask" {
+            let root = self.root_prefix(h)?;
+            match goes_outside(command, &root) {
+                Some(kind) => {
+                    if !self.approve_outside(h, &argv, command, turn, &outside_why(kind, false)).await? {
+                        return Ok(denied(kind));
+                    }
+                    opened = true;
+                    self.run_argv_open(h, &argv, timeout, stdin_bytes).await?
+                }
+                None => {
+                    let first = match self.run_or_hand_over(h, &argv, command, timeout.clone(), stdin_bytes.clone(), handover, turn).await? {
+                        Ran::Done(result, run) => {
+                            ran = run;
+                            result
+                        }
+                        Ran::Moved(out) => return Ok(out),
+                    };
+                    let output = format!("{}\n{}", py::str_or_empty(get(&first, "stdout")), py::str_or_empty(get(&first, "stderr")));
+                    let sign = if py::truthy(get(&first, "ok")) || py::truthy(get(&first, "cancelled")) || h.cancel.is_set() { None } else { wall_sign_in(&output, &root) };
+                    match sign {
+                        Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
+                            opened = true;
+                            ran = None;
+                            let left = py::float(self.remaining(h)?);
+                            self.run_argv_open(h, &argv, left, stdin_bytes).await?
+                        }
+                        _ => first,
+                    }
+                }
+            }
+        } else {
+            match self.run_or_hand_over(h, &argv, command, timeout, stdin_bytes, handover, turn).await? {
+                Ran::Done(result, run) => {
+                    ran = run;
+                    result
+                }
+                Ran::Moved(out) => return Ok(out),
+            }
+        };
+        if opened && get(&result, "backend").as_str() == Some("open") {
+            self.delivery_note(tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
+        }
+        let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
+        let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };
+        let root = self.root_prefix(h)?;
+        let mut row = dict(vec![("step", json!(turn)), ("phase", s("command")), ("program", program)]);
+        if let Some(m) = py::plain_dict(&result) {
+            for (k, v) in m {
+                if !["artifacts", "stdout", "stderr"].contains(&k.as_str()) {
+                    row[k] = v.clone();
+                }
+            }
+        }
+        // The run as typed, whole (its lines and its length: live 2026-11-30, a long `&&` chain cut at 200
+        // characters left the delivery no run to show), and the head of what it printed: the delivery
+        // quotes a real run (S4, 2026-10-28); the display shortens it.
+        let stdout = if py::truthy(get(&result, "stdout")) { py::str_of(get(&result, "stdout")) } else { String::new() };
+        row["command"] = s(command.trim());
+        row["with_stdin"] = json!(!stdin.is_null());
+        row["stdout_head"] = s(text::head(&stdout.replace(&root, ""), 200));
+        self.history_push(row);
+        if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+            return Err(JobError::cancelled());
+        }
+        let blocked = ["command_not_allowed", "invalid_command", "command_too_long", "missing_built_program", "command_path_outside_project", "workspace_busy"];
+        if !argv.is_empty() && !get(&result, "reason").as_str().is_some_and(|r| blocked.contains(&r)) {
+            self.note_input_run(h, &argv, stdin)?;
+            if argv.len() > 1 && argv[0].as_str().is_some_and(|p| ["python3", "python", "node"].contains(&p)) {
+                let snapshot = self.source_snapshot(h)?;
+                if snapshot.contains_key(&py::str_of(&argv[1])) {
+                    let run = dict(vec![("argv", Value::Array(argv.clone())), ("stdin", stdin.clone())]);
+                    self.tl(|t| t.program_run = Some(run));
+                }
+            }
+        }
+        let root = self.root_prefix(h)?;
+        let mut feedback = dict(vec![
+            ("ok", json!(py::truthy(get(&result, "ok")))),
+            ("exit_code", get(&result, "exit_code").clone()),
+            ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
+        ]);
+        if let Some(rebuilt) = &rebuilt {
+            feedback["rebuilt_first"] = s(rebuilt);
+        }
+        let wall = if level == "strict" || opened || py::truthy(get(&result, "ok")) {
+            None
+        } else {
+            wall_sign_in(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))), &self.root_prefix(h)?)
+        };
+        let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
+        if let Some(note) = self.stray_note(h)? {
+            feedback["host_note"] = s(&note);
+        } else if let Some(note) = (opened && !py::truthy(get(&result, "ok"))).then(|| self.offline_copy_note(h, command, &output)).flatten() {
+            feedback["host_note"] = s(&note);
+        } else if let Some(note) = (!opened && !py::truthy(get(&result, "ok"))).then(|| self.served_port_note(&output)).flatten() {
+            feedback["host_note"] = s(&note);
+        } else if let Some(kind) = wall {
+            let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
+            feedback["host_note"] = s(&wall_note(kind, &output));
+        } else if let Some(note) = (level != "strict" && !opened && !py::truthy(get(&result, "ok")))
+            .then(|| terminal_limit_note(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")))))
+            .flatten()
+        {
+            feedback["host_note"] = s(note);
+        } else if level == "strict"
+            && get(&result, "reason").as_str() != Some("command_not_allowed")
+            && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
+            && listen_note(&py::str_or_empty(get(&result, "stderr"))).is_none()
+        {
+            // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
+            // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.
+            feedback["host_note"] = s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is. A program that keeps its own data file (a list, a saved state) keeps it where the person runs it, never under build/: to try it here, run it from a folder under build/, for example mkdir -p build/try && cd build/try && python3 ../../main.py.");
+        }
+        for key in ["reason", "commands"] {
+            if py::truthy(get(&result, key)) {
+                feedback[key] = get(&result, key).clone();
+            }
+        }
+        if get(&result, "reason").as_str() == Some("command_too_long") {
+            feedback["detail"] = Value::String(format!(
+                "A command line holds at most {} characters. Write a long file with write_file (in parts with apply_edit if it is very long), or pass long input with stdin, then run a short command.",
+                earendel_sandbox::workspace::MAX_SHELL_CHARS
+            ));
+        }
+        let cap = self.tcfg().output_excerpt_bytes;
+        let failed = !py::truthy(get(&result, "ok"));
+        let mut cut = false;
+        for stream in ["stdout", "stderr"] {
+            if py::truthy(get(&result, stream)) {
+                let text = without_root(get(&result, stream), &root);
+                cut |= text.len() > cap;
+                // A failed run shows the part that names its error (audit 2026-11-29).
+                let shown = if failed { dt::error_excerpt(&text, cap) } else { dt::excerpt(&text, cap) };
+                feedback[stream] = s(&shown);
+            }
+        }
+        // Audit 2026-11-29: the cut middle could not be read. A command that ran as a run to hand over
+        // keeps its whole output (stdout and stderr in the order printed) for command_status.
+        let pageable = ran.filter(|run| cut && run.bytes_since(0).0.len() > cap);
+        if let Some(run) = pageable {
+            let id = self.keep_output(command, run);
+            feedback["output_id"] = json!(id);
+            feedback["omitted"] = Value::String(format!("Part of the output was left out. Read all of it in order with command_status id=\"{id}\": each call shows the next part."));
+        } else if cut && self.a().shell {
+            feedback["omitted"] = s("The middle of the output was left out. To read it, run the command again with its output in a file (for example: pytest -q > build/out.txt 2>&1), then read the part you need with run_command: grep -n error build/out.txt, sed -n '100,200p' build/out.txt or tail -n 100 build/out.txt.");
+        } else if cut {
+            feedback["omitted"] = s("The middle of the output was left out: make the program print less (a summary, or only the lines you need) and run it again.");
+        }
+        Ok(feedback)
+    }
+
+    /// Metamorphic input test (M1.12): the same data written as real exports differ, so a weak
+    /// model sees a concrete wrong output instead of having to imagine the variation.
+    pub async fn try_input_variants(&self, h: &Host<'_>, command: &str, path: &Value, how: &str, turn: i64) -> JR<Value> {
+        use earendel_core::developer_variants as variants;
+        if how != "file" && how != "stdin" {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidHow.value()), ("allowed", json!(["file", "stdin"]))]));
+        }
+        let rows = h.workspace.list_files()?;
+        let mut files: Vec<String> = py::list(&rows).iter().map(|r| py::str_of(get(r, "path"))).collect();
+        files.sort();
+        files.dedup();
+        let path_text = py::str_of(path);
+        let in_files = files.contains(&path_text);
+        if !in_files && !(path_text.starts_with("build/") && self.build_text(h, path)?.is_some()) {
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", Reason::FileMissing.value()),
+                ("files", json!(listed_paths(files))),
+                ("detail", s("input must be a project file or a text file you wrote under build/.")),
+            ]));
+        }
+        let Ok(argv) = pycompat::shlex::split(command, false) else {
+            return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."));
+        };
+        if how == "file" && !argv.contains(&path_text) {
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", Reason::InputNotInCommand.value()),
+                ("detail", Value::String(format!("{path_text} must appear as its own argument of command, or pass how=stdin."))),
+            ]));
+        }
+        let read = if in_files { h.workspace.read_file(path).map(|t| Some(py::str_of(&t))) } else { self.build_text(h, path) };
+        let content = match read {
+            Ok(Some(t)) => t,
+            // str(None) of a build/ file that went away between the two reads, as Python would use it.
+            Ok(None) => "None".to_string(),
+            Err(e) if e.is("OSError") || e.is("ValueError") => return Ok(json!({"ok": false, "reason": Reason::UnreadableInput.as_str()})),
+            Err(e) => return Err(e),
+        };
+        if argv.iter().any(|a| a == "build/app") {
+            let (_, failure) = self.rebuild_if_stale(h, turn).await?;
+            if let Some(failure) = failure {
+                return Ok(failure);
+            }
+        }
+        let run = |name: String, payload: Vec<u8>| {
+            let args: Vec<Value> = if how == "file" { argv.iter().map(|a| s(if *a == path_text { &name } else { a })).collect() } else { argv.iter().map(|a| s(a)).collect() };
+            async move {
+                let timeout = py::float(self.remaining(h)?);
+                let stdin = if how == "stdin" { py::bytes_value(&payload) } else { Value::Null };
+                let result = h.workspace.run_command(Value::Array(args), Some(h.cancel.as_value()), timeout, Some(stdin)).await?;
+                if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+                    return Err(JobError::cancelled());
+                }
+                Ok::<Value, JobError>(result)
+            }
+        };
+        let original = run(path_text.clone(), content.clone().into_bytes()).await?;
+        let original_stdout = py::str_or_empty(get(&original, "stdout"));
+        if !py::truthy(get(&original, "ok")) || variants::lines(&original_stdout).is_empty() {
+            let mut out = dict(vec![
+                ("ok", json!(false)),
+                ("reason", if !py::truthy(get(&original, "ok")) { Reason::OriginalInputFailed } else { Reason::NoOutput }.value()),
+                ("exit_code", get(&original, "exit_code").clone()),
+                ("timed_out", json!(py::truthy(get(&original, "timed_out")))),
+            ]);
+            if py::truthy(get(&original, "reason")) {
+                out["run_reason"] = get(&original, "reason").clone();
+            }
+            out["stderr"] = s(&dt::excerpt(&py::str_or_empty(get(&original, "stderr")), 1024));
+            out["detail"] = s("The program must first work on this input and print its result: this tool compares what it prints on the original input with what it prints on each variant.");
+            return Ok(out);
+        }
+        let (made, skipped) = variants::variants(&content);
+        let folder = "build/input-variants";
+        let mut rows_out: Vec<String> = Vec::new();
+        let mut differences: Vec<Value> = Vec::new();
+        let mut unrun: Vec<Value> = Vec::new();
+        let base_name = path_text.rsplit('/').next().unwrap_or(&path_text).to_string();
+        let outcome: JR<()> = async {
+            h.workspace.remove_output(folder)?;
+            for variant in &made {
+                if self.remaining(h)? < 60.0 {
+                    unrun.push(variant["name"].clone());
+                    continue;
+                }
+                let target = format!("{folder}/{}/{base_name}", py::str_of(&variant["name"]));
+                let vtext = py::str_of(&variant["text"]);
+                h.workspace.write_output(&target, &py::bytes_value(vtext.as_bytes()))?;
+                let result = run(target.clone(), vtext.clone().into_bytes()).await?;
+                let output = py::str_or_empty(get(&result, "stdout")).replace(&target, &path_text);
+                let subs = variant["subs"].as_object().cloned().unwrap_or_default();
+                let status = if py::truthy(get(&result, "timed_out")) {
+                    "timed out".to_string()
+                } else if !py::truthy(get(&result, "ok")) {
+                    format!("failed (exit {})", py::fstr(get(&result, "exit_code")))
+                } else if variants::same_output(&original_stdout, &output, &subs) {
+                    "same".to_string()
+                } else {
+                    "changed".to_string()
+                };
+                rows_out.push(format!("{} | {} | {}", py::str_of(&variant["name"]), status, py::str_of(&variant["what"])));
+                if status != "same" && differences.len() < 3 {
+                    let shown: String = py::splitlines_keepends(vtext.trim_start_matches('\u{feff}')).into_iter().take(3).collect();
+                    let mut diff = dict(vec![("variant", variant["name"].clone()), ("input_starts", s(text::head(&shown, 300)))]);
+                    if status == "changed" {
+                        diff["output_diff"] = json!(variants::diff(&original_stdout, &output, 12));
+                    } else {
+                        diff["stderr"] = s(&tail(&dt::failure_focus(&py::str_or_empty(get(&result, "stderr"))), 800));
+                    }
+                    differences.push(diff);
+                }
+            }
+            Ok(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => {}
+            Err(e) if e.is("OSError") || e.is("ValueError") => {
+                return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::VariantsNotWritten.value()), ("detail", s(text::head(e.message(), 200)))]));
+            }
+            Err(e) => return Err(e),
+        }
+        let bad: Vec<String> = rows_out.iter().filter(|r| !r.contains(" | same | ")).map(|r| r.split(" | ").next().unwrap_or("").to_string()).collect();
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("input_variants")), ("run", json!(rows_out.len())), ("not_same", json!(bad))]));
+        let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+        for item in &skipped {
+            let why = py::str_of(&item["why"]);
+            let name = py::str_of(&item["name"]);
+            match grouped.iter_mut().find(|(w, _)| *w == why) {
+                Some(slot) => slot.1.push(name),
+                None => grouped.push((why, vec![name])),
+            }
+        }
+        let mut feedback = dict(vec![
+            ("ok", json!(bad.is_empty() && unrun.is_empty())),
+            ("variants", Value::String(format!("variant | output | what\n{}", rows_out.join("\n")))),
+        ]);
+        if !differences.is_empty() {
+            feedback["differences"] = Value::Array(differences);
+            feedback["note"] = Value::String(format!("{} Each variant stays in {folder}/<variant>/ for run_command.", dt::VARIANTS_NOTE));
+        }
+        if !skipped.is_empty() {
+            feedback["not_applicable"] = Value::Array(grouped.iter().map(|(why, names)| Value::String(format!("{}: {}", names.join(", "), why))).collect());
+        }
+        if !unrun.is_empty() {
+            feedback["not_run"] = Value::Array(unrun);
+        }
+        Ok(feedback)
+    }
+}

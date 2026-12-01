@@ -1,0 +1,319 @@
+use super::*;
+
+impl Job {
+    /// Stable prefix: system prompt and the first user message never change.
+    pub fn opening(&self, h: &Host<'_>) -> JR<Value> {
+        let support = self.with_state(|st| st.support.clone());
+        let rows = h.workspace.list_files()?;
+        let listed: Vec<String> = py::list(&rows).iter().map(|row| py::str_of(get(row, "path"))).collect();
+        let mask = listed_mask(&listed.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut files = Vec::new();
+        let mut more = 0;
+        for (row, keep) in py::list(&rows).iter().zip(mask) {
+            let read_only = py::truthy(&support) && py::eq(get(row, "path"), &support["path"]);
+            if !keep && !read_only {
+                more += 1;
+                continue;
+            }
+            let mut item = dict(vec![("path", py::idx(row, "path")?.clone()), ("bytes", py::idx(row, "bytes")?.clone())]);
+            if read_only {
+                item["read_only"] = json!(true);
+            }
+            files.push(item);
+        }
+        let contract = &self.inputs;
+        let request = contract.required(Field::Request)?.clone();
+        let preferences = self.with_state(|st| st.tl.preferences.clone());
+        let language: Value = match crate::developer_brief::request_language(&request) {
+            Some(l) => s(l),
+            None => get(&preferences, "language").clone(),
+        };
+        let mut parts = vec![
+            format!("<request>\n{}\n</request>", py::fstr(&request)),
+            format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(contract.required(Field::Runtime)?), py::fstr(contract.required(Field::Role)?)),
+        ];
+        if let Some(context) = contract.as_value().get(Field::ResumeContext.name()) {
+            parts.push(format!("<previous_job>{context}</previous_job>"));
+        }
+        if contract.as_value()[Field::StaticFormat.name()] == "html" {
+            parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
+        }
+        if earendel_core::developer_intent::asks_for_program_made_file(&py::str_of(&request)) {
+            parts.push(MEDIA_NOTE.to_owned());
+            if h.workspace.terminal() == "open" {
+                parts.push(media_env_note(&earendel_address::support_dir().join("media/python")));
+            }
+        }
+        let brief = self.with_state(|st| st.tl.brief.clone());
+        if py::truthy(&brief) {
+            let rendered = crate::developer_brief::render_for_model(&brief).map_err(JobError::from)?;
+            parts.insert(
+                1,
+                format!("<brief note=\"A structured reading of the request above. Work from both; where they differ, the request is authoritative.\">\n{rendered}\n</brief>"),
+            );
+        }
+        if py::truthy(&support) {
+            parts.push(format!(
+                "<host_support path=\"{}\" read_only=\"true\">\n{}\n</host_support>",
+                py::fstr(&support["path"]),
+                py::fstr(&support["api"])
+            ));
+            if !files.iter().any(|row| !py::truthy(get(row, "read_only"))) {
+                parts.push(format!(
+                    "<api_example id=\"{}\">\nAPI documentation only: adapt it to the request and write the application's own tests.\n{}\n</api_example>",
+                    dj::MACOS_API_EXAMPLE_ID,
+                    dj::MACOS_API_EXAMPLE
+                ));
+            }
+        }
+        if self.with_state(|st| st.source_readonly) {
+            parts.push(format!("<source_readonly>{SOURCE_READONLY_REFUSAL}</source_readonly>"));
+        }
+        let binding = self.with_state(|st| st.migration_binding.clone());
+        if !binding.is_null() {
+            parts.push(format!("<sqlite_migration>\n{SQLITE_MIGRATION_NOTE}\n<selected_data>{}</selected_data>\n</sqlite_migration>", py::dumps_default(&binding)?));
+        }
+        let mandatory = self.mandatory_checks(h)?;
+        let checks: Vec<String> = mandatory.iter()
+            .map(|c| {
+                let path = get(c, "path");
+                format!("{} {}", py::fstr(get(c, "profile")), if py::truthy(path) { py::fstr(path) } else { "(default)".into() })
+            })
+            .collect();
+        let facts = if h.workspace.has("commands") { h.workspace.commands()? } else { json!({}) };
+        let commands = get(&facts, "commands").clone();
+        let versions = get(&facts, "versions").clone();
+        // Job 20261129T221332791Z-fab8adc4 asked node, npm and jest for their versions and searched the
+        // mirror for express and jest in its first turns: the host already knew all of it.
+        let with_version = |name: &str| match versions[name].as_str() {
+            Some(v) => format!("{name} {v}"),
+            None => name.to_string(),
+        };
+        let mut installed = Vec::new();
+        let mut missing = Vec::new();
+        if let Some(m) = py::plain_dict(&commands) {
+            for (name, ok) in m {
+                if py::truthy(ok) {
+                    installed.push(with_version(name));
+                } else {
+                    missing.push(name.clone());
+                }
+            }
+        }
+        for name in ["npm", "cargo"] {
+            if versions[name].is_string() && !installed.iter().any(|i| i.split(' ').next() == Some(name)) {
+                installed.push(with_version(name));
+            }
+        }
+        let or_none = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+        parts.push(format!("<commands>installed: {}; not installed: {}</commands>", or_none(installed), or_none(missing)));
+        // The local package copy is the fenced levels' only source offline; the open terminal installs
+        // as the Mac does, and hears of the copy only when a command finds no network.
+        let open = h.workspace.terminal() == "open";
+        if let Some(note) = mirror_note(&facts, py::str_of(contract.required(Field::Runtime)?).as_str(), &py::str_of(&request)).filter(|_| !open) {
+            parts.push(note);
+        }
+        if let Some(today) = &h.today {
+            parts.push(today.clone());
+        }
+        if let Some((files, _)) = self.with_state(|st| st.tl.existing_tests.clone()) {
+            // The project's own tests pass now and are run again at finish (live test final17).
+            parts.push(format!(
+                "<existing_tests>The project already has tests that pass now: {}. They must still pass when you finish. Keep the functions, names and files they and the existing code use unless the request asks to remove them.</existing_tests>",
+                files.join(", ")
+            ));
+        }
+        if self.a().delegate && !self.with_state(|st| st.source_readonly) {
+            // Builder subagents (2026-10-30, founder): a general rule, never a task's content; and the
+            // pieces the brief found in this request, when there are two or more.
+            parts.push(TEAMWORK.to_string());
+            // The pieces are named only when splitting them pays: a small plan on one slot is Arc's
+            // own work, and naming its pieces as build calls would send it to helpers anyway.
+            let host_builds = !self.with_state(|st| st.tl.host_parts.is_empty());
+            let (brief, parallel) = self.with_state(|st| (st.tl.brief.clone(), st.tl.parallel));
+            let pays = crate::developer_builder::split_pays(&brief, parallel);
+            if let Some(note) = crate::developer_builder::parts_note_for(&brief, host_builds).filter(|_| host_builds || pays) {
+                parts.push(note);
+            }
+        }
+        let helper = self.with_state(|st| st.tl.data_helper.clone());
+        if helper.as_str() == Some("leggi_dati.js") {
+            parts.push("<helpers>leggi_dati.js is in the project, prepared by the host and tested on real exports: use it to read the person's files instead of writing your own parsing. loadTable(path)->[header,rows] detects the delimiter and the header; findColumn(header, word, ...) matches names by meaning (\"date\" also finds Data, Timestamp, Giorno; also groups amount, name, description, category, duration); parseDate(text)->Date|null (local time), parseTime(text)->{hour,minute,second}|null, parseDuration(text)->seconds|null (1:07:05, 33:42, 1h05, 45 = minutes; two parts like 7:30 are minutes:seconds unless you pass parseDuration(text, 'hours') for hours worked or opening times), parseNumber(text)->number|null (decimal commas, thousands, currency; null for a time or a date). Import it: const {loadTable, findColumn, parseDate, parseTime, parseDuration, parseNumber} = require('./leggi_dati');</helpers>".to_string());
+        } else if py::truthy(&helper) {
+            parts.push("<helpers>leggi_dati.py is in the project, prepared by the host and tested on real exports: use it to read the person's files instead of writing your own parsing. load_table(path)->(header,rows) detects the delimiter and the header; find_column(header, word, ...) matches names by meaning (\"date\" also finds Data, Timestamp, Giorno; also groups amount, name, description, category, duration); parse_date(text)->datetime|None, parse_time(text)->time|None, parse_duration(text)->timedelta|None (1:07:05, 33:42, 1h05, 45 = minutes; two parts like 7:30 are minutes:seconds unless you pass two_parts=\"hours\" for hours worked or opening times), parse_number(text)->float|None (decimal commas, thousands, currency; None for a time or a date). Import it: from leggi_dati import load_table, find_column, parse_date, parse_time, parse_duration, parse_number.</helpers>".to_string());
+        }
+        if !self.with_state(|st| st.tl.inputs.is_empty()) {
+            parts.push(self.person_files_block());
+        }
+        let skills = self.skills_at(&h.workspace.terminal());
+        if !skills.is_empty() {
+            let lines: Vec<String> = skills.iter().map(|(name, t)| format!("- {name}: {t}")).collect();
+            parts.push(format!("<skills>\n{}\n</skills>", lines.join("\n")));
+        }
+        let memory = self.with_state(|st| st.tl.memory_text.clone());
+        if py::truthy(&memory) {
+            parts.push(format!(
+                "<project_memory note=\"Kept from earlier turns of this project: your note at delivery and the person's corrections. The current files and the request are authoritative.\">\n{}\n</project_memory>",
+                py::fstr(&memory)
+            ));
+        }
+        if let Some(recipe) = h.workspace.read_recipe()? {
+            parts.push(earendel_sandbox::recipe::prompt_block(&recipe));
+        }
+        let files_note = if more > 0 { format!(" note=\"{}\"", more_note(more)) } else { String::new() };
+        parts.push(format!("<files{files_note}>\n{}\n</files>", py::dumps_utf8(&Value::Array(files))?));
+        parts.push(format!("<mandatory_checks>{}</mandatory_checks>", checks.join(", ")));
+        // What a test profile runs, so it is not probed: job 20261129T221332791Z-fab8adc4 thought for
+        // 7.5 minutes and ran two experiments on `node --test` because its guide said node_test ran only
+        // that, while it runs jest when jest is installed.
+        let runs: Vec<&str> = {
+            let mut seen = Vec::new();
+            for c in &mandatory {
+                if let Some(t) = check_runs(&py::str_or_empty(get(c, "profile")), open) {
+                    if !seen.contains(&t) {
+                        seen.push(t);
+                    }
+                }
+            }
+            seen
+        };
+        if !runs.is_empty() {
+            parts.push(format!("<check_commands>{}</check_commands>", runs.join(" ")));
+        }
+        let window = open && contract.as_value()[Field::WindowApp.name()] == true;
+        if self.inputs.runtime() == Some(Runtime::Shell) && !window {
+            // What shell_check and shell_test run (collaudo-unica, 2026-11-25): the model has no other source.
+            parts.push(crate::developer_agents::SHELL_RULES.replace('\n', " ").replace("Runtime: ", "<shell>").to_string() + "</shell>");
+        }
+        if py::truthy(&language) {
+            let l = py::fstr(&language);
+            parts.push(format!("<language>The person writes in {l}. Everything the program shows them (labels, messages, errors, usage text, window titles) is in {l}, unless the request fixes an exact output text. Your finish summary is in {l} too.</language>"));
+        }
+        if py::eq(get(&preferences, "language"), &language) {
+            if let Some(block) = earendel_core::developer_memory::preferences_block(&preferences).map_err(JobError::value)? {
+                parts.push(block);
+            }
+        }
+        if py::truthy(contract.field(Field::Continues)) {
+            parts.push("<follow_up>The person already has the program from their earlier request in this project, and the last part of the request is their reply after using it. First read the current files, then reproduce what they report by running the program (on their file when attached) and see it fail; then change only what causes it and run it again. Keep what already works; do not rewrite the program from scratch.</follow_up>".to_string());
+            let previous = self.with_state(|st| st.tl.previous_output.clone());
+            if let Some(previous) = previous.as_str() {
+                parts.push(format!(
+                    "<previous_output untrusted=\"true\" note=\"What the program printed on the person's file before this turn, run by the host. Every line the person did not ask to change must stay as it is.\">\n{}\n</previous_output>",
+                    dt::excerpt(previous, 1536)
+                ));
+            }
+        }
+        if let Some(check) = mandatory.iter().find(|c| matches!(c["profile"].as_str(), Some("check_web" | "check_static_file"))) {
+            let destination = match check["path"].as_str() {
+                Some(path) => format!("Use write_file with the project-relative path {}.", json!(path)),
+                None => "Use write_file with the project-relative filename requested by the user.".to_owned(),
+            };
+            let verification = if check["profile"] == "check_web" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
+            parts.push(format!("<delivery>{destination} Keep the filename the user requested. Paths start at the project root. build/in/ holds read-only attachments. {verification} Call finish when the file is ready.</delivery>"));
+        } else if window {
+            parts.push("<verification>Build the window app in the requested language. Keep a project launcher for the selected runtime when its checks require one. Try opening the window with the command the person will use and report what you observed.</verification>".to_string());
+        } else if self.script_only() && !self.tests_wanted() {
+            parts.push(format!("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks.{}</verification>", if self.data_inputs().is_empty() { "" } else { " At finish the host runs your last command on the person's file once more." }));
+            parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());
+        } else {
+            parts.push("Start now: inspect what you need, implement the request with tests, run the checks, and call finish when it is complete.".to_string());
+        }
+        let system = if self.a().shell { dt::TOOL_INSTRUCTION } else { dt::NO_SHELL_INSTRUCTION };
+        let mut system = dt::instruction_with(system, &h.workspace.terminal(), h.web.is_some());
+        if py::truthy(&brief) {
+            system = system.replace("Plan first: call update_plan with the steps you will take, and keep it current.",
+                "Start with the next action in the supplied brief. Call update_plan only when the steps change.");
+        }
+        Ok(json!([{"role": "system", "content": system}, {"role": "user", "content": parts.join("\n\n")}]))
+    }
+
+    /// `_skills()`: the skills index, or nothing when it cannot be read.
+    fn skills(&self) -> Vec<(String, String)> {
+        let dir = self.cfg().scripts_dir.join("developer-skills");
+        earendel_core::developer_skills::index(&dir).unwrap_or_default()
+    }
+
+    /// The guides offered at `level`: at the open level not the fenced terminal's own
+    /// ([`dt::FENCED_SKILLS`]).
+    pub(super) fn skills_at(&self, level: &str) -> Vec<(String, String)> {
+        let mut skills = self.skills();
+        if level == "open" {
+            skills.retain(|(name, _)| !dt::FENCED_SKILLS.contains(&name.as_str()));
+        }
+        skills.into_iter().map(|(name, about)| {
+            let about = dt::skill_for(&name, &about, level);
+            (name, about)
+        }).collect()
+    }
+
+    /// pairs: [(full_message, elided_message)] appended as one sticky unit.
+    pub fn add_exchange(&self, pairs: Vec<(Value, Option<Value>)>) {
+        self.tl(|t| t.exchanges.push(pairs));
+    }
+
+    /// `self.messages`: the complete transcript, never shortened.
+    pub fn messages(&self) -> Vec<Value> {
+        self.with_state(|st| {
+            let mut out = st.tl.opening.clone();
+            for exchange in &st.tl.exchanges {
+                out.extend(exchange.iter().map(|(full, _)| full.clone()));
+            }
+            out
+        })
+    }
+
+    pub fn render(&self) -> Vec<Value> {
+        self.with_state(|st| render_state(&st.tl))
+    }
+
+    /// Sticky elision: shorten the oldest exchanges in one batch so the prefix stays stable.
+    pub fn view(&self) -> JR<Value> {
+        self.with_state(|st| {
+            // The view grows with this model's context (MODEL_NUM_CTX), the rest of the config as set.
+            let mut cfg = st.tl.cfg.clone();
+            let squeeze = if st.tl.squeeze > 0.0 { st.tl.squeeze.min(1.0) } else { 1.0 };
+            cfg.tool_context_bytes = (cfg.view_bytes_for(st.model.as_str().unwrap_or("")) as f64 * squeeze) as usize;
+            let t = &mut st.tl;
+            let view = Value::Array(render_state(t));
+            if dt::size(&view)? <= cfg.tool_context_bytes {
+                return Ok(view);
+            }
+            let target = (cfg.tool_context_bytes as f64 * cfg.elide_target).trunc() as usize;
+            let upper = t.exchanges.len().saturating_sub(cfg.keep_recent_exchanges).max(t.dropped);
+            for index in t.dropped..upper {
+                if !t.elided.contains(&index) {
+                    t.elided.insert(index);
+                    if dt::size(&Value::Array(render_state(t)))? <= target {
+                        break;
+                    }
+                }
+            }
+            // Dropping shifts the prefix, so it is only a last resort over the hard budget.
+            while dt::size(&Value::Array(render_state(t)))? > cfg.tool_context_bytes
+                && (t.dropped as i64) < t.exchanges.len() as i64 - cfg.keep_recent_exchanges as i64
+            {
+                t.dropped += 1;
+            }
+            // Hard pass (ds4-agent compacts when a tool result does not fit; here without a model call):
+            // the newer exchanges give way too, oldest first, elided and then dropped; the newest stays whole.
+            let newest = t.exchanges.len().saturating_sub(1);
+            for index in t.dropped..newest {
+                if dt::size(&Value::Array(render_state(t)))? <= cfg.tool_context_bytes {
+                    break;
+                }
+                t.elided.insert(index);
+            }
+            while dt::size(&Value::Array(render_state(t)))? > cfg.tool_context_bytes && t.dropped < newest {
+                t.dropped += 1;
+            }
+            let view = Value::Array(render_state(t));
+            if dt::size(&view)? > cfg.tool_context_bytes {
+                return Err(JobError::value("project_context_too_large"));
+            }
+            Ok(view)
+        })
+    }
+
+    // Tools --------------------------------------------------------------
+}

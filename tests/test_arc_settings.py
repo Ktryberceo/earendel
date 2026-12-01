@@ -74,7 +74,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('chatCards.onOpen = { [weak self] chat in self?.openChat(chat) }', self.window)
         self.assertIn('("/earendel/commands", 0), ("/earendel/connectors", 1)', self.window)
         self.assertIn('earendel_host::command_approval::install();', (ROOT / 'host/crates/host/src/bin/earendel-host.rs').read_text())
-        self.assertIn('crate::command_approval::installed()', (ROOT / 'host/crates/job/src/tool_loop.rs').read_text())
+        self.assertIn('crate::command_approval::installed()', (ROOT / 'host/crates/job/src/tool_loop/commands.rs').read_text())
         self.assertIn('earendel_job::command_approval::installed()', (ROOT / 'host/crates/host/src/chat_commands/sandbox.rs').read_text())
 
 
