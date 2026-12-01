@@ -434,9 +434,6 @@ impl Job {
         self.unread_corrections(&mut acceptance);
         final_["acceptance"] = acceptance;
         self.with_state(|st| {
-            if py::truthy(&st.tl.review_concerns) {
-                final_["review_concerns"] = st.tl.review_concerns.clone();
-            }
             // What Arc says it changed (rc1 row 34: the chat never said what the error was).
             if py::truthy(&st.tl.finish_summary) {
                 final_["finish_summary"] = st.tl.finish_summary.clone();

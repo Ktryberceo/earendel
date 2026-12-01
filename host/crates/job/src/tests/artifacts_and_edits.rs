@@ -332,6 +332,7 @@ fn check_finish_facts(job: Job) {
     let done = done.unwrap_or_else(|| panic!("finish did not deliver: {tool:?}"));
     assert_eq!((done["ok"].clone(), tool.unwrap()["verified"].clone()), (json!(true), json!(false)));
     assert!(reviewer.seen.lock().unwrap().is_empty(), "finish asked the reviewer");
+    assert!(done.get("review_concerns").is_none(), "{done}");
     let acceptance = &done["acceptance"];
     assert_eq!(acceptance["state"], json!("facts"), "{acceptance}");
     let facts = acceptance["facts"].as_array().unwrap();

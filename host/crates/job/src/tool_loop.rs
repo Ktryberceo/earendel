@@ -168,17 +168,10 @@ pub struct ToolState {
     /// that failed that way.
     pub failures_seen: HashMap<(String, String), (String, i64)>,
     pub brief: Value,
-    pub acceptance_spec: Value,
-    pub acceptance_asked: bool,
-    pub acceptance_waived: BTreeSet<String>,
     /// The acceptance contract (developer_checker), Null when absent or invalid.
     pub acceptance_contract: Value,
-    pub contract_asked: bool,
-    /// The contract was asked once more at the checker, after the first ask left none.
-    pub contract_again: bool,
     /// The checker's last verdict (with the source state it ran on), Null before it ran.
     pub checker_verdict: Value,
-    pub checker_blocks: i64,
     /// The end-of-job rule (lavori-veloci 2026-11-24): when the first finish came (monotonic), how
     /// many reworks were asked, and every refusal already given (stage and detail).
     pub first_finish_at: Option<f64>,
@@ -288,10 +281,6 @@ pub struct ToolState {
     pub change_shown: Value,
     pub program_run: Option<Value>,
     pub speeds: Vec<f64>,
-    pub review_blocks: i64,
-    pub review_concerns: Value,
-    /// `_acceptance_blocks`: finishes acceptance by execution refused.
-    pub acceptance_blocks: i64,
     /// The source state of the last observation and what that run left in its working
     /// directory, when it left something (Rust host only).
     pub working_directory_writes: Option<(String, Value)>,

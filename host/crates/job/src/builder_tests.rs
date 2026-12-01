@@ -297,7 +297,6 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
         // The contract the checker would run: the program must print the answer.
         job.with_state(|st| st.tl.acceptance_contract = json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
             {"given": {"args": [], "stdin": "", "keys": "", "files": []}, "sees": "Il programma dice venerdì.", "shows": ["venerdì"]}]}));
-        job.with_state(|st| st.tl.contract_asked = true);
         let _ = crate::bridge::block_on(job.run_tool_loop(&h));
         job.history()
     };
