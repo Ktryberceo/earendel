@@ -261,9 +261,22 @@ reasons! {
     TurnLimit => "turn_limit",
 }
 
+/// Fields follow the reason in the order the caller supplies them.
+pub(crate) fn refusal<const N: usize>(code: &str, fields: [(&str, Value); N]) -> Value {
+    let mut result = serde_json::json!({"ok": false, "reason": code});
+    for (name, value) in fields {
+        result[name] = value;
+    }
+    result
+}
+
 impl Reason {
+    pub(crate) fn with_fields<const N: usize>(self, fields: [(&str, Value); N]) -> Value {
+        refusal(self.as_str(), fields)
+    }
+
     pub(crate) fn without_detail(self) -> Value {
-        serde_json::json!({"ok": false, "reason": self.as_str()})
+        self.with_fields([])
     }
 
     pub(crate) fn with_detail(self, detail: &str) -> Value {
