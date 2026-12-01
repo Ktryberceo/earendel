@@ -345,6 +345,8 @@ mod tests {
             let old = crate::jobs_py::dict(vec![("ok", json!(false)), ("reason", crate::jobs_py::s(reason.as_str())), ("path", json!("a.py"))]);
             let new = crate::jobs_py::dict(vec![("ok", json!(false)), ("reason", reason.value()), ("path", json!("a.py"))]);
             assert_eq!(serde_json::to_string(&old).unwrap(), serde_json::to_string(&new).unwrap(), "{reason:?}");
+            let fields = reason.with_fields([("path", json!("a.py"))]);
+            assert_eq!(fields.to_string(), old.to_string(), "{reason:?}");
         }
         let new = crate::jobs_py::dict(vec![("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", json!("a.py"))]);
         assert_eq!(serde_json::to_string(&new).unwrap(), r#"{"ok":false,"reason":"no_change","path":"a.py"}"#);
