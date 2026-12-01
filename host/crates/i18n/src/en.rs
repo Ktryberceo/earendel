@@ -1726,4 +1726,10 @@ pub static EN: &[(&str, &str)] = &[
     ("Servizi locali nel pacchetto: nessun Docker.", "Local services in the package: no Docker."),
     ("Uso un modello alla volta per contenere la memoria.", "I use one model at a time to keep memory in check."),
     ("La prima preparazione richiede Internet. Il tempo dipende dalla connessione.", "The first setup needs the internet. How long it takes depends on the connection."),
+    ("si sta scaricando, {} %", "downloading, {}%"),
+    ("si sta scaricando", "downloading"),
+    ("il download è in pausa", "the download is paused"),
+    ("il download non è riuscito e riprova da solo", "the download failed and tries again by itself"),
+    ("Il lavoro si è fermato prima della consegna: {} non è ancora su questo Mac ({}). Quando il download è finito, mandami di nuovo la richiesta.",
+     "The work stopped before delivery: {} is not on this Mac yet ({}). When the download has finished, send me the request again."),
 ];

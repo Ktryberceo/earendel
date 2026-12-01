@@ -624,6 +624,11 @@ impl<'e> Rt<'e> {
             }
             let request = py::str_of(&py::dget(&contract, "request")?);
             let mut text = super::failure_with_helpers(reason_text, &result_ref, &rows, &request)?;
+            // A model error while the job's model is still downloading says so, not «try another model».
+            let model = py::str_of(&self.answering_model(turn, body)?);
+            if let Some(missing) = self.engine_downloads(turn)?.and_then(|d| super::model_missing_text(reason_text, &model, &d)) {
+                text = missing;
+            }
             let published = self.publish_incomplete_sources(lp, turn, workspace, record, identity, reason_text, &text)?;
             if published {
                 text = self.incomplete_text(&text)?;

@@ -1089,6 +1089,24 @@ pub fn job_stand_in(model: &str, downloads: &Value) -> Option<(String, String, S
     Some((name.to_string(), sentence, delivered))
 }
 
+/// A job that stopped on a model error while its model is not on this Mac yet (its file missing or
+/// still downloading in the embedded engine, `downloads`): the real cause and what to do, never «try
+/// another model» (first start 2026-12-01, before the stand-in ran such jobs). `None` when the model
+/// is there, or the engine does not list it.
+pub fn model_missing_text(reason: &str, model: &str, downloads: &Value) -> Option<String> {
+    let model_error = matches!(reason, "local_model_failed" | "local_model_unreachable" | "local_model_incomplete" | "local_model_truncated" | "local_model_invalid" | "model_output_too_large");
+    let row = downloads.get("models")?.as_array()?.iter().find(|m| m["name"] == model && m["usable"] != json!(true))?;
+    let label = row["label"].as_str().filter(|_| model_error)?;
+    let state = match (row["state"].as_str(), row["percent"].as_f64()) {
+        (Some("downloading"), Some(p)) => trf!("si sta scaricando, {} %", p.floor() as i64),
+        (Some("downloading"), None) => tr("si sta scaricando").to_string(),
+        (Some("paused"), _) => tr("il download è in pausa").to_string(),
+        (Some("failed"), _) => tr("il download non è riuscito e riprova da solo").to_string(),
+        _ => tr("è in coda per il download").to_string(),
+    };
+    Some(trf!("Il lavoro si è fermato prima della consegna: {} non è ancora su questo Mac ({}). Quando il download è finito, mandami di nuovo la richiesta.", label, state))
+}
+
 /// The media type of a picture, video or sound a job's program may make, by its extension.
 pub fn media_type(name: &str) -> Option<&'static str> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;

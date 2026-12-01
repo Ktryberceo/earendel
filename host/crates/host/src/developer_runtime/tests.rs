@@ -923,6 +923,22 @@ fn a_project_job_sent_while_its_model_downloads_runs_on_the_stand_in_and_says_so
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// Coordinator, 2026-12-01: the failed job said «Try again; if it happens again, try another model
+/// for this chat» when its model was not downloaded yet. The real cause, in both languages.
+#[test]
+fn a_model_error_while_the_model_downloads_names_the_download() {
+    let rows = |state: &str, usable: bool| json!({"models": [{"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "usable": usable, "state": state, "percent": 12.9}]});
+    let heavy = "qwen3.6:35b-coding";
+    let en = earendel_i18n::in_language(true, || super::model_missing_text("local_model_invalid", heavy, &rows("downloading", false))).unwrap();
+    assert_eq!(en, "The work stopped before delivery: Arc Heavy is not on this Mac yet (downloading, 12%). When the download has finished, send me the request again.");
+    let it = earendel_i18n::in_language(false, || super::model_missing_text("local_model_failed", heavy, &rows("queued", false))).unwrap();
+    assert!(it.contains("Arc Heavy non è ancora su questo Mac (è in coda per il download)") && !it.contains("altro modello"), "{it}");
+    assert_eq!(super::model_missing_text("local_model_invalid", heavy, &rows("loaded", true)), None, "on disk: the engine error stands");
+    assert_eq!(super::model_missing_text("developer_deadline", heavy, &rows("queued", false)), None, "not a model error");
+    let before = earendel_i18n::in_language(true, || super::failure_text("local_model_invalid", &json!({}), &[]).unwrap());
+    assert!(before.contains("another model"), "the generic text, kept for a model on disk: {before}");
+}
+
 /// The delivery's helpers line for a runner result (live measurement of 2026-10-30):
 /// `EARENDEL_HELPERS_IN=<file with {"request", "result"}> cargo test -p earendel-host --lib
 /// developer_runtime::tests::helpers_line_of_a_run -- --ignored --nocapture`.
