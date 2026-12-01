@@ -1067,7 +1067,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         fileWebView?.load(URLRequest(url: URL(string: "about:blank")!))
         filePanel?.isHidden = true
         chatBesideFile?.isActive = false
-        chatAtEdge?.isActive = true
+        // The layout puts the chat's edge back where the side panel's state says (the panel's edge or
+        // the window's): activating the panel's edge with the panel closed held the chat on both.
+        workspaceLayout?.refit()
     }
 
     private func discardFilePreview() {
@@ -1080,7 +1082,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         fileWebView?.uiDelegate = nil
         filePanel?.isHidden = true
         chatBesideFile?.isActive = false
-        chatAtEdge?.isActive = true
+        // The layout puts the chat's edge back where the side panel's state says (the panel's edge or
+        // the window's): activating the panel's edge with the panel closed held the chat on both.
+        workspaceLayout?.refit()
         filePanel?.removeFromSuperview()
         fileWebView = nil
         filePanel = nil

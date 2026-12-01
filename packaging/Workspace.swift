@@ -336,14 +336,17 @@ struct SessionTabs: Equatable {
 
 /// The widths of the sessions column and of the project panel, as the person dragged them, saved
 /// across launches. `fit` gives the widths that leave the chat at least `chatMin`: the panel gives
-/// way first, then the sidebar, neither below its minimum.
+/// way first, then the sidebar, neither below its minimum; when even that does not fit, the panel
+/// keeps its minimum over the chat (`covered`).
 struct PaneWidths {
     static let sidebarKey = "EarendelSidebarWidth"
     static let panelKey = "EarendelPanelWidth"
     static let sidebarRange: ClosedRange<Double> = 200...420
-    static let panelRange: ClosedRange<Double> = 240...760
+    /// The panel's least width: its tab bar with three sections readable (3 × 64 pt tabs, «+»,
+    /// clear, expand and hide) and a card's text on lines of words (live 2026-12-01: 67 pt).
+    static let panelRange: ClosedRange<Double> = 320...760
     static let sidebarDefault: Double = 260
-    static let panelDefault: Double = 280
+    static let panelDefault: Double = 320
     static let chatMin: Double = 380
 
     var defaults: UserDefaults = .standard
@@ -362,11 +365,9 @@ struct PaneWidths {
     }
 
     /// The shown widths in a window `window` wide; nil for a column that is closed (width 0).
-    /// When even the narrowest sidebar, panel and chat do not fit, the panel steps aside (0) until
-    /// the window is wide enough again; the person's choice to keep it open stays saved.
+    /// An open panel is never narrower than its minimum: when even the narrowest sidebar, panel and
+    /// chat do not fit, the panel covers the chat's right side (`covered`) instead of collapsing.
     static func fit(sidebar: Double?, panel: Double?, window: Double) -> (sidebar: Double, panel: Double) {
-        let narrowest = (sidebar == nil ? 0 : sidebarRange.lowerBound) + panelRange.lowerBound + chatMin
-        let panel = narrowest > window ? nil : panel
         var s = sidebar.map { clamp($0, sidebarRange) } ?? 0
         var p = panel.map { clamp($0, panelRange) } ?? 0
         var over = s + p + chatMin - window
@@ -379,6 +380,14 @@ struct PaneWidths {
             s -= min(over, s - sidebarRange.lowerBound)
         }
         return (s, p)
+    }
+
+    /// How much of the chat's minimum width the panel covers in a window `window` wide (0 when
+    /// everything fits): the chat keeps `chatMin` and runs under the panel.
+    static func covered(sidebar: Double?, panel: Double?, window: Double) -> Double {
+        guard panel != nil else { return 0 }
+        let fit = fit(sidebar: sidebar, panel: panel, window: window)
+        return max(0, fit.sidebar + fit.panel + chatMin - window)
     }
 
     /// A drag of the sidebar's edge to `proposed`: within its range and leaving the chat its minimum.

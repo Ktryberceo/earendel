@@ -360,7 +360,7 @@ extension WindowChromeCheck {
         let edge = inWindow(layout.sidebarEdge)
         expect(abs(edge.midX - inWindow(sidebar).maxX) < 0.5 && edge.width == 8 && !layout.sidebarEdge.isHidden, "the sidebar edge sits on its border: \(edge)")
         expect(abs(inWindow(layout.panelEdge).midX - inWindow(right).minX) < 0.5, "the panel edge sits on its border")
-        expect(inWindow(right).width == 280 && !right.isHidden, "the panel opens at its default width: \(inWindow(right))")
+        expect(inWindow(right).width == 320 && !right.isHidden, "the panel opens at its default width: \(inWindow(right))")
         layout.sidebarEdge.onDrag?(310)
         root.layoutSubtreeIfNeeded()
         expect(inWindow(sidebar).width == 310 && inWindow(chat).minX == 310, "the sidebar follows the drag: \(inWindow(sidebar))")
@@ -378,7 +378,7 @@ extension WindowChromeCheck {
         layout.panelEdge.onReset?()
         layout.sidebarEdge.onReset?()
         root.layoutSubtreeIfNeeded()
-        expect(inWindow(sidebar).width == 260 && inWindow(right).width == 280, "a double click goes back to the defaults")
+        expect(inWindow(sidebar).width == 260 && inWindow(right).width == 320, "a double click goes back to the defaults")
         // A narrow window: the panel gives way first, then the sidebar; the saved widths stay.
         saved.sidebar = 400
         saved.panel = 600
@@ -387,7 +387,7 @@ extension WindowChromeCheck {
         window.setFrame(frame, display: false)
         layout.refit()
         root.layoutSubtreeIfNeeded()
-        expect(inWindow(right).width == 240 && inWindow(sidebar).width == 280 && inWindow(chat).width == 380,
+        expect(inWindow(right).width == 320 && inWindow(sidebar).width == 200 && inWindow(chat).width == 380,
                "narrow: \(inWindow(sidebar).width) | \(inWindow(chat).width) | \(inWindow(right).width)")
         expect(PaneWidths(defaults: defaults).sidebar == 400, "fitting does not overwrite the person's width")
         frame.size.width = 1100

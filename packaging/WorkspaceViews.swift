@@ -1480,6 +1480,10 @@ final class WorkspaceLayout {
     /// The sidebar's own width (it slides out of the strip instead of squeezing).
     let sidebarInner: NSLayoutConstraint
     let rightWidth: NSLayoutConstraint
+    /// The open panel is never narrower than its minimum, whatever its content hugs or the chat's
+    /// content asks (above every content priority, below required): live 2026-12-01 a separator's
+    /// hug held it at 67 pt. When the window cannot fit it, it covers the chat (chatAtEdge's constant).
+    let panelFloor: NSLayoutConstraint
     /// sidebar.left in the title bar, beside the traffic lights (alignToggle places it).
     let toggle: SidebarToggleButton
     let toggleLeading: NSLayoutConstraint
@@ -1521,6 +1525,8 @@ final class WorkspaceLayout {
         self.sidebarWidth = sidebarWidth
         self.sidebarInner = sidebarInner
         self.rightWidth = rightWidth
+        panelFloor = panel.widthAnchor.constraint(greaterThanOrEqualToConstant: CGFloat(PaneWidths.panelRange.lowerBound))
+        panelFloor.priority = .init(999)
         self.toggle = toggle
         self.toggleLeading = toggleLeading
         self.widths = widths
@@ -1571,6 +1577,13 @@ final class WorkspaceLayout {
         return (CGFloat(fit.sidebar), CGFloat(fit.panel))
     }
 
+    /// How far the chat runs under the open panel in this window (PaneWidths.covered).
+    private func covered() -> Double {
+        let window = Double(root?.bounds.width ?? 0)
+        guard window > 0, panelShown else { return 0 }
+        return PaneWidths.covered(sidebar: sidebarShown ? widths.sidebar : nil, panel: widths.panel, window: window)
+    }
+
     /// The height between the title bar and the status bar, where chat and terminal share.
     private var contentHeight: Double {
         guard let root else { return 0 }
@@ -1604,6 +1617,9 @@ final class WorkspaceLayout {
         let expanded = panelShown && panelExpanded && (root?.bounds.width ?? 0) > 0
         let whole = max(fit.panel, (root?.bounds.width ?? 0) - (sidebarShown ? fit.sidebar : 0))
         rightWidth.constant = panelShown ? (expanded ? whole : fit.panel) : 0
+        panelFloor.isActive = panelShown
+        // Too narrow for the chat's minimum beside the panel: the chat runs under the panel.
+        chatAtEdge.constant = panelShown && !expanded ? CGFloat(covered()) : 0
         // Only on a change: the presentation hides the chat too, and a resize must not show it.
         if expanded != hidingChat {
             hidingChat = expanded
@@ -1628,7 +1644,7 @@ final class WorkspaceLayout {
         sidebarEdge.isHidden = !shown
         // The panel shares the window with the sidebar: it gives back what the sidebar takes, so
         // reopening the sidebar never asks the window for more (final22).
-        if panelShown { rightWidth.constant = fit.panel }
+        if panelShown { rightWidth.constant = fit.panel; chatAtEdge.constant = panelExpanded ? 0 : CGFloat(covered()) }
         guard animated, sidebar.window != nil, sidebarWidth.constant != width else {
             sidebarWidth.constant = width
             sidebar.isHidden = !shown
