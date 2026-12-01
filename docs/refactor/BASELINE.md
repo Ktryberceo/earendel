@@ -393,3 +393,30 @@ Swift, and Python in developer tools and the test harness is inventoried separat
 The combined workspace check, affected benchmark subset and live before/after
 delivery comparison belong to the integration session. No bench outcome is
 inferred from the deterministic job tests.
+
+### Follow-up after private integration
+
+The frozen integration received 816 passing Rust tests across the job library,
+developer runtime, task loop, cloud gate, two simulated cloud engine cases and
+the core contract. The job and runtime suites retain respectively two and one
+previously ignored tests. The candidate uses the workspace gate and live series
+owned by the central session.
+
+The separate follow-up is based on `aad2d3972`. [R1 coverage](R1-COVERAGE.md)
+maps 94 stable codes to ordered JSON, eleven to stateful or dynamic outcomes
+and one to a defensive fallback without a normal producer. On `b80ce6b3f`,
+31 strengthened entry point and state-transition tests passed after correcting
+one mistaken fixture. Both revisions had emitted the same network-specific
+`command_denied` response.
+
+R5 measurements below count cumulative allocated bytes in isolated routines.
+They do not measure app RSS or end-to-end inference time.
+
+| Input | Before | After | Output comparison |
+| --- | ---: | ---: | --- |
+| Select six bytes beside four 256 KiB attachments | 1,051,378 | 6 | Same selected bytes; 30 legacy/native shapes also exercised |
+| Encode 1,000 chat messages | 5,774,537 | 4,234,392 | 1,051,927 identical wire bytes; 220 cases covered tagged and malformed input |
+| Build full and shortened assistant history for a 1 MiB write | 5,279,677 | 3,155,110 | 1,061,283 identical wire bytes; 72 combinations including malformed calls |
+| Read a named boolean on a runtime object 10,000 times | 40,000 | 0 | 220 native/dynamic access comparisons |
+
+[Runtime value contracts and remaining boundaries](host-runtime-values.md).
