@@ -610,39 +610,35 @@ pub fn is_rea(contract: &Value) -> bool {
 /// `support_receipt(value)`: persist host tool identities only, never model instructions or
 /// caller roots.
 pub fn support_receipt(value: &Value) -> Value {
-    if !py::is_dict(value)
-        || py::dget(value, "path").map(|p| p != json!("earendel_macos.rs")).unwrap_or(true)
-        || ["source_sha256", "workspace_sha256"].iter().any(|k| !py::hex64(&py::dget(value, k).unwrap_or(Value::Null)))
-    {
+    let Some(dict) = py::DictRef::from_value(value) else { return Value::Null };
+    let field = |key| dict.get(key).unwrap_or(&Value::Null);
+    let path = field("path");
+    let source = field("source_sha256");
+    let workspace = field("workspace_sha256");
+    if path != "earendel_macos.rs" || !py::hex64(source) || !py::hex64(workspace) {
         return Value::Null;
     }
-    let mut out = Map::new();
-    for key in ["path", "source_sha256", "workspace_sha256"] {
-        out.insert(key.into(), py::dget(value, key).unwrap_or(Value::Null));
-    }
-    Value::Object(out)
+    json!({"path": path, "source_sha256": source, "workspace_sha256": workspace})
 }
 
 /// `review_receipt(job)` over `getattr(job, 'review_report', None)`: current job evidence only;
 /// never inherited from a caller/ancestor receipt.
 pub fn review_receipt_of(value: &Value) -> Value {
     const HASHES: [&str; 4] = ["review_fingerprint", "source_fingerprint", "request_sha256", "summary_sha256"];
-    let g = |k: &str| py::dget(value, k).unwrap_or(Value::Null);
-    let model = g("model");
-    if !py::is_dict(value)
-        || g("state") != json!("model_review_completed")
-        || !g("finish").is_boolean()
-        || HASHES.iter().any(|k| !py::hex64(&g(k)))
-        || g("acceptance_verified") != json!(false)
-        || g("execution_observed") != json!(false)
-        || !model.is_string()
-        || model.as_str().is_some_and(|m| m.chars().count() > 128)
+    let Some(dict) = py::DictRef::from_value(value) else { return Value::Null };
+    let field = |key| dict.get(key).unwrap_or(&Value::Null);
+    if field("state") != "model_review_completed"
+        || !field("finish").is_boolean()
+        || HASHES.iter().any(|key| !py::hex64(field(key)))
+        || field("acceptance_verified").as_bool() != Some(false)
+        || field("execution_observed").as_bool() != Some(false)
+        || field("model").as_str().is_none_or(|model| model.chars().count() > 128)
     {
         return Value::Null;
     }
     let mut out = Map::new();
     for key in ["state", "finish", "model"].into_iter().chain(HASHES).chain(["acceptance_verified", "execution_observed"]) {
-        out.insert(key.into(), g(key));
+        out.insert(key.into(), field(key).clone());
     }
     Value::Object(out)
 }

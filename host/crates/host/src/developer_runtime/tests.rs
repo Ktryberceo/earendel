@@ -248,6 +248,27 @@ fn review_receipt_requires_the_current_completed_review() {
 }
 
 #[test]
+fn legacy_tagged_receipts_keep_the_first_matching_key_and_the_wire_order() {
+    fn tagged(value: &Value) -> Value {
+        let pairs = value.as_object().unwrap().iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>();
+        json!({"\u{0}py": "dict", "items": pairs})
+    }
+    let plain = support();
+    let mut wrapped = tagged(&plain);
+    let pairs = wrapped["items"].as_array_mut().unwrap();
+    pairs.insert(0, json!([1, "ignored"]));
+    pairs.push(json!(["path", "ignored-later-path"]));
+    assert_eq!(support_receipt(&wrapped).to_string(), plain.to_string());
+
+    let review = json!({"state": "model_review_completed", "finish": false, "model": "è".repeat(128),
+                        "review_fingerprint": "a".repeat(64), "source_fingerprint": "b".repeat(64),
+                        "request_sha256": "c".repeat(64), "summary_sha256": "d".repeat(64),
+                        "acceptance_verified": false, "execution_observed": false});
+    assert_eq!(review_receipt_of(&tagged(&review)).to_string(), review.to_string());
+    assert_eq!(review_receipt_of(&json!({"\u{0}py": "tuple", "state": "model_review_completed"})), Value::Null);
+}
+
+#[test]
 fn continuation_openers_continue_and_creations_start_new_work() {
     for text in ["ok vai", "Sì, procedi", "per favore continua", "Modifica il progetto Rust aggiungendo controlli.", "ok vai e poi metti l eseguibile su desktop"] {
         assert!(project_continuation(&json!(text)), "{text}");
