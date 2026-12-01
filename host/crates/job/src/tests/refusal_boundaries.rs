@@ -128,3 +128,36 @@ fn r1_boundaries_the_image_size_limit_runs_before_the_vision_gate() {
     ws.outputs.lock().unwrap().get_mut(path).unwrap().pop();
     assert_eq!(view()["reason"], "vision_unavailable");
 }
+
+#[test]
+fn r1_boundaries_clarification_and_empty_turn_limit_are_job_results() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let brief = json!({"goal":"Read a file","requirements":["Read the file"],"interfaces":[],"constraints":[],
+        "acceptance":[],"open_questions":[{"question":"Which file?","changes_result":true,"default":""}]});
+    let briefer = Fixed { value: py::tuple(vec![brief.clone(), json!([])]) };
+    let actor = Script::new(vec![turn(vec![call("list_files", json!({}))])]);
+    let mut h = host(&ws, &cancel, Some(&actor), None, None);
+    h.briefer = Some(&briefer);
+    for clarified in [false, true] {
+        let mut terms = contract("python");
+        terms["clarified"] = json!(clarified);
+        let job = tool_job(terms);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let early = block(job.make_brief(&h)).unwrap();
+        if clarified {
+            assert!(early.is_none());
+            let stopped = block(job.run_tool_loop(&h)).unwrap();
+            assert_eq!(stopped["reason"], "turn_limit");
+            assert_eq!(stopped["ok"], false);
+            assert!(stopped.get("payload").is_none());
+        } else {
+            let stopped = early.unwrap();
+            assert_eq!(stopped["reason"], "needs_clarification");
+            assert_eq!(stopped["ok"], false);
+            assert_eq!(stopped["brief"], brief);
+            assert!(actor.seen.lock().unwrap().is_empty());
+        }
+    }
+}
