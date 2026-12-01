@@ -3741,7 +3741,20 @@ fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Re
     }
     eprintln!("[earendel-engine] downloading {} ({:.2} GB) in the background", p.title(), need);
     let sizes: HashMap<String, u64> = p.files.iter().map(|f| (f.name.clone(), f.size)).collect();
+    // Stopped by a pause, or once the person no longer wants it (the level turned back to open): what
+    // arrived stays, nothing more is fetched.
+    let halt = AtomicBool::new(false);
+    let mut asked = Instant::now();
     let mut result = p.fetch(support, &mut |file, done| {
+        if stop.load(Ordering::SeqCst) {
+            halt.store(true, Ordering::SeqCst);
+        }
+        if asked.elapsed() >= Duration::from_secs(1) {
+            asked = Instant::now();
+            if !p.wanted(support) {
+                halt.store(true, Ordering::SeqCst);
+            }
+        }
         if !(stop.load(Ordering::SeqCst) && d.paused()) {
             d.on_event(&p.id, &json!({"digest": file, "total": sizes.get(file).copied().unwrap_or(done), "completed": done}));
             let percent = d.get(&p.id).and_then(|g| g.percent()).unwrap_or(0.0);
@@ -3750,7 +3763,7 @@ fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Re
                 tell("downloading", percent);
             }
         }
-    }, stop);
+    }, &halt);
     if result.is_ok() {
         result = crate::mirror::finished(support, p);
     }
@@ -3956,7 +3969,8 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
         }
     }
     let pieces: Vec<&crate::pieces::Piece> = inner.cfg.background.iter().filter_map(|n| inner.cfg.pieces.iter().find(|p| &p.id == n)).collect();
-    let order: Vec<String> = inner.cfg.background.iter().filter(|n| entries.iter().any(|e| &e.name == *n) || pieces.iter().any(|p| &p.id == *n)).cloned().collect();
+    let listed: Vec<String> = inner.cfg.background.iter().filter(|n| entries.iter().any(|e| &e.name == *n) || pieces.iter().any(|p| &p.id == *n)).cloned().collect();
+    let support = &inner.cfg.pieces_support;
     // When each model last failed: it waits `retry_after` while the ones after it go on (a disk too
     // small for Heavy no longer keeps the documents model and Medium from downloading).
     let mut failed: HashMap<String, Instant> = HashMap::new();
@@ -3966,10 +3980,18 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
         }
         let missing = |n: &str| match entries.iter().find(|e| e.name == n) {
             Some(e) => inner.cfg.store.resolve(e).is_err(),
-            None => pieces.iter().find(|p| p.id == n).is_some_and(|p| p.missing(&inner.cfg.pieces_support)),
+            None => pieces.iter().find(|p| p.id == n).is_some_and(|p| p.missing(support)),
         };
+        // A piece only while the person wants it (a fenced terminal level, the voice chosen): asked
+        // again on every round, so turning it on in Settings starts it and turning it off stops it.
+        let order: Vec<String> = listed.iter().filter(|n| pieces.iter().find(|p| &p.id == *n).is_none_or(|p| p.wanted(support))).cloned().collect();
         if !order.iter().any(|n| missing(n)) {
-            return;
+            // A piece nobody wants yet may be wanted later: the thread waits for it.
+            if !listed.iter().any(|n| missing(n)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
         }
         if inner.cfg.downloads.paused() {
             std::thread::sleep(Duration::from_millis(200));
@@ -4300,6 +4322,11 @@ fn downloads_status(inner: &Inner) -> Response {
     // The pieces the first chat does not need, beside the levels (the bar and its list show them).
     for p in &inner.cfg.pieces {
         let usable = !p.missing(&inner.cfg.pieces_support);
+        // Nothing is shown of a piece the person does not want (the package copy at the open level,
+        // the voice not chosen) and that is not on this Mac.
+        if !usable && !p.wanted(&inner.cfg.pieces_support) {
+            continue;
+        }
         let mut row = match (usable, inner.cfg.downloads.get(&p.id)) {
             (true, prog) => {
                 let mut v = json!({"name": p.id, "label": p.title(), "role": p.role(), "state": "downloaded", "done_bytes": p.total(), "total_bytes": p.total(),

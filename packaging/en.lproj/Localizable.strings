@@ -827,6 +827,7 @@
 "Nei lavori Arc potrà usare la rete e leggere, cambiare o cancellare tutto quello che può il tuo account su questo Mac, non solo la cartella del progetto. «Rivedi o annulla» copre solo la cartella del progetto." = "In its work Arc will be able to use the network and read, change or delete everything your account can on this Mac, not only the project folder. «Review or undo» covers the project folder only.";
 "Apri il terminale" = "Open the terminal";
 "Vale dal prossimo lavoro." = "It applies from the next job.";
+"Vale dal prossimo lavoro. Ora scarico la copia dei pacchetti che usa il terminale protetto quando il Mac è senza rete: librerie Python, Node e Rust, circa 0,25 GB (1,2 GB sul disco)." = "It applies from the next job. Earendel now downloads the package copy the protected terminal uses when the Mac has no network: Python, Node and Rust libraries, about 0.25 GB (1.2 GB on disk).";
 "Approvazione dei comandi" = "Command approval";
 "Quando Arc chiede il tuo sì prima di eseguire un comando. Rischiosi: cancella, sposta o sovrascrive file." = "When Arc asks for your yes before running a command. Risky: deletes, moves or overwrites files.";
 "Comandi sempre permessi" = "Always-allowed commands";
@@ -862,6 +863,9 @@
 "Libera adesso " = "Free now ";
 "Disco libero " = "Free disk ";
 " macOS ne usa " = " macOS uses ";
+" su " = " of ";
+"aperta" = "expanded";
+"chiusa" = "collapsed";
 "Swap quasi pieno:" = "Swap almost full:";
 " Il Mac rallenta; chiudi qualche app o un modello." = " The Mac slows down; close some apps or a model.";
 "Memoria unificata" = "Unified memory";

@@ -494,7 +494,10 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         let save = { [weak self] in
             guard let self else { return }
             self.hostChanged(self.terminalLevel)
-            if ArcHostSettings(url: self.hostURL).terminalLevel == chosen && chosen != saved { row?.say(L("Vale dal prossimo lavoro.")) }
+            // A fenced level turned on from open: its package copy downloads now, and the line says so.
+            if ArcHostSettings(url: self.hostURL).terminalLevel == chosen && chosen != saved {
+                row?.say(saved == "open" ? ArcHostSettings.packagesLine : L("Vale dal prossimo lavoro."))
+            }
         }
         guard chosen == "open", saved != "open" else { return save() }
         terminalLevel.selectItem(at: ArcHostSettings.terminalLevels.firstIndex { $0.id == saved } ?? 0)
@@ -647,6 +650,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         defaults.set(VoiceSettings.languages[max(0, voiceLanguage.indexOfSelectedItem)].id, forKey: VoiceSettings.languageKey)
         defaults.set(VoiceSettings.durations[max(0, voiceMax.indexOfSelectedItem)], forKey: VoiceSettings.maxSecondsKey)
         defaults.set(readAloud.state == .on, forKey: VoiceSettings.readAloudKey)
+        // Reading aloud turned on is choosing the voice: its models download now.
+        if readAloud.state == .on { ArcHostSettings.chooseVoice(true, url: hostURL) }
         let voice = VoiceSettings.voices[max(0, voiceName.indexOfSelectedItem)].id
         // Only the voice menu picks a voice: another control leaves the language's default in place.
         let fromMenu = (sender as AnyObject?) === voiceName

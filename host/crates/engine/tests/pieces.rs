@@ -239,6 +239,9 @@ fn the_engine_downloads_a_piece_in_the_background_and_lists_it_with_the_levels()
     cfg.background = vec!["voice-stt".into()];
     cfg.pieces = vec![stt.clone()];
     cfg.pieces_support = support.clone();
+    // The person chose the voice (the introduction, Settings › Voice).
+    std::fs::create_dir_all(&support).unwrap();
+    std::fs::write(support.join("arc-settings.json"), r#"{"voice": true}"#).unwrap();
     let facade = Facade::start(cfg).unwrap();
     let row = || -> serde_json::Value {
         let body = earendel_engine::http::call(facade.port(), "GET", "/earendel/downloads", None, Some(std::time::Duration::from_secs(5))).unwrap().read_all().unwrap();
@@ -254,6 +257,92 @@ fn the_engine_downloads_a_piece_in_the_background_and_lists_it_with_the_levels()
     assert_eq!(r["label"], "Voce: dettatura (Whisper large-v3-turbo)", "{r}");
     assert_eq!(r["total_bytes"], stt.total(), "{r}");
     assert_eq!(stt.located(&support), Some(support.join("pieces/voice-stt")));
+}
+
+/// The background's order on a 64 GB Mac (first start, 2026-12-01: Light, then the package copy, then
+/// the voice, and only then the working model): Light, the working model at once, the pieces after it.
+#[test]
+fn the_working_model_comes_right_after_light_and_the_pieces_after_it() {
+    let models: Vec<String> = ["qwen3.5:9b", "qwen3.6:35b-coding", "qwen3-embedding:4b", "qwen3-vl:8b"].map(String::from).to_vec();
+    let pieces: Vec<String> = ["packages-python", "packages-npm", "packages-cargo", "voice-stt", "voice-tts"].map(String::from).to_vec();
+    let order = earendel_engine::downloads::background_order(&models, Some("qwen3.6:35b-coding"), &pieces);
+    assert_eq!(&order[..2], &["qwen3.5:9b", "qwen3.6:35b-coding"], "{order:?}");
+    assert_eq!(&order[2..7], &pieces[..], "{order:?}");
+    assert_eq!(&order[7..], &["qwen3-embedding:4b", "qwen3-vl:8b"], "{order:?}");
+    // A small Mac whose working model is Light: the pieces after Light.
+    let small: Vec<String> = ["qwen3.5:9b", "qwen3-embedding:4b"].map(String::from).to_vec();
+    assert_eq!(earendel_engine::downloads::background_order(&small, Some("qwen3.5:9b"), &pieces[3..]), ["qwen3.5:9b", "voice-stt", "voice-tts", "qwen3-embedding:4b"]);
+}
+
+/// The package copy is the fenced terminal levels' (Protected, Ask), the voice the person's choice: on
+/// a fresh support folder at the open level with no voice chosen neither is fetched nor listed; turning
+/// Protected on in arc-settings.json fetches the packages at once (the voice still not); choosing the
+/// voice fetches it; turning the level back to open keeps what arrived (first start, 2026-12-01: 1.1 GB
+/// of packages and 2.1 GB of voice came down before the working model).
+#[test]
+fn the_package_copy_follows_the_terminal_level_and_the_voice_the_person_s_choice() {
+    use earendel_engine::catalog::Catalog;
+    use earendel_engine::facade::{Facade, FacadeConfig};
+    use earendel_engine::store::Store;
+    let (_, seen, stt, tts, _) = world();
+    let mut packages = tts.clone();
+    packages.id = "packages-python".into();
+    let dir = scratch("levels");
+    let support = dir.join("support");
+    std::fs::create_dir_all(&support).unwrap();
+    let router = TcpListener::bind("127.0.0.1:0").unwrap();
+    let router_port = router.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in router.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let body = br#"{"data": []}"#;
+            let mut out = stream;
+            let _ = write!(out, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = out.write_all(body);
+        }
+    });
+    let mut cfg = FacadeConfig::new(Catalog::new(vec![]), Store::new(dir.join("own"), None), router_port);
+    cfg.listen_port = 0;
+    cfg.registry = "http://127.0.0.1:1".into();
+    cfg.background = earendel_engine::downloads::background_order(&[], None, &["packages-python".to_string(), "voice-stt".to_string()]);
+    cfg.pieces = vec![packages.clone(), stt.clone()];
+    cfg.pieces_support = support.clone();
+    let facade = Facade::start(cfg).unwrap();
+    let rows = || -> Vec<serde_json::Value> {
+        let body = earendel_engine::http::call(facade.port(), "GET", "/earendel/downloads", None, Some(std::time::Duration::from_secs(5))).unwrap().read_all().unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        v["models"].as_array().unwrap().clone()
+    };
+    let row = |id: &str| rows().into_iter().find(|m| m["name"] == id);
+    let wait_usable = |id: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !row(id).is_some_and(|r| r["usable"] == true) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        row(id).is_some_and(|r| r["usable"] == true)
+    };
+    // Open level, voice not chosen: nothing asked of the network, nothing listed, no status written.
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert!(seen.lock().unwrap().is_empty(), "nothing fetched at the open level: {:?}", seen.lock().unwrap());
+    assert!(row("packages-python").is_none() && row("voice-stt").is_none(), "{:?}", rows());
+    assert!(!support.join("offline-packages").exists(), "no package status at the open level");
+    // Protected turned on in Settings › Security: the packages come now, the voice not.
+    std::fs::write(support.join("arc-settings.json"), r#"{"terminal_level": "protected"}"#).unwrap();
+    assert!(wait_usable("packages-python"), "{:?}", rows());
+    assert!(row("voice-stt").is_none(), "the voice was not chosen: {:?}", rows());
+    assert_eq!(earendel_engine::mirror::status(&support)["python"]["state"], "ready");
+    // The voice chosen: it comes too.
+    std::fs::write(support.join("arc-settings.json"), r#"{"terminal_level": "ask", "voice": true}"#).unwrap();
+    assert!(wait_usable("voice-stt"), "{:?}", rows());
+    // Back to open: what arrived stays in place.
+    std::fs::write(support.join("arc-settings.json"), r#"{}"#).unwrap();
+    assert!(packages.located(&support).is_some() && stt.located(&support).is_some());
 }
 
 /// What scripts/bundle-voice.sh writes (tests/fixtures/voice-pieces.json, its voice.json block run on

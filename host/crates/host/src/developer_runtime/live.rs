@@ -988,7 +988,13 @@ impl LiveView {
             state.english = Some(english);
         }
         let line = state.in_own_language(|| rt.live_line(&turn, monotonic()))?;
-        state.render(&line)
+        let shown = state.render(&line)?;
+        // The job's model still downloading: the stand-in working says so first, the whole time.
+        Ok(match rt.get(&turn, "developer_stand_in_note")?.as_str().filter(|n| !n.is_empty()) {
+            Some(note) if shown.is_empty() => format!("_{note}_"),
+            Some(note) => format!("_{note}_\n\n{shown}"),
+            None => shown,
+        })
     }
 
     /// `blocks()`.

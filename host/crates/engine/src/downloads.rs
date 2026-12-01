@@ -210,6 +210,17 @@ pub fn app_running(name: &str) -> bool {
     earendel_host::app_watch::app_running(name)
 }
 
+/// The background's order: the models of `models` (plan::download_order: Light, the working model,
+/// then the rest) with `pieces` right after the `working` model, never before it (first start
+/// 2026-12-01: the package copy and the voice came between Light and the working model). Which
+/// pieces are fetched is the person's choice ([`crate::pieces::Piece::wanted`]), asked as it goes.
+pub fn background_order(models: &[String], working: Option<&str>, pieces: &[String]) -> Vec<String> {
+    let at = working.and_then(|w| models.iter().position(|m| m == w)).map_or(models.len().min(1), |i| i + 1);
+    let mut out = models.to_vec();
+    out.splice(at..at, pieces.iter().cloned());
+    out
+}
+
 /// The next model of `order` to download: the first `missing` one that has not failed in the last
 /// `retry_after` (`failed`: when each last failed). A failed model never holds the ones after it.
 pub fn next_to_download<'a>(order: &'a [String], missing: impl Fn(&str) -> bool, failed: &HashMap<String, Instant>, now: Instant, retry_after: Duration) -> Option<&'a str> {

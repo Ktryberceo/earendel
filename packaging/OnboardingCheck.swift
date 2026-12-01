@@ -205,6 +205,16 @@ enum OnboardingCheck {
         expect(FileManager.default.fileExists(atPath: earlier.path), "and the launch keeps it beside the data too")
         expect(OnboardingStore(defaults: fresh("data-new"), marker: folder.appendingPathComponent("new/onboarding-seen")).showAtLaunch(),
                "a new person: shown at launch")
+        // First start 2026-12-01: the voice's models came down although the voice was «Non scelta». Only
+        // a yes reaches the engine's downloads (arc-settings.json `voice`, beside the marker).
+        let host = folder.appendingPathComponent("arc-settings.json")
+        OnboardingStore(defaults: fresh("voice-none"), marker: marker).save(OnboardingAnswers(), voiceShown: true, from: OnboardingAnswers())
+        expect(!FileManager.default.fileExists(atPath: host.path), "voice not chosen: nothing for the engine to download")
+        var yes = OnboardingAnswers()
+        yes.voice = true
+        OnboardingStore(defaults: fresh("voice-yes"), marker: marker).save(yes, voiceShown: true, from: OnboardingAnswers())
+        let chosen = (try? JSONSerialization.jsonObject(with: Data(contentsOf: host))) as? [String: Any]
+        expect(chosen?["voice"] as? Bool == true, "voice chosen: the engine downloads it: \(String(describing: chosen))")
         let support = ProcessInfo.processInfo.environment["EARENDEL_SUPPORT_DIR"] ?? ""
         expect(OnboardingStore.app().marker?.path == URL(fileURLWithPath: support).appendingPathComponent("onboarding-seen").path,
                "the app's store keeps the marker in the support folder: \(OnboardingStore.app().marker?.path ?? "none")")

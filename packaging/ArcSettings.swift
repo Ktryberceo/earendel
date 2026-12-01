@@ -165,6 +165,30 @@ struct ArcHostSettings: Equatable {
     }
 }
 
+extension ArcHostSettings {
+    /// The person chose the voice (`voice` in arc-settings.json, read by the engine's downloads,
+    /// engine/src/pieces.rs `wanted`): its models download only then, after the working model. Every
+    /// other key is kept, owner only. False takes the choice back; what was downloaded stays.
+    @discardableResult
+    static func chooseVoice(_ on: Bool, url: URL = ArcHostSettings.defaultURL) -> Bool {
+        var value: [String: Any] = [:]
+        if let data = try? Data(contentsOf: url), let old = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { value = old }
+        if on { value["voice"] = true } else { value.removeValue(forKey: "voice") }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// What turning on a fenced level downloads, said once in Settings › Security: the package copy only
+    /// the fenced levels use (engine/src/mirror.rs; about 0.25 GB to download, 1.2 GB on disk).
+    static let packagesLine = L("Vale dal prossimo lavoro. Ora scarico la copia dei pacchetti che usa il terminale protetto quando il Mac è senza rete: librerie Python, Node e Rust, circa 0,25 GB (1,2 GB sul disco).")
+}
+
 // MARK: - App-side stores
 
 /// Impostazioni › Sessioni: chats untouched for `days` days go to the archive (pinned ones never);

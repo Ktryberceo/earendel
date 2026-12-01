@@ -345,7 +345,6 @@ fn serve() -> i32 {
         cfg.background = earendel_engine::plan::download_order(budget, &c.entries, one);
         let working = earendel_engine::plan::Plan::with_mode(budget, &c.entries, one).working_level().unwrap_or(Role::Heavy);
         cfg.warm_after_download = by_role(working).into_iter().collect();
-        log(&format!("downloads in the background, in this order: {}", cfg.background.join(", ")));
     }
     let status_slot: Arc<Mutex<Option<Arc<Supervisor>>>> = Arc::new(Mutex::new(None));
     let slot = status_slot.clone();
@@ -442,16 +441,11 @@ fn serve() -> i32 {
     let voice = voice_dir.and_then(|d| earendel_engine::voice::from_manifest_in(&d, dir.join("voice-work"), &dir, &settings::support_dir(), Some(percent)));
     if let Some(v) = &voice {
         cfg.pieces = v.pieces.clone();
-        if !cfg.background.is_empty() {
-            let at = cfg.background.len().min(1);
-            for (i, p) in v.pieces.iter().enumerate() {
-                cfg.background.insert(at + i, p.id.clone());
-            }
-        }
         for p in &v.pieces {
             log(&format!("{}: {}", p.title(), match p.located(&settings::support_dir()) {
                 Some(at) => format!("used from {}", at.display()),
-                None => "not on this Mac yet: downloaded in the background".to_string(),
+                None if p.wanted(&settings::support_dir()) => "not on this Mac yet: downloaded in the background after the working model".to_string(),
+                None => "not on this Mac: downloaded once the person chooses the voice".to_string(),
             }));
         }
     }
@@ -468,19 +462,30 @@ fn serve() -> i32 {
     // Rust likewise for a Mac without it (about 205 MB, after the crates): a Rust job then starts
     // wherever Apple's command line tools are installed, which only the person can do.
     let rust = earendel_engine::mirror::rust_for_this_mac(&support, !cfg.background.is_empty(), earendel_engine::mirror::rust_on_mac());
+    // Only the fenced terminal levels use it (Piece::wanted): at the open level, the default, nothing
+    // of it is queued, shown or fetched; turning Protected or Ask on in Settings starts it.
     let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), node, earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece(), rust].into_iter().flatten().collect();
     for (i, p) in mirror.into_iter().enumerate() {
-        if !cfg.background.is_empty() {
-            cfg.background.insert((1 + i).min(cfg.background.len()), p.id.clone());
-        }
         let eco = earendel_engine::mirror::ecosystem(&p.id).unwrap_or("");
-        log(&format!("{}: {}", p.title(), if p.missing(&support) { "not on this Mac yet: downloaded in the background" } else { "in place" }));
         if p.verified(&support) {
+            log(&format!("{}: in place", p.title()));
             let _ = earendel_engine::mirror::finished(&support, &p);
-        } else if p.missing(&support) {
+        } else if p.missing(&support) && p.wanted(&support) {
+            log(&format!("{}: not on this Mac yet: downloaded in the background after the working model", p.title()));
             let _ = earendel_engine::mirror::set_status(&support, eco, "queued", 0.0);
+        } else if p.missing(&support) {
+            // An earlier start's «queued» or «downloading» would read as still coming.
+            let _ = earendel_engine::mirror::clear_status(&support, eco);
         }
         cfg.pieces.insert(i, p);
+    }
+    // Light, then the working model at once; the pieces the person wants after it, never before.
+    if !cfg.background.is_empty() {
+        let working = cfg.warm_after_download.first().cloned();
+        let ids: Vec<String> = cfg.pieces.iter().map(|p| p.id.clone()).collect();
+        cfg.background = earendel_engine::downloads::background_order(&cfg.background, working.as_deref(), &ids);
+        let shown: Vec<&str> = cfg.background.iter().map(String::as_str).filter(|n| cfg.pieces.iter().find(|p| p.id == *n).is_none_or(|p| p.wanted(&support))).collect();
+        log(&format!("downloads in the background, in this order: {}", shown.join(", ")));
     }
     let facade = match Facade::start(cfg) {
         Ok(f) => f,

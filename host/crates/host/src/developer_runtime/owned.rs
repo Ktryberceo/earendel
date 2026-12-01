@@ -128,13 +128,13 @@ impl<'e> Rt<'e> {
 
     /// [`super::stand_in_notice`] for this job: asks the embedded engine (no answer with
     /// Ollama; never during check.sh, `EARENDEL_AGENT_OFF=1`, so tests reach no live engine).
-    fn stand_in_line(&self, turn: &Value, body: &Value) -> R<String> {
-        if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
-            return Ok(String::new());
+    pub(super) fn stand_in_line(&self, turn: &Value, body: &Value) -> R<String> {
+        // The job ran on the stand-in from its start ([`Self::cloud_job_model`]).
+        if let Some(line) = self.get(turn, "developer_stand_in")?.as_str() {
+            return Ok(line.to_string());
         }
-        use crate::task_loop::services::HeavyStatus;
-        let Some(downloads) = crate::task_loop::services::NativeHeavy.downloads() else { return Ok(String::new()) };
         let model = py::str_of(&py::dget(body, "model")?);
+        let Some(downloads) = self.engine_downloads(turn)? else { return Ok(String::new()) };
         let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
         let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
         Ok(super::stand_in_notice(&model, &downloads, epoch - (monotonic() - started)))
@@ -175,8 +175,43 @@ impl<'e> Rt<'e> {
         let d = crate::cloud_projects::decide(project, cloud.as_str(), &local, turns, &crate::cloud_projects::engine_hold);
         crate::cloud_projects::remember(project, &d.hold);
         self.set(turn, "developer_cloud_note", json!(d.note))?;
-        self.set(turn, "developer_job_model", json!(d.model))?;
-        Ok(json!(d.model))
+        let mut model = d.model;
+        // Its local model still downloading: the stand-in the chat answers with runs the job, and
+        // says so from the start ([`super::job_stand_in`]).
+        if model == local {
+            if let Some((name, sentence, delivered)) = self.engine_downloads(turn)?.and_then(|d| super::job_stand_in(&local, &d)) {
+                model = name;
+                self.set(turn, "developer_stand_in", json!(delivered))?;
+                self.set(turn, "developer_stand_in_note", json!(sentence))?;
+            }
+        }
+        self.set(turn, "developer_job_model", json!(model))?;
+        Ok(json!(model))
+    }
+
+    /// The model the job's answer is labelled with: the stand-in that runs it while the chat's model
+    /// downloads (first start 2026-12-01: Arc Light wrote it, the label said «Arc Heavy · Inkling 2 Mini
+    /// Q8»), else the request's.
+    pub(super) fn answering_model(&self, turn: &Value, body: &Value) -> R<Value> {
+        if self.get(turn, "developer_stand_in")?.is_string() {
+            return self.get(turn, "developer_job_model");
+        }
+        py::ditem(body, "model")
+    }
+
+    /// The embedded engine's `GET /earendel/downloads` for this turn: the turn's own reading when it
+    /// has one (`engine_downloads`), else the engine's (none with Ollama, nor during check.sh,
+    /// `EARENDEL_AGENT_OFF=1`, so tests reach no live engine).
+    fn engine_downloads(&self, turn: &Value) -> R<Option<Value>> {
+        let own = self.get(turn, "engine_downloads")?;
+        if !own.is_null() {
+            return Ok(Some(own));
+        }
+        if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+            return Ok(None);
+        }
+        use crate::task_loop::services::HeavyStatus;
+        Ok(crate::task_loop::services::NativeHeavy.downloads())
     }
 
     pub(super) fn deadline_of(&self, turn: &Value) -> R<()> {
@@ -589,6 +624,11 @@ impl<'e> Rt<'e> {
             }
             let request = py::str_of(&py::dget(&contract, "request")?);
             let mut text = super::failure_with_helpers(reason_text, &result_ref, &rows, &request)?;
+            // A model error while the job's model is still downloading says so, not «try another model».
+            let model = py::str_of(&self.answering_model(turn, body)?);
+            if let Some(missing) = self.engine_downloads(turn)?.and_then(|d| super::model_missing_text(reason_text, &model, &d)) {
+                text = missing;
+            }
             let published = self.publish_incomplete_sources(lp, turn, workspace, record, identity, reason_text, &text)?;
             if published {
                 text = self.incomplete_text(&text)?;
@@ -1361,7 +1401,7 @@ impl<'e> Rt<'e> {
             messages.insert(
                 message_key.clone(),
                 json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
-                       "model": py::ditem(body, "model")?, "content": tr("Preparo il progetto locale."), "done": false}),
+                       "model": self.answering_model(turn, body)?, "content": tr("Preparo il progetto locale."), "done": false}),
             );
             saved["history"].as_object_mut().unwrap().insert("currentId".into(), message_id.clone());
         }
