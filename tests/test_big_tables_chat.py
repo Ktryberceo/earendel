@@ -142,6 +142,20 @@ class QueryTool(unittest.TestCase):
         self.assertEqual(self.calls, [('/data/uploads/c_registro.xlsx', 'registro.xlsx', sql, 10)])
         self.assertEqual(self.events[0]['data']['description'], f'Query su registro.xlsx: {sql}')
 
+    def test_only_the_requested_table_is_queried(self):
+        names = ['archive-orders.csv', 'orders.csv', 'sales.xlsx']
+        async def accessible(given, user):
+            return [({'name': name}, types.SimpleNamespace(filename=name, path=name)) for name in names]
+        tool.ACCESSIBLE_FILES = accessible
+        for missing in ('unknown.csv', 'ive-orders.csv', 's'):
+            with self.subTest(missing=missing):
+                result = self.run_tool(sql='SELECT 1', file=missing)
+                self.assertIn('error', result)
+                self.assertEqual(result['available_tables'], names)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.run_tool(sql='SELECT 1', file='ORDERS.CSV')['file'], 'orders.csv')
+        self.assertEqual(self.run_tool(sql='SELECT 1', file='sale')['file'], 'sales.xlsx')
+
     def test_no_table_and_no_host_say_so(self):
         async def none(given, user, file_id=None):
             return []

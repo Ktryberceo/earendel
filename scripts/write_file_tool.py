@@ -205,6 +205,7 @@ PARTIAL_NOTE = ('Risultato parziale: mostrate le righe trovate da {} a {} su {}.
                 'e "last". Per le altre richiama search_document con {}.')
 NO_TABLE = ("Nessuna tabella allegata (CSV, TSV, Excel, XML) in questa chat. Non dare cifre: "
             "di' alla persona che la tabella non si è potuta leggere.")
+TABLE_NAME_REQUIRED = "Il nome indicato non identifica una sola tabella allegata. Usa il nome completo tra quelli disponibili."
 NO_ENGINE = ("Il motore delle tabelle di Earendel non risponde ora. Non dare cifre: di' alla "
              "persona che la tabella non si è potuta interrogare.")
 UNPREPARED = "Non riesco a preparare la tabella: {}. Dillo alla persona con queste parole e non dare cifre."
@@ -238,6 +239,7 @@ ENGLISH = {
     'Serve il testo da cercare.': 'The text to search for is needed.',
     'Nessun documento allegato da leggere in questa chat.': 'No attached document to read in this chat.',
     NO_TABLE: 'No attached table (CSV, TSV, Excel, XML) in this chat. Give no figures: tell the person the table could not be read.',
+    TABLE_NAME_REQUIRED: "The given name does not identify a single attached table. Use its full name from the available tables.",
     NO_ENGINE: "Earendel's table engine is not answering now. Give no figures: tell the person the table could not be queried.",
     UNPREPARED: 'I cannot prepare the table: {}. Tell the person in these words and give no figures.',
     'Non ho creato il file: manca il contenuto completo.': 'I did not create the file: the complete content is missing.',
@@ -348,7 +350,14 @@ class Tools:
             return json.dumps({'error': say(NO_TABLE)}, ensure_ascii=False)
         names = [item.get('name') or f.filename for item, f in found]
         wanted = (file or '').strip().casefold()
-        index = next((i for i, n in enumerate(names) if wanted and wanted in n.casefold()), 0)
+        index = 0
+        if wanted:
+            matches = [i for i, name in enumerate(names) if wanted == name.casefold()]
+            if not matches and not earendel_tabular.is_table_name(wanted):
+                matches = [i for i, name in enumerate(names) if wanted in name.casefold()]
+            if len(matches) != 1:
+                return json.dumps({'error': say(TABLE_NAME_REQUIRED), 'available_tables': names}, ensure_ascii=False)
+            index = matches[0]
         name, chosen = names[index], found[index][1]
         path = await asyncio.to_thread(stored_path, chosen)
         ask = HOST_TABLE or earendel_tabular.host_table
