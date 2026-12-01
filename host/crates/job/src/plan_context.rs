@@ -144,7 +144,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
     let example = py::truthy(&support)
         && prepared.is_null()
         && rust
-        && py::truthy(contract.field(Field::NeedsLaunch))
+        && contract.needs_launch()
         && snapshot.is_empty()
         && feedback_rows.is_empty()
         && history.is_empty();

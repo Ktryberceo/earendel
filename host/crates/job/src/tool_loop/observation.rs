@@ -113,7 +113,7 @@ impl Job {
     }
 
     pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
-        if !py::truthy(self.inputs.field(Field::NeedsLaunch)) || !h.workspace.has("observe_app") {
+        if !self.inputs.needs_launch() || !h.workspace.has("observe_app") {
             if h.workspace.terminal() == "open" && self.inputs.field(Field::WindowApp) == &json!(true) {
                 return Ok(Reason::ObservationUnavailable.with_detail("observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."));
             }

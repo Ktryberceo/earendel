@@ -108,7 +108,7 @@ impl Job {
     /// (regular files only, never through a link, same limits as add_inputs).
     pub fn reuse_inputs(&self, h: &Host<'_>) -> JR<()> {
         let has_inputs = !self.with_state(|st| st.tl.inputs.is_empty());
-        if has_inputs || !py::truthy(self.inputs.field(Field::Continues)) {
+        if has_inputs || !self.inputs.continues() {
             return Ok(());
         }
         let root = if h.workspace.has("root") { h.workspace.root()? } else { None };
@@ -263,7 +263,7 @@ impl Job {
     /// two right lines).
     pub async fn capture_previous_output(&self, h: &Host<'_>) -> JR<()> {
         let memory = self.with_state(|st| st.tl.memory_text.clone());
-        if !py::truthy(self.inputs.field(Field::Continues)) || self.copied_inputs().is_empty() || !py::truthy(&memory) {
+        if !self.inputs.continues() || self.copied_inputs().is_empty() || !py::truthy(&memory) {
             return Ok(());
         }
         let parsed = earendel_core::developer_memory::parse(&memory).map_err(JobError::value)?;
@@ -443,7 +443,7 @@ impl Job {
     pub fn real_input_gate(&self, h: &Host<'_>) -> JR<Option<Value>> {
         // A datasheet or a manual is read, not run on (no offline parser in the sandbox).
         let copied = self.data_inputs();
-        if copied.is_empty() || py::truthy(self.inputs.field(Field::NeedsLaunch)) {
+        if copied.is_empty() || self.inputs.needs_launch() {
             return Ok(None);
         }
         let run = self.with_state(|st| st.tl.input_run.clone());

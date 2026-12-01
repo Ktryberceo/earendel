@@ -194,7 +194,7 @@ impl Job {
                 parts.push(block);
             }
         }
-        if py::truthy(contract.field(Field::Continues)) {
+        if contract.continues() {
             parts.push("<follow_up>The person already has the program from their earlier request in this project, and the last part of the request is their reply after using it. First read the current files, then reproduce what they report by running the program (on their file when attached) and see it fail; then change only what causes it and run it again. Keep what already works; do not rewrite the program from scratch.</follow_up>".to_string());
             let previous = self.with_state(|st| st.tl.previous_output.clone());
             if let Some(previous) = previous.as_str() {

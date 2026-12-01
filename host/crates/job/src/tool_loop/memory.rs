@@ -4,7 +4,7 @@ impl Job {
     /// A continued turn reads the project's ARC.md, then the host records the person's reply in
     /// it, whatever this job's outcome. A new project never sees a note left in the same folder.
     pub fn load_memory(&self, h: &Host<'_>) -> JR<()> {
-        if !h.workspace.has("read_memory") || !py::truthy(self.inputs.field(Field::Continues)) {
+        if !h.workspace.has("read_memory") || !self.inputs.continues() {
             return Ok(());
         }
         let memory = h.workspace.read_memory()?;
@@ -80,7 +80,7 @@ impl Job {
             return Ok(());
         }
         let outcome = (|| -> JR<()> {
-            let previous = if py::truthy(self.inputs.field(Field::Continues)) {
+            let previous = if self.inputs.continues() {
                 Value::Object(earendel_core::developer_memory::parse(&h.workspace.read_memory()?).map_err(JobError::value)?)
             } else {
                 json!({})

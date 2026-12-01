@@ -34,18 +34,23 @@ pub struct Contract {
     wire: Value,
     #[serde(skip)]
     runtime: Option<Runtime>,
+    #[serde(skip)]
+    continues: bool,
+    #[serde(skip)]
+    needs_launch: bool,
+    #[serde(skip)]
+    clarified: bool,
 }
 
 impl From<Value> for Contract {
     fn from(wire: Value) -> Self {
-        let runtime = if pyobj::kind(&wire).is_none() {
-            wire.get(Field::Runtime.name())
-                .and_then(Value::as_str)
-                .map(Runtime::from_name)
-        } else {
-            None
-        };
-        Self { wire, runtime }
+        let fields = wire.as_object().filter(|_| pyobj::kind(&wire).is_none());
+        let field = |key: Field| fields.and_then(|m| m.get(key.name()));
+        let runtime = field(Field::Runtime).and_then(Value::as_str).map(Runtime::from_name);
+        let continues = field(Field::Continues).is_some_and(pyobj::truthy);
+        let needs_launch = field(Field::NeedsLaunch).is_some_and(pyobj::truthy);
+        let clarified = field(Field::Clarified).is_some_and(pyobj::truthy);
+        Self { wire, runtime, continues, needs_launch, clarified }
     }
 }
 
@@ -58,6 +63,18 @@ impl<'de> Deserialize<'de> for Contract {
 impl Contract {
     pub fn runtime(&self) -> Option<Runtime> {
         self.runtime
+    }
+
+    pub fn continues(&self) -> bool {
+        self.continues
+    }
+
+    pub fn needs_launch(&self) -> bool {
+        self.needs_launch
+    }
+
+    pub fn clarified(&self) -> bool {
+        self.clarified
     }
 
     pub fn as_value(&self) -> &Value {
@@ -151,6 +168,24 @@ contract_fields! {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn flags_decode_once_and_keep_legacy_truth_values() {
+        for (value, expected) in [
+            (Value::Null, false), (json!(false), false), (json!(0.0), false),
+            (json!("0"), true), (json!(""), false), (json!([]), false),
+            (json!([false]), true), (json!({}), false),
+            (json!({(pyobj::PY): "tuple", "items": []}), false),
+            (json!({(pyobj::PY): "bytes", "hex": "00"}), true),
+        ] {
+            let wire = json!({"continues": value, "needs_launch": value, "clarified": value});
+            let input = Contract::from(wire.clone());
+            assert_eq!([input.continues(), input.needs_launch(), input.clarified()], [expected; 3]);
+            assert_eq!(input.into_value().to_string(), wire.to_string());
+        }
+        let tagged = Contract::from(json!({(pyobj::PY): "dict", "needs_launch": true}));
+        assert!(!tagged.needs_launch());
+    }
 
     #[test]
     fn wire_bytes_preserve_order_extensions_numbers_and_legacy_shapes() {

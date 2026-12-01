@@ -257,7 +257,7 @@ impl Job {
             }
         }
         let observed = self.with_state(|st| st.tl.observed_state.clone());
-        if py::truthy(self.inputs.field(Field::NeedsLaunch)) && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
+        if self.inputs.needs_launch() && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
             // Not seeing the window is not an observed defect: said to the person, not refused.
             self.history_push(json!({"step": turn, "phase": "observe_required", "ok": false, "noted": true}));
             self.delivery_note(tr("non ho visto aprirsi la finestra dell\u{2019}app su questo codice").to_string());
@@ -400,7 +400,7 @@ impl Job {
             }
         }
         let contract = &self.inputs;
-        if contract.runtime() == Some(Runtime::Rust) && py::truthy(contract.field(Field::NeedsLaunch)) {
+        if contract.runtime() == Some(Runtime::Rust) && contract.needs_launch() {
             h.workspace.package_app()?;
         }
         self.progress_event(h, Some("export"), true, vec![]);
@@ -463,7 +463,7 @@ impl Job {
         matches!(self.inputs.runtime(), Some(Runtime::Python | Runtime::Node))
             && self.inputs.as_value()[Field::StaticFormat.name()].is_null()
             && role == Some("development")
-            && !py::truthy(self.inputs.field(Field::NeedsLaunch))
+            && !self.inputs.needs_launch()
             && self.with_state(|st| st.migration_binding.is_null())
     }
 

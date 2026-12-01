@@ -10,17 +10,7 @@ use serde_json::{Map, Value};
 
 pub static NONE: Value = Value::Null;
 
-/// `bool(v)`.
-pub fn truthy(v: &Value) -> bool {
-    match pyobj::kind(v) {
-        None => earendel_core::py::truthy(v),
-        Some("str") => v["units"].as_array().is_some_and(|a| !a.is_empty()),
-        Some("bytes") | Some("bytearray") => v["hex"].as_str().is_some_and(|h| !h.is_empty()),
-        Some("tuple") | Some("dict") => v["items"].as_array().is_some_and(|a| !a.is_empty()),
-        Some("float") => true, // nan and inf are truthy
-        Some(_) => true,
-    }
-}
+pub use pyobj::truthy;
 
 /// `v.get(key)` for a plain dict (None otherwise or when missing).
 pub fn get<'a>(v: &'a Value, key: &str) -> &'a Value {

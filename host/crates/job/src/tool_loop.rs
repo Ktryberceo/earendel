@@ -937,7 +937,7 @@ impl Job {
             // Arc reads its files itself (live test 2026-11-30: briefs of 112-418 s before the first turn
             // of nine changes, programs and pages, each restating the first request). A change to a
             // project of several files keeps its brief.
-            let continues = py::truthy(self.inputs.field(Field::Continues));
+            let continues = self.inputs.continues();
             let one_file_project = h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(|r| r.len() == 1));
             if !((simple_new && fresh) || (continues && (one_file || one_file_project))) {
                 if let Some(stopped) = self.make_brief(h).await? {

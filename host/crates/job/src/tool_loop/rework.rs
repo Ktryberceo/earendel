@@ -30,7 +30,7 @@ impl Job {
         self.tl(|t| t.brief = brief.clone());
         self.history_push(Value::from_iter([("phase", s("brief")), ("ok", json!(true)), ("brief", brief.clone()), ("metrics", metrics)]));
         let blocking = crate::developer_brief::blocking_questions(&brief).map_err(JobError::from)?;
-        if !blocking.is_empty() && !py::truthy(self.inputs.field(Field::Clarified)) {
+        if !blocking.is_empty() && !self.inputs.clarified() {
             let mut out = self.with_state(|st| Value::from_iter([
                 ("ok", json!(false)),
                 ("reason", Reason::NeedsClarification.value()),
@@ -238,7 +238,7 @@ impl Job {
     /// byte the same now: the earlier delivery, handed over again unchanged. Facts, no judgement.
     pub fn unchanged_media(&self, h: &Host<'_>) -> JR<Vec<String>> {
         let request = py::str_of(self.inputs.field(Field::Request));
-        if !py::truthy(self.inputs.field(Field::Continues)) || !earendel_core::developer_intent::asks_for_program_made_file(&request) {
+        if !self.inputs.continues() || !earendel_core::developer_intent::asks_for_program_made_file(&request) {
             return Ok(Vec::new());
         }
         let (pictures, data) = MEDIA_EXTENSIONS.split_at(21);

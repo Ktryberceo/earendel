@@ -582,7 +582,7 @@ impl Job {
         if !prepared.is_null() && runtime.as_str() != Some("rust") {
             return Err(JobError::value("host_support_runtime_mismatch"));
         }
-        if prepared.is_null() && (runtime.as_str() != Some("rust") || !py::truthy(contract.field(Field::NeedsLaunch))) {
+        if prepared.is_null() && (runtime.as_str() != Some("rust") || !contract.needs_launch()) {
             return Ok(());
         }
         let paths = h.workspace.list_files()?;

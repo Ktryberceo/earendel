@@ -292,7 +292,7 @@ impl Job {
                 }
                 self.remaining(h)?;
                 let contract = &self.inputs;
-                if contract.runtime() == Some(Runtime::Rust) && py::truthy(contract.field(Field::NeedsLaunch)) {
+                if contract.runtime() == Some(Runtime::Rust) && contract.needs_launch() {
                     h.workspace.package_app()?;
                 }
                 self.progress_event(h, Some("export"), true, vec![]);
