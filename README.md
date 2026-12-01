@@ -16,7 +16,7 @@ projects. Local chat is meant to work offline after the model download; this alp
 
 ## Alpha status
 
-This is an alpha. It was tried by one person on one 64 GB MacBook Pro M2 Max, with Inkling 2 Mini as the working model. On the build before the shipping one, 25 of 29 automatic acceptance cases passed (files, programs, pictures, sound and video, each opened or run) and jobs took from under 2 to 19 minutes. On the shipping build, a first start from an empty Mac had the chat ready in under 6 minutes. The release notes say what was seen working, the known limits, and what was not tried. [What this alpha is](docs/releases/0.3.1-alpha.md)
+This alpha was tried on one 64 GB MacBook Pro M2 Max. The current build returned an existing file through Download, delivered playable video and audio, and answered with each selected local model. A generated HTML guide opened and worked but missed explicit content requirements. Earlier builds were used for the broader 29-case acceptance run and the clean first-start measurements. [Trial results and known limits](docs/releases/0.3.1-alpha.md)
 
 ## How a job goes
 

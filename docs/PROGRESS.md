@@ -4,6 +4,14 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Local alpha candidate 981d533bd
+
+- Returned the original file from Project mode while another chat worked. The downloaded copy opened and matched the original, with identical project and journal snapshots.
+- Verified long-writing status, playable MP4 and WAV, all three local slots, a replacement Heavy model after restart, a cloud reply and 16 panel layouts.
+- One generated guide had 27 of 30 requested entries, 14,809 bytes against a 44 KB minimum, and an inappropriate food suggestion. Previous attachment previews persisted after switching chats.
+- Automated checks passed. Python counted 903 cases with 30 skipped. All 38 Node suites, the Rust SDK and 2,782 Rust workspace tests passed.
+- Next: repeat clean first-start and full acceptance on this revision. [Release evidence](releases/0.3.1-alpha.md)
+
 ## 2026-12-01 — Private Rust integration on the frozen delivery candidate
 
 - Merged candidate 8f9c89112 and refactor d9cc6b5c3 privately at 2cdd1ac75.

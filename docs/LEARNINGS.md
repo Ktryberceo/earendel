@@ -1411,6 +1411,9 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-12-01 — An existing attachment and its visible Download control have different lifetimes.** Multiple answers may reference the same uploaded file. Bind Download to the current rendered attachment. On `981d533bd` the host finished at 422 ms and the button became visible between 0.665 and 3.128 s. Verify the newest message, open the downloaded bytes and compare project and journal snapshots.
+- **2026-12-01 — Measure delivery and content independently.** A searchable HTML guide opened and matched the project's bytes, yet missed both requested count and size and gave inappropriate food advice. Record the observed interactions, quantitative requirements and substantive errors. [Trial](releases/0.3.1-alpha.md)
+
 - **2026-12-01 — Try the first start from an empty Mac, and send a job before the working model is there.** On `18812dee` a project sent before Arc Heavy had downloaded failed in 4.8 s with «try another model», and 2.1 GB of voice the person had not chosen and the package copy downloaded before the working model. Neither shows on a Mac that already has the models. Fixed in `4124207e` and `7ddd91af`; on `20024a37` the same request ran on Arc Light and said so. Evidence: `output/prova-dal-vivo-2026-11-30/RISULTATI.md`, rows Z7, Y1, Y3.
 
 - **2026-11-29 — A title-bar overlay must only hit-test the views below it.** AppKit forwards cursor updates through the sibling underneath. Returning a control belonging to the tabs above the strip sent the update back through the same views until the stack overflowed. The regression sends cursor updates over the buttons and empty strip. Evidence: `ef55ed6f` and the J4 window crash report indexed in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.

@@ -2,15 +2,17 @@
 
 ## Unreleased
 
+## 0.3.1-alpha — 2026-12-01
+
+### Chat delivery and model selection
+
 - A nested job-state lock now identifies both callers immediately. Validating long saved conversations no longer copies the message tree.
-
 - Cloud replies show their answering model and provider above the message. A local fallback keeps its local model label.
-
 - Asking for a delivered file in the same chat returns its attachment, including in Project mode and after an interrupted edit.
 - Standalone HTML generation shows the output filename while the model writes the page.
 - The Rust job uses one definition for refusals from its image, recording and table readers, and typed reasons for invalid or over-quota questions to the person. Their JSON format is preserved.
-
-## 0.3.1-alpha — 2026-12-01
+- An active local project can select its assigned model on a single-model Mac. Settings preserves an alternative Heavy assignment across restart.
+- An ordinary request for a video and matching audio file can deliver separate playable attachments.
 
 ### First start from an empty Mac (2026-12-01)
 - The downloads come in this order: Arc Light, then the working model, then the documents and images models. The

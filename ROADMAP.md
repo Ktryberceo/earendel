@@ -93,26 +93,19 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ### First public alpha · 0.3.1-alpha · 2026-12-01
 
-Cloud answer headings have a tested fix on the integration branch. The candidate build and live recheck are pending.
+**Current candidate.** The signed and notarized app from `981d533bd` passed the local automated checks and was exercised in the native app on a 64 GB M2 Max. The founder decides whether to publish the repository and archive.
 
-**Next task:** fix the two defects the shipping build `20024a37` still showed at its first start: an answer written by
-Arc Light while Arc Heavy downloads is labelled «Arc Heavy», and the English setup log mixes Italian lines. Then run
-the acceptance runner and a first start from an empty Mac, with preferences cleared, on the build that will ship.
-Publishing the repository and the archive is the founder's decision.
-
-| Work | State on `20024a37` (built, notarized, accepted 2026-12-01) | Remaining |
+| Work | Evidence on this revision | Remaining |
 | --- | --- | --- |
-| Release | `Earendel-0.3.1-alpha.zip`, SHA-256 `92339a57…3647114`, notarization accepted. Release notes, README and CHANGELOG say only what was seen. | **done**, publication open (founder). |
-| First start | From an empty Mac the chat was ready in 5.5 min on Arc Light; all models (44.6 GB) in 15.6 min; voice and the package copy not downloaded unless chosen. A project sent before Arc Heavy arrived ran on Arc Light and said so. | **in progress**: the wrong model label and the Italian setup log lines; the introduction was not shown on the second clean start because state survived on the test Mac. |
-| Acceptance | On `18812dee`: 25 of 29 runner cases passed, the CSV case passed by hand, Excel totals right by hand, the five-slide deck had 8 slides (fixed in `20024a37`, seen once). Stop, quit mid-job, a web-search chat and a change to a delivered Rust project worked by hand. | **done** for this build; the runner did not run on `20024a37` itself. |
-| Jobs and delivery | Python, Rust (Cargo), Node and Flask services, web pages, pictures, sound and video delivered and used. Jobs took from under 2 to 19 minutes on a busy Mac; a plain answer's first word up to 2 minutes. | **in progress**: speed; the run line can omit an argument; Excel amounts in General format. |
-| Workspace | Live line with clock, closed step and reasoning lines, side panel tabs, Files editor with find, go to line, wrap and safe save. | **in progress**: dark-mode find bar and gutter fix not re-checked. |
-| Carried over, not re-checked | Final public history and publication; chat slimming paused; Rust cleanup R1 (R0 merged in `104bae492`; reader and person-question refusals on `ai/r1-tool-tables`, see [measurements](docs/refactor/BASELINE.md#reader-refusals--2026-12-01)). Matched multi-model job trials; installing arbitrary requested toolchains. Service start instructions, the weather CLI and the exported planet page. Bilingual Settings, Ask and «Review or undo». Quit was clean on `18812dee` (no process after 20 s) and an occupied chat port was reported on `be6e8952`. | **todo** |
-| Not tried | Other catalog models as the working model, other memory sizes, macOS other than 27, the Italian interface, voice, cloud models, restore from backup, resume after an error, jobs at Protected and Ask, a Mac already running Ollama, toolchain download on a clean Mac. | **todo** |
+| File delivery and long writes | Asking for an existing file in Project mode returned its original bytes. Finder opened it. The project and journal matched before and after. The writing status named the requested HTML file after a chat switch. | Check brief fidelity with unseen requests. One working, searchable guide missed its required count and size and gave inappropriate food advice. |
+| Model choice and UI | All three local models answered, an alternative Heavy assignment survived restart, and the ChatGPT heading matched the provider receipt. Both requested media files played. Files and preview were exercised across 16 window states. | Close or scope attachment previews on chat changes. Verify missing-default-model progress and first-start labels on a clean profile. |
+| Automated checks | Python 903 cases (30 skipped), 38 Node suites, Rust SDK, 2,782 Rust workspace tests passed without retry. | Repeat the 29-case UI acceptance runner and a clean first start on this revision. |
+| Earlier acceptance | On `18812dee`, 25 of 29 runner cases passed. On `20024a37` chat was ready on Light in 5.5 minutes after a clean start and 44.6 GB of models downloaded in 15.6 minutes. | Other Mac memory sizes, system versions, restore, voice and toolchain download on a clean Mac remain open. |
+| Rust cleanup | The combined candidate includes the private integration and the workspace regression suite. | Continue the measured refactor stages and matched multi-model trials in the [refactor baseline](docs/refactor/BASELINE.md). |
 
-[What this alpha is](docs/releases/0.3.1-alpha.md). The local records are `output/prova-dal-vivo-2026-11-30/RISULTATI.md`
-and the runner reports under `output/prova-dal-vivo-2026-11-30/runner/out188/`. M1 remains active pending its benchmark
-criteria.
+The existing backlog also includes the missing CLI argument in delivery instructions, service start instructions, the weather CLI, the exported planet page, Excel number formatting, dark-mode editor controls, bilingual Settings, Ask and “Review or undo”. Chat slimming is paused. [Earlier release trials](docs/releases/0.3.1-alpha.md#known-limits)
+
+**Next task.** Repeat the clean first-start and full native acceptance runs on this candidate. Record content correctness, including requested counts and interactions, separately from delivery. M1 remains active pending its benchmark criteria. [Release notes and verification limits](docs/releases/0.3.1-alpha.md)
 
 ## Previous roadmap snapshots
 
