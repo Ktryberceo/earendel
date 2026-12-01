@@ -6,9 +6,8 @@
 //! `edit_required` in a row), and the way out the result names. [`Reason::as_str`] is the exact
 //! string the model has always read: changing one changes what the model sees.
 //!
-//! In the table: the file tools (`read_file`, `write_file`, `apply_edit`, `notebook_edit`,
-//! `delete_file`) and the run tools (`run_check`, `run_command`, `command_status`, `observe_app`,
-//! `try_input_variants`) and the image, recording and table readers; the other families of `tool_loop.rs` follow (R1).
+//! The job also records stable stop reasons in its history. Errors supplied by a service are
+//! returned to the caller with the service's original text and fields.
 
 use serde_json::Value;
 
@@ -263,6 +262,10 @@ reasons! {
 }
 
 impl Reason {
+    pub(crate) fn without_detail(self) -> Value {
+        serde_json::json!({"ok": false, "reason": self.as_str()})
+    }
+
     pub(crate) fn with_detail(self, detail: &str) -> Value {
         serde_json::json!({"ok": false, "reason": self.as_str(), "detail": detail})
     }

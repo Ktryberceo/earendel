@@ -36,7 +36,7 @@ pub trait Connectors: Send + Sync {
     /// One write attempt for `chat`: done (`ok`), refused, or `{"ok": false, "reason":
     /// "confirmation_needed", "pending": id}` while the card waits for the person.
     fn write(&self, _connector: &str, _tool: &str, _arguments: &Value, _chat: &str) -> Value {
-        json!({"ok": false, "reason": Reason::WriteNotAllowed.as_str()})
+        Reason::WriteNotAllowed.without_detail()
     }
     /// The person's answer on card `pending`: None waiting, Some(yes), Some(false) for a no or a
     /// card that expired.
@@ -118,12 +118,16 @@ pub fn extend(tools: &mut Value, connectors: Option<&dyn Connectors>) {
 
 /// The `arguments` string as an object: empty means `{}`; anything but a JSON object is refused.
 pub fn parse_arguments(text: &str) -> Result<Value, &'static str> {
+    validated_arguments(text).map_err(Reason::as_str)
+}
+
+pub(crate) fn validated_arguments(text: &str) -> Result<Value, Reason> {
     if text.trim().is_empty() {
         return Ok(json!({}));
     }
     match serde_json::from_str::<Value>(text) {
         Ok(value) if value.is_object() => Ok(value),
-        _ => Err(Reason::ArgumentsNotAnObject.as_str()),
+        _ => Err(Reason::ArgumentsNotAnObject),
     }
 }
 

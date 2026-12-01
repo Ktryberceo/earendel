@@ -3725,9 +3725,9 @@ impl Job {
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
-        let parsed = match crate::connector_tool::parse_arguments(&arg("arguments")) {
+        let parsed = match crate::connector_tool::validated_arguments(&arg("arguments")) {
             Ok(parsed) => parsed,
-            Err(reason) => return Ok(dict(vec![("ok", json!(false)), ("reason", s(reason))])),
+            Err(reason) => return Ok(reason.without_detail()),
         };
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("connector_read")), ("connector", s(&connector)), ("tool", s(&tool))]));
         let (service, action) = (connector.clone(), if tool.is_empty() { "elenco strumenti".to_string() } else { tool.clone() });
@@ -3753,9 +3753,9 @@ impl Job {
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
-        let parsed = match crate::connector_tool::parse_arguments(&arg("arguments")) {
+        let parsed = match crate::connector_tool::validated_arguments(&arg("arguments")) {
             Ok(parsed) => parsed,
-            Err(reason) => return Ok(dict(vec![("ok", json!(false)), ("reason", s(reason))])),
+            Err(reason) => return Ok(reason.without_detail()),
         };
         let written = self.tl(|t| {
             t.connector_writes += 1;
