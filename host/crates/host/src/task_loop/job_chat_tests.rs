@@ -369,3 +369,133 @@ fn interrupted_engine_death() {
 fn interrupted_host_restart() {
     interrupted_ending("running", "", true, "interrotto");
 }
+
+/// The classifier the live chat used, with the rules in front of it: the task loop's
+/// `DELIVERED_KEY` for `root` (as `delivered_program` sets it), then the real `route_request`, whose
+/// classifier answers develop (as it did live) and counts how often it was asked.
+struct DeliveredRouting {
+    root: std::path::PathBuf,
+    asked: Arc<Mutex<usize>>,
+}
+
+struct NoModel;
+
+impl crate::chat_agent::ModelStream for NoModel {
+    fn start(&mut self, _: &Value, _: f64) -> Result<(), crate::chat_agent::StreamError> {
+        panic!("no model is asked")
+    }
+    fn next_chunk(&mut self) -> Result<Option<Value>, crate::chat_agent::StreamError> {
+        Ok(None)
+    }
+}
+
+impl super::services::RouteModel for DeliveredRouting {
+    fn route_request(&self, _host: &Host, body: &mut Value, project_mode: bool, history: Option<&Value>) -> Res<Option<Value>> {
+        body[crate::chat_agent::DELIVERED_KEY] = json!({"root": self.root, "files": crate::chat_commands::delivered_sources(&self.root)});
+        let asked = self.asked.clone();
+        let mut decide = move |_: Value, _: bool| {
+            *asked.lock().unwrap() += 1;
+            Ok(json!({"route": "develop", "runtime": "web", "graphical": false, "desktop": false, "task": "", "command": "", "file_format": ""}))
+        };
+        let mut routes = earendel_core::developer_intent::Routes::new();
+        Ok(crate::chat_agent::route_request(body, project_mode, history, Some(&mut decide), &mut routes, None, &mut NoModel).unwrap())
+    }
+}
+
+/// Every file under `root` with its bytes and modification time.
+fn folder_state(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>, std::time::SystemTime)> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                stack.push(path.clone());
+            }
+            found.push((path.clone(), if meta.is_file() { std::fs::read(&path).unwrap() } else { Vec::new() }, meta.modified().unwrap()));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Live 2026-12-01 (SPACE X): «no dammi il file da scaricare soltanto e lo provo grazie», after the
+/// delivery, started a job that reopened the project for 8 minutes. The host now answers it at once:
+/// the delivered file is stored in the chat and attached to the answer, with one Italian sentence; no
+/// classifier, no job, and the project folder's files and times are as they were.
+#[test]
+fn a_request_for_the_delivered_file_attaches_it_without_a_job_or_a_change() {
+    let dir = scratch("hand-over-file");
+    let root = dir.join("progetto-c5ff3da406df");
+    std::fs::create_dir_all(root.join(".earendel/journal")).unwrap();
+    std::fs::write(root.join("index.html"), b"<!doctype html><title>Space</title><canvas></canvas>").unwrap();
+    std::fs::write(root.join(".earendel/ARC.md"), b"notes").unwrap();
+    let before = folder_state(&root);
+    let asked = Arc::new(Mutex::new(0));
+    let runtime = Taking::default();
+    let dispatched = runtime.dispatched.clone();
+    let mut services = quiet_services();
+    services.runtime = Box::new(runtime);
+    services.route_model = Box::new(DeliveredRouting { root: root.clone(), asked: asked.clone() });
+    let stored = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let kept = stored.clone();
+    let answer = move |call: &super::testing::Call| -> Res<Exchanged> {
+        match (call.method.as_str(), call.path.as_str()) {
+            ("GET", "/api/v1/auths/") => ok(200, br#"{"id": "user-1"}"#),
+            ("POST", "/api/v1/files/?process=false") => {
+                let body = call.body.clone().unwrap_or_default();
+                let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+                *kept.lock().unwrap() = body[start..end].to_vec();
+                ok(200, br#"{"id": "file-1"}"#)
+            }
+            ("GET", "/api/v1/files/file-1/content") => ok(200, &kept.lock().unwrap()),
+            ("GET", "/api/v1/chats/chat-a") => ok(200, &super::view::dumps(&json!({"chat": {"history": {"currentId": "a2", "messages": {
+                "u2": {"id": "u2", "role": "user", "content": "no dammi il file da scaricare soltanto e lo provo grazie"},
+                "a2": {"id": "a2", "parentId": "u2", "role": "assistant", "content": "", "done": false}}}}}))),
+            (_, path) if path.ends_with("/event") => ok(200, b"true"),
+            _ => ok(200, b"{}"),
+        }
+    };
+    let (host, calls) = host_with(&dir, services, Box::new(answer));
+    let mut headers = Headers::new();
+    headers.insert("authorization".into(), json!("Bearer test"));
+    let written = run(&host, async {
+        let writer = Writer::buffer();
+        handle_completion(&host, &writer, "/api/chat/completions", &headers,
+            follow_up("a2", "chat-a", "no dammi il file da scaricare soltanto e lo provo grazie")).await.unwrap();
+        writer.written().await
+    });
+    let text = String::from_utf8_lossy(&written).to_string();
+    assert!(text.starts_with("HTTP/1.1 200") && text.contains("\"task_ids\": []"), "{text}");
+    assert_eq!(*asked.lock().unwrap(), 0, "no classifier");
+    assert!(dispatched.lock().unwrap().is_empty(), "no job");
+    assert_eq!(*stored.lock().unwrap(), std::fs::read(root.join("index.html")).unwrap(), "the delivered file, as it is");
+    let saved = calls.lock().unwrap().iter().find(|c| c.method == "POST" && c.path == "/api/v1/chats/chat-a")
+        .map(|c| String::from_utf8_lossy(c.body.as_deref().unwrap_or_default()).to_string()).expect("the answer is saved");
+    assert!(saved.contains("\"name\": \"index.html\"") && saved.contains("file-1"), "the file is attached: {saved}");
+    assert!(saved.contains("Ecco `index.html`") && saved.contains("nel browser"), "one Italian sentence: {saved}");
+    assert_eq!(folder_state(&root), before, "the project folder is not touched");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A project of several files is handed over as one `progetto.zip` of its sources (not `build/`, not
+/// the host's dot folders), with its page to open; its one file, as itself.
+#[test]
+fn a_project_of_several_files_is_handed_over_as_its_zip() {
+    let dir = scratch("hand-over-zip");
+    let root = dir.join("progetto-zip");
+    for (path, text) in [("index.html", "<html></html>"), ("vendor/three.min.js", "var THREE={};"), ("build/test/shot.png", "png"), (".earendel/ARC.md", "notes")] {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let (name, kind, data, count, page) = super::completion::hand_over_payload(&root, None).unwrap();
+    assert_eq!((name.as_str(), kind, count, page.as_deref()), ("progetto.zip", "application/zip", 2, Some("index.html")));
+    let listed = String::from_utf8_lossy(&data).to_string();
+    assert!(listed.contains("index.html") && listed.contains("vendor/three.min.js") && !listed.contains("shot.png") && !listed.contains("ARC.md"), "{listed}");
+    let (name, kind, data, _, page) = super::completion::hand_over_payload(&root, Some("index.html")).unwrap();
+    assert_eq!((name.as_str(), kind, data.as_slice(), page.as_deref()), ("index.html", "text/html", b"<html></html>".as_slice(), Some("index.html")));
+    assert!(super::completion::hand_over_payload(&root, Some("gone.html")).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

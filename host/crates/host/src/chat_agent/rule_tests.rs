@@ -1404,3 +1404,92 @@ fn document_requests_route_by_the_artifact_the_person_wants() {
     }
     assert!(errors.is_empty(), "{} failures:\n{}", errors.len(), errors.join("\n"));
 }
+
+/// A chat whose project delivered `files` (`DELIVERED_KEY`, as the task loop sets it) and whose last
+/// turns offered more checks, then `text`; `delivered` false: the same chat without a delivered project.
+fn after_delivery(text: &str, files: &[&str], delivered: bool) -> Value {
+    let mut body = json!({"model": "qwen3.6:35b-coding", "messages": [
+        {"role": "user", "content": "Vorrei un minigioco 3d: una base di lancio da cui lanciare una spaceship nello spazio."},
+        {"role": "assistant", "content": "Fatto. Apri il file `index.html` nel browser. Vuoi che faccia altri controlli?"},
+        {"role": "user", "content": text}]});
+    if delivered {
+        body[DELIVERED_KEY] = json!({"root": "/tmp/earendel-hand-over/progetto-c5ff3da406df", "files": files});
+    }
+    body
+}
+
+/// Live 2026-12-01 (SPACE X): «no dammi il file da scaricare soltanto e lo provo grazie» waited 42 s for
+/// the classifier, which chose develop, and a job reopened the delivered game for 8 minutes. A request
+/// for what the project already delivered is handed over by the host, by rule: a chat route marked
+/// `hand_over` (the project's one file, or its ZIP), no classifier, no job. Its neighbours (a file to
+/// make, a change, a question, a chat with no delivered project) stay what they were.
+#[test]
+fn a_request_for_the_delivered_file_is_handed_over_by_rule_and_its_neighbours_stay() {
+    const ONE: &[&str] = &["index.html"];
+    const SEVERAL: &[&str] = &["index.html", "vendor/three-r128/three.min.js", "vendor/three-r128/OrbitControls.js"];
+    // (message, files, delivered, expected): «file:<name>» or «zip» for a hand-over; else
+    // «<route> <job|no job>», the route the message takes today (the stand-in classifier answers develop,
+    // as the live one did) and whether a job starts.
+    let rows: &[(&str, &[&str], bool, &str)] = &[
+        ("no dammi il file da scaricare soltanto e lo provo grazie", ONE, true, "file:index.html"),
+        ("give me the file", ONE, true, "file:index.html"),
+        ("Send me the file to download.", ONE, true, "file:index.html"),
+        ("just the file, thanks", ONE, true, "file:index.html"),
+        ("the zip please", ONE, true, "zip"),
+        ("Where is the file?", ONE, true, "file:index.html"),
+        ("dammi il file da scaricare", ONE, true, "file:index.html"),
+        ("mandami lo zip", ONE, true, "zip"),
+        ("fammelo scaricare", ONE, true, "file:index.html"),
+        ("solo il file grazie", ONE, true, "file:index.html"),
+        ("Can you send me the file please?", ONE, true, "file:index.html"),
+        ("dov'è il file?", ONE, true, "file:index.html"),
+        ("mi serve il file", ONE, true, "file:index.html"),
+        ("no, the file please, I'll try it", ONE, true, "file:index.html"),
+        ("passami l'index.html", ONE, true, "file:index.html"),
+        ("dammi tutti i file", ONE, true, "zip"),
+        ("give me the file", SEVERAL, true, "zip"),
+        ("dammi il file da scaricare", SEVERAL, true, "zip"),
+        ("Send me the project", SEVERAL, true, "zip"),
+        // Neighbours: a file to make, a change, a question, a refusal, work on the file.
+        ("make me a PDF of it", ONE, true, "file no job"),
+        ("fammi un pdf del gioco", ONE, true, "file no job"),
+        ("make the file smaller", ONE, true, "develop job"),
+        ("give me a version with sound", ONE, true, "develop job"),
+        ("dammi una versione con il suono", ONE, true, "develop job"),
+        ("rendi il file più leggero", ONE, true, "develop job"),
+        ("what does the file do?", ONE, true, "develop job"),
+        ("che file è?", ONE, true, "develop job"),
+        ("test the file", ONE, true, "develop job"),
+        ("no file, just tell me how it works", ONE, true, "develop job"),
+        ("aggiungi il suono e poi dammi il file", ONE, true, "develop job"),
+        ("grazie, funziona!", ONE, true, "develop job"),
+        ("ok", ONE, true, "develop job"),
+        // No delivered project: the same words stay what they are today.
+        ("give me the file", ONE, false, "develop job"),
+        ("dammi il file da scaricare", ONE, false, "develop job"),
+        ("mandami lo zip", ONE, false, "develop job"),
+        ("the zip please", ONE, false, "develop job"),
+    ];
+    assert!(rows.len() >= 30);
+    let mut errors = Vec::new();
+    for (text, files, delivered, expected) in rows {
+        let mut body = after_delivery(text, files, *delivered);
+        let (route, asked) = routed(&mut body, false, &mut Routes::new());
+        let route = route.expect("a route");
+        let got = if route["rescued"] == "hand_over" {
+            assert_eq!((asked, route["route"].as_str(), route["source"].as_str()), (0, Some("chat"), Some("rule")), "{text}: no classifier, no job");
+            match route["hand_over"]["file"].as_str() {
+                Some(file) => format!("file:{file}"),
+                None => "zip".to_string(),
+            }
+        } else {
+            let route = route["route"].as_str().unwrap_or("").to_string();
+            let job = if route == "develop" { "job" } else { "no job" };
+            format!("{route} {job}")
+        };
+        if got != *expected {
+            errors.push(format!("{text:?} (delivered {delivered}, {} files): expected {expected}, got {got}", files.len()));
+        }
+    }
+    assert!(errors.is_empty(), "{} of {} rows:\n{}", errors.len(), rows.len(), errors.join("\n"));
+}

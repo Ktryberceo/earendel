@@ -1353,6 +1353,63 @@ fn small_talk(text: &str) -> bool {
     !words.is_empty() && words.len() <= 8 && words.iter().all(|w| SMALL_TALK_WORDS.contains(&w.as_str()) || PRAISE_WORDS.contains(&w.as_str()))
 }
 
+/// Words that ask to receive what is already there: give, send, download, where is.
+const HAND_OVER_VERBS: &[&str] = &[
+    "dammi", "dammelo", "dammela", "dammeli", "mandami", "mandamelo", "mandamela", "mandameli", "manda", "inviami", "inviamelo",
+    "invia", "passami", "passamelo", "allegami", "allegamelo", "allega", "fammelo", "fammela", "fammeli", "scaricare", "scaricarlo",
+    "scaricarla", "scaricabile", "dove", "dov", "trovo", "give", "send", "share", "download", "downloadable", "attach", "pass", "hand",
+    "get", "have", "where", "voglio", "vorrei", "want", "need", "serve", "avere",
+];
+/// Words that name the thing already delivered: the file, its archive, the project as a whole.
+const HAND_OVER_OBJECTS: &[&str] = &["file", "files", "zip", "archivio", "archive", "progetto", "project", "sorgenti"];
+/// Of [`HAND_OVER_OBJECTS`], the ones that ask for the whole project as one ZIP.
+const HAND_OVER_ZIP: &[&str] = &["files", "zip", "archivio", "archive", "progetto", "project", "sorgenti", "all", "tutti", "tutto"];
+/// Every other word a request to receive the file may carry: articles, pronouns, politeness, «e lo provo».
+const HAND_OVER_FILLER: &[&str] = &[
+    "no", "ok", "okay", "il", "lo", "la", "l", "i", "gli", "un", "uno", "una", "mi", "me", "da", "di", "del", "per", "favore", "grazie",
+    "mille", "e", "ed", "poi", "solo", "soltanto", "solamente", "ora", "adesso", "subito", "così", "quindi", "allora", "è", "sta", "tutti", "tutto", "all",
+    "posso", "provo", "provarlo", "the", "a", "an", "my", "it", "please", "pls", "thanks", "thank", "you", "can", "could",
+    "would", "will", "ll", "to", "so", "and", "then", "just", "only", "try", "test", "now", "is", "s",
+];
+/// Italian words of the hand-over vocabulary that English never uses, and English ones Italian never uses.
+const HAND_OVER_ITALIAN: &[&str] = &["dammi", "dammelo", "mandami", "mandamelo", "inviami", "passami", "fammelo", "scaricare", "dove", "grazie", "soltanto", "solo"];
+const HAND_OVER_ENGLISH: &[&str] = &["give", "send", "download", "where", "please", "thanks", "just", "only", "the", "can"];
+
+/// A message that only asks to receive what this chat's project already delivered («dammi il file da
+/// scaricare», «send me the zip», «just the file, thanks», «where is the file?»): every word is one of
+/// a closed vocabulary (the delivered files' own names count), it names the file, the ZIP or the project
+/// (or says «fammelo scaricare»), and has at most 16 words. Anything else (a format to make, a change,
+/// a question about the file) stays what it was. `Some(zip, english)`: whether the ZIP was named, and
+/// the message's language when its words show it.
+pub fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(bool, Option<bool>)> {
+    let words = plain_words(text);
+    let names: Vec<String> = delivered.iter().flat_map(|path| plain_words(path.rsplit('/').next().unwrap_or(path))).collect();
+    let known = |w: &str| HAND_OVER_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w) || names.iter().any(|n| n == w);
+    if words.is_empty() || words.len() > 16 || !words.iter().all(|w| known(w)) {
+        return None;
+    }
+    // «test the file» asks for work; «and I'll try it» only says what comes next.
+    let tries = words.iter().enumerate().any(|(i, w)| matches!(w.as_str(), "try" | "test")
+        && !(i > 0 && matches!(words[i - 1].as_str(), "ll" | "will" | "i" | "to")));
+    // «no file» refuses it; «no, dammi il file» answers an offer and then asks for it.
+    let refused = words.windows(2).any(|pair| pair[0] == "no" && HAND_OVER_OBJECTS.contains(&pair[1].as_str()))
+        && !text.to_lowercase().contains("no,");
+    if tries || refused {
+        return None;
+    }
+    let object = words.iter().any(|w| HAND_OVER_OBJECTS.contains(&w.as_str()) || names.contains(w));
+    // «fammelo scaricare»: the clitic names what is there, the verb says to download it.
+    let clitic = words.iter().any(|w| w.ends_with("melo") || w.ends_with("mela") || w.ends_with("meli"))
+        && words.iter().any(|w| w.starts_with("scaric") || w.starts_with("download"));
+    if !object && !clitic {
+        return None;
+    }
+    let zip = words.iter().any(|w| HAND_OVER_ZIP.contains(&w.as_str()));
+    let italian = words.iter().any(|w| HAND_OVER_ITALIAN.contains(&w.as_str()));
+    let english = words.iter().any(|w| HAND_OVER_ENGLISH.contains(&w.as_str()));
+    Some((zip, if italian == english { None } else { Some(english) }))
+}
+
 /// The project route of the latest earlier request this host remembers as a project, past chat
 /// turns and requests it does not remember, up to a message that ends the project (the walk of
 /// `di::continued_project`). Audit 2026-11-29: the nearest route of any kind was taken, so one question
@@ -1804,6 +1861,27 @@ pub fn route_request(
         // to copy, and a follow-up «non funziona…» changed a copy the person never saw).
         // With attachments the classifier still decides (a script on the person's file may be a command).
         if !carries_images(body, history) && crate::chat_commands::attachments(body)?.is_empty() {
+            // «no dammi il file da scaricare soltanto e lo provo grazie» (live 2026-12-01, SPACE X): a request
+            // for what this chat's project already delivered waited 42 s for the classifier, which chose
+            // develop, and a job reopened the project for 8 minutes. The host hands the file over itself
+            // (task_loop::completion::hand_over): a chat route, so the project is not reopened.
+            let delivered = &body[DELIVERED_KEY];
+            let files: Vec<String> = delivered["files"].as_array().map(|f| f.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            let wanted = (delivered["unfinished"] != true && delivered["root"].is_string() && !files.is_empty())
+                .then(|| asks_for_the_delivered_file(&current, &files)).flatten();
+            if let Some((zip, english)) = wanted {
+                let single = if zip { None } else { crate::developer_runtime::answer::single_source(&json!(files)) };
+                let mut route = empty_action("chat");
+                route.insert("reply".into(), json!("answer"));
+                route.insert("rescued".into(), json!("hand_over"));
+                route.insert("hand_over".into(), json!({"file": single, "english": english}));
+                route.insert("source".into(), json!("rule"));
+                route.insert("model".into(), json!(""));
+                route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+                route.insert("elapsed_ms".into(), json!(0));
+                route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
+                return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
+            }
             // A picture, chart, GIF, sound or video, a database, an archive or a binary file to make is a short
             // script run once: the project job (live test 2026-11-30, item 8: a one-off command could only print
             // a library's version; item 19: a SQLite database ended «The command succeeded and printed nothing»).

@@ -12,7 +12,7 @@
 //! account's real `~/Library/Application Support/Earendel`, whatever `$HOME` says, before it
 //! reads or writes anything ([`refuse_real_support`]).
 
-mod zip;
+pub(crate) mod zip;
 
 use crate::language::{tr, trf};
 use crate::resident_model::io::{self, HttpRequest, Overrides, PyExc, PyResult, Val};

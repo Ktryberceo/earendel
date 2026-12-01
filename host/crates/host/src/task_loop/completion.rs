@@ -971,6 +971,108 @@ async fn save_pair(host: &Host, chat_id: &str, message_id: &str, headers: &Heade
     Ok(ex.status == 200)
 }
 
+/// What a request for the delivered file receives (`chat_agent::asks_for_the_delivered_file`), read
+/// from the project folder and never written: its one file `file`, else its sources
+/// ([`crate::chat_commands::delivered_sources`]) as `progetto.zip`, the name a job's ZIP has. Also how
+/// many files it holds and the page to open, if any. None when nothing can be read.
+pub(crate) fn hand_over_payload(root: &std::path::Path, file: Option<&str>) -> Option<(String, &'static str, Vec<u8>, usize, Option<String>)> {
+    const MAX_BYTES: u64 = 32 * 1024 * 1024;
+    let read = |relative: &str| {
+        let path = root.join(relative);
+        std::fs::symlink_metadata(&path).ok().filter(|m| m.is_file() && m.len() > 0 && m.len() <= MAX_BYTES)?;
+        std::fs::read(&path).ok()
+    };
+    let page = |relative: &str| matches!(relative.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref(), Some("html" | "htm"));
+    if let Some(relative) = file {
+        let name = relative.rsplit('/').next().unwrap_or(relative).to_string();
+        let data = read(relative)?;
+        return Some((name.clone(), crate::developer_runtime::answer::document_type(&name), data, 1, page(relative).then(|| relative.to_string())));
+    }
+    let sources = crate::chat_commands::delivered_sources(root);
+    let mut archive = crate::runtime_diagnostics::zip::ZipWriter::default();
+    let stamp = crate::resident_model::io::local_time(crate::resident_model::io::now());
+    let (mut total, mut count) = (0u64, 0usize);
+    for relative in &sources {
+        let Some(data) = read(relative) else { continue };
+        total += data.len() as u64;
+        if total > MAX_BYTES {
+            return None;
+        }
+        archive.writestr(relative, &data, stamp);
+        count += 1;
+    }
+    let first_page = sources.iter().find(|p| p.as_str() == "index.html").or_else(|| sources.iter().find(|p| !p.contains('/') && page(p))).cloned();
+    (count > 0).then(|| ("progetto.zip".to_string(), "application/zip", archive.finish(), count, first_page))
+}
+
+/// One file stored in the chat through Open WebUI's files API and read back, as a job stores its
+/// files (`Rt::upload_bytes`): its card, or None when it could not be stored or read back the same.
+async fn store_file(host: &Host, headers: &Headers, name: &str, content_type: &str, data: &[u8]) -> Res<Option<Value>> {
+    let boundary = format!("earendel-{}", earendel_sandbox::exec::uuid4_hex());
+    let raw = crate::chat_commands::multipart(name, content_type, &boundary, data);
+    let mut sent = auth_from(headers);
+    sent.insert("content-type".into(), json!(format!("multipart/form-data; boundary={boundary}")));
+    let Ok(ex) = host.exchange("POST", "/api/v1/files/?process=false", &sent, Some(&raw), 20.0).await else { return Ok(None) };
+    let stored = if ex.status == 200 { loads_bytes(&ex.payload).unwrap_or(Value::Null) } else { Value::Null };
+    let Some(id) = stored["id"].as_str().filter(|id| !id.is_empty()) else { return Ok(None) };
+    let Ok(back) = host.exchange("GET", &format!("/api/v1/files/{}/content", web::quote(id)), &auth_from(headers), None, 20.0).await else { return Ok(None) };
+    if back.status != 200 || back.payload != data {
+        return Ok(None);
+    }
+    Ok(Some(json!({"type": "file", "id": id, "name": name, "size": data.len(), "content_type": content_type})))
+}
+
+/// «Dammi il file da scaricare» in a chat whose project was delivered (live 2026-12-01: a 42 s route
+/// and an 8-minute job for a file that was there): the host attaches the delivered file, or the
+/// project's ZIP, to the answer with one sentence in the message's language. No model, no job; the
+/// project folder is only read. False when the answer could not be saved: the chat answers then.
+async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &Headers, trace: &TraceRef, route: &Value) -> Res<bool> {
+    let (message_id, chat_id, _) = ids_of(&dumps(body));
+    let Some(root) = get(get(body, crate::chat_agent::DELIVERED_KEY), "root").as_str().map(std::path::PathBuf::from) else { return Ok(false) };
+    if message_id.is_empty() || chat_id.is_empty() {
+        return Ok(false);
+    }
+    let english = get(get(route, "hand_over"), "english").as_bool()
+        .or_else(|| crate::developer_runtime::answer::request_english(&di::current(body)))
+        .unwrap_or_else(crate::language::english);
+    let file = get(get(route, "hand_over"), "file").as_str().map(str::to_string);
+    let folder = root.clone();
+    let payload = tokio::task::spawn_blocking(move || hand_over_payload(&folder, file.as_deref()))
+        .await
+        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+    let card = match &payload {
+        Some((name, kind, data, _, _)) => store_file(host, headers, name, kind, data).await?,
+        None => None,
+    };
+    let slug = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let open = |page: &str| earendel_i18n::in_language(english, || crate::developer_runtime::answer::open_page(&slug, page));
+    let text = match (&payload, &card) {
+        (Some((name, _, _, count, page)), Some(_)) => {
+            let what = match (name.as_str(), count, english) {
+                ("progetto.zip", n, true) => format!("Here is `progetto.zip`, the project's {n} files: download it from the attachment below and unzip it"),
+                ("progetto.zip", n, false) => format!("Ecco `progetto.zip`, con i {n} file del progetto: scaricalo dall'allegato qui sotto ed estrailo"),
+                (name, _, true) => format!("Here is `{name}`, the project's file: download it from the attachment below"),
+                (name, _, false) => format!("Ecco `{name}`, il file del progetto: scaricalo dall'allegato qui sotto"),
+            };
+            match page {
+                Some(page) if english => format!("{what}, then open `{page}` in a browser. {}", open(page)),
+                Some(page) => format!("{what}, poi apri `{page}` nel browser. {}", open(page)),
+                None => format!("{what}."),
+            }
+        }
+        _ if english => format!("I could not attach the file: it is in the project folder, `{}`.", root.display()),
+        _ => format!("Non riesco ad allegare il file: è nella cartella del progetto, `{}`.", root.display()),
+    };
+    let files: Vec<Value> = card.into_iter().collect();
+    if !declare_message(host, &chat_id, &message_id, headers, &text, Declare { files: Some(files), file_event: true, ..Default::default() }).await? {
+        return Ok(false);
+    }
+    trace.finish("succeeded");
+    let status = String::from_utf8(dumps(&json!({"status": true, "chat_id": chat_id, "task_ids": []}))).unwrap_or_default();
+    writer.write(&reply_json(200, &status)).await?;
+    Ok(true)
+}
+
 /// Whether a job refuses this chat's message: only in the job's own chat, never in another one.
 pub fn blocked_by_job(chat_id: &str, job_chats: &[String]) -> bool {
     !chat_id.is_empty() && job_chats.iter().any(|c| c == chat_id)
@@ -1015,6 +1117,11 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
         // A tool run on the chat's files (M1.4), never a project job or a model reply.
         host.services.commands.dispatch(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await?;
         return Ok(());
+    }
+    if is_dict(&route) && get(&route, "rescued").as_str() == Some("hand_over")
+        && hand_over(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await?
+    {
+        return Ok(()); // the delivered file, handed over by the host: no model, no job
     }
     if let Some(initial) = &initial {
         if host.services.runtime.dispatch(host, writer, initial, headers, trace).await? {
