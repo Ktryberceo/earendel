@@ -369,3 +369,27 @@ static_delivery.rs, tool_loop.rs and job_tests.rs. The tests from the last file 
 feature files in `1e357dfdb`. Reconcile the live fixes and their assertions when the
 coordinator builds the combined candidate. Tests, the affected bench, live series and
 the final merge are still required. No result has been appended to bench/results.jsonl.
+
+### Private integration on the frozen December 1 candidate
+
+Local merge `2cdd1ac75` combines candidate `8f9c89112` and refactor `d9cc6b5c3`.
+Both sides' product tests survived the move into feature files (268 distinct
+job fixture tests, including the three additions from qualification). The native
+host is Rust. Open WebUI and its plug-ins remain Python, the Mac app remains
+Swift, and Python in developer tools and the test harness is inventoried separately.
+
+| Stage | Reproducible result and limits |
+| --- | --- |
+| R0 | Already on main at `104bae492`. |
+| R1 | Exercised both choices on the tenth real connector write and the refusal on the eleventh. A malformed call consumes no write. Fourteen byte and recovery fixtures passed on `b80ce6b3f` and the refactored job. Four more fixtures passed on that baseline for pending questions, web status, prerequisite and failed restore. The reason table has 106 codes, including history events. |
+| R2 | Profile dispatch and delivery checks share an enum. The integration keeps the candidate's ffprobe check as a synthetic profile, outside the offered tool list. |
+| R3 | 130 contracts reconstructed from archived requests matched before/after byte for byte; SHA-256 `ea7ad02a56cbdd545479e35d4b09c5d4747b03b83dbc85778ae07491715d2ae0`. The original archives contain requests rather than full wire contracts. |
+| R4 | A nested acquisition previously hung until the 5.01 s timeout. The regression detects both call sites in 0.05 s. The job no longer exposes the guard. |
+| R5 | On input validation for a history of 1,000 messages each containing 1,024 bytes, the allocator recorded 1,615,713 bytes before and 15 after. Parity held on 2,640 input/error cases. For the tool loop and its extracted children, the count of explicitly qualified py/pyv/pyobj/jp calls fell from 751 to 514. The top-level host runtime has 285 (292 before); owned admission and children have 333 (342 before). These are lexical counts, including tests and excluding unqualified imports. Dynamic coercions remain. |
+| R6 | HTTP route 320 to 28 branch tokens; 607 to 61 lines. Admission 386 to 56 body lines. The integrated tool loop is 1,456 lines. The remaining job file above 1,500 lines is `rea_job.rs` (2,370), explicitly outside the refactor in the plan and part of the receipt's source hash. |
+| R7 | Removed three callback slots, two flags and nine unused fields. The supported Plan review and the user-visible facts remain. The archived ToolLoop evidence above covers five jobs. The central live series is still required. |
+| R8 | Conditional split. The cloud-label change from the candidate affects the facade and is retained; the fix adds no dependency on a structural split. |
+
+The combined workspace check, affected benchmark subset and live before/after
+delivery comparison belong to the integration session. No bench outcome is
+inferred from the deterministic job tests.

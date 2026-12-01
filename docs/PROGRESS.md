@@ -4,6 +4,14 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Private Rust integration on the frozen delivery candidate
+
+- Merged candidate 8f9c89112 and refactor d9cc6b5c3 privately at 2cdd1ac75.
+- Preserved the candidate's HTML progress, media probe, print policy and complete set of job tests.
+- Verified ten allowed or denied connector writes and an eleventh refusal. Eighteen additional Rust fixtures were exercised on the baseline.
+- Compared 130 regenerated contracts and 2,640 history inputs. A 1,000-message history validation allocates 15 bytes after the change.
+- [Evidence, stage limits and central integration gates](refactor/BASELINE.md#private-integration-on-the-frozen-december-1-candidate).
+
 ## 2026-12-01 — Cloud reply headings
 
 - The engine reports the answering provider and model by assistant message ID. The loader uses the record on the live reply and after redraw.
