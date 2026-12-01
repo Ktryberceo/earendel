@@ -1089,12 +1089,10 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
             files.push(card);
         }
         if files.is_empty() { return Ok(false); }
-        let text = match (files.len(), english) {
-            (1, true) => "Download the original attachment below.",
-            (1, false) => "Scarica l’allegato originale qui sotto.",
-            (_, true) => "Download the original attachments below.",
-            (_, false) => "Scarica gli allegati originali qui sotto.",
-        };
+        let text = earendel_i18n::in_language(english, || match files.len() {
+            1 => tr("Scarica l’allegato originale qui sotto."),
+            _ => tr("Scarica gli allegati originali qui sotto."),
+        });
         (text.to_owned(), files)
     } else {
         let folder = root.clone();
@@ -1106,24 +1104,20 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
             None => None,
         };
         let slug = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let open = |page: &str| earendel_i18n::in_language(english, || crate::developer_runtime::answer::open_page(&slug, page));
-        let text = match (&payload, &card) {
+        let text = earendel_i18n::in_language(english, || match (&payload, &card) {
             (Some((name, _, _, count, page)), Some(_)) => {
-                let what = match (name.as_str(), count, english) {
-                    ("progetto.zip", n, true) => format!("Here is `progetto.zip`, the project's {n} files: download it from the attachment below and unzip it"),
-                    ("progetto.zip", n, false) => format!("Ecco `progetto.zip`, con i {n} file del progetto: scaricalo dall'allegato qui sotto ed estrailo"),
-                    (name, _, true) => format!("Here is `{name}`, the project's file: download it from the attachment below"),
-                    (name, _, false) => format!("Ecco `{name}`, il file del progetto: scaricalo dall'allegato qui sotto"),
+                let what = if name == "progetto.zip" {
+                    earendel_i18n::trf!("Ecco `progetto.zip`, con i {} file del progetto: scaricalo dall'allegato qui sotto ed estrailo", count)
+                } else {
+                    earendel_i18n::trf!("Ecco `{}`, il file del progetto: scaricalo dall'allegato qui sotto", name)
                 };
                 match page {
-                    Some(page) if english => format!("{what}, then open `{page}` in a browser. {}", open(page)),
-                    Some(page) => format!("{what}, poi apri `{page}` nel browser. {}", open(page)),
+                    Some(page) => earendel_i18n::trf!("{}, poi apri `{}` nel browser. {}", what, page, crate::developer_runtime::answer::open_page(&slug, page)),
                     None => format!("{what}."),
                 }
             }
-            _ if english => format!("I could not attach the file: it is in the project folder, `{}`.", root.display()),
-            _ => format!("Non riesco ad allegare il file: è nella cartella del progetto, `{}`.", root.display()),
-        };
+            _ => earendel_i18n::trf!("Non riesco ad allegare il file: è nella cartella del progetto, `{}`.", root.display()),
+        });
         (text, card.into_iter().collect())
     };
     if !declare_message(host, &chat_id, &message_id, headers, &text, Declare { files: Some(files), file_event: true, ..Default::default() }).await? {
@@ -1190,11 +1184,8 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
             return Ok(());
         }
         trace.finish("failed");
-        let text = if get(get(&route, "hand_over"), "english").as_bool().unwrap_or_else(crate::language::english) {
-            "The chat could not save the file attachment. Please try again."
-        } else {
-            "La chat non è riuscita a salvare l’allegato. Riprova."
-        };
+        let english = get(get(&route, "hand_over"), "english").as_bool().unwrap_or_else(crate::language::english);
+        let text = earendel_i18n::in_language(english, || tr("La chat non è riuscita a salvare l’allegato. Riprova."));
         return refuse(writer, 502, text).await;
     }
     if let Some(initial) = &initial {

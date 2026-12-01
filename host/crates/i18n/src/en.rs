@@ -2,6 +2,13 @@
 //! (`tr("…")`, `trf!("…", …)`, or a `const` handed to `tr`). Grouped by the file that writes it.
 //! Values keep the same `{}` / `{N}` / `{name}` placeholders as their key.
 pub static EN: &[(&str, &str)] = &[
+    ("Scarica l’allegato originale qui sotto.", "Download the original attachment below."),
+    ("Scarica gli allegati originali qui sotto.", "Download the original attachments below."),
+    ("Ecco `progetto.zip`, con i {} file del progetto: scaricalo dall'allegato qui sotto ed estrailo", "Here is `progetto.zip`, the project's {} files: download it from the attachment below and unzip it"),
+    ("Ecco `{}`, il file del progetto: scaricalo dall'allegato qui sotto", "Here is `{}`, the project's file: download it from the attachment below"),
+    ("{}, poi apri `{}` nel browser. {}", "{}, then open `{}` in a browser. {}"),
+    ("Non riesco ad allegare il file: è nella cartella del progetto, `{}`.", "I could not attach the file: it is in the project folder, `{}`."),
+    ("La chat non è riuscita a salvare l’allegato. Riprova.", "The chat could not save the file attachment. Please try again."),
     // host/lessons.rs: the facts supplied to the lesson writer.
     ("Tipo: {}", "Type: {}"),
     ("La persona ha corretto la consegna: {}", "The person corrected the delivery: {}"),
