@@ -330,17 +330,33 @@
     return head.length > 0 && bad / head.length > 0.1;
   }
 
+  function closeAttachment() {
+    var pane = document.getElementById("earendel-file");
+    if (!pane) return;
+    previewRequest += 1;
+    if (previewController) previewController.abort();
+    pane.remove();
+  }
+  if (typeof window !== "undefined") window.__earendelCloseAttachment = closeAttachment;
+
   function showFile(url, name, kind) {
     var pane = document.getElementById("earendel-file");
     if (!pane) {
       pane = document.createElement("aside");
       pane.id = "earendel-file";
+      // Open WebUI's .app holds both the conversation and the composer. Give the
+      // attachment its own width; neither reading nor typing is hidden behind it.
+      var split = document.createElement("style");
+      split.textContent = ":root{--earendel-attachment-width:min(440px,42vw)}" +
+        ".app:has(#main-content){max-width:calc(100% - var(--earendel-attachment-width));contain:layout;overflow:clip}";
+      pane.appendChild(split);
       pane.style.cssText = [
         "position:fixed",
         "top:0",
         "right:0",
         "bottom:0",
-        "width:min(440px,42vw)",
+        "width:var(--earendel-attachment-width)",
+        "box-sizing:border-box",
         "z-index:10000",
         "display:flex",
         "flex-direction:column",
@@ -357,11 +373,7 @@
       close.type = "button";
       close.textContent = t("Chiudi");
       close.style.cssText = "border:1px solid currentColor;background:transparent;color:inherit;border-radius:999px;padding:6px 12px;cursor:pointer;font:600 14px system-ui,sans-serif";
-      close.addEventListener("click", function () {
-        previewRequest += 1;
-        if (previewController) previewController.abort();
-        pane.remove();
-      });
+      close.addEventListener("click", closeAttachment);
       var body = document.createElement("div");
       body.id = "earendel-file-body";
       body.style.cssText = "flex:1;overflow:auto;padding:16px 18px;white-space:pre-wrap;font:16px/1.5 ui-monospace,monospace";
@@ -370,6 +382,8 @@
       pane.appendChild(bar);
       pane.appendChild(body);
       document.body.appendChild(pane);
+      var bridge = typeof window !== "undefined" && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.earendelAttachment;
+      if (bridge) bridge.postMessage({open: true});
     }
     document.getElementById("earendel-file-name").textContent = name || "File";
     var body = document.getElementById("earendel-file-body");

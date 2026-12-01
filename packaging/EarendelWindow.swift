@@ -953,6 +953,14 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             self.renderTabs()
         }
         configuration.userContentController.add(turns, name: "earendelTurn")
+        let attachment = ChatPageBridge()
+        attachment.receive = { [weak self] _, body in
+            guard let self, body["open"] as? Bool == true else { return }
+            if self.filePanel?.isHidden == false { self.hideFile() }
+            // Hiding the column keeps its tabs, editor and unsaved buffers alive.
+            if self.prefs.rightColumnOpen { self.closePanel() }
+        }
+        configuration.userContentController.add(attachment, name: "earendelAttachment")
         let choices = ChatPageBridge()
         choices.receive = { [weak self] url, body in
             guard let self, (url.path == "/" || url.path.isEmpty || chatID(fromPath: url.path) != nil),
@@ -1079,6 +1087,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     private func showFile(_ url: URL) {
+        webView?.evaluateJavaScript("window.__earendelCloseAttachment?.()")
+        if prefs.rightColumnOpen { closePanel() }
         let panel = ensureFilePanel()
         panel.isHidden = false
         chatAtEdge?.isActive = false
@@ -2179,6 +2189,10 @@ extension ChatWindow: NSMenuItemValidation {
         workspaceLayout?.showSidebar(sessionsShown, sidebar,
                                      animated: animated && !EarendelLook.reducesMotion)
         workspaceLayout?.toggle.isHidden = prefs.webSidebar
+        if prefs.rightColumnOpen && workspaceLayout?.panelShown == false {
+            webView?.evaluateJavaScript("window.__earendelCloseAttachment?.()")
+            if filePanel?.isHidden == false { hideFile() }
+        }
         workspaceLayout?.showPanel(prefs.rightColumnOpen)
         if !prefs.rightColumnOpen { panelHost.expanded = false }
         // The bottom section (⌃⌘T): the terminals across the window, under sessions, chat and panel.

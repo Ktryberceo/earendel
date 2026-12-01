@@ -23,10 +23,11 @@ let clock = 0;
 const elements = new Map();
 const listeners = new Map();
 const reads = [];
+const opened = [];
 const inertText = 'Caffè Δοκιμή 日本語 🌍\n<img src=x onerror=alert(1)>\n';
 let nextTimeout = 0;
 const deadlines = new Map();
-const context = {AbortController, TransformStream, Response, setTimeout(fn) { deadlines.set(++nextTimeout, fn); return nextTimeout; },
+const context = {window: {webkit: {messageHandlers: {earendelAttachment: {postMessage: (body) => opened.push(body)}}}}, AbortController, TransformStream, Response, setTimeout(fn) { deadlines.set(++nextTimeout, fn); return nextTimeout; },
   clearTimeout(id) { deadlines.delete(id); }, location:{pathname:'/c/synthetic'}, Date:{now:()=>clock}, Promise,
   fetch:async(url)=>{reads.push(url);return {ok:true,json:async()=>({chat:{history:{messages}}}),
     headers:{get:()=> 'text/plain; charset=utf-8'},text:async()=>inertText};},
@@ -35,6 +36,7 @@ const context = {AbortController, TransformStream, Response, setTimeout(fn) { de
     addEventListener:(kind,callback)=>listeners.set(kind,callback),getElementById:(id)=>elements.get(id),
     querySelectorAll:(selector)=>selector==='[id^="message-"]'?boxes:selector==='.buttons button'?doneButtons:nodes,
     createElement:()=>({dataset:{},style:{},setAttribute(){},addEventListener(){},
+      remove(){ if(this.id) elements.delete(this.id); },
       appendChild(node){(this.children=this.children||[]).push(node);if(node.id)elements.set(node.id,node);},
       classList:{contains:(x)=>x==='earendel-scarica'}})}};
 vm.runInNewContext(src, context);
@@ -53,6 +55,8 @@ vm.runInNewContext(src, context);
   listeners.get('click')({target:nodes[1],preventDefault(){prevented=true;},stopPropagation(){stopped=true;}});
   await new Promise(setImmediate);
   assert.ok(prevented&&stopped);
+  assert.equal(opened.length, 1, "opening a chip gives the native panel its close signal");
+  assert.equal(typeof context.window.__earendelCloseAttachment, "function", "the native panel can dismiss the chip");
   assert.ok(reads.includes('/api/v1/files/second-file/content'));
   assert.equal(elements.get('earendel-file-body').textContent,inertText);
   assert.equal(elements.get('earendel-file-name').textContent,'nota.txt');
@@ -169,5 +173,8 @@ vm.runInNewContext(src, context);
   boxes.pop();
   clock=85000;timers[0]();await new Promise(setImmediate);
   assert.notEqual(nodes[0].style.display,'none','the earlier branch can still open the file');
+  context.window.__earendelCloseAttachment();
+  assert.ok(!elements.has('earendel-file'), "reopening the native panel removes the attachment");
+  assert.equal(opened.length, 1, "switching files within the same preview keeps the panel closed");
   console.log('PASS: same-name turns, hidden branch exclusion, repeated refresh');
 })();
