@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A nested job-state lock now identifies both callers immediately. Validating long saved conversations no longer copies the message tree.
+
 - Cloud replies show their answering model and provider above the message. A local fallback keeps its local model label.
 
 - Asking for a delivered file in the same chat returns its attachment, including in Project mode and after an interrupted edit.
