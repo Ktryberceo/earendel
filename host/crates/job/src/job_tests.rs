@@ -2867,13 +2867,29 @@ fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
     let left = ask(json!({"question": "Separatore?", "options": "; | ,"}));
     assert!(left["answer"].is_null() && left["detail"].as_str().unwrap().contains("choose"), "{left}");
     // Refusals cost no question; the third question is the last.
-    assert_eq!(ask(json!({"question": "?", "options": ["solo"]}))["reason"], json!("two_or_three_options"));
-    assert_eq!(ask(json!({"question": "", "options": ["a", "b"]}))["reason"], json!("invalid_question"));
+    for (options, expected) in [
+        (json!(["solo"]), r#"{"ok":false,"reason":"two_or_three_options","detail":"Give 2 or 3 different short options (at most 80 characters each)."}"#),
+        (json!(["a", 2]), r#"{"ok":false,"reason":"options_not_strings","detail":"Give 2 or 3 different short options (at most 80 characters each)."}"#),
+        (json!(["a", "é".repeat(81)]), r#"{"ok":false,"reason":"option_too_long","detail":"Give 2 or 3 different short options (at most 80 characters each)."}"#),
+    ] {
+        assert_eq!(ask(json!({"question": "?", "options": options})).to_string(), expected);
+    }
+    for question in [String::new(), "é".repeat(501)] {
+        assert_eq!(
+            ask(json!({"question": question, "options": ["a", "b"]})).to_string(),
+            r#"{"ok":false,"reason":"invalid_question","detail":"Ask one short question (at most 500 characters)."}"#
+        );
+    }
     // The card's free field: the person's own words reach the model as the answer.
     let written = ask(json!({"question": "Che scala?", "options": ["Celsius", "Fahrenheit"]}));
     assert_eq!((written["answer"].clone(), written["written"].clone()), (json!("Kelvin, poi Celsius"), json!(true)), "{written}");
     assert!(written["detail"].as_str().unwrap().contains("own words"), "{written}");
-    assert_eq!(ask(json!({"question": "Quarta?", "options": ["a", "b"]}))["reason"], json!("too_many_questions"));
+    for question in ["Quarta?", ""] {
+        assert_eq!(
+            ask(json!({"question": question, "options": ["a", "b"]})).to_string(),
+            r#"{"ok":false,"reason":"too_many_questions","detail":"You already asked the person the most questions a job may: decide yourself and say which and why in finish."}"#
+        );
+    }
     assert_eq!(gate.asked.lock().unwrap().len(), 3);
     // Without the app's gate (bench, bridge, tests) the tool is not there.
     let refused = block(job.call_tool(&h, "ask_person", &json!({"question": "q", "options": ["a", "b"]}), 1)).unwrap().0.unwrap();
