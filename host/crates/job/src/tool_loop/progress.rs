@@ -27,7 +27,7 @@ impl Job {
             let gained = extended - st.deadline;
             st.deadline = extended;
             let limit = (st.deadline - st.started).round_ties_even();
-            st.history.push(dict(vec![
+            st.history.push(Value::from_iter([
                 ("phase", s("deadline_extended")),
                 ("waited_s", json!(gained.round_ties_even() as i64)),
                 ("limit_s", json!(limit as i64)),
@@ -45,7 +45,7 @@ impl Job {
         }
         self.with_state(|st| {
             st.deadline += waited;
-            st.history.push(dict(vec![("phase", s("clock_paused")), ("why", s(why)), ("waited_s", json!(waited.round() as i64))]));
+            st.history.push(Value::from_iter([("phase", s("clock_paused")), ("why", s(why)), ("waited_s", json!(waited.round() as i64))]));
         })
     }
 
@@ -60,7 +60,7 @@ impl Job {
             st.tl.stretched = true;
             st.deadline = Self::deadline_ceiling(st);
             let limit = (st.deadline - st.started).round_ties_even();
-            st.history.push(dict(vec![
+            st.history.push(Value::from_iter([
                 ("phase", s("deadline_stretched")),
                 ("tokens_per_s", py::float(dt::round1(fastest))),
                 ("limit_s", json!(limit as i64)),
@@ -90,7 +90,7 @@ impl Job {
 
     pub(super) fn stop_result(&self, reason: &str) -> Value {
         self.with_state(|st| {
-            dict(vec![
+            Value::from_iter([
                 ("ok", json!(false)),
                 ("reason", s(reason)),
                 ("history", Value::Array(st.history.clone())),
@@ -108,7 +108,7 @@ impl Job {
             return;
         }
         self.tl(|t| t.corrections.push(text.to_string()));
-        self.history_push(dict(vec![("phase", s("person_message")), ("chars", json!(text.chars().count()))]));
+        self.history_push(Value::from_iter([("phase", s("person_message")), ("chars", json!(text.chars().count()))]));
     }
 
     /// The person's messages the model never saw (they came during its last turn, or at a Stop): named
@@ -153,7 +153,7 @@ impl Job {
                     }
                 }
             }
-            let message = dict(vec![("role", s("user")), ("content", Value::String(format!("[host] {t}")))]);
+            let message = Value::from_iter([("role", s("user")), ("content", Value::String(format!("[host] {t}")))]);
             st.tl.exchanges.push(vec![(message, None)]);
         })
     }

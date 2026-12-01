@@ -18,7 +18,7 @@ impl Job {
             match written {
                 Ok(()) => self.history_push(json!({"phase": "memory", "ok": true, "wrote": "correction"})),
                 Err(error) if error.is("OSError") || error.is("ValueError") => {
-                    self.history_push(dict(vec![("phase", s("memory")), ("ok", json!(false)), ("reason", s(error.message()))]))
+                    self.history_push(Value::from_iter([("phase", s("memory")), ("ok", json!(false)), ("reason", s(error.message()))]))
                 }
                 Err(error) => return Err(error),
             }
@@ -68,7 +68,7 @@ impl Job {
             t.second_refused.insert(path.clone());
         });
         self.history_push(json!({"step": turn, "phase": "second_implementation", "path": path, "entry": entry}));
-        Some(dict(vec![
+        Some(Value::from_iter([
             ("ok", json!(false)),
             ("reason", Reason::SecondImplementation.value()),
             ("detail", Value::String(format!("The person opens {entry}: the request is delivered there, as one page. Do not write a second version of it in another language; make the change in {entry} (apply_edit). If this file is really a separate part the request asks for, call write_file again."))),
@@ -104,7 +104,7 @@ impl Job {
         match outcome {
             Ok(()) => Ok(()),
             Err(error) if error.is("OSError") || error.is("ValueError") => {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("memory")), ("ok", json!(false)), ("reason", s(error.message()))]));
+                self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("memory")), ("ok", json!(false)), ("reason", s(error.message()))]));
                 Ok(())
             }
             Err(error) => Err(error),
@@ -127,7 +127,7 @@ impl Job {
         if py::truthy(&preferences) && !py::eq(&preferences, &stored) {
             if let Err(error) = crate::jobs_bridge::write_preferences(&path, &preferences) {
                 if error.is("OSError") || error.is("ValueError") {
-                    self.history_push(dict(vec![("phase", s("preferences")), ("ok", json!(false)), ("reason", s(error.message()))]));
+                    self.history_push(Value::from_iter([("phase", s("preferences")), ("ok", json!(false)), ("reason", s(error.message()))]));
                 } else {
                     return Err(error);
                 }

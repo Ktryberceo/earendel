@@ -63,7 +63,7 @@ impl Job {
                 let files: Vec<Value> = paths
                     .iter()
                     .map(|(p, r)| {
-                        let mut item = dict(vec![("path", s(p)), ("bytes", get(r, "bytes").clone()), ("sha256", get(r, "sha256").clone())]);
+                        let mut item = Value::from_iter([("path", s(p)), ("bytes", get(r, "bytes").clone()), ("sha256", get(r, "sha256").clone())]);
                         if py::truthy(&support) && support["path"].as_str() == Some(p.as_str()) {
                             item["read_only"] = json!(true);
                         }
@@ -74,9 +74,9 @@ impl Job {
                     let mask = listed_mask(&paths.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>());
                     let more = files.len() - LISTED;
                     let shown: Vec<Value> = files.into_iter().zip(mask).filter_map(|(f, keep)| keep.then_some(f)).collect();
-                    return Ok((Some(dict(vec![("ok", json!(true)), ("files", Value::Array(shown)), ("more", json!(more)), ("detail", s(&more_note(more)))])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(true)), ("files", Value::Array(shown)), ("more", json!(more)), ("detail", s(&more_note(more)))])), None));
                 }
-                return Ok((Some(dict(vec![("ok", json!(true)), ("files", Value::Array(files))])), None));
+                return Ok((Some(Value::from_iter([("ok", json!(true)), ("files", Value::Array(files))])), None));
             }
             crate::search_files::NAME => {
                 let (pattern, glob) = (py::str_or_empty(&arg("pattern")), py::str_or_empty(&arg("glob")));
@@ -108,9 +108,9 @@ impl Job {
                             get(other, "bytes"),
                             earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES >> 20
                         );
-                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::NotASource.value()), ("path", path.clone()), ("detail", s(&detail))])), None));
+                        return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::NotASource.value()), ("path", path.clone()), ("detail", s(&detail))])), None));
                     }
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::FileMissing.value()), ("files", sorted_paths())])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::FileMissing.value()), ("files", sorted_paths())])), None));
                 };
                 let content = h.workspace.read_file(&path)?;
                 let t = py::text_of(&content).unwrap_or_default();
@@ -119,7 +119,7 @@ impl Job {
                     let (from, lines) = (py::str_or_empty(&arg("from_line")), py::str_or_empty(&arg("lines")));
                     return Ok((Some(dt::read_lines(&path, get(&row, "sha256"), &t, &from, &lines, limit)), None));
                 }
-                let mut out = dict(vec![("ok", json!(true)), ("path", path.clone()), ("sha256", get(&row, "sha256").clone()), ("content", s(&dt::excerpt(&t, limit)))]);
+                let mut out = Value::from_iter([("ok", json!(true)), ("path", path.clone()), ("sha256", get(&row, "sha256").clone()), ("content", s(&dt::excerpt(&t, limit)))]);
                 if py::encode(&content)?.len() > limit {
                     out["truncated"] = json!(true);
                     out["note"] = s("The middle of the file is left out: read it with from_line, or find the lines with search_files.");
@@ -134,7 +134,7 @@ impl Job {
                 // 2026-10-20 native test: the model copied the history placeholder "[10264 bytes
                 // elided]" into a source file. Shortened history is never content.
                 return Ok((
-                    Some(dict(vec![
+                    Some(Value::from_iter([
                         ("ok", json!(false)),
                         ("reason", Reason::PlaceholderContent.value()),
                         ("path", arg("path")),
@@ -150,14 +150,14 @@ impl Job {
                 let before = find(&py::str_of(&path)).map(|r| get(&r, "sha256").clone()).unwrap_or(Value::Null);
                 let after = py::sha_text(&content)?;
                 if py::eq(&before, &s(&after)) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", path), ("detail", s("The file already has exactly this content."))])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", path), ("detail", s("The file already has exactly this content."))])), None));
                 }
-                let plan = dict(vec![("files", json!([{"path": path.clone(), "content": content.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
+                let plan = Value::from_iter([("files", json!([{"path": path.clone(), "content": content.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
                 if let Some(failure) = self.write(h, &plan)? {
                     return Ok((Some(failure), None));
                 }
                 Ok((
-                    Some(dict(vec![
+                    Some(Value::from_iter([
                         ("ok", json!(true)),
                         ("path", path),
                         ("bytes", json!(py::encode(&content)?.len())),
@@ -170,12 +170,12 @@ impl Job {
             "apply_edit" => {
                 let path = arg("path");
                 let Some(row) = find(&py::str_of(&path)) else {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
                 };
                 if py::eq(&arg("old"), &arg("new")) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", path), ("detail", s("old and new are identical: the edit would change nothing."))])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", path), ("detail", s("old and new are identical: the edit would change nothing."))])), None));
                 }
-                let plan = dict(vec![
+                let plan = Value::from_iter([
                     ("files", json!([])),
                     ("edits", json!([{"path": path.clone(), "before_sha256": get(&row, "sha256").clone(), "old": arg("old"), "new": arg("new")}])),
                     ("checks", json!([])),
@@ -187,7 +187,7 @@ impl Job {
                     let closest = dt::closest_fragment(&py::str_of(&current), &py::str_of(&arg("old")), 1);
                     let missed = py::dumps_default(&failure)?.contains("missing");
                     if !closest.is_empty() && missed {
-                        failure = py::merge(&failure, &dict(vec![
+                        failure = py::merge(&failure, &Value::from_iter([
                             ("did_you_mean", s(&closest)),
                             ("detail", s("old does not occur in the file. These are the actual lines that look most like it: copy old exactly from them.")),
                         ]));
@@ -207,7 +207,7 @@ impl Job {
                             t.edit_refusals.insert(shown.clone(), LONG_REWRITE_REFUSALS);
                         });
                         if misses >= 2 {
-                            failure = py::merge(&failure, &dict(vec![("way_out", Value::String(format!(
+                            failure = py::merge(&failure, &Value::from_iter([("way_out", Value::String(format!(
                                 "{misses} edits of {shown} did not match its text. Do not send the same edit again. Either quote a short old, one to three lines copied exactly from did_you_mean or from read_file, or write the whole corrected file with write_file: it is accepted now."
                             )))]));
                         }
@@ -216,7 +216,7 @@ impl Job {
                 }
                 let t = h.workspace.read_file(&path)?;
                 let bytes = py::encode(&t)?;
-                Ok((Some(dict(vec![("ok", json!(true)), ("path", path), ("bytes", json!(bytes.len())), ("sha256", s(&py::sha256_hex(&bytes)))])), None))
+                Ok((Some(Value::from_iter([("ok", json!(true)), ("path", path), ("bytes", json!(bytes.len())), ("sha256", s(&text::sha256_hex(&bytes)))])), None))
             }
             "run_command" if py::str_or_empty(&arg("background")) == "true" => {
                 let stdin = if py::has(arguments, "stdin") { arg("stdin") } else { Value::Null };
@@ -230,7 +230,7 @@ impl Job {
             {
                 let id = self.background_running().unwrap_or(0);
                 let web = if name == "check_web" && h.workspace.terminal() == "open" { " Use run_command with curl at the service address, or stop the service and check its project HTML." } else if name == "check_web" { " check_web can open the page it serves: path http://127.0.0.1:PORT/ on one of its ports." } else { "" };
-                Ok((Some(dict(vec![
+                Ok((Some(Value::from_iter([
                     ("ok", json!(false)),
                     ("reason", Reason::BackgroundRunning.value()),
                     ("id", json!(id)),
@@ -249,7 +249,7 @@ impl Job {
                     return Ok((Some(Reason::NotANotebook.with_detail("notebook_edit changes .ipynb files; use apply_edit for other files.")), None));
                 }
                 if find(&shown).is_none() {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
                 }
                 let current = py::text_of(&h.workspace.read_file(&path)?).unwrap_or_default();
                 let opt = |k: &str| if py::has(arguments, k) { Some(py::str_or_empty(&arg(k))) } else { None };
@@ -259,9 +259,9 @@ impl Job {
                     Err((reason, detail)) => return Ok((Some(json!({"ok": false, "reason": reason, "detail": detail})), None)),
                 };
                 if dt::elided_marker(&changed) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::PlaceholderContent.value()), ("path", path)])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::PlaceholderContent.value()), ("path", path)])), None));
                 }
-                let plan = dict(vec![("files", json!([{"path": path.clone(), "content": changed.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
+                let plan = Value::from_iter([("files", json!([{"path": path.clone(), "content": changed.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
                 if let Some(mut failure) = self.write_plan(h, &plan, true)? {
                     if failure["reason"] == "file_too_large" {
                         // Only the strict level's per-file size reaches here; the general words
@@ -275,7 +275,7 @@ impl Job {
                     return Ok((Some(failure), None));
                 }
                 let notebook: Value = serde_json::from_str(&changed).unwrap_or(Value::Null);
-                let mut out = dict(vec![("ok", json!(true)), ("path", path), ("sha256", s(&py::sha_text(&s(&changed))?))]);
+                let mut out = Value::from_iter([("ok", json!(true)), ("path", path), ("sha256", s(&py::sha_text(&s(&changed))?))]);
                 if let Some(m) = crate::notebook_edit::summary(&notebook).as_object() {
                     for (k, v) in m {
                         out[k] = v.clone();
@@ -290,15 +290,15 @@ impl Job {
             }
             dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
             "run_check" | "run_command" if !(on == "current" || on == "previous") => {
-                Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidOn.value()), ("allowed", json!(["current", "previous"]))])), None))
+                Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::InvalidOn.value()), ("allowed", json!(["current", "previous"]))])), None))
             }
             "run_check" => {
-                let check = dict(vec![("profile", arg("profile")), ("path", if py::has(arguments, "path") { arg("path") } else { s("") })]);
+                let check = Value::from_iter([("profile", arg("profile")), ("path", if py::has(arguments, "path") { arg("path") } else { s("") })]);
                 // An imported project's recipe steps (build, test) run through the same tool.
                 let recipe_step = arg("profile").as_str() == Some(crate::developer_job::RECIPE_PROFILE)
                     && h.workspace.read_recipe()?.is_some_and(|r| r["commands"].get(py::str_of(&check["path"])).is_some());
                 if !recipe_step && !arg("profile").as_str().is_some_and(|p| dt::TOOL_PROFILES.contains(&p)) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::UnsupportedProfile.value()), ("allowed", json!(dt::TOOL_PROFILES))])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnsupportedProfile.value()), ("allowed", json!(dt::TOOL_PROFILES))])), None));
                 }
                 if on == "previous" {
                     let profile = py::str_of(&arg("profile"));
@@ -370,12 +370,12 @@ impl Job {
                     t.plan_revision += 1;
                     t.plan_revision
                 });
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("plan")), ("plan", plan.clone())]));
+                self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("plan")), ("plan", plan.clone())]));
                 self.assistant_note(h, turn, get(arguments, "note"));
                 if let Some(sink) = h.live_sink {
                     let _ = sink.call_sync(vec![s("plan"), json!({"revision": revision, "steps": plan})], Map::new());
                 }
-                let mut result = dict(vec![("ok", json!(true)), ("plan", plan)]);
+                let mut result = Value::from_iter([("ok", json!(true)), ("plan", plan)]);
                 if let Some(note) = note {
                     result["note"] = s(note);
                 }
@@ -390,12 +390,12 @@ impl Job {
                     Some(content) => {
                         let content = dt::skill_for(&name, &content, &level);
                         // Which skills a job read, for its outcome per skill (M1.24, skill_usage).
-                        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("skill_read")), ("name", arg("name"))]));
-                        Ok((Some(dict(vec![("ok", json!(true)), ("name", arg("name")), ("content", s(&content))])), None))
+                        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("skill_read")), ("name", arg("name"))]));
+                        Ok((Some(Value::from_iter([("ok", json!(true)), ("name", arg("name")), ("content", s(&content))])), None))
                     }
                     None => {
                         let names: Vec<Value> = self.skills_at(&level).into_iter().map(|(n, _)| s(&n)).collect();
-                        Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownSkill.value()), ("skills", Value::Array(names))])), None))
+                        Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownSkill.value()), ("skills", Value::Array(names))])), None))
                     }
                 }
             }
@@ -403,7 +403,7 @@ impl Job {
                 // The open terminal installs as the Mac does (founder decision 2026-11-30): the tool is
                 // not offered there, and a call to it is answered as any tool that is not.
                 if h.workspace.terminal() == "open" {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))])), None));
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))])), None));
                 }
                 let ecosystem = if py::has(arguments, "ecosystem") { arg("ecosystem") } else { s("") };
                 Ok((Some(h.workspace.install_package(&arg("name"), &ecosystem)?), None))
@@ -421,8 +421,8 @@ impl Job {
                 let pending = self.tl(|t| !t.corrections.is_empty());
                 if pending && turn < self.with_state(|st| st.tl.max_turns) && self.tl(|t| { t.finish_deferred += 1; t.finish_deferred }) <= 2 {
                     let said = self.tl(|t| std::mem::take(&mut t.corrections)).join("» «");
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("finish_deferred")), ("chars", json!(said.chars().count()))]));
-                    return Ok((Some(dict(vec![
+                    self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("finish_deferred")), ("chars", json!(said.chars().count()))]));
+                    return Ok((Some(Value::from_iter([
                         ("ok", json!(false)),
                         ("reason", Reason::PersonWrote.value()),
                         ("detail", Value::String(format!("Not delivered yet. While you were working the person wrote in the chat: «{said}». These are the person's own words: apply them to the files now (where they differ from the request, they win), then call finish again."))),

@@ -44,7 +44,7 @@ impl Job {
         }
         rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| py::str_of(&a.1).cmp(&py::str_of(&b.1))));
         let value = Value::Array(rows.into_iter().map(|(p, h)| json!([p, h])).collect());
-        Ok(py::sha256_hex(py::dumps_default(&value)?.as_bytes()))
+        Ok(text::sha256_hex(py::dumps_default(&value)?.as_bytes()))
     }
 
     /// The build parts of one turn (two or more `delegate` calls with kind build, before any
@@ -144,7 +144,7 @@ impl Job {
         }
         let shown = match &outcome {
             Ok((result, _)) => result.clone(),
-            Err(error) => dict(vec![("ok", json!(false)), ("reason", Value::String(format!("error:{}", error.type_name())))]),
+            Err(error) => Value::from_iter([("ok", json!(false)), ("reason", Value::String(format!("error:{}", error.type_name())))]),
         };
         // Files change while a background command runs (audit 2026-11-29): a write's changes are its
         // own path's, never a file that program changed during the call.
@@ -242,7 +242,7 @@ impl Job {
                     if name == "update_plan" {
                         // e5: 39 identical plans answered `repeated_call`, which reads as an error to fix
                         // by calling again. The plan is simply unchanged.
-                        return Ok((dict(vec![
+                        return Ok((Value::from_iter([
                             ("ok", json!(true)),
                             ("unchanged", json!(true)),
                             ("detail", Value::String(format!("The plan is already this since turn {seen_turn}. Do the step marked doing now with its own tool; update the plan only when a step's status changes."))),
@@ -253,7 +253,7 @@ impl Job {
                     // the same result».
                     if matches!(name, "apply_edit" | "write_file") && short.contains("\"ok\": true") {
                         let path = py::str_or_empty(get(arguments, "path"));
-                        return Ok((dict(vec![
+                        return Ok((Value::from_iter([
                             ("ok", json!(false)),
                             ("reason", Reason::RepeatedCall.value()),
                             ("detail", Value::String(format!("Already done in turn {seen_turn}: {path} contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."))),
@@ -278,7 +278,7 @@ impl Job {
                     let earlier = self.with_state(|st| st.tl.earlier_results.get(&key).cloned());
                     let shown = earlier.as_ref().is_some_and(|e| py::has(e, "stdout") || py::has(e, "stderr"));
                     let where_ = if shown { ", its output is in `earlier`" } else { "" };
-                    let mut refusal = dict(vec![
+                    let mut refusal = Value::from_iter([
                         ("ok", json!(false)),
                         ("reason", Reason::RepeatedCall.value()),
                         ("detail", Value::String(format!("Identical to your call in turn {seen_turn}, and nothing changed since (no file, no command that succeeded): it would give the same result ({short}){where_}. Change the code or do something different."))),
@@ -320,7 +320,7 @@ impl Job {
             Some(result) => result,
             None => {
                 let f = final_.clone().unwrap_or(Value::Null);
-                dict(vec![("ok", json!(false)), ("reason", get(&f, "reason").clone()), ("detail", get(&f, "detail").clone())])
+                Value::from_iter([("ok", json!(false)), ("reason", get(&f, "reason").clone()), ("detail", get(&f, "detail").clone())])
             }
         };
         if let Some(sink) = h.live_sink {
@@ -388,7 +388,7 @@ impl Job {
                     t.failing_checks
                 });
                 if failing % 3 == 0 {
-                    result = py::merge(&result, &dict(vec![(
+                    result = py::merge(&result, &Value::from_iter([(
                         "reflect",
                         Value::String(format!("Checks have now failed {failing} times in a row. Stop editing for one turn: list 3 to 5 different possible causes of this failure, check the likeliest by reading the code or running the program on a small input, then change one thing. If a test itself may be wrong, compare it with the request, not with your code.")),
                     )]));
@@ -397,18 +397,18 @@ impl Job {
         }
         if (name == "write_file" || name == "apply_edit") && py::truthy(get(&result, "ok")) && !h.cancel.is_set() {
             if let Some(found) = self.write_diagnostics(h, &py::str_of(get(arguments, "path"))).await? {
-                result = py::merge(&result, &dict(vec![("diagnostics", found)]));
+                result = py::merge(&result, &Value::from_iter([("diagnostics", found)]));
             }
         }
         if (name == "write_file" || name == "apply_edit") && py::truthy(get(&result, "ok")) && after != state && self.script_only() && !h.cancel.is_set() {
             if let Some(rerun) = self.run_after_edit(h).await? {
-                result = py::merge(&result, &dict(vec![("program_after_edit", rerun)]));
+                result = py::merge(&result, &Value::from_iter([("program_after_edit", rerun)]));
             }
         }
         if after != state {
             let earlier = self.with_state(|st| st.tl.states_seen.get(&after).copied());
             if let Some(earlier) = earlier.filter(|e| *e < turn) {
-                result = py::merge(&result, &dict(vec![(
+                result = py::merge(&result, &Value::from_iter([(
                     "note",
                     Value::String(format!("The project files are now exactly as they were in turn {earlier}: this change undoes your later changes. Decide what the real cause of the failure is before editing again.")),
                 )]));

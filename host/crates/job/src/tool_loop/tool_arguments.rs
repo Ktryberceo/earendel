@@ -93,7 +93,7 @@ impl Job {
     /// `tools`, the names it offers (the job's turn and a helper are offered different ones).
     pub fn argument_refusal(&self, name: &str, error: &JobError) -> Value {
         let delegate = self.a().delegate;
-        let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
+        let mut result = Value::from_iter([("ok", json!(false)), ("reason", s(error.message()))]);
         for key in ["detail", "unknown", "missing"] {
             if let Some(value) = error.attr(key) {
                 result[key] = value.clone();

@@ -67,7 +67,7 @@ impl Job {
                 item["memory_only"] = json!(true);
                 let raw = bytes.as_deref().unwrap_or_default();
                 if let Some(doc) = describe_document(&mut item, document, raw, a.input_preview_lines, a.input_preview_chars) {
-                    documents.insert(py::sha256_hex(raw), doc);
+                    documents.insert(text::sha256_hex(raw), doc);
                 }
             } else {
                 let written = if ready { h.workspace.write_output(&path, &data) } else { Err(JobError::value("unsafe_path")) };
@@ -85,7 +85,7 @@ impl Job {
                 let decoded = earendel_documents::attachment_text(&safe, &raw).map(Value::String).unwrap_or(Value::Null);
                 item["text"] = decoded;
                 if let Some(doc) = describe_document(&mut item, document, &raw, a.input_preview_lines, a.input_preview_chars) {
-                    documents.insert(py::sha256_hex(&raw), doc);
+                    documents.insert(text::sha256_hex(&raw), doc);
                 }
             }
             inputs.push(item);
@@ -99,7 +99,7 @@ impl Job {
         self.with_state(|st| {
             st.tl.inputs = inputs;
             st.tl.documents = documents;
-            st.history.push(dict(vec![("phase", s("inputs")), ("files", Value::Array(listed))]));
+            st.history.push(Value::from_iter([("phase", s("inputs")), ("files", Value::Array(listed))]));
             Ok(())
         })
     }
@@ -173,7 +173,7 @@ impl Job {
     pub(super) async fn read_input(&self, path: &str, page: &Value) -> Option<Value> {
         let item = self.readable_inputs().into_iter().find(|item| py::str_of(get(item, "path")) == path)?;
         let bytes = py::bytes_of(get(&item, "data")).unwrap_or_default();
-        let sha = py::sha256_hex(&bytes);
+        let sha = text::sha256_hex(&bytes);
         let Some(kind) = earendel_documents::Kind::of(path) else {
             if earendel_media::is_image(path) {
                 let read = tokio::task::spawn_blocking(move || earendel_media::ocr_image_bytes(&bytes)).await;
@@ -191,7 +191,7 @@ impl Job {
                 return Some(json!({"ok": false, "path": path, "reason": Reason::BinaryFile.as_str(), "detail": "read_file returns text; this attached file is binary."}));
             };
             let limit = self.tcfg().read_limit_bytes;
-            let mut out = dict(vec![("ok", json!(true)), ("path", s(path)), ("sha256", s(&sha)), ("content", s(&dt::excerpt(t, limit)))]);
+            let mut out = Value::from_iter([("ok", json!(true)), ("path", s(path)), ("sha256", s(&sha)), ("content", s(&dt::excerpt(t, limit)))]);
             if t.len() > limit {
                 out["truncated"] = json!(true);
             }
@@ -204,7 +204,7 @@ impl Job {
         let cached = self.with_state(|st| st.tl.documents.get(&sha).cloned());
         let doc = match cached.map(Ok).unwrap_or_else(|| earendel_documents::extract(kind, &bytes)) {
             Ok(doc) => doc,
-            Err(reason) => return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", Reason::DocumentUnreadable.value()), ("detail", s(earendel_documents::error_detail(&reason)))])),
+            Err(reason) => return Some(Value::from_iter([("ok", json!(false)), ("path", s(path)), ("reason", Reason::DocumentUnreadable.value()), ("detail", s(earendel_documents::error_detail(&reason)))])),
         };
         self.tl(|t| {
             t.documents.insert(sha.clone(), doc.clone());
@@ -280,7 +280,7 @@ impl Job {
         let result = self.run_argv(h, &argv, timeout, Value::Null).await?;
         let printed = py::str_or_empty(get(&result, "stdout"));
         let ok = py::truthy(get(&result, "ok")) && !text::strip(&printed).is_empty();
-        self.history_push(dict(vec![
+        self.history_push(Value::from_iter([
             ("phase", s("previous_output")),
             ("ok", json!(ok)),
             ("program", argv[0].clone()),
@@ -329,7 +329,7 @@ impl Job {
         let now = words(&printed_text);
         let gone: Vec<String> = earlier.iter().filter(|(k, _)| !now.iter().any(|(n, _)| n == k)).map(|(_, w)| w.clone()).take(cfg.change_words).collect();
         let new: Vec<String> = now.iter().filter(|(k, _)| !earlier.iter().any(|(e, _)| e == k)).map(|(_, w)| w.clone()).take(cfg.change_words).collect();
-        Some(dict(vec![
+        Some(Value::from_iter([
             ("removed", json!(removed.into_iter().take(cfg.change_lines).collect::<Vec<_>>())),
             ("added", json!(added.into_iter().take(cfg.change_lines).collect::<Vec<_>>())),
             ("gone", json!(gone)),
@@ -360,7 +360,7 @@ impl Job {
         }
         self.note_input_run(h, &argv, &stdin)?;
         let root = format!("{}/", text::rstrip_chars(&if h.workspace.has("root") { h.workspace.root()?.unwrap_or_default() } else { String::new() }, "/"));
-        let mut shown = dict(vec![
+        let mut shown = Value::from_iter([
             ("command", s(&dt::shown(&argv))),
             ("exit_code", get(&result, "exit_code").clone()),
             ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
@@ -404,7 +404,7 @@ impl Job {
         }
         let over = self.with_state(|st| st.tl.diagnose_over_budget.get(language).copied().unwrap_or(0));
         if over >= wd::OVER_BUDGET_LIMIT {
-            return Ok(Some(dict(vec![("tool", s(wd::tool(language))), ("skipped", s("over_budget_earlier")), ("budget_seconds", json!(wd::BUDGET_S))])));
+            return Ok(Some(Value::from_iter([("tool", s(wd::tool(language))), ("skipped", s("over_budget_earlier")), ("budget_seconds", json!(wd::BUDGET_S))])));
         }
         if self.remaining(h)? < 60.0 {
             return Ok(None);
@@ -433,7 +433,7 @@ impl Job {
         if on_file || on_stdin {
             let state = self.source_state(h)?;
             let stdin_value = if on_stdin { py::bytes_value(&py::encode(stdin)?) } else { Value::Null };
-            self.tl(|t| t.input_run = Some(dict(vec![("state", s(&state)), ("argv", Value::Array(argv.to_vec())), ("stdin", stdin_value)])));
+            self.tl(|t| t.input_run = Some(Value::from_iter([("state", s(&state)), ("argv", Value::Array(argv.to_vec())), ("stdin", stdin_value)])));
         }
         Ok(())
     }
@@ -452,7 +452,7 @@ impl Job {
                 return Ok(None);
             }
         }
-        Ok(Some(dict(vec![
+        Ok(Some(Value::from_iter([
             ("ok", json!(false)),
             ("verified", json!(false)),
             ("stage", s("real_input_required")),
@@ -506,7 +506,7 @@ impl Job {
         } else {
             Some(s("program_failed"))
         };
-        let mut row = dict(vec![
+        let mut row = Value::from_iter([
             ("step", json!(turn)),
             ("phase", s("real_input")),
             ("ok", json!(reason.is_none())),
@@ -530,7 +530,7 @@ impl Job {
                         t.change_refusals = refusals + 1;
                     });
                     let n = |k: &str| json!(py::list(&change[k]).len());
-                    self.history_push(dict(vec![
+                    self.history_push(Value::from_iter([
                         ("step", json!(turn)),
                         ("phase", s("output_changed")),
                         ("removed", n("removed")),
@@ -559,7 +559,7 @@ impl Job {
             ));
         }
         let command = format!("{}{}", dt::shown(&argv), if stdin.is_null() { "" } else { " < (the file as stdin)" });
-        let mut refusal = dict(vec![
+        let mut refusal = Value::from_iter([
             ("ok", json!(false)),
             ("verified", json!(false)),
             ("stage", s("real_input")),

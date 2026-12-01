@@ -4,7 +4,7 @@ impl Job {
     /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).
     pub(super) async fn web_tool(&self, h: &Host<'_>, name: &str, arguments: &Value) -> JR<Value> {
         let Some(web) = h.web else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
+            return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         if !self.with_state(|st| st.tl.connector_calls.is_empty()) {
             return Ok(Reason::WebAfterConnector.with_detail("This job read from a connected service, so it no longer uses the web."));
@@ -24,7 +24,7 @@ impl Job {
         Ok(match joined {
             Err(out) => {
                 let ok = matches!(out.status, earendel_web::Status::Ok | earendel_web::Status::NoResults);
-                let mut result = dict(vec![("ok", json!(ok)), ("status", json!(out.status)), ("provider", json!(out.provider))]);
+                let mut result = Value::from_iter([("ok", json!(ok)), ("status", json!(out.status)), ("provider", json!(out.provider))]);
                 if ok {
                     result["results"] = json!(out.results);
                     if out.cached {
@@ -46,7 +46,7 @@ impl Job {
                         t.web_sources.push(source.clone());
                     }
                 });
-                let mut result = dict(vec![("ok", json!(true)), ("source", s(&source)), ("title", s(&page.title)), ("text", s(&page.text))]);
+                let mut result = Value::from_iter([("ok", json!(true)), ("source", s(&source)), ("title", s(&page.title)), ("text", s(&page.text))]);
                 if page.truncated || page.from > 0 {
                     result["part"] = json!({"from": page.from, "next_from": page.next_from, "total_chars": page.total_chars});
                 }
@@ -55,14 +55,14 @@ impl Job {
                 }
                 result
             }
-            Ok(page) => dict(vec![("ok", json!(false)), ("reason", json!(page.status)), ("detail", s(&page.message))]),
+            Ok(page) => Value::from_iter([("ok", json!(false)), ("reason", json!(page.status)), ("detail", s(&page.message))]),
         })
     }
 
     /// `connector_read`, run off the job's loop (the host's HTTP to the service is blocking).
     pub(super) async fn connector_tool(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
+            return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -90,7 +90,7 @@ impl Job {
     /// is a result the model reads.
     pub(super) async fn connector_write(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
+            return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));

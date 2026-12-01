@@ -4,7 +4,7 @@ impl Job {
     pub fn check_feedback(&self, h: &Host<'_>, check: &Value, result: &Value) -> JR<Value> {
         let root = self.root_prefix(h)?;
         let clean = |v: &Value| py::str_or_empty(v).replace(&root, "");
-        let mut feedback = dict(vec![
+        let mut feedback = Value::from_iter([
             ("profile", py::idx(check, "profile")?.clone()),
             ("path", py::idx(check, "path")?.clone()),
             ("ok", json!(py::truthy(get(result, "ok")))),
@@ -120,7 +120,7 @@ impl Job {
         if !py::truthy(&removed) {
             return Ok(None);
         }
-        self.history_push(dict(vec![("phase", s("stray_outputs_removed")), ("paths", removed.clone())]));
+        self.history_push(Value::from_iter([("phase", s("stray_outputs_removed")), ("paths", removed.clone())]));
         let names: Vec<String> = py::items(&removed).cloned().unwrap_or_default().iter().map(py::str_of).collect();
         Ok(Some(format!(
             "The host removed {}: tests and programs may write only under build/ at the project root (for example build/test-data/).",
@@ -140,7 +140,7 @@ impl Job {
         if let Some(note) = self.stray_note(h)? {
             result = py::merge(&result, &json!({"host_note": note}));
         }
-        let row = py::merge(&dict(vec![("profile", get(check, "profile").clone()), ("path", get(check, "path").clone())]), &result);
+        let row = py::merge(&Value::from_iter([("profile", get(check, "profile").clone()), ("path", get(check, "path").clone())]), &result);
         // cargo_build writes build/app too: a Cargo package is not rebuilt before every run of it.
         if matches!(get(check, "profile").as_str().and_then(CheckProfile::from_name), Some(CheckProfile::RustBuild | CheckProfile::CargoBuild)) && py::truthy(get(&result, "ok")) && origin != "previous" {
             let state = self.source_state(h)?;

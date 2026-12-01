@@ -51,13 +51,13 @@ impl Job {
             result["detail"] = json!("Give check_web the project-relative HTML path. To test a running service, use run_command with curl at the address it prints.");
         }
         self.spent("web", started);
-        self.history_push(dict(vec![
+        self.history_push(Value::from_iter([
             ("phase", s("web")),
             ("ok", get(&result, "ok").clone()),
             ("reason", get(&result, "reason").clone()),
             ("console", json!(py::list(get(&result, "console")).len())),
         ]));
-        let mut feedback = dict(vec![("ok", json!(py::truthy(get(&result, "ok"))))]);
+        let mut feedback = Value::from_iter([("ok", json!(py::truthy(get(&result, "ok"))))]);
         feedback["path"] = path;
         feedback["observations"] = json!(crate::static_delivery::page_facts(&result));
         for key in ["reason", "detail", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
@@ -141,7 +141,7 @@ impl Job {
             .await?;
         self.spent("observe", observing);
         let frames = if py::truthy(get(&result, "frames")) { py::list(get(&result, "frames")).to_vec() } else { Vec::new() };
-        self.history_push(dict(vec![
+        self.history_push(Value::from_iter([
             ("phase", s("observe")),
             ("ok", get(&result, "ok").clone()),
             ("frames", json!(frames.len())),
@@ -152,7 +152,7 @@ impl Job {
         if py::truthy(get(&result, "ok")) && !frames.is_empty() {
             self.tl(|t| t.observed_state = Some(state));
         }
-        let mut feedback = dict(vec![("ok", json!(py::truthy(get(&result, "ok")))), ("frames_recorded", json!(frames.len()))]);
+        let mut feedback = Value::from_iter([("ok", json!(py::truthy(get(&result, "ok")))), ("frames_recorded", json!(frames.len()))]);
         if py::truthy(&written) {
             feedback["working_directory_writes"] = written.clone();
             feedback["detail"] = s(dt::WORKING_DIRECTORY_NOTE);
@@ -177,7 +177,7 @@ impl Job {
             .map(|f| (get(f, "width").clone(), get(f, "height").clone()))
             .collect();
         if let Some((width, height)) = sizes.last() {
-            feedback["window"] = dict(vec![("width", dt::py_round(width)?), ("height", dt::py_round(height)?)]);
+            feedback["window"] = Value::from_iter([("width", dt::py_round(width)?), ("height", dt::py_round(height)?)]);
         }
         let captures: Vec<Value> = match get(&result, "captures") {
             v if py::truthy(v) => py::list(v).iter().filter(|c| py::is_dict(c) && get(c, "colors").is_array()).cloned().collect(),
@@ -201,7 +201,7 @@ impl Job {
                     }
                     colors.push(format!("{} {}%", py::fstr(&items[0]), dt::format_g(&items[1])?));
                 }
-                shown_captures.push(dict(vec![
+                shown_captures.push(Value::from_iter([
                     ("t", py::float(dt::round1(t))),
                     ("size", Value::String(format!("{}x{}", py::fstr(get(c, "width")), py::fstr(get(c, "height"))))),
                     ("colors", s(&colors.join(", "))),

@@ -16,7 +16,7 @@ use crate::developer_tools::{self as dt, ToolsConfig};
 use crate::refusals::Reason;
 use crate::write_diagnostics as wd;
 use crate::jobs_host::{monotonic, JobError, Scope, JR};
-use crate::jobs_py::{self as py, dict, get, s};
+use crate::jobs_py::{self as py, get, s};
 use earendel_core::developer_context::pyobj;
 use earendel_core::ollama_stream as stream;
 use pycompat::text;
@@ -633,7 +633,7 @@ fn base64(data: &[u8]) -> String {
 }
 
 fn not_executed(cfg: &ToolsConfig) -> Value {
-    dict(vec![
+    Value::from_iter([
         ("ok", json!(false)),
         ("reason", Reason::NotExecuted.value()),
         ("detail", Value::String(format!(
@@ -772,7 +772,7 @@ impl Job {
                 // Audit 2026-11-29: an error that ended the turns (the engine, the project's size, the
                 // host) ended the job failed with the files in the folder. They go out with the facts
                 // and the error in the history; if that fails too, the job fails as before.
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("stopped_on_error")), ("type", s(&error.type_name())), ("reason", s(error.message()))]));
+                self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("stopped_on_error")), ("type", s(&error.type_name())), ("reason", s(error.message()))]));
                 // The error's own time is not the delivery's: a short room for the checks and the export.
                 self.with_state(|st| st.deadline = st.deadline.max(monotonic() + LIMIT_GRACE_S));
                 if let Ok(Some(final_)) = self.finish_at_limit(h, turn, "error").await {
@@ -801,7 +801,7 @@ impl Job {
                 let error = if !(error.is("TimeoutError") || error.is("OSError") || error.is("ValueError")) {
                     // 2026-10-20: an unexpected exception escaped the job and left the chat on
                     // "eseguo build e test" forever. Record its type and place, then fail visibly.
-                    self.history_push(dict(vec![
+                    self.history_push(Value::from_iter([
                         ("phase", s("internal_error")),
                         ("type", s(&error.type_name())),
                         ("where", Value::String(format!("{}: {}", error.type_name(), error.message()))),
@@ -817,9 +817,9 @@ impl Job {
                     error.message().to_string()
                 };
                 let metrics = error.metrics_or_cause();
-                self.history_push(dict(vec![("phase", s("failure")), ("ok", json!(false)), ("reason", s(&reason)), ("metrics", metrics.clone())]));
+                self.history_push(Value::from_iter([("phase", s("failure")), ("ok", json!(false)), ("reason", s(&reason)), ("metrics", metrics.clone())]));
                 let out = self.with_state(|st| {
-                    dict(vec![
+                    Value::from_iter([
                         ("ok", json!(false)),
                         ("reason", s(&reason)),
                         ("metrics", metrics),
@@ -1044,7 +1044,7 @@ impl Job {
                     }
                     // One turn ran past its limit: keep the job, act without reasoning next.
                     let limit = self.with_state(|st| st.generation_limit_s.clone().unwrap_or(Value::Null));
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", Reason::TurnTimeout.value()), ("limit_s", limit)]));
+                    self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", Reason::TurnTimeout.value()), ("limit_s", limit)]));
                     self.tl(|t| t.act_now = true);
                     self.host_note("Your previous turn took too long and was stopped before any tool call. Act now: make the single most useful tool call for the next step.");
                     continue;
@@ -1077,7 +1077,7 @@ impl Job {
                         // produced is dropped, as a cut turn's is.
                         let repeating = error.message() == stream::REPEATING;
                         let elapsed = py::float(dt::round1(monotonic() - generating));
-                        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s(error.message())),
+                        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s(error.message())),
                                                     ("metrics", error.metrics()), ("elapsed_s", elapsed)]));
                         if repeating {
                             // The loop is usually in the reasoning: the next turn acts without it.
@@ -1096,7 +1096,7 @@ impl Job {
                         // took 24 % of generation): act now, without reasoning, on the next turn.
                         // Its time, which no metrics show (live job 2026-11-03: six such turns, ≈ 140 s each).
                         let elapsed = py::float(dt::round1(monotonic() - generating));
-                        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", Reason::ThinkingBudget.value()),
+                        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", Reason::ThinkingBudget.value()),
                                                     ("elapsed_s", elapsed)]));
                         self.tl(|t| t.act_now = true);
                         if !run_only && !tried_html {
@@ -1106,7 +1106,7 @@ impl Job {
                         self.host_note("Your previous turn reasoned past its budget and was stopped before any tool call. Act now: make the single most useful tool call for the next step.");
                         continue;
                     }
-                    self.history_push(dict(vec![
+                    self.history_push(Value::from_iter([
                         ("step", json!(turn)),
                         ("phase", s("turn")),
                         ("ok", json!(false)),
@@ -1201,7 +1201,7 @@ impl Job {
                 }
                 names.push(get(&function, "name").clone());
             }
-            self.history_push(dict(vec![
+            self.history_push(Value::from_iter([
                 ("step", json!(turn)),
                 ("phase", s("turn")),
                 ("ok", json!(!truncated)),
@@ -1307,7 +1307,7 @@ impl Job {
             no_tool_streak = 0;
             self.tl(|t| t.last_prose = None);
             self.assistant_note(h, turn, get(&reply, "content"));
-            let assistant = dict(vec![("role", s("assistant")), ("content", s(&content)), ("tool_calls", Value::Array(calls.clone()))]);
+            let assistant = Value::from_iter([("role", s("assistant")), ("content", s(&content)), ("tool_calls", Value::Array(calls.clone()))]);
             // Ollama's Qwen renderers read earlier reasoning only from this field: without it the
             // model sees itself acting without thinking (Qwen3.8 preserves thinking by default).
             let thought = get(&reply, "thinking");
@@ -1368,7 +1368,7 @@ impl Job {
                 if made_progress(&result) {
                     progressed = true;
                 }
-                let mut row = dict(vec![("step", json!(turn)), ("phase", s("tool")), ("tool", s(&name)), ("ok", get(&result, "ok").clone())]);
+                let mut row = Value::from_iter([("step", json!(turn)), ("phase", s("tool")), ("tool", s(&name)), ("ok", get(&result, "ok").clone())]);
                 for key in ["reason", "path", "stage", "changed"] {
                     if py::has(&result, key) {
                         row[key] = result[key].clone();
@@ -1385,7 +1385,7 @@ impl Job {
                 let short = py::dumps_utf8(&Value::Object(short))?;
                 pairs.push((
                     json!({"role": "tool", "tool_name": name, "content": text_value}),
-                    Some(dict(vec![("role", s("tool")), ("tool_name", s(&name)), ("content", Value::String(format!("{short} [earlier result shortened]")))])),
+                    Some(Value::from_iter([("role", s("tool")), ("tool_name", s(&name)), ("content", Value::String(format!("{short} [earlier result shortened]")))])),
                 ));
             }
             self.add_exchange(pairs);

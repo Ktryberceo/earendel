@@ -61,7 +61,7 @@ impl Job {
         match applied {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
-                let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
+                let mut failure = Value::from_iter([("ok", json!(false)), ("reason", s(error.message()))]);
                 if let Some(detail) = error.attr("plan_error") {
                     failure["detail"] = detail.clone();
                     // A content over the size of one file is caught by the plan's own limits.

@@ -32,7 +32,7 @@ impl Job {
             return;
         }
         if let Some((true, seconds, _)) = self.run_existing_tests(h, &files, 300.0).await {
-            self.history_push(dict(vec![("phase", s("existing_tests")), ("ok", json!(true)), ("files", json!(files)), ("seconds", py::float(dt::round1(seconds)))]));
+            self.history_push(Value::from_iter([("phase", s("existing_tests")), ("ok", json!(true)), ("files", json!(files)), ("seconds", py::float(dt::round1(seconds)))]));
             self.tl(|t| t.existing_tests = Some((files, seconds)));
         }
     }
@@ -53,7 +53,7 @@ impl Job {
             return Ok(None);
         }
         self.history_push(json!({"step": turn, "phase": "existing_tests", "ok": false, "output": output}));
-        Ok(Some(dict(vec![
+        Ok(Some(Value::from_iter([
             ("ok", json!(false)),
             ("verified", json!(false)),
             ("stage", s("existing_tests")),
@@ -103,7 +103,7 @@ impl Job {
                 self.history_push(json!({"step": turn, "phase": "source", "ok": false, "reason": Reason::SourceCreationRequired.as_str()}));
                 return Ok((None, Some(self.stop_result(Reason::CorrectionLimit.as_str()))));
             }
-            return Ok((Some(dict(vec![
+            return Ok((Some(Value::from_iter([
                 ("ok", json!(false)),
                 ("reason", Reason::SourceCreationRequired.value()),
                 ("detail", Value::String(format!("No project file has any content yet, so there is nothing to deliver. Write the program's files with write_file first, then call finish. After {} such finish calls the job ends without a delivery.", SOURCE_REFUSALS))),
@@ -133,7 +133,7 @@ impl Job {
             if !unchanged.is_empty() && self.with_state(|st| !st.tl.unchanged_told && st.tl.limit_reached.is_none()) {
                 self.tl(|t| t.unchanged_told = true);
                 self.history_push(json!({"step": turn, "phase": "media_unchanged", "files": unchanged}));
-                return Ok((Some(dict(vec![
+                return Ok((Some(Value::from_iter([
                     ("ok", json!(false)),
                     ("reason", Reason::MediaUnchanged.value()),
                     ("detail", Value::String(format!("{} byte for byte the same as delivered before this job. If the change asks for it to change, run the script again so it writes it; then call finish. If it stays as it is, the delivery says so.",
@@ -152,11 +152,11 @@ impl Job {
         if !self.with_state(|st| st.source_readonly) {
             match h.workspace.bring_libraries() {
                 Ok(written) if written.as_array().is_some_and(|w| !w.is_empty()) => {
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("libraries")), ("written", written)]));
+                    self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("libraries")), ("written", written)]));
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("libraries")), ("ok", json!(false)), ("reason", s(error.message()))]));
+                    self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("libraries")), ("ok", json!(false)), ("reason", s(error.message()))]));
                 }
             }
         }
@@ -182,11 +182,11 @@ impl Job {
         if !failing.is_empty() && failing.iter().all(|row| dt::host_problem(get(row, "reason"))) {
             // The model cannot fix the Mac (2026-10-20: 43 finish calls on an old Node): stop clearly.
             let reason = py::idx(failing[0], "reason")?.clone();
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("failure")), ("ok", json!(false)), ("reason", Reason::HostPrerequisite.value()), ("detail", reason.clone())]));
+            self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("failure")), ("ok", json!(false)), ("reason", Reason::HostPrerequisite.value()), ("detail", reason.clone())]));
             return self.with_state(|st| {
                 Ok((
                     None,
-                    Some(dict(vec![
+                    Some(Value::from_iter([
                         ("ok", json!(false)),
                         ("reason", Reason::HostPrerequisite.value()),
                         ("detail", reason),
@@ -209,7 +209,7 @@ impl Job {
                 for row in &feedback {
                     checks.push(self.check_feedback(h, row, row)?);
                 }
-                return Ok((Some(dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks)),
+                return Ok((Some(Value::from_iter([("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks)),
                                           ("note", s(REWORK_NOTE))])), None));
             }
             self.tl(|t| t.declined_failure = Some(format!("mandatory_checks: {detail}")));
@@ -266,7 +266,7 @@ impl Job {
         let written = self.with_state(|st| st.tl.working_directory_writes.clone());
         if let Some((_, names)) = written.filter(|(state, _)| self.source_state(h).is_ok_and(|now| &now == state)) {
             // Observed, but not an error: the person reads it (data saved where the app starts is lost elsewhere).
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory")), ("ok", json!(false)), ("working_directory_writes", names.clone()), ("noted", json!(true))]));
+            self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("working_directory")), ("ok", json!(false)), ("working_directory_writes", names.clone()), ("noted", json!(true))]));
             let listed: Vec<String> = py::list(&names).iter().map(py::str_of).collect();
             self.delivery_note(trf!("l\u{2019}app ha scritto {} nella cartella da cui parte: avviata da un\u{2019}altra cartella non li ritrova", listed.join(", ")));
             self.tl(|t| t.working_directory_writes = None);
@@ -412,11 +412,11 @@ impl Job {
             self.with_state(|st| st.migration_ready = true);
         }
         let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
-        let mut final_ = self.with_state(|st| dict(vec![
+        let mut final_ = self.with_state(|st| Value::from_iter([
             ("ok", json!(true)),
             ("payload", payload),
             ("name", s("progetto.zip")),
-            ("sha256", s(&py::sha256_hex(&bytes))),
+            ("sha256", s(&text::sha256_hex(&bytes))),
             ("bytes", json!(bytes.len())),
             ("history", Value::Array(st.history.clone())),
             ("model_review", st.review_report.clone()),
@@ -551,7 +551,7 @@ impl Job {
                     // is delivered, in a short grace, never «failed» with the files in the folder.
                     return Ok(Some(self.deliver_unchecked(h, turn).await?));
                 }
-                (Some(dict(vec![("reason", s(error.message()))])), None)
+                (Some(Value::from_iter([("reason", s(error.message()))])), None)
             }
             Err(error) => return Err(error),
         };

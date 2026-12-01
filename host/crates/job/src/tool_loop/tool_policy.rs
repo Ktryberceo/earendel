@@ -129,7 +129,7 @@ pub fn failure_signature(output: &str) -> String {
     if kept.is_empty() {
         return String::new();
     }
-    py::sha256_hex(kept.join("\n").as_bytes())
+    text::sha256_hex(kept.join("\n").as_bytes())
 }
 
 /// What a failed run waited for in vain, when its output shows it: the first line naming a timeout,

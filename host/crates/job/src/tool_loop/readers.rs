@@ -36,7 +36,7 @@ impl Job {
             out
         };
         match crate::developer_checker::Vision::see(&CheckerVision { h }, prompt, image).await {
-            Ok(seen) => Ok(with_ocr(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())]))),
+            Ok(seen) => Ok(with_ocr(Value::from_iter([("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())]))),
             Err(error) if error.is_exception() && !h.cancel.is_set() => {
                 self.tl(|t| t.vision_down = true);
                 Ok(with_ocr(Reason::VisionUnavailable.at_path(path, VISION_INSTEAD)))
@@ -135,7 +135,7 @@ impl Job {
         if let Some(item) = self.readable_inputs().into_iter().find(|i| py::str_of(get(i, "path")) == path) {
             let bytes = py::bytes_of(get(&item, "data")).unwrap_or_else(|| py::str_of(get(&item, "data")).into_bytes());
             let name = path.rsplit('/').next().unwrap_or("input");
-            let file = dir.join(format!("{}-{name}", &py::sha256_hex(&bytes)[..16]));
+            let file = dir.join(format!("{}-{name}", &text::sha256_hex(&bytes)[..16]));
             if !file.is_file() && (std::fs::create_dir_all(&dir).is_err() || std::fs::write(&file, &bytes).is_err()) {
                 return Ok(None);
             }

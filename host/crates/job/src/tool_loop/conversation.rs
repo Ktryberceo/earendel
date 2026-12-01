@@ -15,7 +15,7 @@ impl Job {
                 more += 1;
                 continue;
             }
-            let mut item = dict(vec![("path", py::idx(row, "path")?.clone()), ("bytes", py::idx(row, "bytes")?.clone())]);
+            let mut item = Value::from_iter([("path", py::idx(row, "path")?.clone()), ("bytes", py::idx(row, "bytes")?.clone())]);
             if read_only {
                 item["read_only"] = json!(true);
             }

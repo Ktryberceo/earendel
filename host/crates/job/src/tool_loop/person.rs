@@ -5,7 +5,7 @@ impl Job {
     /// deadline. No answer, «Decidi tu» or a refusal is a result the model reads.
     pub(super) async fn ask_person(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(gate) = crate::person_questions::installed() else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
+            return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         self.ask_person_with(gate, h, arguments, turn).await
     }
@@ -39,16 +39,16 @@ impl Job {
             pq::Answer::Text(text) => Some(text.clone()),
             pq::Answer::Arc => None,
         };
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("question")), ("question", s(text::head(&question, 200))), ("answer", answer.clone().map_or(Value::Null, |a| s(&a)))]));
+        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("question")), ("question", s(text::head(&question, 200))), ("answer", answer.clone().map_or(Value::Null, |a| s(&a)))]));
         Ok(match (chosen, answer) {
-            (pq::Answer::Text(_), Some(answer)) => dict(vec![
+            (pq::Answer::Text(_), Some(answer)) => Value::from_iter([
                 ("ok", json!(true)),
                 ("answer", s(&answer)),
                 ("written", json!(true)),
                 ("detail", s("The person wrote this answer in their own words instead of choosing an option: follow it.")),
             ]),
             (_, Some(answer)) => json!({"ok": true, "answer": answer}),
-            (_, None) => dict(vec![
+            (_, None) => Value::from_iter([
                 ("ok", json!(true)),
                 ("answer", Value::Null),
                 ("detail", s("The person left the choice to you or did not answer in time: choose, and say which and why in finish.")),

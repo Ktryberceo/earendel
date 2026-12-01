@@ -13,7 +13,7 @@ impl Job {
         paths.dedup();
         let support = self.with_state(|st| st.support.clone());
         if py::truthy(&support) && py::eq(path, py::idx(&support, "path")?) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::ReadOnlyHostSupport.value()), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
+            return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::ReadOnlyHostSupport.value()), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
         }
         if !path.as_str().is_some_and(|p| paths.iter().any(|q| q == p)) {
             return Ok(json!({"ok": false, "reason": Reason::FileMissing.as_str(), "files": paths}));
@@ -27,8 +27,8 @@ impl Job {
         if let Some(command) = shown.filter(|c| dt::file_arguments(c).iter().any(|f| *f == wanted)) {
             let first = self.tl(|t| t.kept_examples.insert(wanted.clone()));
             if first {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value())]));
-                return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value()), ("path", path.clone()),
+                self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value())]));
+                return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value()), ("path", path.clone()),
                     ("detail", Value::String(format!("The person will be shown your run `{command}` as the example to repeat, and it needs {wanted}. Keep the file, or run the program on a file that stays. To delete it anyway, call delete_file again.")))]));
             }
         }
@@ -37,8 +37,8 @@ impl Job {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let reason = error.message().to_string();
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
-                let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
+                self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
+                let mut failure = Value::from_iter([("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
                 if let Some(detail) = self.write_refusal_detail(&reason, h.workspace.terminal() == "open") {
                     failure["detail"] = s(&detail);
                 }
@@ -47,8 +47,8 @@ impl Job {
             Err(error) => return Err(error),
         }
         self.current_review(h)?; // a changed source invalidates any earlier review
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(true))]));
-        Ok(dict(vec![("ok", json!(true)), ("path", path.clone()), ("deleted", json!(true))]))
+        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(true))]));
+        Ok(Value::from_iter([("ok", json!(true)), ("path", path.clone()), ("deleted", json!(true))]))
     }
 
     /// Run a test or command on the files as they were before the last change, then put the current
@@ -76,7 +76,7 @@ impl Job {
         }
         restored?;
         let result = shown(ran?)?;
-        Ok(py::merge(&result, &dict(vec![("on", s("previous")), ("note", s(dt::PREVIOUS_NOTE))])))
+        Ok(py::merge(&result, &Value::from_iter([("on", s("previous")), ("note", s(dt::PREVIOUS_NOTE))])))
     }
 
     fn replace_sources(&self, h: &Host<'_>, files: &Map<String, Value>) -> JR<()> {
@@ -109,7 +109,7 @@ impl Job {
         // A Cargo package is rebuilt with cargo (build 22, m3: rust_build found no main.rs; build 23: a
         // Cargo.toml naming macroquad beside a root main.rs never went through cargo).
         let cargo = h.workspace.read_file(&s("Cargo.toml")).is_ok();
-        let check = dict(vec![("profile", json!(if cargo { CheckProfile::CargoBuild } else { CheckProfile::RustBuild })), ("path", s(""))]);
+        let check = Value::from_iter([("profile", json!(if cargo { CheckProfile::CargoBuild } else { CheckProfile::RustBuild })), ("path", s(""))]);
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
         if !py::truthy(get(&row, "ok")) {
             let feedback = self.check_feedback(h, &check, &row)?;

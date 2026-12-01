@@ -55,7 +55,7 @@ pub fn checked_plan(steps: &Value) -> Result<(Value, Option<&'static str>), &'st
             }
             doing = true;
         }
-        plan.push(dict(vec![("step", s(text::head(&py::str_of(get(x, "step")), 200))), ("status", s(status))]));
+        plan.push(Value::from_iter([("step", s(text::head(&py::str_of(get(x, "step")), 200))), ("status", s(status))]));
     }
     let open = plan.iter().any(|x| get(x, "status").as_str() == Some("todo"));
     let note = if demoted {
@@ -148,9 +148,9 @@ pub(super) fn document_reply(path: &str, sha: &str, doc: &earendel_documents::Do
     });
     let excerpt = match read {
         Ok(excerpt) => excerpt,
-        Err(reason) => return dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s(&reason)), ("pages", json!(doc.pages.len()))]),
+        Err(reason) => return Value::from_iter([("ok", json!(false)), ("path", s(path)), ("reason", s(&reason)), ("pages", json!(doc.pages.len()))]),
     };
-    let mut out = dict(vec![
+    let mut out = Value::from_iter([
         ("ok", json!(true)),
         ("path", s(path)),
         ("document", s(doc.kind.label())),

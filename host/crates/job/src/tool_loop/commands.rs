@@ -193,7 +193,7 @@ impl Job {
             t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, moved: false, noted: false });
             id
         });
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
         let mut detail = format!("Started. Read its output with command_status id=\"{id}\". It runs until it ends, until finish, or until you stop it with command_status stop=\"true\"; run_command and file edits can go on beside it.");
         // The open terminal is the Mac's: a server listens where it likes, and no port is leased to it.
         let ports = if h.workspace.terminal() == "open" { Vec::new() } else { ports };
@@ -249,7 +249,7 @@ impl Job {
         };
         let more = shown < raw.len();
         let read = next - raw.len() + shown;
-        let mut out = dict(vec![("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
+        let mut out = Value::from_iter([("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
         out["output"] = s(&without_root(&s(&String::from_utf8_lossy(&raw[..shown])), &root));
         // Review 2026-11-29: a failed build's error is at the end of its log, many parts away. Once the
         // command has ended, its last lines come with the first part, once; the read does not move.
@@ -303,7 +303,7 @@ impl Job {
             if run.moved && !run.noted {
                 let ran = dt::without_comments(&run.command);
                 if !ran.is_empty() {
-                    let mut fact = dict(vec![("ok", json!(py::truthy(get(&result, "ok")))), ("exit_code", get(&result, "exit_code").clone())]);
+                    let mut fact = Value::from_iter([("ok", json!(py::truthy(get(&result, "ok")))), ("exit_code", get(&result, "exit_code").clone())]);
                     fact["stdout"] = s(&without_root(&s(&printed), &root));
                     self.note_ran(&ran_key(&ran), &ran, &fact);
                 }
@@ -333,11 +333,11 @@ impl Job {
         if yes {
             return Ok(None);
         }
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
         if h.cancel.is_set() {
             return Err(JobError::cancelled());
         }
-        Ok(Some(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(earendel_i18n::tr(crate::command_approval::DENIED_DETAIL)))])))
+        Ok(Some(Value::from_iter([("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(earendel_i18n::tr(crate::command_approval::DENIED_DETAIL)))])))
     }
 
     /// «Chiedi» (Impostazioni › Sicurezza › Terminale di Arc): the person's yes for one command that
@@ -356,7 +356,7 @@ impl Job {
         self.in_flight_waiting(false);
         self.pause_clock(monotonic() - asked, "approval");
         let phase = if yes { "command_opened" } else { "command_denied" };
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s(phase)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s(phase)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
         if !yes && h.cancel.is_set() {
             return Err(JobError::cancelled());
         }
@@ -435,7 +435,7 @@ impl Job {
             t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, moved: true, noted: false });
             id
         });
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("moved", json!(true)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("moved", json!(true)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
         let mut out = self.command_status(h, &id.to_string(), false);
         let minutes = (wait / 60.0).round() as i64;
         let mut detail = format!(
@@ -473,11 +473,11 @@ impl Job {
         // `pip install x` installs there, as the model expects. Only an install somewhere else
         // (--target, --user) would leave python3 and the person without the library.
         if matches!(level.as_str(), "protected" | "ask") && pip_install(command) && pip_elsewhere(command) {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("pip_install_elsewhere")), ("command", s(text::head(command, 200)))]));
+            self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("pip_install_elsewhere")), ("command", s(text::head(command, 200)))]));
             return Ok(Reason::PipInstallElsewhere.with_detail("Install with a plain `pip install NAME` (no --target, --user or --prefix): it goes into the project's own Python, build/venv, which is the python3 of this terminal and the one the person is told to use."));
         }
         if level == "strict" && pip_install(command) {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("use_install_package")), ("command", s(text::head(command, 200)))]));
+            self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("use_install_package")), ("command", s(text::head(command, 200)))]));
             return Ok(Reason::UseInstallPackage.with_detail("Install libraries with the install_package tool (ecosystem \"pip\", one name per call), not with pip in a command: it prepares build/venv with its own Python, and the person is told to run the program with build/venv/bin/python3. Then run your program with build/venv/bin/python3 too."));
         }
         let mut rebuilt = None;
@@ -503,7 +503,7 @@ impl Job {
         // command in the open terminal; a no leaves it where the protected terminal left it.
         let mut opened = level == "open";
         let mut ran: Option<std::sync::Arc<dyn crate::jobs_host::Background>> = None;
-        let denied = |why: &str| dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", Value::String(format!("The person did not allow this command outside the project ({why}). Do the work inside the project folder, without the network, or explain in your answer why it is needed.")))]);
+        let denied = |why: &str| Value::from_iter([("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", Value::String(format!("The person did not allow this command outside the project ({why}). Do the work inside the project folder, without the network, or explain in your answer why it is needed.")))]);
         let result = if level == "ask" {
             let root = self.root_prefix(h)?;
             match goes_outside(command, &root) {
@@ -550,7 +550,7 @@ impl Job {
         let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
         let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };
         let root = self.root_prefix(h)?;
-        let mut row = dict(vec![("step", json!(turn)), ("phase", s("command")), ("program", program)]);
+        let mut row = Value::from_iter([("step", json!(turn)), ("phase", s("command")), ("program", program)]);
         if let Some(m) = py::plain_dict(&result) {
             for (k, v) in m {
                 if !["artifacts", "stdout", "stderr"].contains(&k.as_str()) {
@@ -575,13 +575,13 @@ impl Job {
             if argv.len() > 1 && argv[0].as_str().is_some_and(|p| ["python3", "python", "node"].contains(&p)) {
                 let snapshot = self.source_snapshot(h)?;
                 if snapshot.contains_key(&py::str_of(&argv[1])) {
-                    let run = dict(vec![("argv", Value::Array(argv.clone())), ("stdin", stdin.clone())]);
+                    let run = Value::from_iter([("argv", Value::Array(argv.clone())), ("stdin", stdin.clone())]);
                     self.tl(|t| t.program_run = Some(run));
                 }
             }
         }
         let root = self.root_prefix(h)?;
-        let mut feedback = dict(vec![
+        let mut feedback = Value::from_iter([
             ("ok", json!(py::truthy(get(&result, "ok")))),
             ("exit_code", get(&result, "exit_code").clone()),
             ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
@@ -661,7 +661,7 @@ impl Job {
     pub async fn try_input_variants(&self, h: &Host<'_>, command: &str, path: &Value, how: &str, turn: i64) -> JR<Value> {
         use earendel_core::developer_variants as variants;
         if how != "file" && how != "stdin" {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidHow.value()), ("allowed", json!(["file", "stdin"]))]));
+            return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::InvalidHow.value()), ("allowed", json!(["file", "stdin"]))]));
         }
         let rows = h.workspace.list_files()?;
         let mut files: Vec<String> = py::list(&rows).iter().map(|r| py::str_of(get(r, "path"))).collect();
@@ -670,7 +670,7 @@ impl Job {
         let path_text = py::str_of(path);
         let in_files = files.contains(&path_text);
         if !in_files && !(path_text.starts_with("build/") && self.build_text(h, path)?.is_some()) {
-            return Ok(dict(vec![
+            return Ok(Value::from_iter([
                 ("ok", json!(false)),
                 ("reason", Reason::FileMissing.value()),
                 ("files", json!(listed_paths(files))),
@@ -681,7 +681,7 @@ impl Job {
             return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."));
         };
         if how == "file" && !argv.contains(&path_text) {
-            return Ok(dict(vec![
+            return Ok(Value::from_iter([
                 ("ok", json!(false)),
                 ("reason", Reason::InputNotInCommand.value()),
                 ("detail", Value::String(format!("{path_text} must appear as its own argument of command, or pass how=stdin."))),
@@ -716,7 +716,7 @@ impl Job {
         let original = run(path_text.clone(), content.clone().into_bytes()).await?;
         let original_stdout = py::str_or_empty(get(&original, "stdout"));
         if !py::truthy(get(&original, "ok")) || variants::lines(&original_stdout).is_empty() {
-            let mut out = dict(vec![
+            let mut out = Value::from_iter([
                 ("ok", json!(false)),
                 ("reason", if !py::truthy(get(&original, "ok")) { Reason::OriginalInputFailed } else { Reason::NoOutput }.value()),
                 ("exit_code", get(&original, "exit_code").clone()),
@@ -760,7 +760,7 @@ impl Job {
                 rows_out.push(format!("{} | {} | {}", py::str_of(&variant["name"]), status, py::str_of(&variant["what"])));
                 if status != "same" && differences.len() < 3 {
                     let shown: String = py::splitlines_keepends(vtext.trim_start_matches('\u{feff}')).into_iter().take(3).collect();
-                    let mut diff = dict(vec![("variant", variant["name"].clone()), ("input_starts", s(text::head(&shown, 300)))]);
+                    let mut diff = Value::from_iter([("variant", variant["name"].clone()), ("input_starts", s(text::head(&shown, 300)))]);
                     if status == "changed" {
                         diff["output_diff"] = json!(variants::diff(&original_stdout, &output, 12));
                     } else {
@@ -775,12 +775,12 @@ impl Job {
         match outcome {
             Ok(()) => {}
             Err(e) if e.is("OSError") || e.is("ValueError") => {
-                return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::VariantsNotWritten.value()), ("detail", s(text::head(e.message(), 200)))]));
+                return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::VariantsNotWritten.value()), ("detail", s(text::head(e.message(), 200)))]));
             }
             Err(e) => return Err(e),
         }
         let bad: Vec<String> = rows_out.iter().filter(|r| !r.contains(" | same | ")).map(|r| r.split(" | ").next().unwrap_or("").to_string()).collect();
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("input_variants")), ("run", json!(rows_out.len())), ("not_same", json!(bad))]));
+        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("input_variants")), ("run", json!(rows_out.len())), ("not_same", json!(bad))]));
         let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
         for item in &skipped {
             let why = py::str_of(&item["why"]);
@@ -790,7 +790,7 @@ impl Job {
                 None => grouped.push((why, vec![name])),
             }
         }
-        let mut feedback = dict(vec![
+        let mut feedback = Value::from_iter([
             ("ok", json!(bad.is_empty() && unrun.is_empty())),
             ("variants", Value::String(format!("variant | output | what\n{}", rows_out.join("\n")))),
         ]);

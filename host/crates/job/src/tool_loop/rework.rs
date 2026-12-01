@@ -28,10 +28,10 @@ impl Job {
         };
         self.spent("brief", briefing);
         self.tl(|t| t.brief = brief.clone());
-        self.history_push(dict(vec![("phase", s("brief")), ("ok", json!(true)), ("brief", brief.clone()), ("metrics", metrics)]));
+        self.history_push(Value::from_iter([("phase", s("brief")), ("ok", json!(true)), ("brief", brief.clone()), ("metrics", metrics)]));
         let blocking = crate::developer_brief::blocking_questions(&brief).map_err(JobError::from)?;
         if !blocking.is_empty() && !py::truthy(self.inputs.field(Field::Clarified)) {
-            let mut out = self.with_state(|st| dict(vec![
+            let mut out = self.with_state(|st| Value::from_iter([
                 ("ok", json!(false)),
                 ("reason", Reason::NeedsClarification.value()),
                 ("brief", brief),
@@ -75,7 +75,7 @@ impl Job {
         } else {
             None
         };
-        let row = |phase: &str| dict(vec![("step", json!(turn)), ("phase", s(phase)), ("stage", s(stage)),
+        let row = |phase: &str| Value::from_iter([("step", json!(turn)), ("phase", s(phase)), ("stage", s(stage)),
                                           ("detail", s(text::head(detail, 300))), ("why", why.map_or(Value::Null, |w| s(w)))]);
         match why {
             Some(_) => {
@@ -133,7 +133,7 @@ impl Job {
         if lines >= EDIT_REQUIRED_LINES {
             let request = self.inputs.field(Field::Request);
             if person_asked_rewrite(request.as_str().unwrap_or_default()) {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_asked")), ("path", s(path)), ("reason", s(text::head(rewrite_reason, 200)))]));
+                self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("rewrite_asked")), ("path", s(path)), ("reason", s(text::head(rewrite_reason, 200)))]));
                 return None;
             }
             // The refusal ends: once for a file that takes seconds to rewrite, three times for a long one.
@@ -161,7 +161,7 @@ impl Job {
             n => format!("A whole rewrite costs minutes of generation; it is accepted after {n} more refusals."),
         };
         let why = if rework { "the work came back for a specific problem" } else { "the person asked for a change to it" };
-        Some(dict(vec![
+        Some(Value::from_iter([
             ("ok", json!(false)),
             ("reason", Reason::EditRequired.value()),
             ("path", s(path)),
