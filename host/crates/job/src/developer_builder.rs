@@ -15,6 +15,7 @@
 //! Several build calls in one turn run at the same time, up to the job's `parallel` cap, which the
 //! host sets from the engine's free slots and memory ([`run_bounded`], tool_loop.rs).
 
+use crate::refusals::Reason;
 use crate::developer_job::{Host, Job};
 use crate::developer_subagent::{refusal, Subagent};
 use crate::jobs_host::{JobError, Workspace, JR};
@@ -65,13 +66,13 @@ impl Part {
             _ => Vec::new(),
         };
         if files.is_empty() {
-            return Err(refusal("part_files_required", vec![("detail", s("A build part lists the files it may create or change, e.g. [\"parser.py\", \"tests/test_parser.py\"]."))]));
+            return Err(refusal(Reason::PartFilesRequired.as_str(), vec![("detail", s("A build part lists the files it may create or change, e.g. [\"parser.py\", \"tests/test_parser.py\"]."))]));
         }
         if files.len() > MAX_PART_FILES {
-            return Err(refusal("part_too_large", vec![("limit", json!(MAX_PART_FILES))]));
+            return Err(refusal(Reason::PartTooLarge.as_str(), vec![("limit", json!(MAX_PART_FILES))]));
         }
         if let Some(bad) = files.iter().find(|p| p.starts_with('/') || p.split('/').any(|c| c == ".." || c == ".earendel" || c == "build")) {
-            return Err(refusal("part_path_not_allowed", vec![("path", s(bad))]));
+            return Err(refusal(Reason::PartPathNotAllowed.as_str(), vec![("path", s(bad))]));
         }
         let check = match &check {
             Value::Object(m) if m.get("profile").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) => {
@@ -84,7 +85,7 @@ impl Part {
             Value::String(command) if !command.trim().is_empty() => sandbox_check(command).unwrap_or_else(|| json!({"command": command})),
             _ => {
                 return Err(refusal(
-                    "part_check_required",
+                    Reason::PartCheckRequired.as_str(),
                     vec![("detail", s("A build part names the check that proves it: {\"profile\": \"python_test\", \"path\": \"tests\"} or {\"command\": \"python3 main.py sample.txt\"}."))],
                 ))
             }
@@ -122,7 +123,7 @@ impl Part {
             return None;
         }
         let path = get(arguments, "path").as_str().unwrap_or("");
-        (!self.allows(path)).then(|| refusal("outside_part", vec![("path", s(path)), ("files", json!(self.files))]))
+        (!self.allows(path)).then(|| refusal(Reason::OutsidePart.as_str(), vec![("path", s(path)), ("files", json!(self.files))]))
     }
 
     /// A smaller part for a second builder when the first ran out of thinking budget (live test
@@ -340,7 +341,7 @@ fn on<'b>(h: &'b Host<'b>, workspace: &'b dyn Workspace) -> Host<'b> {
 pub fn check_feedback(part: &Part, checked: &Value, open: bool) -> Value {
     let output = excerpt(checked);
     refusal(
-        "part_check_failed",
+        Reason::PartCheckFailed.as_str(),
         vec![
             ("check", part.check.clone()),
             ("exit_code", get(checked, "exit_code").clone()),
@@ -439,7 +440,7 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
 pub const BUDGET_REASON: &str = "subagent_thinking_budget";
 
 async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64, retry: bool) -> JR<Value> {
-    let Some(root) = h.workspace.root()? else { return Ok(refusal("builder_unavailable", vec![])) };
+    let Some(root) = h.workspace.root()? else { return Ok(refusal(Reason::BuilderUnavailable.as_str(), vec![])) };
     let model = py::str_of(&job.st().model);
     let agent = job.board().open("build", &task, &model);
     let copy_root = PathBuf::from(&root).join(PARTS_DIR).join(&agent.id);
@@ -561,13 +562,13 @@ async fn build_in_copy(
         job.current_review(h)?;
     }
     let reason = if !reported {
-        report.get("reason").and_then(Value::as_str).unwrap_or("subagent_failed").to_string()
+        report.get("reason").and_then(Value::as_str).unwrap_or(Reason::SubagentFailed.as_str()).to_string()
     } else if !check_ok {
-        "part_check_failed".to_string()
+        Reason::PartCheckFailed.as_str().to_string()
     } else if !changes.outside.is_empty() {
-        "outside_part".to_string()
+        Reason::OutsidePart.as_str().to_string()
     } else {
-        "merge_conflict".to_string()
+        Reason::MergeConflict.as_str().to_string()
     };
     // Kept files the project already had: the builder's version is now there in place of the earlier one.
     let replaced: Vec<String> = changes.clean.iter().filter(|p| base.contains_key(*p)).cloned().collect();
@@ -759,7 +760,7 @@ async fn join_all<'a, T: 'a>(futures: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>
 
 /// A workspace that cannot open a copy (the bridge's Python one) refuses the part.
 fn unavailable(error: &JobError) -> Value {
-    refusal("builder_unavailable", vec![("detail", s(text::head(error.message(), 300)))])
+    refusal(Reason::BuilderUnavailable.as_str(), vec![("detail", s(text::head(error.message(), 300)))])
 }
 
 #[cfg(test)]

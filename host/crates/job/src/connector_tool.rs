@@ -7,6 +7,7 @@
 //! a tool that changes data only after the person's yes on the app's card for exactly that call,
 //! every time: the job waits for it within its deadline, and a no or no answer is a result.
 
+use crate::refusals::Reason;
 use serde_json::{json, Value};
 
 pub const NAME: &str = "connector_read";
@@ -35,7 +36,7 @@ pub trait Connectors: Send + Sync {
     /// One write attempt for `chat`: done (`ok`), refused, or `{"ok": false, "reason":
     /// "confirmation_needed", "pending": id}` while the card waits for the person.
     fn write(&self, _connector: &str, _tool: &str, _arguments: &Value, _chat: &str) -> Value {
-        json!({"ok": false, "reason": "write_not_allowed"})
+        json!({"ok": false, "reason": Reason::WriteNotAllowed.as_str()})
     }
     /// The person's answer on card `pending`: None waiting, Some(yes), Some(false) for a no or a
     /// card that expired.
@@ -122,7 +123,7 @@ pub fn parse_arguments(text: &str) -> Result<Value, &'static str> {
     }
     match serde_json::from_str::<Value>(text) {
         Ok(value) if value.is_object() => Ok(value),
-        _ => Err("arguments_not_an_object"),
+        _ => Err(Reason::ArgumentsNotAnObject.as_str()),
     }
 }
 
