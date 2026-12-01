@@ -35,11 +35,16 @@ impl<'a> WorkspaceReply<'a> {
 }
 
 
-/// Tool arguments normally contain text; older saved calls can contain any JSON
-/// value or a tagged string. Borrow normal strings when preparing native calls.
-pub(super) fn argument_text(value: &Value) -> Cow<'_, str> {
+/// Render one value on a tool’s text interface. Strings stay borrowed and
+/// integral JSON numbers retain their exact spelling, including large u64s.
+/// Floats and compound or tagged values retain their legacy representation.
+pub(super) fn display_text(value: &Value) -> Cow<'_, str> {
     match value {
         Value::String(text) => Cow::Borrowed(text),
+        Value::Number(number) if number.is_i64() || number.is_u64() => Cow::Owned(number.to_string()),
+        Value::Null => Cow::Borrowed("None"),
+        Value::Bool(true) => Cow::Borrowed("True"),
+        Value::Bool(false) => Cow::Borrowed("False"),
         legacy => Cow::Owned(py::str_of(legacy)),
     }
 }
@@ -747,10 +752,10 @@ impl Job {
             return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::InvalidHow.value()), ("allowed", json!(["file", "stdin"]))]));
         }
         let rows = h.workspace.list_files()?;
-        let mut files: Vec<String> = rows.as_array().into_iter().flatten().map(|r| py::str_of(get(r, "path"))).collect();
+        let mut files: Vec<_> = rows.as_array().into_iter().flatten().map(|r| display_text(get(r, "path")).into_owned()).collect();
         files.sort();
         files.dedup();
-        let path_text = argument_text(path);
+        let path_text = display_text(path);
         let in_files = files.iter().any(|name| name == path_text.as_ref());
         if !in_files && !(path_text.starts_with("build/") && self.build_text(h, path)?.is_some()) {
             return Ok(Value::from_iter([
@@ -837,7 +842,7 @@ impl Job {
                 let status = if result.flag("timed_out") {
                     "timed out".to_string()
                 } else if !result.flag("ok") {
-                    format!("failed (exit {})", py::fstr(result.field("exit_code")))
+                    format!("failed (exit {})", display_text(result.field("exit_code")))
                 } else if variants::same_output(&original_stdout, &output, &subs) {
                     "same".to_string()
                 } else {
@@ -898,6 +903,17 @@ impl Job {
 mod workspace_reply_tests {
     use super::*;
     use earendel_core::developer_context::pyobj::PY;
+
+    #[test]
+    fn tool_text_retains_scalar_spelling_and_legacy_float_and_container_format() {
+        for (value, expected) in [(Value::Null, "None"), (json!(false), "False"), (json!(true), "True"),
+            (json!(0), "0"), (json!(u64::MAX), "18446744073709551615"), (json!(1.0), "1.0"),
+            (json!({(PY):"float","repr":"-inf"}), "-inf"), (json!([2, true]), "[2, True]")] {
+            assert_eq!(display_text(&value), expected);
+        }
+        let raw = json!("città");
+        assert!(matches!(display_text(&raw), Cow::Borrowed("città")));
+    }
 
     #[test]
     fn command_input_preserves_empty_text_binary_bytes_and_late_encoding_errors() {

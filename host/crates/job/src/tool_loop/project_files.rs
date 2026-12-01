@@ -1,12 +1,12 @@
 use super::*;
-use super::commands::WorkspaceReply;
+use super::commands::{display_text, WorkspaceReply};
 
 /// Rust workspaces return owned text. Legacy adapters may return a tagged
 /// string or another value whose historical text is part of the tool reply.
 pub(super) fn workspace_text(value: Value) -> String {
     match value {
         Value::String(text) => text,
-        legacy => py::str_of(&legacy),
+        legacy => display_text(&legacy).into_owned(),
     }
 }
 
@@ -17,7 +17,7 @@ impl Job {
         let rows = h.workspace.list_files()?;
         let mut paths: Vec<String> = Vec::new();
         for row in rows.as_array().into_iter().flatten() {
-            paths.push(py::str_of(py::idx(row, "path")?));
+            paths.push(display_text(py::idx(row, "path")?).into_owned());
         }
         paths.sort();
         paths.dedup();

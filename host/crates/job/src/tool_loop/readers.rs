@@ -1,5 +1,5 @@
 use super::*;
-use super::commands::argument_text;
+use super::commands::display_text;
 
 /// The job retains the attachment contents in memory. Look up only the requested
 /// record; other attachments can be large recordings.
@@ -8,11 +8,7 @@ fn attachment_data<'a>(inputs: &'a [Value], path: &str) -> Option<&'a Value> {
         let fields = py::plain_dict(item)?;
         let data = fields.get("data")?;
         let file = fields.get("path").unwrap_or(&Value::Null);
-        let matches = match file.as_str() {
-            Some(name) => name == path,
-            None => py::str_of(file) == path,
-        };
-        matches.then_some(data)
+        (display_text(file) == path).then_some(data)
     })
 }
 
@@ -72,7 +68,7 @@ impl Job {
     /// (and a video's keyframes described), made once on this Mac by earendel-media off the job's
     /// loop, then read by page like a document.
     pub(super) async fn read_media(&self, h: &Host<'_>, path: &str, kind: earendel_media::Kind, page: &Value, listed: bool) -> JR<Value> {
-        let start = if page.is_null() { Some(1) } else { text::strip(&argument_text(page)).parse::<usize>().ok() };
+        let start = if page.is_null() { Some(1) } else { text::strip(&display_text(page)).parse::<usize>().ok() };
         let Some(start) = start else { return Ok(Reason::InvalidPage.at_path(path, "page is a page number, such as \"2\".")) };
         let Some(file) = self.input_file(h, path, listed, earendel_media::cache_dir().join("inputs"))? else {
             return Ok(Reason::FileMissing.at_path(path, "No such file among the project's files or the person's files in build/in/."));
@@ -103,7 +99,7 @@ impl Job {
                 }
             }
         };
-        Ok(document_reply(path, "", &doc, start, self.with_state(|st| st.tl.cfg.num_ctx_for(&py::str_of(&st.model)))))
+        Ok(document_reply(path, "", &doc, start, self.with_state(|st| st.tl.cfg.num_ctx_for(&display_text(&st.model)))))
     }
 
     /// A recording's transcript as read_media keeps it after a first read (tests: no speech model).
