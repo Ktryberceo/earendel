@@ -97,6 +97,37 @@ impl Piece {
         }
     }
 
+    /// Whether the person wants this piece on this Mac now, as `<support>/arc-settings.json` says (the
+    /// host's settings, which the app writes): the package copy only at a fenced terminal level
+    /// (`terminal_level` "protected" or "ask"; the default, open, never uses it: founder 2026-11-30),
+    /// the voice only once the person chose it (`voice`: true, at the introduction or in Settings).
+    /// Read again whenever asked, so a level turned on or off in Settings counts at once.
+    pub fn wanted(&self, support: &Path) -> bool {
+        let settings: Value = std::fs::read(support.join("arc-settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        match self.role() {
+            "packages" => matches!(settings["terminal_level"].as_str(), Some("protected" | "ask")),
+            _ => settings["voice"] == true,
+        }
+    }
+
+    /// The person used the voice (the microphone, reading aloud) before choosing it: that is the
+    /// choice. `voice: true` is written into arc-settings.json, every other key kept, and its models
+    /// download as if chosen at the introduction.
+    pub fn choose_voice(support: &Path) -> Result<(), String> {
+        let path = support.join("arc-settings.json");
+        let mut settings: Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+        if settings["voice"] == true {
+            return Ok(());
+        }
+        settings["voice"] = Value::Bool(true);
+        std::fs::create_dir_all(support).map_err(|e| e.to_string())?;
+        let tmp = path.with_extension("json.voice");
+        std::fs::write(&tmp, serde_json::to_vec(&settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    }
+
     pub fn total(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }

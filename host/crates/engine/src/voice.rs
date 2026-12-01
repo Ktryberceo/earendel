@@ -692,6 +692,11 @@ pub fn from_manifest_in(dir: &Path, work: PathBuf, logs: &Path, support: &Path, 
         let support = support.to_path_buf();
         cfg.waiting = Some(Arc::new(move |stt: bool| {
             let piece = if stt { stt_piece.as_ref() } else { tts_piece.as_ref() }?;
+            if piece.missing(&support) && !piece.wanted(&support) {
+                if let Err(e) = crate::pieces::Piece::choose_voice(&support) {
+                    eprintln!("[earendel-engine] voice: the person's choice not written: {e}");
+                }
+            }
             piece.missing(&support).then(|| percent.as_ref().and_then(|f| f(&piece.id)).unwrap_or(0.0))
         }));
     }

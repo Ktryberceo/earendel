@@ -270,6 +270,9 @@ struct OnboardingStore {
         if voiceShown, let voice = answers.voice, voice != start.voice {
             defaults.set(voice, forKey: Self.readAloudKey)
             defaults.set(voice, forKey: Self.dictationKey)
+            // The engine downloads the voice's models only once it is chosen (beside the marker: the
+            // app's own support folder; checks without a marker write nothing there).
+            if let marker { ArcHostSettings.chooseVoice(voice, url: marker.deletingLastPathComponent().appendingPathComponent("arc-settings.json")) }
         }
         markSeen()
     }

@@ -101,7 +101,7 @@ pub const NOT_COPIED: [(&str, LeftOut, &str); 49] = [
     ("backup.log", LeftOut::Logs, "the log of the backup scripts of releases before 0.3.1"),
     ("models", LeftOut::Downloads, "model weights: downloaded again"),
     ("pieces", LeftOut::Downloads, "model download parts: downloaded again"),
-    ("offline-packages", LeftOut::Downloads, "downloaded packages: downloaded again"),
+    ("offline-packages", LeftOut::Downloads, "the package copy of the fenced terminal levels: downloaded again only when Protected or Ask is on"),
     ("toolchains", LeftOut::Downloads, "downloaded toolchains: installed again"),
     ("Tools", LeftOut::Downloads, "downloaded tools: installed again"),
     ("heavy-download.lock", LeftOut::Downloads, "a running download's lock"),

@@ -672,5 +672,10 @@ fn a_side_with_a_piece_starts_on_the_copy_it_finds() {
     assert_eq!(cfg.pieces.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["voice-stt"]);
     assert_eq!(cfg.waiting.as_ref().map(|w| w(true)), Some(None), "the app's copy is there: nothing to wait for");
     std::fs::remove_file(dir.join("model.bin")).unwrap();
+    assert!(!support.join("arc-settings.json").exists(), "nothing chosen while the app's copy served");
     assert_eq!(cfg.waiting.as_ref().map(|w| w(true)), Some(Some(0.0)), "neither copy: still downloading");
+    // Using the voice before choosing it is the choice: its models download from now on.
+    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(support.join("arc-settings.json")).unwrap()).unwrap();
+    assert_eq!(settings["voice"], true, "{settings}");
+    assert!(cfg.pieces[0].wanted(&support));
 }

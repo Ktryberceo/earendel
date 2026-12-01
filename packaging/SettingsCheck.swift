@@ -471,6 +471,10 @@ enum SettingsCheck {
         arc.terminalLevel.selectItem(at: 1)
         arc.terminalLevelChanged(arc.terminalLevel)
         expect(asked.isEmpty && ArcHostSettings(url: host).terminalLevel == "protected", "Protetto is saved without a question")
+        // First start 2026-12-01: the package copy is the fenced levels' only, fetched when one is turned
+        // on; the line says what, how big and why.
+        let fencedLine = arc.hostRows["terminalLevel"]?.detailLabel.stringValue ?? ""
+        expect(fencedLine.contains("copia dei pacchetti") && fencedLine.contains("0,25 GB") && fencedLine.contains("senza rete"), "turning Protetto on says what downloads: \(fencedLine)")
         arc.terminalLevel.selectItem(at: 0)
         arc.terminalLevelChanged(arc.terminalLevel)
         expect(asked == ["Aprire il terminale di Arc?"] && SettingsConfirm.lastText.contains("tutto quello che può il tuo account") && SettingsConfirm.lastText.contains("«Rivedi o annulla» copre solo la cartella del progetto"), "the warning says what opens and what the undo covers: \(SettingsConfirm.lastText)")
@@ -482,6 +486,7 @@ enum SettingsCheck {
         arc.terminalLevel.selectItem(at: 2)
         arc.terminalLevelChanged(arc.terminalLevel)
         expect(asked.count == 2 && ArcHostSettings(url: host).terminalLevel == "ask", "the other levels are saved without a question")
+        expect(arc.hostRows["terminalLevel"]?.detailLabel.stringValue.contains("copia dei pacchetti") == true, "Chiedi from open downloads it too")
         SettingsConfirm.answer = nil
         var file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
         expect(file["terminal_level"] as? String == "ask", "the level is in the host's file: \(file)")
@@ -1001,6 +1006,8 @@ enum SettingsCheck {
         arc.readAloud.state = .on
         arc.voiceChanged(nil)
         expect(VoiceSettings.language(defaults) == "it" && defaults.bool(forKey: VoiceSettings.readAloudKey) && voice == 1, "voice saved")
+        let chosen = (try? JSONSerialization.jsonObject(with: Data(contentsOf: arc.hostURL))) as? [String: Any]
+        expect(chosen?["voice"] as? Bool == true && chosen?["terminal_level"] as? String == "ask", "reading aloud on chooses the voice for the engine's downloads, the rest kept: \(String(describing: chosen))")
         expect(arc.dictationShortcut.title == "⌘D", "dictation key: \(arc.dictationShortcut.title)")
 
         // Esporta carries the new keys and the host's choices; Importa puts them back.
