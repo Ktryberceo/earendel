@@ -1377,16 +1377,16 @@ impl Job {
             };
             if let Some(kind) = media {
                 // Transcribed when read_file first asks (minutes for a long recording), not here.
-                py::set(&mut item, "media", s(kind.name()));
-                py::set(&mut item, "reference", json!(true));
+                item["media"] = s(kind.name());
+                item["reference"] = json!(true);
             }
             if data.is_null() || size > limit {
                 let reason = if data.is_null() { "unreadable".to_string() } else { format!("larger than {} KB", limit / 1024) };
-                py::set(&mut item, "skipped", s(&reason));
+                item["skipped"] = s(&reason);
             } else if size > a.max_input_bytes {
                 // Too large for build/in/ (the workspace's 1 MiB output limit): read_file only.
-                py::set(&mut item, "data", data.clone());
-                py::set(&mut item, "memory_only", json!(true));
+                item["data"] = data.clone();
+                item["memory_only"] = json!(true);
                 let raw = bytes.as_deref().unwrap_or_default();
                 if let Some(doc) = describe_document(&mut item, document, raw, a.input_preview_lines, a.input_preview_chars) {
                     documents.insert(py::sha256_hex(raw), doc);
@@ -1396,16 +1396,16 @@ impl Job {
                 match written {
                     Ok(()) => {}
                     Err(e) if e.is("OSError") || e.is("ValueError") => {
-                        py::set(&mut item, "skipped", s("copy failed"));
+                        item["skipped"] = s("copy failed");
                         inputs.push(item);
                         continue;
                     }
                     Err(e) => return Err(e),
                 }
-                py::set(&mut item, "data", data.clone());
+                item["data"] = data.clone();
                 let raw = bytes.unwrap_or_default();
                 let decoded = earendel_documents::attachment_text(&safe, &raw).map(Value::String).unwrap_or(Value::Null);
-                py::set(&mut item, "text", decoded);
+                item["text"] = decoded;
                 if let Some(doc) = describe_document(&mut item, document, &raw, a.input_preview_lines, a.input_preview_chars) {
                     documents.insert(py::sha256_hex(&raw), doc);
                 }
@@ -1514,7 +1514,7 @@ impl Job {
             let limit = self.tcfg().read_limit_bytes;
             let mut out = dict(vec![("ok", json!(true)), ("path", s(path)), ("sha256", s(&sha)), ("content", s(&dt::excerpt(t, limit)))]);
             if t.len() > limit {
-                py::set(&mut out, "truncated", json!(true));
+                out["truncated"] = json!(true);
             }
             return Some(out);
         };
@@ -1690,22 +1690,22 @@ impl Job {
             ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
         ]);
         if py::truthy(get(&result, "stdout")) {
-            py::set(&mut shown, "stdout", s(&dt::excerpt(&without_root(get(&result, "stdout"), &root), 1536)));
+            shown["stdout"] = s(&dt::excerpt(&without_root(get(&result, "stdout"), &root), 1536));
         }
         if py::truthy(get(&result, "stderr")) {
-            py::set(&mut shown, "stderr", s(&tail(&dt::failure_focus(&without_root(get(&result, "stderr"), &root)), 1200)));
+            shown["stderr"] = s(&tail(&dt::failure_focus(&without_root(get(&result, "stderr"), &root)), 1200));
         }
         if py::truthy(get(&result, "timed_out")) {
             // The host's own preview, bounded so a slow program is not run to its end after every edit
             // (it is no limit on the model's commands, which have none: audit 2026-11-29).
-            py::set(&mut shown, "note", s(&format!(
+            shown["note"] = Value::String(format!(
                 "This is the host's own preview after your edit, stopped at its {PREVIEW_S} s; it is not a limit of your program. To see the program run to its end, run it with run_command."
-            )));
+            ));
         }
         if py::truthy(get(&result, "ok")) {
             if let Some(change) = self.output_change(get(&result, "stdout")) {
                 if py::plain_dict(&change).is_some_and(|m| m.values().any(py::truthy)) {
-                    py::set(&mut shown, "compared_to_before", change);
+                    shown["compared_to_before"] = change;
                 }
             }
         }
@@ -1839,7 +1839,7 @@ impl Job {
             ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
         ]);
         if let Some(reason) = &reason {
-            py::set(&mut row, "reason", reason.clone());
+            row["reason"] = reason.clone();
         }
         self.history_push(row);
         let Some(reason) = reason else {
@@ -1867,9 +1867,9 @@ impl Job {
                     ]));
                     let mut refusal = dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("output_changed"))]);
                     for (k, v) in change.as_object().expect("dict") {
-                        py::set(&mut refusal, k, v.clone());
+                        refusal[k] = v.clone();
                     }
-                    py::set(&mut refusal, "note", s(dt::OUTPUT_CHANGED_NOTE));
+                    refusal["note"] = s(dt::OUTPUT_CHANGED_NOTE);
                     return Ok(Some(refusal));
                 }
             }
@@ -1897,10 +1897,10 @@ impl Job {
             ("note", s(&note)),
         ]);
         if py::truthy(get(&result, "stderr")) {
-            py::set(&mut refusal, "stderr", s(&tail(&dt::failure_focus(&without_root(get(&result, "stderr"), &root)), 1500)));
+            refusal["stderr"] = s(&tail(&dt::failure_focus(&without_root(get(&result, "stderr"), &root)), 1500));
         }
         if py::truthy(get(&result, "stdout")) {
-            py::set(&mut refusal, "stdout", s(&dt::excerpt(&without_root(get(&result, "stdout"), &root), 1024)));
+            refusal["stdout"] = s(&dt::excerpt(&without_root(get(&result, "stdout"), &root), 1024));
         }
         Ok(Some(refusal))
     }
@@ -1923,7 +1923,7 @@ impl Job {
             }
             let mut item = dict(vec![("path", py::idx(row, "path")?.clone()), ("bytes", py::idx(row, "bytes")?.clone())]);
             if read_only {
-                py::set(&mut item, "read_only", json!(true));
+                item["read_only"] = json!(true);
             }
             files.push(item);
         }
@@ -2322,11 +2322,11 @@ impl Job {
         let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
         for key in ["detail", "unknown", "missing"] {
             if let Some(value) = error.attr(key) {
-                py::set(&mut result, key, value.clone());
+                result[key] = value.clone();
             }
         }
         if let Some((required, optional)) = dt::tool_contract(name).filter(|_| name != "delegate" || delegate) {
-            py::set(&mut result, "expected", json!({"required": required, "optional": optional}));
+            result["expected"] = json!({"required": required, "optional": optional});
         }
         result
     }
@@ -2346,34 +2346,34 @@ impl Job {
             // Why it was stopped: idle (the sandbox's reason, copied below) or the job's remaining time,
             // which check() stamps as limit_s.
             if let Some(had) = get(result, "limit_s").as_f64().filter(|_| get(result, "reason").as_str() != Some(earendel_sandbox::exec::IDLE_STOPPED)) {
-                py::set(&mut feedback, "limit_s", json!(had.round() as i64));
+                feedback["limit_s"] = json!(had.round() as i64);
             }
         }
         if py::truthy(get(result, "host_note")) {
-            py::set(&mut feedback, "host_note", get(result, "host_note").clone());
+            feedback["host_note"] = get(result, "host_note").clone();
         }
         if py::truthy(get(result, "reason")) {
-            py::set(&mut feedback, "reason", get(result, "reason").clone());
+            feedback["reason"] = get(result, "reason").clone();
             if get(result, "reason").as_str().is_some_and(|r| ["no_test_summary", "no_tests_executed", "tests_failed_despite_exit_0"].contains(&r)) {
-                py::set(&mut feedback, "detail", s(dj::TEST_EVIDENCE_NOTE));
+                feedback["detail"] = s(dj::TEST_EVIDENCE_NOTE);
             }
             if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") && h.workspace.terminal() == "open" {
                 // At the open level cargo builds the project as it is: this reason means no cargo.
-                py::set(&mut feedback, "detail", s("cargo is not installed on this Mac: install Rust (rustup), or write one main.rs and use run_check rust_build and rust_test."));
+                feedback["detail"] = s("cargo is not installed on this Mac: install Rust (rustup), or write one main.rs and use run_check rust_build and rust_test.");
             } else if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
                 // A refusal that names a way that works (coordinator, 2026-11-25).
-                py::set(&mut feedback, "detail", s("Cargo runs here for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates: from crates.io where the terminal reaches the registries, else from the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
+                feedback["detail"] = s("Cargo runs here for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates: from crates.io where the terminal reaches the registries, else from the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test.");
             }
         }
         let missing_crate = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string));
         if let Some(name) = missing_crate.as_ref().filter(|_| h.workspace.terminal() == "open") {
-            py::set(&mut feedback, "detail", s(&format!("{name} was not found on crates.io under that name and version. Fix the name, use another crate, or the standard library.")));
+            feedback["detail"] = Value::String(format!("{name} was not found on crates.io under that name and version. Fix the name, use another crate, or the standard library."));
         } else if let Some(name) = missing_crate {
-            py::set(&mut feedback, "detail", s(&format!("{name} was not found: not on crates.io under that name and version where the terminal reaches the registries, and not among the offline libraries otherwise (the skill offline-packages lists them). Fix the name, use another crate, or the standard library.")));
+            feedback["detail"] = Value::String(format!("{name} was not found: not on crates.io under that name and version where the terminal reaches the registries, and not among the offline libraries otherwise (the skill offline-packages lists them). Fix the name, use another crate, or the standard library."));
         }
         if py::truthy(get(result, "working_directory_writes")) {
-            py::set(&mut feedback, "working_directory_writes", get(result, "working_directory_writes").clone());
-            py::set(&mut feedback, "detail", s(dt::WORKING_DIRECTORY_NOTE));
+            feedback["working_directory_writes"] = get(result, "working_directory_writes").clone();
+            feedback["detail"] = s(dt::WORKING_DIRECTORY_NOTE);
         }
         let mut cap = self.tcfg().output_excerpt_bytes;
         let profile = py::str_of(py::idx(check, "profile")?);
@@ -2390,13 +2390,13 @@ impl Job {
                 }
             }
             if !first.is_empty() {
-                py::set(&mut feedback, "error_lines", json!(first));
+                feedback["error_lines"] = json!(first);
             }
             let merged = py::merge(check, result);
             let summary = dj::rust_error_summary(&[merged], h.workspace.root()?.as_deref(), 4096)?;
             if py::truthy(&summary["errors"]) {
-                py::set(&mut feedback, "compiler_errors", summary["errors"].clone());
-                py::set(&mut feedback, "omitted_error_count", summary["omitted_error_count"].clone());
+                feedback["compiler_errors"] = summary["errors"].clone();
+                feedback["omitted_error_count"] = summary["omitted_error_count"].clone();
                 cap = 1024;
             }
         }
@@ -2410,26 +2410,26 @@ impl Job {
                 } else {
                     dt::error_excerpt(&dt::without_passing(&t), cap.max(dt::FAILURE_FOCUS_BYTES))
                 };
-                py::set(&mut feedback, stream, s(&shown));
+                feedback[stream] = s(&shown);
             }
         }
         if profile == "rust_build" && py::truthy(get(result, "ok")) {
             // Run 2: an empty result could not tell "no warnings" from "output not shown".
             let stderr = py::str_or_empty(get(result, "stderr"));
             let warnings = pycompat::pyre!(r"^warning(\[\w+\])?: (?!\d+ warnings? emitted)", pycompat::re::M).finditer(&stderr).len();
-            py::set(&mut feedback, "built", s(dt::RUST_BUILD_NOTE));
+            feedback["built"] = s(dt::RUST_BUILD_NOTE);
             if warnings > 0 {
-                py::set(&mut feedback, "warnings", json!(warnings));
+                feedback["warnings"] = json!(warnings);
             } else if text::strip(&stderr).is_empty() {
-                py::set(&mut feedback, "compiler_output", s("none: no errors and no warnings"));
+                feedback["compiler_output"] = s("none: no errors and no warnings");
             }
         } else if py::truthy(get(result, "ok")) && !py::truthy(get(result, "stdout")) && !py::truthy(get(result, "stderr")) {
-            py::set(&mut feedback, "output", s("none"));
+            feedback["output"] = s("none");
         }
         // Said in words (live test 2026-11-30, item 7: a python_check that passed with «output: none» was
         // followed by py_compile of the same file, to see whether it compiled).
         if py::truthy(get(result, "ok")) && !py::truthy(get(result, "timed_out")) {
-            py::set(&mut feedback, "passed", s("yes: this check passed. When the program also ran as the person will run it, call finish."));
+            feedback["passed"] = s("yes: this check passed. When the program also ran as the person will run it, call finish.");
         }
         let out = py::str_or_empty(get(result, "stdout"));
         if !py::truthy(get(result, "ok"))
@@ -2437,7 +2437,7 @@ impl Job {
             && pycompat::pyre!(r"running \d+ tests?").is_search(&out)
             && !out.contains("test result:")
         {
-            py::set(&mut feedback, "detail", s("The test process ended before the test summary: a test or the code it calls exited the process (std::process::exit, abort, a panic outside a test)."));
+            feedback["detail"] = s("The test process ended before the test summary: a test or the code it calls exited the process (std::process::exit, abort, a panic outside a test).");
         }
         Ok(feedback)
     }
@@ -2479,7 +2479,7 @@ impl Job {
         let mut history_row = dict(vec![("step", json!(turn)), ("phase", s("check")), ("origin", s(origin))]);
         for (k, v) in py::plain_dict(&row).expect("dict") {
             if k != "artifacts" {
-                py::set(&mut history_row, k, v.clone());
+                history_row[k] = v.clone();
             }
         }
         self.history_push(history_row);
@@ -2553,15 +2553,15 @@ impl Job {
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
                 if let Some(detail) = error.attr("plan_error") {
-                    py::set(&mut failure, "detail", detail.clone());
+                    failure["detail"] = detail.clone();
                     // A content over the size of one file is caught by the plan's own limits.
                     if get(detail, "reason").as_str() == Some("limit_exceeded") && py::str_of(get(detail, "field")).ends_with(".content") {
                         if let Some(hint) = self.write_refusal_detail("file_too_large", h.workspace.terminal() == "open") {
-                            py::set(&mut failure, "hint", s(&hint));
+                            failure["hint"] = s(&hint);
                         }
                     }
                 } else if let Some(detail) = self.write_refusal_detail(error.message(), h.workspace.terminal() == "open") {
-                    py::set(&mut failure, "detail", s(&detail));
+                    failure["detail"] = s(&detail);
                 }
                 return Ok(Some(failure));
             }
@@ -2854,7 +2854,7 @@ impl Job {
                         ("detail", s(&format!("Identical to your call in turn {seen_turn}, and nothing changed since (no file, no command that succeeded): it would give the same result ({short}){where_}. Change the code or do something different."))),
                     ]);
                     if let (Some(earlier), true) = (earlier, shown) {
-                        py::set(&mut refusal, "earlier", earlier);
+                        refusal["earlier"] = earlier;
                     }
                     if name == "apply_edit" {
                         let path = py::str_or_empty(get(arguments, "path"));
@@ -2865,9 +2865,9 @@ impl Job {
                                 *t.edit_misses.entry(path.clone()).or_insert(0) += 1;
                                 t.edit_refusals.insert(path.clone(), LONG_REWRITE_REFUSALS);
                             });
-                            py::set(&mut refusal, "way_out", s(&format!(
+                            refusal["way_out"] = Value::String(format!(
                                 "This edit of {path} did not match its text and still does not. Quote a short old, one to three lines copied exactly from read_file, or write the whole corrected file with write_file: it is accepted now."
-                            )));
+                            ));
                         }
                     }
                     return Ok((refusal, None));
@@ -3054,7 +3054,7 @@ impl Job {
                     .map(|(p, r)| {
                         let mut item = dict(vec![("path", s(p)), ("bytes", get(r, "bytes").clone()), ("sha256", get(r, "sha256").clone())]);
                         if py::truthy(&support) && support["path"].as_str() == Some(p.as_str()) {
-                            py::set(&mut item, "read_only", json!(true));
+                            item["read_only"] = json!(true);
                         }
                         item
                     })
@@ -3110,8 +3110,8 @@ impl Job {
                 }
                 let mut out = dict(vec![("ok", json!(true)), ("path", path.clone()), ("sha256", get(&row, "sha256").clone()), ("content", s(&dt::excerpt(&t, limit)))]);
                 if py::encode(&content)?.len() > limit {
-                    py::set(&mut out, "truncated", json!(true));
-                    py::set(&mut out, "note", s("The middle of the file is left out: read it with from_line, or find the lines with search_files."));
+                    out["truncated"] = json!(true);
+                    out["note"] = s("The middle of the file is left out: read it with from_line, or find the lines with search_files.");
                 }
                 return Ok((Some(out), None));
             }
@@ -3267,7 +3267,7 @@ impl Job {
                 let mut out = dict(vec![("ok", json!(true)), ("path", path), ("sha256", s(&py::sha_text(&s(&changed))?))]);
                 if let Some(m) = crate::notebook_edit::summary(&notebook).as_object() {
                     for (k, v) in m {
-                        py::set(&mut out, k, v.clone());
+                        out[k] = v.clone();
                     }
                 }
                 Ok((Some(out), None))
@@ -3370,7 +3370,7 @@ impl Job {
                 }
                 let mut result = dict(vec![("ok", json!(true)), ("plan", plan)]);
                 if let Some(note) = note {
-                    py::set(&mut result, "note", s(note));
+                    result["note"] = s(note);
                 }
                 Ok((Some(result), None))
             }
@@ -3693,16 +3693,16 @@ impl Job {
                 let ok = matches!(out.status, earendel_web::Status::Ok | earendel_web::Status::NoResults);
                 let mut result = dict(vec![("ok", json!(ok)), ("status", json!(out.status)), ("provider", json!(out.provider))]);
                 if ok {
-                    py::set(&mut result, "results", json!(out.results));
+                    result["results"] = json!(out.results);
                     if out.cached {
-                        py::set(&mut result, "cached", json!(out.fetched_at.map(earendel_web::utc)));
+                        result["cached"] = json!(out.fetched_at.map(earendel_web::utc));
                     }
                 }
                 if !ok || out.stale || out.status == earendel_web::Status::NoResults {
-                    py::set(&mut result, if ok { "note" } else { "detail" }, s(&out.message));
+                    result[if ok { "note" } else { "detail" }] = s(&out.message);
                 }
                 if !ok {
-                    py::set(&mut result, "reason", if out.status == earendel_web::Status::Offline { Reason::Offline } else { Reason::SearchFailed }.value());
+                    result["reason"] = if out.status == earendel_web::Status::Offline { Reason::Offline } else { Reason::SearchFailed }.value();
                 }
                 result
             }
@@ -3715,10 +3715,10 @@ impl Job {
                 });
                 let mut result = dict(vec![("ok", json!(true)), ("source", s(&source)), ("title", s(&page.title)), ("text", s(&page.text))]);
                 if page.truncated || page.from > 0 {
-                    py::set(&mut result, "part", json!({"from": page.from, "next_from": page.next_from, "total_chars": page.total_chars}));
+                    result["part"] = json!({"from": page.from, "next_from": page.next_from, "total_chars": page.total_chars});
                 }
                 if page.stale {
-                    py::set(&mut result, "note", s(&page.message));
+                    result["note"] = s(&page.message);
                 }
                 result
             }
@@ -3865,7 +3865,7 @@ impl Job {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
                 if let Some(detail) = self.write_refusal_detail(&reason, h.workspace.terminal() == "open") {
-                    py::set(&mut failure, "detail", s(&detail));
+                    failure["detail"] = s(&detail);
                 }
                 return Ok(failure);
             }
@@ -4022,31 +4022,31 @@ impl Job {
         for key in ["reason", "detail", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
             let v = get(&result, key);
             if !(v.is_null() || py::eq(v, &json!(false)) || v.as_array().is_some_and(Vec::is_empty)) {
-                py::set(&mut feedback, key, v.clone());
+                feedback[key] = v.clone();
             }
         }
         let failed: Vec<Value> = py::list(get(&result, "steps")).iter().filter(|r| !py::truthy(get(r, "ok"))).cloned().collect();
         if !failed.is_empty() {
-            py::set(&mut feedback, "failed_step", failed[0].clone());
+            feedback["failed_step"] = failed[0].clone();
         }
-        py::set(&mut feedback, "steps_done", json!(py::list(get(&result, "steps")).iter().filter(|r| py::truthy(get(r, "ok"))).count()));
-        py::set(&mut feedback, "text", s(text::head(&py::str_or_empty(get(&result, "text")), 1500)));
+        feedback["steps_done"] = json!(py::list(get(&result, "steps")).iter().filter(|r| py::truthy(get(r, "ok"))).count());
+        feedback["text"] = s(text::head(&py::str_or_empty(get(&result, "text")), 1500));
         // What the page draws, in words: with one model loaded there is no vision model to look at
         // the screenshot (collaudo-unica 2026-11-25: a quarter of the pitch, unnoticed).
         let seen = get(&result, "seen");
         if seen.as_array().is_some_and(|rows| !rows.is_empty()) {
-            py::set(&mut feedback, "drawing", seen.clone());
+            feedback["drawing"] = seen.clone();
         }
         // What each step did, as the page showed it: one call tells the model what the page answers to
         // each action (collaudo-app, build 20: six check_web calls typing different values, after the
         // first had passed, because only the final page came back).
         let done = py::list(get(&result, "steps"));
         if !done.is_empty() {
-            py::set(&mut feedback, "page_before", s(text::head(&py::str_or_empty(get(&result, "text_before")), 300)));
+            feedback["page_before"] = s(text::head(&py::str_or_empty(get(&result, "text_before")), 300));
             let after: Vec<Value> = done.iter().map(|r| json!({
                 "step": get(r, "step"), "action": get(r, "action"), "target": get(r, "target"), "text": get(r, "text"),
                 "ok": get(r, "ok"), "page_after": text::head(&py::str_or_empty(get(r, "page_text")), 300)})).collect();
-            py::set(&mut feedback, "after_each_step", Value::Array(after));
+            feedback["after_each_step"] = Value::Array(after);
             // What changed on its own and what did not: the numbers on the page before and after each
             // step (football on build 23: a score rising with no input, a frozen timer).
             let mut before = py::str_or_empty(get(&result, "text_before"));
@@ -4062,11 +4062,11 @@ impl Job {
                 before = after;
             }
             if !changes.is_empty() {
-                py::set(&mut feedback, "changes", Value::Array(changes));
+                feedback["changes"] = Value::Array(changes);
             }
         }
         if get(&result, "reason").as_str() == Some("invalid_steps") {
-            py::set(&mut feedback, "accepted", s(WEB_STEPS_HELP));
+            feedback["accepted"] = s(WEB_STEPS_HELP);
         }
         Ok(feedback)
     }
@@ -4113,13 +4113,13 @@ impl Job {
         }
         let mut feedback = dict(vec![("ok", json!(py::truthy(get(&result, "ok")))), ("frames_recorded", json!(frames.len()))]);
         if py::truthy(&written) {
-            py::set(&mut feedback, "working_directory_writes", written.clone());
-            py::set(&mut feedback, "detail", s(dt::WORKING_DIRECTORY_NOTE));
+            feedback["working_directory_writes"] = written.clone();
+            feedback["detail"] = s(dt::WORKING_DIRECTORY_NOTE);
         }
         for key in ["reason", "exit_code", "timed_out"] {
             let v = get(&result, key);
             if !(v.is_null() || py::eq(v, &json!(false))) {
-                py::set(&mut feedback, key, v.clone());
+                feedback[key] = v.clone();
             }
         }
         let noise = ["Connection invalid", "NSXPCSharedListener", "hiservices-xpcservice", "sandbox_extension_issue"];
@@ -4127,16 +4127,16 @@ impl Job {
         let stderr: Vec<&str> = py::splitlines(&stderr_text).into_iter().filter(|line| !noise.iter().any(|w| line.contains(w))).collect();
         let stderr = stderr.join("\n");
         if let Some(rebuilt) = &rebuilt {
-            py::set(&mut feedback, "rebuilt_first", s(rebuilt));
+            feedback["rebuilt_first"] = s(rebuilt);
         }
-        py::set(&mut feedback, "timeline", Value::Array(dt::frame_timeline(&frames, 8)?));
+        feedback["timeline"] = Value::Array(dt::frame_timeline(&frames, 8)?);
         let sizes: Vec<(Value, Value)> = frames
             .iter()
             .filter(|f| py::is_dict(f) && (get(f, "width").is_number() || get(f, "width").is_boolean()))
             .map(|f| (get(f, "width").clone(), get(f, "height").clone()))
             .collect();
         if let Some((width, height)) = sizes.last() {
-            py::set(&mut feedback, "window", dict(vec![("width", dt::py_round(width)?), ("height", dt::py_round(height)?)]));
+            feedback["window"] = dict(vec![("width", dt::py_round(width)?), ("height", dt::py_round(height)?)]);
         }
         let captures: Vec<Value> = match get(&result, "captures") {
             v if py::truthy(v) => py::list(v).iter().filter(|c| py::is_dict(c) && get(c, "colors").is_array()).cloned().collect(),
@@ -4166,7 +4166,7 @@ impl Job {
                     ("colors", s(&colors.join(", "))),
                 ]));
             }
-            py::set(&mut feedback, "screen_captures", Value::Array(shown_captures));
+            feedback["screen_captures"] = Value::Array(shown_captures);
         }
         let screen_text = py::str_of(screen).replace([' ', '#'], "");
         let shown: Vec<&str> = screen_text.split(',').filter(|c| !c.is_empty()).collect();
@@ -4181,10 +4181,10 @@ impl Job {
                 phases.push(format!("from second {at}: exactly {} flat colors #{}", later.len(), later.join(", #")));
             }
             let received = if captures.is_empty() { "" } else { "screen_captures shows the colours the app's capture really received. " };
-            py::set(&mut feedback, "known_input", s(&format!("The host covered the display with {} (equal vertical stripes). The menu bar, the Dock when shown and the app's own window stay above the stripes, and a capture of the screen includes them: {received}Compare the window's answers in the timeline with this, value by value. If they do not match what the request asks the app to report about this screen, the app is wrong: find the cause and fix it before finish.", phases.join("; "))));
+            feedback["known_input"] = Value::String(format!("The host covered the display with {} (equal vertical stripes). The menu bar, the Dock when shown and the app's own window stay above the stripes, and a capture of the screen includes them: {received}Compare the window's answers in the timeline with this, value by value. If they do not match what the request asks the app to report about this screen, the app is wrong: find the cause and fix it before finish.", phases.join("; ")));
         }
         if !text::strip(&stderr).is_empty() {
-            py::set(&mut feedback, "stderr", s(&tail(&dt::failure_focus(&stderr), 1500)));
+            feedback["stderr"] = s(&tail(&dt::failure_focus(&stderr), 1500));
         }
         Ok(feedback)
     }
@@ -4390,7 +4390,7 @@ impl Job {
         }
         let mut out = dict(vec![("ok", json!(true)), ("id", json!(id)), ("running", json!(true)), ("detail", s(&detail))]);
         if !ports.is_empty() {
-            py::set(&mut out, "ports", json!(ports));
+            out["ports"] = json!(ports);
         }
         Ok(out)
     }
@@ -4438,7 +4438,7 @@ impl Job {
         let more = shown < raw.len();
         let read = next - raw.len() + shown;
         let mut out = dict(vec![("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
-        py::set(&mut out, "output", s(&without_root(&s(&String::from_utf8_lossy(&raw[..shown])), &root)));
+        out["output"] = s(&without_root(&s(&String::from_utf8_lossy(&raw[..shown])), &root));
         // Review 2026-11-29: a failed build's error is at the end of its log, many parts away. Once the
         // command has ended, its last lines come with the first part, once; the read does not move.
         let tail = (more && ended.is_some() && !run.tail_shown).then(|| {
@@ -4452,15 +4452,15 @@ impl Job {
             String::from_utf8_lossy(&rest[from..]).into_owned()
         });
         if more {
-            py::set(&mut out, "more", json!(true));
-            py::set(&mut out, "detail", s("More output follows: call command_status again to read the next part."));
+            out["more"] = json!(true);
+            out["detail"] = s("More output follows: call command_status again to read the next part.");
         }
         if let Some(tail) = &tail {
-            py::set(&mut out, "tail", s(&without_root(&s(tail), &root)));
-            py::set(&mut out, "detail", s("The command has ended: `tail` holds the last lines of its output. More output follows the part shown; call command_status again to read it in order if you need it."));
+            out["tail"] = s(&without_root(&s(tail), &root));
+            out["detail"] = s("The command has ended: `tail` holds the last lines of its output. More output follows the part shown; call command_status again to read it in order if you need it.");
         }
         if missed > 0 {
-            py::set(&mut out, "missed_bytes", json!(missed));
+            out["missed_bytes"] = json!(missed);
         }
         self.tl(|t| {
             if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
@@ -4472,19 +4472,19 @@ impl Job {
             }
         });
         if more {
-            py::set(&mut out, "remaining_bytes", json!(raw.len() - shown));
+            out["remaining_bytes"] = json!(raw.len() - shown);
         }
         if let Some(result) = ended {
             for key in ["exit_code", "timed_out", "cancelled", "reason"] {
                 if !get(&result, key).is_null() {
-                    py::set(&mut out, key, get(&result, key).clone());
+                    out[key] = get(&result, key).clone();
                 }
             }
             // A run moved to the background that the sandbox stopped: why, from all it printed.
             let (all, _, _) = run.handle.bytes_since(0);
             let printed = String::from_utf8_lossy(&all).into_owned();
             if let Some(note) = still_open_note(&printed, py::truthy(get(&result, "timed_out")) && !stop, get(&result, "reason").as_str()) {
-                py::set(&mut out, "still_open", s(&note));
+                out["still_open"] = s(&note);
             }
             // Arc's own command, moved because it ran long: once it ends it is a fact of what ran, as
             // a foreground run is (review 2026-11-29: the longest runs were missing from the delivery).
@@ -4492,7 +4492,7 @@ impl Job {
                 let ran = dt::without_comments(&run.command);
                 if !ran.is_empty() {
                     let mut fact = dict(vec![("ok", json!(py::truthy(get(&result, "ok")))), ("exit_code", get(&result, "exit_code").clone())]);
-                    py::set(&mut fact, "stdout", s(&without_root(&s(&printed), &root)));
+                    fact["stdout"] = s(&without_root(&s(&printed), &root));
                     self.note_ran(&ran_key(&ran), &ran, &fact);
                 }
                 self.tl(|t| {
@@ -4750,7 +4750,7 @@ impl Job {
         if let Some(m) = py::plain_dict(&result) {
             for (k, v) in m {
                 if !["artifacts", "stdout", "stderr"].contains(&k.as_str()) {
-                    py::set(&mut row, k, v.clone());
+                    row[k] = v.clone();
                 }
             }
         }
@@ -4758,9 +4758,9 @@ impl Job {
         // characters left the delivery no run to show), and the head of what it printed: the delivery
         // quotes a real run (S4, 2026-10-28); the display shortens it.
         let stdout = if py::truthy(get(&result, "stdout")) { py::str_of(get(&result, "stdout")) } else { String::new() };
-        py::set(&mut row, "command", s(command.trim()));
-        py::set(&mut row, "with_stdin", json!(!stdin.is_null()));
-        py::set(&mut row, "stdout_head", s(text::head(&stdout.replace(&root, ""), 200)));
+        row["command"] = s(command.trim());
+        row["with_stdin"] = json!(!stdin.is_null());
+        row["stdout_head"] = s(text::head(&stdout.replace(&root, ""), 200));
         self.history_push(row);
         if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
             return Err(JobError::cancelled());
@@ -4783,7 +4783,7 @@ impl Job {
             ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
         ]);
         if let Some(rebuilt) = &rebuilt {
-            py::set(&mut feedback, "rebuilt_first", s(rebuilt));
+            feedback["rebuilt_first"] = s(rebuilt);
         }
         let wall = if level == "strict" || opened || py::truthy(get(&result, "ok")) {
             None
@@ -4792,19 +4792,19 @@ impl Job {
         };
         let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
         if let Some(note) = self.stray_note(h)? {
-            py::set(&mut feedback, "host_note", s(&note));
+            feedback["host_note"] = s(&note);
         } else if let Some(note) = (opened && !py::truthy(get(&result, "ok"))).then(|| self.offline_copy_note(h, command, &output)).flatten() {
-            py::set(&mut feedback, "host_note", s(&note));
+            feedback["host_note"] = s(&note);
         } else if let Some(note) = (!opened && !py::truthy(get(&result, "ok"))).then(|| self.served_port_note(&output)).flatten() {
-            py::set(&mut feedback, "host_note", s(&note));
+            feedback["host_note"] = s(&note);
         } else if let Some(kind) = wall {
             let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
-            py::set(&mut feedback, "host_note", s(&wall_note(kind, &output)));
+            feedback["host_note"] = s(&wall_note(kind, &output));
         } else if let Some(note) = (level != "strict" && !opened && !py::truthy(get(&result, "ok")))
             .then(|| terminal_limit_note(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")))))
             .flatten()
         {
-            py::set(&mut feedback, "host_note", s(note));
+            feedback["host_note"] = s(note);
         } else if level == "strict"
             && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
@@ -4812,18 +4812,18 @@ impl Job {
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
             // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.
-            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is. A program that keeps its own data file (a list, a saved state) keeps it where the person runs it, never under build/: to try it here, run it from a folder under build/, for example mkdir -p build/try && cd build/try && python3 ../../main.py."));
+            feedback["host_note"] = s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is. A program that keeps its own data file (a list, a saved state) keeps it where the person runs it, never under build/: to try it here, run it from a folder under build/, for example mkdir -p build/try && cd build/try && python3 ../../main.py.");
         }
         for key in ["reason", "commands"] {
             if py::truthy(get(&result, key)) {
-                py::set(&mut feedback, key, get(&result, key).clone());
+                feedback[key] = get(&result, key).clone();
             }
         }
         if get(&result, "reason").as_str() == Some("command_too_long") {
-            py::set(&mut feedback, "detail", s(&format!(
+            feedback["detail"] = Value::String(format!(
                 "A command line holds at most {} characters. Write a long file with write_file (in parts with apply_edit if it is very long), or pass long input with stdin, then run a short command.",
                 earendel_sandbox::workspace::MAX_SHELL_CHARS
-            )));
+            ));
         }
         let cap = self.tcfg().output_excerpt_bytes;
         let failed = !py::truthy(get(&result, "ok"));
@@ -4834,7 +4834,7 @@ impl Job {
                 cut |= text.len() > cap;
                 // A failed run shows the part that names its error (audit 2026-11-29).
                 let shown = if failed { dt::error_excerpt(&text, cap) } else { dt::excerpt(&text, cap) };
-                py::set(&mut feedback, stream, s(&shown));
+                feedback[stream] = s(&shown);
             }
         }
         // Audit 2026-11-29: the cut middle could not be read. A command that ran as a run to hand over
@@ -4842,12 +4842,12 @@ impl Job {
         let pageable = ran.filter(|run| cut && run.bytes_since(0).0.len() > cap);
         if let Some(run) = pageable {
             let id = self.keep_output(command, run);
-            py::set(&mut feedback, "output_id", json!(id));
-            py::set(&mut feedback, "omitted", s(&format!("Part of the output was left out. Read all of it in order with command_status id=\"{id}\": each call shows the next part.")));
+            feedback["output_id"] = json!(id);
+            feedback["omitted"] = Value::String(format!("Part of the output was left out. Read all of it in order with command_status id=\"{id}\": each call shows the next part."));
         } else if cut && self.a().shell {
-            py::set(&mut feedback, "omitted", s("The middle of the output was left out. To read it, run the command again with its output in a file (for example: pytest -q > build/out.txt 2>&1), then read the part you need with run_command: grep -n error build/out.txt, sed -n '100,200p' build/out.txt or tail -n 100 build/out.txt."));
+            feedback["omitted"] = s("The middle of the output was left out. To read it, run the command again with its output in a file (for example: pytest -q > build/out.txt 2>&1), then read the part you need with run_command: grep -n error build/out.txt, sed -n '100,200p' build/out.txt or tail -n 100 build/out.txt.");
         } else if cut {
-            py::set(&mut feedback, "omitted", s("The middle of the output was left out: make the program print less (a summary, or only the lines you need) and run it again."));
+            feedback["omitted"] = s("The middle of the output was left out: make the program print less (a summary, or only the lines you need) and run it again.");
         }
         Ok(feedback)
     }
@@ -4919,10 +4919,10 @@ impl Job {
                 ("timed_out", json!(py::truthy(get(&original, "timed_out")))),
             ]);
             if py::truthy(get(&original, "reason")) {
-                py::set(&mut out, "run_reason", get(&original, "reason").clone());
+                out["run_reason"] = get(&original, "reason").clone();
             }
-            py::set(&mut out, "stderr", s(&dt::excerpt(&py::str_or_empty(get(&original, "stderr")), 1024)));
-            py::set(&mut out, "detail", s("The program must first work on this input and print its result: this tool compares what it prints on the original input with what it prints on each variant."));
+            out["stderr"] = s(&dt::excerpt(&py::str_or_empty(get(&original, "stderr")), 1024));
+            out["detail"] = s("The program must first work on this input and print its result: this tool compares what it prints on the original input with what it prints on each variant.");
             return Ok(out);
         }
         let (made, skipped) = variants::variants(&content);
@@ -4958,9 +4958,9 @@ impl Job {
                     let shown: String = py::splitlines_keepends(vtext.trim_start_matches('\u{feff}')).into_iter().take(3).collect();
                     let mut diff = dict(vec![("variant", variant["name"].clone()), ("input_starts", s(text::head(&shown, 300)))]);
                     if status == "changed" {
-                        py::set(&mut diff, "output_diff", json!(variants::diff(&original_stdout, &output, 12)));
+                        diff["output_diff"] = json!(variants::diff(&original_stdout, &output, 12));
                     } else {
-                        py::set(&mut diff, "stderr", s(&tail(&dt::failure_focus(&py::str_or_empty(get(&result, "stderr"))), 800)));
+                        diff["stderr"] = s(&tail(&dt::failure_focus(&py::str_or_empty(get(&result, "stderr"))), 800));
                     }
                     differences.push(diff);
                 }
@@ -4991,14 +4991,14 @@ impl Job {
             ("variants", s(&format!("variant | output | what\n{}", rows_out.join("\n")))),
         ]);
         if !differences.is_empty() {
-            py::set(&mut feedback, "differences", Value::Array(differences));
-            py::set(&mut feedback, "note", s(&format!("{} Each variant stays in {folder}/<variant>/ for run_command.", dt::VARIANTS_NOTE)));
+            feedback["differences"] = Value::Array(differences);
+            feedback["note"] = Value::String(format!("{} Each variant stays in {folder}/<variant>/ for run_command.", dt::VARIANTS_NOTE));
         }
         if !skipped.is_empty() {
-            py::set(&mut feedback, "not_applicable", Value::Array(grouped.iter().map(|(why, names)| s(&format!("{}: {}", names.join(", "), why))).collect()));
+            feedback["not_applicable"] = Value::Array(grouped.iter().map(|(why, names)| s(&format!("{}: {}", names.join(", "), why))).collect());
         }
         if !unrun.is_empty() {
-            py::set(&mut feedback, "not_run", Value::Array(unrun));
+            feedback["not_run"] = Value::Array(unrun);
         }
         Ok(feedback)
     }
@@ -5436,17 +5436,17 @@ impl Job {
         drop(st);
         // The job's own mode, which the chat's text follows: a run-only contract on an empty project
         // made files (run_only()).
-        py::set(&mut final_, "run_only", json!(self.run_only()));
+        final_["run_only"] = json!(self.run_only());
         let mut acceptance = self.delivered_facts(h)?;
         self.unread_corrections(&mut acceptance);
-        py::set(&mut final_, "acceptance", acceptance);
+        final_["acceptance"] = acceptance;
         let st = self.st();
         if py::truthy(&st.tl.review_concerns) {
-            py::set(&mut final_, "review_concerns", st.tl.review_concerns.clone());
+            final_["review_concerns"] = st.tl.review_concerns.clone();
         }
         // What Arc says it changed (rc1 row 34: the chat never said what the error was).
         if py::truthy(&st.tl.finish_summary) {
-            py::set(&mut final_, "finish_summary", st.tl.finish_summary.clone());
+            final_["finish_summary"] = st.tl.finish_summary.clone();
         }
         // No verdict: `verified` stays in the shape the loop reads, always false (nobody judged it).
         Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(false))])), Some(final_)))
@@ -5572,7 +5572,7 @@ impl Job {
         let mut row = dict(vec![("step", json!(turn)), ("phase", s("limit_finish")), ("ok", json!(ok))]);
         if let Some(result) = result.filter(py::truthy) {
             let stage = if py::truthy(get(&result, "stage")) { get(&result, "stage").clone() } else { get(&result, "reason").clone() };
-            py::set(&mut row, "stage", stage);
+            row["stage"] = stage;
         }
         self.history_push(row);
         // Nothing delivered and the job goes on: the sentence would miss what comes next.
@@ -6866,7 +6866,7 @@ impl Job {
                 let mut row = dict(vec![("step", json!(turn)), ("phase", s("tool")), ("tool", s(&name)), ("ok", get(&result, "ok").clone())]);
                 for key in ["reason", "path", "stage", "changed"] {
                     if py::has(&result, key) {
-                        py::set(&mut row, key, result[key].clone());
+                        row[key] = result[key].clone();
                     }
                 }
                 self.history_push(row);
@@ -7111,16 +7111,16 @@ fn document_reply(path: &str, sha: &str, doc: &earendel_documents::Document, sta
         ("content", s(&excerpt.text)),
     ]);
     if !sha.is_empty() {
-        py::set(&mut out, "sha256", s(sha));
+        out["sha256"] = s(sha);
     }
     if excerpt.cut {
-        py::set(&mut out, "truncated", json!(true));
+        out["truncated"] = json!(true);
     }
     if let Some(next) = excerpt.next() {
-        py::set(&mut out, "next_page", json!(next));
+        out["next_page"] = json!(next);
     }
     if !doc.has_text() {
-        py::set(&mut out, "note", s("No text found: the pages may be scanned images, which read_file cannot read."));
+        out["note"] = s("No text found: the pages may be scanned images, which read_file cannot read.");
     }
     out
 }
