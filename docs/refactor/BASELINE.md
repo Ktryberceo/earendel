@@ -286,3 +286,17 @@ passed before and after. On the changed code, 468 of the 470 tests in
 `cargo test --locked --offline --release -p earendel-job --lib -- --test-threads=1` passed
 with an isolated home and target directory; two were marked ignored in the source. The six cases in `test_bundle_modules` passed.
 The full `scripts/check.sh`, affected benchmark and live chat comparison remain integration gates.
+
+## Person-question refusals — 2026-12-01
+
+Baseline `701f7d43c`, golden test `d37570b52`. The table grows from 33 to 38 reasons.
+The question limit and invalid question use typed reasons directly. Option validation supplies
+the other three (type, count, length). The public options parser retains its string error API.
+The existing unknown-tool result when the host has no question gate is outside this change.
+
+The same job test serializes seven refusals against fixed JSON bytes on both revisions:
+invalid option count, mixed option types, an 81-character option, an empty and a 501-character
+question, then a valid and an empty question after the quota. It checks that only three cards
+reach the simulated person, alongside the existing choice, free-text and delegated answers.
+
+Verified on `6c9994fea`: seven byte comparisons passed, and the isolated job library suite finished with 468 passed, zero failed and two already ignored.

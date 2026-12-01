@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The Rust job uses one definition for refusals from its image, recording and table readers. Their JSON format is preserved.
+- The Rust job uses one definition for refusals from its image, recording and table readers, and typed reasons for invalid or over-quota questions to the person. Their JSON format is preserved.
 
 ## 0.3.1-alpha — 2026-12-01
 

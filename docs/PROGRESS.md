@@ -4,6 +4,14 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — R1 person-question refusals
+
+- Pinned seven serialized ask_person refusals on `d37570b52`; the same test passed on `6c9994fea`.
+- Five typed reasons joined the table (33 → 38). Validation and the three-question quota retain their order.
+- Job library: 468 passed, 0 failed, 2 previously ignored. Private build cache and simulated question gate.
+- Next: connector refusals. Full check.sh, affected bench and live comparison remain pending before integration.
+- [Cases and scope](refactor/BASELINE.md#person-question-refusals--2026-12-01).
+
 ## 2026-12-01 — Rust refusal table, image, recording and table readers
 
 - Verified R0 on main in `104bae492`; the sandbox helper remains in use by two Rust integration suites.
