@@ -782,3 +782,27 @@ fn saving_the_outgoing_chat_does_not_evict_the_incoming_prompt() {
     assert!(dir.join(returning).is_file());
     assert!(!dir.join(SlotCache::file_name("heavy", "unrelated")).exists());
 }
+
+#[test]
+fn a_short_primed_classification_prefix_returns_after_a_job_uses_the_only_slot() {
+    let dir = scratch("slot-compact-primer");
+    let (port, calls) = fake_template_router(dir.clone(), 110, true);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let translated = |question: &str| {
+        let control = earendel_core::thinking::Control::Effort { off:"none", off_floor:768, values:&earendel_core::thinking::INKLING_LEVELS };
+        let body = json!({"model":"light","messages":[{"role":"system","content":"Classify the last user message."},{"role":"user","content":question}],
+            "think":false,"format":{"type":"object"},"options":{"earendel_internal":true,"num_predict":64}});
+        earendel_engine::translate::chat_request_with(&body, &serde_json::Map::new(), "heavy", control).unwrap().0
+    };
+    let primer = earendel_engine::prewarm::request(&translated(earendel_engine::prewarm::MARK));
+    let warm = cache.acquire_start(port, "heavy", &primer).unwrap();
+    cache.release(port, "heavy", &warm, 110);
+    let job = cache.acquire_request(port, "heavy", &chat("Build it.", &["First step"])).unwrap();
+    cache.release(port, "heavy", &job, 200);
+    let route = cache.acquire_request(port, "heavy", &translated("Another question")).unwrap();
+    let ops: Vec<_> = calls.lock().unwrap().iter().filter(|op| *op != "apply-template").cloned().collect();
+    assert_eq!(ops.len(), 2, "{ops:?}");
+    assert_eq!(ops[0], format!("save heavy-{}.bin", warm.key));
+    assert_eq!(ops[1], format!("restore heavy-{}.bin", warm.key));
+    assert_eq!(route.held.unwrap().tokens, 110);
+}

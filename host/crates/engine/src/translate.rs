@@ -142,6 +142,13 @@ fn sampling(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, V
     Ok(())
 }
 
+/// The host's compact classification call and its primer share this schema name in the slot cache.
+pub(crate) const ROUTE_SCHEMA: &str = "earendel_route";
+
+fn compact_route(body: &Value) -> bool {
+    body["options"]["earendel_internal"] == true && body["think"] == false && body["format"].is_object()
+}
+
 fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Value>, router_model: &str, control: Control) -> Result<Applied, String> {
     out.insert("model".into(), json!(router_model));
     let stream = body["stream"].as_bool().unwrap_or(true);
@@ -178,17 +185,17 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
             out.insert("response_format".into(), json!({"type": "json_object"}));
         }
         schema @ Value::Object(_) => {
-            out.insert("response_format".into(), json!({"type": "json_schema", "json_schema": {"name": "response", "schema": schema, "strict": true}}));
+            out.insert("response_format".into(), json!({"type": "json_schema", "json_schema": {"name": if compact_route(body) { ROUTE_SCHEMA } else { "response" }, "schema": schema, "strict": true}}));
         }
         Value::Null => {}
         Value::String(s) if s.is_empty() => {}
         other => return Err(format!("invalid format: {other}")),
     }
     sampling(out, body, defaults)?;
-    // A model whose lowest level still reasons (Inkling 2 Mini at «none»): a call that bounds its output
-    // and asks for no thinking (the classifier's) gets room for that reasoning beside its answer.
+    // Inkling can still reason at «none». Bounded calls allow for this except the compact
+    // classifier, which continues directly in the answer channel.
     if let (Control::Effort { off_floor, .. }, Some(bound)) = (control, caller_bound(body, defaults)) {
-        if applied.level == thinking::OFF && off_floor > 0 {
+        if applied.level == thinking::OFF && off_floor > 0 && !compact_route(body) {
             out.insert("max_tokens".into(), json!((bound + i64::from(off_floor)).min(MAX_OUTPUT_TOKENS)));
         }
     }
@@ -284,7 +291,15 @@ pub fn chat_request_with(body: &Value, defaults: &Map<String, Value>, router_mod
         }
     }
     let mut pending = vec![];
-    let converted = messages.iter().enumerate().map(|(i, m)| message(m, i, &mut pending)).collect::<Result<Vec<_>, _>>()?;
+    let mut converted = messages.iter().enumerate().map(|(i, m)| message(m, i, &mut pending)).collect::<Result<Vec<_>, _>>()?;
+    // Inkling's b12649 schema grammar permits any number of thinking blocks before the
+    // structured answer. Continuing in its content channel puts the grammar directly at the
+    // JSON value. The empty prefix leaves the entire JSON object in the response.
+    if compact_route(body) && matches!(control, Control::Effort { off_floor: 1.., .. }) {
+        converted.push(json!({"role":"assistant","content":""}));
+        out.insert("add_generation_prompt".into(), json!(false));
+        out.insert("continue_final_message".into(), json!("content"));
+    }
     out.insert("messages".into(), Value::Array(converted));
     if let Some(tools) = body["tools"].as_array().filter(|t| !t.is_empty()) {
         out.insert("tools".into(), Value::Array(tools.clone()));

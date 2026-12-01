@@ -352,3 +352,18 @@ fn a_tool_call_is_named_when_it_begins_and_a_heartbeat_is_empty() {
     let beat = s.heartbeat();
     assert_eq!((beat["message"]["content"].clone(), beat["done"].clone(), beat.get("earendel_call")), (json!(""), json!(false), None));
 }
+
+#[test]
+fn an_internal_schema_decision_starts_in_inklings_answer_and_keeps_its_hard_bound() {
+    use earendel_core::thinking::{Control, INKLING_LEVELS};
+    use earendel_engine::translate::chat_request_with;
+    let body = json!({"model":"light","messages":[{"role":"system","content":"Classify."},{"role":"user","content":"Sort the list"}],
+        "think":false,"format":{"type":"object"},"options":{"earendel_internal":true,"num_predict":64}});
+    let control = Control::Effort { off:"none", off_floor:768, values:&INKLING_LEVELS };
+    let (sent, _) = chat_request_with(&body, &serde_json::Map::new(), "heavy", control).unwrap();
+    assert_eq!(sent["max_tokens"], 64);
+    assert_eq!(sent["continue_final_message"], "content");
+    assert_eq!(sent["add_generation_prompt"], false);
+    assert_eq!(sent["messages"].as_array().unwrap().last().unwrap(), &json!({"role":"assistant","content":""}));
+    assert_eq!(sent["response_format"]["json_schema"]["schema"], body["format"]);
+}

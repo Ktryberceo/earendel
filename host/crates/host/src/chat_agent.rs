@@ -705,7 +705,7 @@ fn compact_payload(messages: &Value, model: &Value, project_mode: bool) -> Resul
         "graphical":{"type":"boolean"},"desktop":{"type":"boolean"}
     },"required":["route"],"additionalProperties":false});
     Ok(json!({"model":model, "stream":true, "think":false,
-        "options":{"temperature":0,"earendel_internal":true}, "format":schema,
+        "options":{"temperature":0,"earendel_internal":true,"num_predict":64}, "format":schema,
         "messages":bounded_messages(messages, system, 0)}))
 }
 
