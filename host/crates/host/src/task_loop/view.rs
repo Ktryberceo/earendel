@@ -556,6 +556,27 @@ pub fn auth_from(headers: &Headers) -> Headers {
     headers.iter().filter(|(k, _)| matches!(k.as_str(), "authorization" | "cookie")).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
+/// Open WebUI dispatches each reply to its own model from message_ids, including in a
+/// single-model chat. Keep its saved placeholder and the actual inference on the chosen model.
+pub(crate) fn set_completion_model(body: &mut Value, selected: &str) {
+    let previous = body["model"].take();
+    body["model"] = json!(selected);
+    let Some(ids) = body.get_mut("message_ids") else { return };
+    // The pinned WebUI also accepts an older model-to-message map. Normalize it to rows
+    // so two columns choosing the same model can retain their distinct message IDs.
+    if let Some(legacy) = ids.as_object() {
+        *ids = Value::Array(legacy.iter().map(|(model, id)| json!({"model_id":model,"message_id":id})).collect());
+    }
+    if let Some(rows) = ids.as_array_mut() {
+        let single = rows.len() == 1;
+        for row in rows.iter_mut().filter(|row| row["model_id"].is_string()) {
+            if single || row["model_id"] == previous {
+                row["model_id"] = json!(selected);
+            }
+        }
+    }
+}
+
 /// `(message_id, chat_id, body)`; `body` is `None` when the request is not a JSON object.
 pub fn ids_of(raw: &[u8]) -> (String, String, Option<Value>) {
     let Ok(body) = loads_utf8(raw) else { return (String::new(), String::new(), None) };

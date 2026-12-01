@@ -57,7 +57,7 @@ async fn cloud_choice(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<(Vec<
     let chosen = if !named && !chosen && body.get("parent_id").is_some_and(Value::is_null) {
         // Routing resolved the new-chat selection before its permanent ID existed.
         if let Some(cloud) = body[crate::cloud_projects::JOB_KEY].as_str().filter(|m| m.starts_with("cloud/")).map(str::to_owned) {
-            body["model"] = json!(cloud);
+            super::view::set_completion_model(&mut body, &cloud);
             true
         } else { false }
     } else { chosen };
@@ -66,11 +66,12 @@ async fn cloud_choice(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<(Vec<
     }
     // A cloud turn never carries the sessions search, whatever the client sent (security review
     // 2026-11-02, S1).
-    let dropped = crate::cloud_gate::drop_cloud_tools(&mut body);
-    if !chosen && !dropped {
-        return Ok((raw, false));
+    if named {
+        let model = body["model"].as_str().unwrap().to_owned();
+        super::view::set_completion_model(&mut body, &model);
     }
-    Ok((dumps_utf8(&body)?, chosen))
+    crate::cloud_gate::drop_cloud_tools(&mut body);
+    Ok((dumps_utf8(&body)?, true))
 }
 
 /// The signed-in account's cloud choices per chat; empty when nobody chose one or the login is
@@ -1148,9 +1149,14 @@ Begin the answer with one short sentence in the person's language saying so (Ita
 /// other request is left as it is.
 pub fn beside_a_job(raw: &[u8]) -> Vec<u8> {
     let Ok(mut body) = serde_json::from_slice::<Value>(raw) else { return raw.to_vec() };
+    // Routing already resolved the person's cloud choice. Local slot contention does not
+    // change that choice or add a note promising an answer from Arc Light to the cloud request.
+    if body[crate::cloud_projects::JOB_KEY].as_str().is_some_and(|model| model.starts_with("cloud/")) {
+        return raw.to_vec();
+    }
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
     let Some((_, light)) = crate::chat_agent::AGENT_MODELS.iter().find(|(heavy, _)| *heavy == model) else { return raw.to_vec() };
-    body["model"] = json!(light);
+    super::view::set_completion_model(&mut body, light);
     crate::personal_memory::add_system_note(&mut body, BESIDE_A_JOB_NOTE);
     serde_json::to_vec(&body).unwrap_or_else(|_| raw.to_vec())
 }
@@ -1462,9 +1468,15 @@ mod beside_a_job_tests {
         assert!(!blocked_by_job("", &jobs), "a new chat without id yet is not the job's");
         assert!(!blocked_by_job("chat-del-job", &[]), "no job, no refusal");
 
-        let heavy = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "system", "content": "Arc."}, {"role": "user", "content": "Dammi le somme per anno"}]});
+        let mut heavy = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "system", "content": "Arc."}, {"role": "user", "content": "Dammi le somme per anno"}]});
+        heavy["message_ids"] = json!([{"model_id":heavy["model"],"message_id":"reply"}]);
+        let mut cloud = heavy.clone();
+        cloud[crate::cloud_projects::JOB_KEY] = json!("cloud/chatgpt/test-model");
+        let cloud = serde_json::to_vec(&cloud).unwrap();
+        assert_eq!(beside_a_job(&cloud), cloud, "a cloud turn never promises a local model");
         let sent: Value = serde_json::from_slice(&beside_a_job(&serde_json::to_vec(&heavy).unwrap())).unwrap();
         assert_eq!(sent["model"], json!("qwen3.5:9b"));
+        assert_eq!(sent["message_ids"][0]["model_id"], sent["model"]);
         let system = sent["messages"][0]["content"].as_str().unwrap();
         assert!(system.starts_with("Arc.\n") && system.contains("Heavy sta lavorando a un progetto"), "{system}");
         assert_eq!(sent["messages"][1], heavy["messages"][1]);

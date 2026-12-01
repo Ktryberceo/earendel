@@ -138,11 +138,9 @@ pub fn choice_for<'a>(choices: &'a BTreeMap<String, String>, chat_id: &str) -> O
 pub fn choose_model(body: &mut Value, choices: &BTreeMap<String, String>) -> bool {
     let chat_id = body.get("chat_id").and_then(Value::as_str).unwrap_or("").to_string();
     let Some(model) = choice_for(choices, &chat_id).map(str::to_string) else { return false };
-    if let Some(o) = body.as_object_mut() {
-        o.insert("model".into(), json!(model));
-        return true;
-    }
-    false
+    if !body.is_object() { return false; }
+    crate::task_loop::view::set_completion_model(body, &model);
+    true
 }
 
 /// True when this request names a cloud model.
@@ -664,6 +662,23 @@ mod tests {
         assert!(choose_model(&mut first, &choices), "the app's new chat");
         assert_eq!(first["model"], "cloud/openai/gpt-x");
         assert!(names_cloud(&first) && !names_cloud(&other));
+    }
+
+    #[test]
+    fn cloud_choice_reaches_the_per_message_dispatch_used_by_the_chat() {
+        let local = "qwen3.6:35b-coding";
+        let selected = "cloud/chatgpt/test-model";
+        let choices = BTreeMap::from([("chat-id".to_owned(), selected.to_owned())]);
+        let mut current = json!({"chat_id":"chat-id","model":local,"message_ids":[
+            {"model_id":local,"message_id":"response-a","modelIdx":0},
+            {"model_id":"other","message_id":"response-b","modelIdx":1}]});
+        assert!(choose_model(&mut current, &choices));
+        assert_eq!(current["message_ids"], json!([
+            {"model_id":selected,"message_id":"response-a","modelIdx":0},
+            {"model_id":"other","message_id":"response-b","modelIdx":1}]));
+        let mut legacy = json!({"chat_id":"chat-id","model":local,"message_ids":{local:"response-a"}});
+        assert!(choose_model(&mut legacy, &choices));
+        assert_eq!(legacy["message_ids"],json!([{ "model_id":selected,"message_id":"response-a" }]));
     }
 
     #[test]
