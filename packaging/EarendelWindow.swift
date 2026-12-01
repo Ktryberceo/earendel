@@ -482,7 +482,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             self?.onboardingMemory().followLanguage(english: locale == "en-US")
         }
         settings.onRestart = { relaunch() }
-        settings.onLevelDownload = { [weak self] in self?.refreshAfterModelChoice() }
+        settings.onLevelStatusChanged = { [weak self] in self?.refreshAfterModelChoice() }
         settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }
         settings.onTestNotification = { [weak self] done in self?.arcActivity.postTest(done) }
         settings.arc.request = { [weak self] method, path, body, done in
@@ -2455,6 +2455,10 @@ extension ChatWindow: NSMenuItemValidation {
                 self.webView?.callAsyncJavaScript("window.__earendelPicker?.downloads(labels)", arguments: ["labels": menu], in: nil, in: .page)
             }
             if let downloads = self.statusBar.downloads {
+                let roles = downloads.pickerRoles
+                if !roles.isEmpty && roles != self.lastDownloads?.pickerRoles {
+                    self.webView?.callAsyncJavaScript("window.__earendelArcNames?.update(rows)", arguments: ["rows": roles], in: nil, in: .page)
+                }
                 for model in downloads.newlyUsable(since: self.lastDownloads) { self.announceReady(model) }
                 self.lastDownloads = downloads
             }

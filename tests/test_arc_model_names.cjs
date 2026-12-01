@@ -28,7 +28,7 @@ class Response {
   clone() { return new Response(this.body, { status: this.status }); }
 }
 
-function load(status) {
+function load(status, env = {}) {
   const calls = [];
   const window = {
     fetch(input, options) {
@@ -37,12 +37,14 @@ function load(status) {
       if (url === '/earendel/status' && status === 'stalled') {
         return new Promise((_, reject) => options.signal?.addEventListener('abort', () => reject(new Error('silent'))));
       }
+      if (url === '/earendel/status' && typeof status === 'function') return status();
       if (url === '/earendel/status') return Promise.resolve(status ? new Response(JSON.stringify(status)) : new Response('{}', { status: 503 }));
       if (url === '/api/models') return Promise.resolve(new Response(JSON.stringify(MODELS)));
       return Promise.resolve(new Response('{}'));
     },
   };
-  vm.runInNewContext(section, { window, Response, URL, AbortSignal: {timeout: () => AbortSignal.timeout(1)}, location: { origin: 'http://localhost:47322' }, localStorage: { getItem: () => 't' } });
+  Object.assign(window, env.window);
+  vm.runInNewContext(section, { ...env, window, Response, URL, AbortSignal: {timeout: () => AbortSignal.timeout(1)}, location: { origin: 'http://localhost:47322' }, localStorage: { getItem: () => 't' } });
   return { window, calls };
 }
 
@@ -89,4 +91,46 @@ test('a stalled engine status leaves the local model menu usable', async () => {
     new Promise(resolve => setTimeout(() => resolve('status blocked the menu'), 150))
   ]);
   assert.deepEqual(menu, MODELS);
+});
+
+test("two model lists opened together both await the engine's active role", async () => {
+  const { window, calls } = load(STATUS);
+  const names = await Promise.all([window.fetch('/api/models'), window.fetch('/api/models')]);
+  for (const response of names) assert.equal((await response.json()).data[1].name, 'Arc Heavy · Inkling 2 Mini Q8');
+  assert.equal(calls.filter(url => url === '/earendel/status').length, 1);
+});
+
+test('an assigned Heavy updates the already mounted selector and its shared model list', async () => {
+  let onMount, requests = [], mounted = false;
+  const selector = { firstElementChild: { dispatchEvent(event) {
+    assert.equal(event.type, 'mouseenter');
+    requests.push(window.fetch('/api/models').then(r => r.json()));
+  } } };
+  const { window } = load(STATUS, {
+    document: { querySelector: () => mounted ? selector : null },
+    MouseEvent: class { constructor(type) { this.type = type; } },
+    window: { __earendelDom: { on(callback) { onMount = callback; }, within() { return []; } } },
+  });
+  const first = await (await window.fetch('/api/models')).json();
+  assert.equal(first.data[1].name, 'Arc Heavy · Inkling 2 Mini Q8');
+  const assigned = STATUS.downloads.models.map(m => m.role === 'heavy' ? { ...m, title: 'Gemma 4 E4B' } : m);
+  window.__earendelArcNames.update(assigned);
+  mounted = true;
+  onMount([]);
+  const changed = await requests[0];
+  assert.equal(changed.data[1].name, 'Arc Heavy · Gemma 4 E4B Q8');
+  assert.equal(window.__earendelArcNames.parts(changed.data[1].id).model, 'Gemma 4 E4B · Q8');
+  window.__earendelArcNames.update(STATUS.downloads.models);
+  assert.equal((await requests[1]).data[1].name, first.data[1].name);
+  assert.equal(requests.length, 2);
+});
+
+test('a late status request cannot overwrite a role the engine just applied', async () => {
+  let complete;
+  const { window } = load(() => new Promise(resolve => { complete = resolve; }));
+  const old = window.fetch('/api/models');
+  const assigned = STATUS.downloads.models.map(m => m.role === 'heavy' ? { ...m, title: 'Gemma 4 E4B' } : m);
+  window.__earendelArcNames.update(assigned);
+  complete(new Response(JSON.stringify(STATUS)));
+  assert.equal((await (await old).json()).data[1].name, 'Arc Heavy · Gemma 4 E4B Q8');
 });

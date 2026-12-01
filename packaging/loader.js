@@ -1800,25 +1800,45 @@
   var loadedAt = 0;
   function short(quant) { return String(quant || "").replace(/^(Q\d+)_0$/i, "$1"); }
   function token() { try { return localStorage.getItem("token") || ""; } catch (e) { return ""; } }
+  var pending = null, version = 0, refreshNeeded = false;
+  function apply(rows) {
+    var found = {}, whole = {}, split = {};
+    rows.forEach(function (m) {
+      if (!m || !m.name || !m.label || !m.title || ["light", "medium", "heavy"].indexOf(m.role) < 0) return;
+      var q = short(m.quant);
+      found[m.name] = m.label + " · " + m.title + (q ? " " + q : "");
+      whole[m.name] = m.label + " · " + m.title + (m.quant ? " " + m.quant : "");
+      split[m.name] = { level: m.label, model: m.title + (q ? " · " + q : "") };
+    });
+    if (Object.keys(found).length) { names = found; full = whole; parts = split; }
+  }
   function load() {
     if (Date.now() - loadedAt < 15000) return Promise.resolve(names);
-    loadedAt = Date.now();
-    return Promise.resolve(original.call(window, "/earendel/status", { headers: { Authorization: "Bearer " + token() }, credentials: "same-origin", signal: AbortSignal.timeout(3000) }))
+    if (pending) return pending;
+    var at = version;
+    pending = Promise.resolve(original.call(window, "/earendel/status", { headers: { Authorization: "Bearer " + token() }, credentials: "same-origin", signal: AbortSignal.timeout(3000) }))
       .then(function (r) { return r && r.ok ? r.json() : null; })
       .then(function (status) {
-        var rows = (status && status.downloads && status.downloads.models) || [];
-        var found = {}, whole = {}, split = {};
-        rows.forEach(function (m) {
-          if (!m || !m.name || !m.label || !m.title || ["light", "medium", "heavy"].indexOf(m.role) < 0) return;
-          var q = short(m.quant);
-          found[m.name] = m.label + " · " + m.title + (q ? " " + q : "");
-          whole[m.name] = m.label + " · " + m.title + (m.quant ? " " + m.quant : "");
-          split[m.name] = { level: m.label, model: m.title + (q ? " · " + q : "") };
-        });
-        if (Object.keys(found).length) { names = found; full = whole; parts = split; }
-        return names;
-      })
-      .catch(function () { return names; });
+        if (at === version && status && status.downloads) apply(status.downloads.models || []);
+      }).catch(function () {}).then(function () { loadedAt = Date.now(); pending = null; return names; });
+    return pending;
+  }
+  // Open WebUI 0.11.4 refreshes its shared model store when the pointer enters this child.
+  // Refresh once after a role change, including when a new chat mounts its selector later.
+  function refreshSelector() {
+    if (!refreshNeeded || typeof document === "undefined") return;
+    var button = document.querySelector('button[id^="model-selector-"][id$="-button"]');
+    if (!button || !button.firstElementChild) return;
+    refreshNeeded = false;
+    button.firstElementChild.dispatchEvent(new MouseEvent("mouseenter"));
+  }
+  function update(rows) {
+    version++;
+    apply(rows);
+    loadedAt = Date.now();
+    refreshNeeded = true;
+    refreshSelector();
+    if (window.__earendelPicker) window.__earendelPicker.ensure();
   }
   window.fetch = function (input, init) {
     var url = typeof input === "string" ? input : (input && input.url) || "";
@@ -1862,12 +1882,12 @@
   }
   if (window.__earendelDom) {
     var dom = window.__earendelDom;
-    dom.on(function (nodes) { if (nodes.length) rewriteAll(dom.within(nodes, ".tippy-content, .tippy-content *")); });
+    dom.on(function (nodes) { refreshSelector(); if (nodes.length) rewriteAll(dom.within(nodes, ".tippy-content, .tippy-content *")); });
   } else if (typeof MutationObserver === "function" && typeof document !== "undefined" && document.documentElement) {
-    new MutationObserver(function () { rewriteAll(document.querySelectorAll(".tippy-content, .tippy-content *")); })
+    new MutationObserver(function () { refreshSelector(); rewriteAll(document.querySelectorAll(".tippy-content, .tippy-content *")); })
       .observe(document.documentElement, {childList: true, subtree: true});
   }
-  window.__earendelArcNames = { load: load, tooltip: tooltip, names: function () { return names; },
+  window.__earendelArcNames = { update: update, load: load, tooltip: tooltip, names: function () { return names; },
     parts: function (id) { return parts[id] || null; } };
 })();
 

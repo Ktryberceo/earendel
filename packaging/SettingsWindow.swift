@@ -127,7 +127,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onLanguage: ((String) -> Void)?
     /// «Riavvia ora» after a language change: Earendel quits and opens again.
     var onRestart: (() -> Void)?
-    var onLevelDownload: (() -> Void)?
+    var onLevelStatusChanged: (() -> Void)?
     var onWorkSettingsChanged: (() -> Void)?
     var onOpenProjects: (() -> Void)?
     /// Rifai la presentazione (OnboardingView.swift, over the work window's chat).
@@ -714,7 +714,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         modelSearch.request = { [weak self] method, path, body, done in self?.arc.request(method, path, body, done) ?? done(0, nil) }
         modelSearch.levelUsing = { [weak self] path in self?.machine?.changed.first { $0.value == path }?.key }
         modelSearch.onRemoved = { [weak self] in self?.refreshModels() }
-        modelSearch.onLevelChanged = { [weak self] in self?.refreshModels() }
+        modelSearch.onLevelChanged = { [weak self] in
+            self?.onLevelStatusChanged?()
+            self?.refreshModels()
+        }
         page.stack.addArrangedSubview(modelSearch.view)
         modelSearch.view.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showMachine(nil)
@@ -1253,6 +1256,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         arc.request("POST", "/earendel/models/use", body) { [weak self] code, value in
             guard let self else { return }
             if code == 200 {
+                self.onLevelStatusChanged?()
                 self.sayOffer(offer.file, levelChangeText(value, level: level, model: offer.name))
                 self.refreshModels()
             } else {
@@ -1272,7 +1276,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func resetRole(_ role: String) {
         arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, value in
             guard let self else { return }
-            if code == 200 { for offer in self.offers where offer.role == role { self.offerNotes[offer.file] = nil } }
+            if code == 200 {
+                self.onLevelStatusChanged?()
+                for offer in self.offers where offer.role == role { self.offerNotes[offer.file] = nil }
+            }
             self.say(code == 200 ? levelChangeText(value, level: role.prefix(1).uppercased() + role.dropFirst(), model: nil) : L("Non salvato: riprova."), problem: code != 200)
             self.refreshModels()
         }
@@ -1432,7 +1439,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             }
             self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] code, value in
                 if code != 200 { self?.sayDownloadFailure(code, value) } else if resumed != 200 { self?.sayDownloadFailure(resumed, resumeAnswer) }
-                if code == 200 { self?.onLevelDownload?() }
+                if code == 200 { self?.onLevelStatusChanged?() }
                 self?.refreshModels()
             }
         }

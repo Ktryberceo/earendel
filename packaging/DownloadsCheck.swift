@@ -85,6 +85,9 @@ enum DownloadsCheck {
         let failed = DownloadsStatus(status: status(failedJSON))!
         expect(failed.models[1].line == "Arc Heavy · riprovo tra un minuto: nessuna rete", "failed: \(failed.models[1].line)")
 
+        let gemma = DownloadsStatus(status: status(#"{"models":[{"name":"qwen3.6:35b-coding","label":"Arc Heavy","role":"heavy","title":"Gemma 4 E4B","quant":"Q8_0","state":"downloaded"},{"name":"qwen3-embedding:4b","label":"Documents","role":"embedding","title":"Qwen3 embedding"}]}"#))!
+        expect(gemma.pickerRoles == [["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "title": "Gemma 4 E4B", "quant": "Q8_0"]], "chat receives the role's assigned model and its stable caller id")
+
         // Heavy lands on disk: one notification, then the chip follows Immagini.
         let readyJSON = engine.replacingOccurrences(of: #""active": "qwen3.6:35b-coding""#, with: #""active": "qwen3-vl:8b""#)
             .replacingOccurrences(of: #""state": "downloading", "usable": false, "done_bytes": 10180000000"#,

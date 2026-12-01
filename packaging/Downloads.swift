@@ -102,6 +102,14 @@ struct DownloadsStatus: Equatable {
         working = (value["working"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// Only changes to an active role's identity refresh the chat's model selector.
+    var pickerRoles: [[String: String]] {
+        models.compactMap { model in
+            guard ["light", "medium", "heavy"].contains(model.role), let title = model.title else { return nil }
+            return ["name": model.name, "label": model.label, "role": model.role, "title": title, "quant": model.quant ?? ""]
+        }
+    }
+
     /// The models still on their way (not usable yet).
     /// A model too large for this Mac («skipped») is not on its way, nor one downloaded only when the
     /// person chooses it («on_request»).
