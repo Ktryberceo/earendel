@@ -27,6 +27,7 @@ mod check_feedback;
 mod commands;
 mod conversation;
 mod dispatch;
+mod discovery;
 mod edits;
 mod finish;
 mod guarded_calls;
@@ -426,6 +427,15 @@ impl ActorGenerator<'_> {
 /// The tools the actor is offered on a turn that may call tools: the table for the job's terminal,
 /// then what this job and this host add (delegate, the web, check_web, connectors, ask_person).
 pub(crate) fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
+    let mut tools = catalog_tools(job, h, false);
+    if let Some(list) = tools.as_array_mut() {
+        list.extend(discovery::schemas());
+    }
+    tools
+}
+
+/// Only the projection changes: both forms use this job's host, permissions and native schemas.
+fn catalog_tools(job: &Job, h: &Host<'_>, include_deferred: bool) -> Value {
     let attrs = job.a();
     let mut tools = match (attrs.shell, h.workspace.terminal() == "open") {
         (true, true) => dt::open_tools().clone(),
@@ -448,7 +458,7 @@ pub(crate) fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
             list.extend(web.iter().cloned());
         }
     }
-    if job.web_job(h) {
+    if job.web_job(h) || (include_deferred && h.workspace.has("check_web")) {
         if let Some(list) = tools.as_array_mut() {
             let mut tool = dt::web_tool();
             if h.workspace.terminal() == "open" {

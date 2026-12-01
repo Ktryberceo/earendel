@@ -45,7 +45,7 @@ impl Job {
             }
         }
         // A build part's files (a list) and check (an object) are structured (developer_builder.rs).
-        let structured = |k: &str| k == "steps" || (name == "delegate" && (k == "files" || k == "check")) || (name == crate::person_questions::NAME && k == "options");
+        let structured = |k: &str| k == "steps" || (name == "use_tool" && k == "arguments") || (name == "delegate" && (k == "files" || k == "check")) || (name == crate::person_questions::NAME && k == "options");
         // A number or a boolean in a text slot is taken as its text (audit 2026-11-29: `"background":
         // true`, `"seconds": 10` were refused): booleans as "true"/"false", whole numbers without ".0".
         for (key, value) in arguments.as_object_mut().expect("validated tool arguments") {

@@ -28,7 +28,14 @@ impl Job {
     /// a person would have seen (text, controls, console errors, missing files).
     pub async fn check_web(&self, h: &Host<'_>, steps: &Value, path: &Value) -> JR<Value> {
         if !self.web_job(h) {
-            return Ok(Reason::NotAWebPage.with_detail("check_web is offered when the request is a page or the project had an HTML page when the job started, and this job had neither: run the program with run_command or its checks with run_check. A page written in this job can be opened with check_web from the next request on."));
+            let project_page = path.as_str().is_some_and(|p| {
+                let ext = std::path::Path::new(p).extension().and_then(|e| e.to_str()).unwrap_or("");
+                (ext.eq_ignore_ascii_case("htm") || ext.eq_ignore_ascii_case("html"))
+                    && crate::developer_checker::source_paths(h.workspace).iter().any(|listed| listed == p)
+            });
+            if !project_page || !h.workspace.has("check_web") {
+                return Ok(Reason::NotAWebPage.with_detail("When no page was known when the job started, give the explicit project HTML path once written. Its default can also be used from the next request."));
+            }
         }
         // A model may send the list as JSON text.
         let steps = match steps.as_str() {

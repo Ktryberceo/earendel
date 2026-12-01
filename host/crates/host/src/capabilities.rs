@@ -107,6 +107,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { feature_in_chat: true, ..entry("scans", Group::Media, "Leggere le scansioni", "Legge il testo dei PDF scansionati e delle foto di documenti con il riconoscimento di macOS, sul Mac.") },
     Entry { feature_in_chat: true, check: Check::Dictation, ..entry("dictation", Group::Media, "Dettatura", "Trascrive la voce in testo sul Mac, senza rete.") },
     Entry { feature_in_chat: true, check: Check::VoiceChat, ..entry("voice_chat", Group::Media, "Conversazione a voce", "Parli con Arc e ti risponde a voce; puoi interromperlo parlando. Tutto sul Mac.") },
+    Entry { job: &["find_tools", "use_tool"], ..entry("find_tools", Group::Code, "Trovare gli strumenti", "Cerca tra gli strumenti disponibili nel progetto e ne mostra i parametri. Le capacità differite usano gli stessi controlli di quelle già visibili.") },
     Entry { job: &["read_skill"], ..entry("read_skill", Group::Memory, "Consultare le guide", "Legge le guide di Earendel per il linguaggio o il tipo di progetto.") },
     Entry { check: Check::SkillLearning, ..entry("skill_learning", Group::Memory, "Imparare dai lavori riusciti", "Dopo un lavoro che il tuo messaggio successivo non corregge, scrive la bozza di una guida per i lavori simili.") },
     Entry { feature_in_chat: true, check: Check::SkillLearning, ..entry("learn_source", Group::Memory, "Imparare da un manuale", "Con /learn e una cartella o un file del Mac scrive la bozza di una guida; /guide le mostra, /dimentica ne cancella una.") },

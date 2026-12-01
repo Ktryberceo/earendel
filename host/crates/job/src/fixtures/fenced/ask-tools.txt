@@ -498,5 +498,45 @@
         ]
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_tools",
+      "description": "Find an available capability by name or English keywords before searching for external software. Returns matching tool schemas.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "use_tool",
+      "description": "Call a deferred tool that find_tools lists with via=use_tool.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "arguments"
+        ]
+      }
+    }
   }
 ]

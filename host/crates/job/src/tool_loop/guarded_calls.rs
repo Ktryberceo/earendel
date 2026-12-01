@@ -114,6 +114,21 @@ impl Job {
     }
 
     pub async fn guarded_call(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
+        let expanded;
+        let (name, arguments) = if name == "use_tool" {
+            let target = arguments["name"].as_str().unwrap_or("");
+            if !discovery::gateway_allows(h, target) {
+                return Ok((Reason::UnknownTool.with_detail("Use find_tools to see the tools available in this job."), None));
+            }
+            expanded = match self.tool_arguments(target, &arguments["arguments"]) {
+                Ok(valid) => valid,
+                Err(error) if error.is("ValueError") => return Ok((self.argument_refusal(target, &error), None)),
+                Err(error) => return Err(error),
+            };
+            (target, &expanded)
+        } else {
+            (name, arguments)
+        };
         let mut outcome = self.guarded_call_inner(h, name, arguments, turn).await;
         if let Ok((result, _)) = &mut outcome {
             self.remind_plan(name, result);
@@ -235,7 +250,8 @@ impl Job {
         let seen = self.with_state(|st| st.tl.calls_seen.get(&key).cloned());
         // command_status answers with what was printed since the last read: the same call is a new
         // question every time, never a repeat.
-        if name != "finish" && name != dt::COMMAND_STATUS {
+        // The connected hosts and their permissions may also change without a file edit.
+        if name != "finish" && name != dt::COMMAND_STATUS && name != "find_tools" {
             if let Some((seen_state, seen_turn, short)) = &seen {
                 if *seen_state == state_met {
                     self.history_push(json!({"step": turn, "phase": "repeat", "tool": name, "of_turn": seen_turn}));

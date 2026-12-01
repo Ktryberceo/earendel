@@ -4,6 +4,7 @@
 pub mod developer_contract;
 pub mod developer_intent;
 pub mod calculator;
+pub mod tool_search;
 pub mod file_contract;
 pub mod frontend_prototype;
 pub mod rea_intent;

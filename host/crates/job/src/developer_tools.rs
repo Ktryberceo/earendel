@@ -25,7 +25,7 @@ pub const MAX_READS_PER_TURN: usize = 16;
 /// A tool that only reads (it changes nothing and runs nothing): it does not count against
 /// [`MAX_CALLS_PER_TURN`].
 pub fn is_read_tool(name: &str) -> bool {
-    matches!(name, "read_file" | "list_files" | "search_files" | "read_skill" | "query_table" | "view_image" | "update_plan" | COMMAND_STATUS) || is_web_tool(name)
+    matches!(name, "find_tools" | "read_file" | "list_files" | "search_files" | "read_skill" | "query_table" | "view_image" | "update_plan" | COMMAND_STATUS) || is_web_tool(name)
 }
 pub const TURN_OUTPUT_TOKENS: i64 = 8192;
 /// The actor reasons before acting, with the model card's own sampling (the Modelfile defaults):
@@ -473,7 +473,9 @@ pub fn no_shell_tools() -> &'static Value {
 
 /// Exact argument contract per tool: (required, optional). `delegate` (developer_subagent) is
 /// offered and accepted only when the job's `delegate` is on.
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 20] = [
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 22] = [
+    ("find_tools", &["query"], &[]),
+    ("use_tool", &["name", "arguments"], &[]),
     ("list_files", &[], &[]),
     ("read_file", &["path"], &["page", "from_line", "lines"]),
     (crate::search_files::NAME, crate::search_files::ARGUMENTS.0, crate::search_files::ARGUMENTS.1),
@@ -1292,6 +1294,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     // The person's language (prova guidata 2026-11-27: Italian rows in the English app).
     let t = earendel_i18n::pick;
     let what = match name {
+        "find_tools" => format!("{} {}", t("cerca uno strumento per", "finds a tool for"), code(&arg("query"), 80)),
         "list_files" => t("guarda i file del progetto", "lists the project files").to_string(),
         "read_file" => format!("{} {}", t("legge", "reads"), code(&arg("path"), 80)),
         "notebook_edit" => earendel_i18n::trf!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),

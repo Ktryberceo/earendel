@@ -436,3 +436,88 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     assert_eq!(answer["reason"], json!("source_limit"), "{answer}");
     assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 files")), "{answer}");
 }
+
+#[test]
+fn capability_lookup_finds_real_tools_and_obeys_terminal_and_host_policy() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let lookup = |q| {
+        let (result, _) = block(job.call_tool(&h, "find_tools", &json!({"query":q}), 1)).unwrap();
+        result.unwrap()
+    };
+    let found = |r: &Value, name| {
+        r["matches"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == name))
+    };
+    assert!(found(&lookup("audio"), "read_file"));
+    assert!(found(&lookup("query_table"), "query_table"));
+    assert!(!found(&lookup("install_package"), "install_package"));
+    assert!(!found(&lookup("web_search"), "web_search"));
+    assert!(!found(&lookup("check_web"), "check_web"));
+    *ws.level.lock().unwrap() = "ask".into();
+    assert!(found(&lookup("install_package"), "install_package"));
+}
+
+#[test]
+fn capability_lookup_sends_a_generated_page_to_the_browser_with_a_stable_tool_table() {
+    let ws = MemWs::with(&[("report.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":true, "text":"Quarterly totals"}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("find_tools", json!({"query":"browser"}))]),
+        turn(vec![call("write_file", json!({"path":"report.html","content":"<html>Quarterly totals</html>"}))]),
+        turn(vec![call("use_tool", json!({"name":"check_web","arguments": {"path":"report.html"}}))]),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = chat.seen.lock().unwrap();
+    let discovery = tool_results(&seen[1]).last().unwrap().clone();
+    assert!(discovery["matches"].as_array().is_some_and(|m| m.iter().any(|t| t["name"] == "check_web" && t["via"] == "use_tool")), "{discovery}");
+    let opened = tool_results(&seen[3]).last().unwrap().clone();
+    assert_eq!(opened["text"], "Quarterly totals", "{opened}");
+    let tables = chat.tools.lock().unwrap();
+    assert!(tables.iter().all(|t| t == &tables[0]));
+    assert!(!tool_names_offered(&tables[0]).contains(&"check_web".to_string()));
+}
+
+#[test]
+fn capability_lookup_preserves_native_guards_and_never_admits_an_arbitrary_call() {
+    std::env::set_var("EARENDEL_TABLES_CACHE", std::env::temp_dir().join(format!("earendel-job-tables-{}", std::process::id())));
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+
+    let use_tool = |name, args| guarded(&job, &h, "use_tool", json!({"name":name, "arguments":args}), 1);
+    for name in ["run_command", "write_file", "connector_write", "delegate", "check_media", "use_tool", "check_web"] {
+        assert_eq!(use_tool(name, json!({}))["reason"], "unknown_tool", "{name}");
+    }
+    assert!(ws.opened.lock().unwrap().is_empty());
+    assert!(ws.files.lock().unwrap().is_empty());
+    *ws.web.lock().unwrap() = Some(json!({"ok":true}));
+    assert_eq!(use_tool("check_web", json!({"unknown":1}))["reason"], "arguments_mismatch");
+    assert_eq!(use_tool("check_web", json!({"path":"../outside.html"}))["reason"], "not_a_web_page");
+    *ws.web.lock().unwrap() = None;
+    assert_eq!(use_tool("check_web", json!({"path":"report.html"}))["reason"], "unknown_tool");
+    let refused = guarded(&job, &h, "query_table", json!({"path":"../outside.csv"}), 1);
+    assert_eq!(refused["reason"], "file_missing", "{refused}");
+
+    let initial = crate::tool_loop::offered_tools(&job, &h);
+    assert!(tool_names_offered(&initial).contains(&"query_table".to_string()));
+    attach(&job, &h, vec![("receipts.csv", b"receipt,amount\nA,7\nB,11\n".to_vec())]);
+    assert_eq!(crate::tool_loop::offered_tools(&job, &h), initial);
+    let found = guarded(&job, &h, "find_tools", json!({"query":"query_table"}), 2);
+    assert_eq!(found["matches"][0]["name"], "query_table");
+    assert!(found["matches"][0]["via"].is_null(), "a supplied table keeps its existing native tool");
+    let total = guarded(&job, &h, "query_table", json!({"path":"build/in/receipts.csv","sql":"SELECT SUM(amount) FROM t"}), 3);
+    assert_eq!(total["rows"], json!([["18"]]), "{total}");
+}

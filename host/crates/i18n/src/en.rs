@@ -855,6 +855,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Conversazione a voce", "Voice conversation"),
     ("Parli con Arc e ti risponde a voce; puoi interromperlo parlando. Tutto sul Mac.",
      "You talk with Arc and it answers aloud; you can interrupt it by speaking. All on the Mac."),
+    ("Trovare gli strumenti", "Find tools"),
+    ("Cerca tra gli strumenti disponibili nel progetto e ne mostra i parametri. Le capacità differite usano gli stessi controlli di quelle già visibili.", "Search the tools available in the project and see their parameters. Deferred capabilities use the same checks as the tools already shown."),
     ("Consultare le guide", "Consult the guides"),
     ("Legge le guide di Earendel per il linguaggio o il tipo di progetto.",
      "Reads Earendel's guides for the language or the kind of project."),

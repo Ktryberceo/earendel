@@ -38,6 +38,7 @@ mod tests;
 
 use crate::language::{tr, trf};
 use keychain::TokenStore;
+use earendel_core::tool_search::words;
 use mcp_client::{Client, McpError};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -1266,13 +1267,9 @@ impl Service {
         for (id, title, tools) in &offered {
             for tool in tools {
                 let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
-                let extra = words(name).iter().filter(|w| !asked.iter().any(|q| alike(q, w))).count();
-                let score = if exact == name || exact == format!("{id}{SEPARATOR}{name}") {
-                    usize::MAX
-                } else {
-                    let (in_name, in_text) = (words(name), words(tool.get("description").and_then(Value::as_str).unwrap_or("")));
-                    asked.iter().map(|q| if in_name.iter().any(|w| alike(q, w)) { 3 } else if in_text.iter().any(|w| alike(q, w)) { 1 } else { 0 }).sum()
-                };
+                let (score, extra) = earendel_core::tool_search::rank(&asked, name,
+                    tool.get("description").and_then(Value::as_str).unwrap_or(""),
+                    exact == name || exact == format!("{id}{SEPARATOR}{name}"));
                 scored.push((score, extra, id, title, tool));
             }
         }
@@ -1315,16 +1312,6 @@ pub const USE_TOOL: &str = "usa_strumento";
 const SEARCH_SCHEMAS: usize = 5;
 /// Names listed beside them.
 const SEARCH_NAMES: usize = 60;
-
-/// Lowercase words of a request, a name or a description (`create_pull_request`, `Jira e Confluence`).
-fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 2).map(str::to_lowercase).collect()
-}
-
-/// The same word, or one the start of the other (issue, issues; comment, comments).
-fn alike(a: &str, b: &str) -> bool {
-    a == b || (a.len().min(b.len()) >= 4 && (a.starts_with(b) || b.starts_with(a)))
-}
 
 /// The required parameters a call leaves out, by the tool's schema.
 fn missing_arguments(spec: &Value, arguments: &Value) -> Option<String> {

@@ -27,6 +27,9 @@ impl Job {
 
     /// The tools themselves; `own`: Arc's own call rather than a helper's.
     async fn call_tool_as(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, own: bool) -> JR<(Option<Value>, Option<Value>)> {
+        if name == "find_tools" && own {
+            return Ok((Some(discovery::find(self, h, arguments["query"].as_str().unwrap_or(""))), None));
+        }
         if dt::is_web_tool(name) {
             return Ok((Some(self.web_tool(h, name, arguments).await?), None));
         }
