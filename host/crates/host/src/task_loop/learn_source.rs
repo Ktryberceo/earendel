@@ -82,24 +82,42 @@ async fn owns_chat(host: &Host, headers: &Headers, chat_id: &str) -> Res<bool> {
 /// so `declare_message` can write the answer. None for any other request.
 pub fn new_chat_form(body: &Value, message_id: &str) -> Option<Value> {
     let new = body.get("parent_id").is_some_and(Value::is_null) && !truthy(get(body, "chat_id"));
-    let user = get(body, "user_message");
-    let user_id = get(user, "id").as_str().filter(|id| !id.is_empty())?;
-    if !new || message_id.is_empty() {
-        return None;
-    }
-    let model = get(body, "model").clone();
-    let mut user = user.clone();
-    user["childrenIds"] = json!([message_id]);
-    let reply = json!({"id": message_id, "parentId": user_id, "childrenIds": [], "role": "assistant", "content": "",
-                       "done": false, "model": model, "timestamp": get(&user, "timestamp")});
-    let content = get(&user, "content").clone();
+    if !new { return None; }
+    let history = turn_history(body, message_id)?;
+    let user = &body["user_message"];
+    let models: Vec<_> = history["messages"][user["id"].as_str()?]["childrenIds"].as_array()?.iter()
+        .filter_map(|id| Some(history["messages"][id.as_str()?]["model"].clone())).collect();
     Some(json!({"chat": {
-        "title": "New Chat",
-        "models": [model],
-        "history": {"currentId": message_id, "messages": {user_id: user, message_id: reply}},
-        "messages": [{"role": "user", "content": content}],
-        "tags": [],
+        "title": "New Chat", "models": models, "history": history,
+        "messages": [{"role": "user", "content": user["content"]}], "tags": []
     }}))
+}
+
+/// Open WebUI sends the column index even for a single model. Preserve each placeholder on reload.
+pub(super) fn turn_history(body: &Value, message_id: &str) -> Option<Value> {
+    let mut user = body["user_message"].clone();
+    let user_id = user["id"].as_str()?.to_owned();
+    if user_id.is_empty() || message_id.is_empty() { return None; }
+    let replies: Vec<Value> = match &body["message_ids"] {
+        Value::Array(entries) => entries.clone(),
+        Value::Object(entries) => entries.iter().map(|(model, id)| json!({"model_id":model,"message_id":id})).collect(),
+        _ => vec![json!({"model_id":body["model"],"message_id":message_id})],
+    };
+    let mut nodes = serde_json::Map::new();
+    let mut children = Vec::new();
+    for entry in replies {
+        let id = entry["message_id"].as_str()?;
+        if id.is_empty() || id == user_id || nodes.contains_key(id) { return None; }
+        let mut reply = json!({"id":id,"parentId":user_id,"childrenIds":[],"role":"assistant","content":"",
+            "done":false,"model":entry["model_id"],"timestamp":user["timestamp"]});
+        if !entry["modelIdx"].is_null() { reply["modelIdx"] = entry["modelIdx"].clone(); }
+        nodes.insert(id.into(), reply);
+        children.push(json!(id));
+    }
+    if !nodes.contains_key(message_id) { return None; }
+    user["childrenIds"] = json!(children);
+    nodes.insert(user_id, user);
+    Some(json!({"currentId":message_id,"messages":nodes}))
 }
 
 /// The login and a JSON content type: without it Open WebUI answers 422 (final28p, request c7579318).
@@ -110,7 +128,7 @@ fn create_chat_headers(headers: &Headers) -> Headers {
 }
 
 /// `POST /api/v1/chats/new` with `form`: the new chat's id, or empty when Open WebUI refused it.
-async fn create_chat(host: &Host, headers: &Headers, form: &Value) -> Res<String> {
+pub(super) async fn create_chat(host: &Host, headers: &Headers, form: &Value) -> Res<String> {
     let ex = host.exchange("POST", "/api/v1/chats/new", &create_chat_headers(headers), Some(&dumps(form)), super::CHAT_TIMEOUT).await?;
     if ex.status != 200 {
         return Ok(String::new());
@@ -294,6 +312,16 @@ mod tests {
         assert_eq!(refusal(&h(&[json_type, ("sec-fetch-site", "same-site")])), Some("cross_site"), "another port's page");
         assert_eq!(refusal(&h(&[("content-type", "text/plain")])), Some("json_required"), "a form a page can send");
         assert_eq!(refusal(&h(&[])), Some("json_required"));
+    }
+
+    #[test]
+    fn early_history_keeps_each_selected_models_column_on_reload() {
+        let body = json!({"model":"m","parent_id":null,"user_message":{"role":"user","id":"u","content":"hello"},
+            "message_ids":[{"model_id":"m","message_id":"a","modelIdx":0},{"model_id":"m","message_id":"b","modelIdx":1}]});
+        let chat = &new_chat_form(&body, "a").unwrap()["chat"];
+        assert_eq!(chat["history"]["messages"]["u"]["childrenIds"], json!(["a","b"]));
+        assert_eq!(chat["history"]["messages"]["b"]["modelIdx"], 1);
+        assert_eq!(chat["models"], json!(["m","m"]));
     }
 
     /// Live F-031…F-038: a «/» command as the first message of a new session failed in the same

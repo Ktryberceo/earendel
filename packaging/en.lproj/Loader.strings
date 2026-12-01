@@ -32,6 +32,7 @@
 "Attivo: il messaggio va al lavoro sul progetto (build e test)." = "On: the message goes to the project job (build and tests).";
 
 /* First message and the status stack */
+"Decido come gestire la richiesta…" = "Deciding how to handle this…";
 "Arc legge la richiesta e sceglie cosa fare." = "Arc reads the request and chooses what to do.";
 "{{line}} · Tempo trascorso {{clock}}" = "{{line}} · Time elapsed {{clock}}";
 "verificato" = "verified";

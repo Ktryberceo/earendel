@@ -514,6 +514,9 @@ pub struct Host {
     /// When each recent message reached the host (route_entry), so its turn's clock counts from the
     /// send and not from the end of routing. Bounded: the newest `SENT_KEEP`.
     sent: Mutex<Vec<(String, f64)>>,
+    /// Recent native first sends. An HTTP retry with the same login and message must reuse
+    /// the chat even after routing finished. The keys are hashes, never bearer tokens.
+    pub(super) first_chats: tokio::sync::Mutex<std::collections::VecDeque<(String, String, String)>>,
     next_object: AtomicU64,
     pub last: Mutex<Last>,
     pub routes: Mutex<Routes>,
@@ -542,6 +545,7 @@ impl Host {
             active: Mutex::new(Vec::new()),
             routing: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
+            first_chats: Default::default(),
             next_object: AtomicU64::new(1),
             last: Mutex::new(Last::default()),
             routes: Mutex::new(Routes::new()),

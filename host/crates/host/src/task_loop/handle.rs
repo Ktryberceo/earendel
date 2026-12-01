@@ -76,6 +76,8 @@ fn progress_now(turn: &Value, now: f64, developer_progress: Option<Value>) -> Va
     } else {
         let file = if truthy(get(turn, "file_contract")) { file_phase_label(phase_text) } else { None };
         match (phase_text, get(turn, "pending_chat_tool").as_str()) {
+            ("instradamento", _) if turn["message_id"].is_string() =>
+                crate::language::pick("Decido come gestire la richiesta…", "Deciding how to handle this…"),
             ("strumento", Some("fetch_url")) => crate::language::pick("Leggo la pagina…", "Reading the page…"),
             ("strumento", Some("search_web")) => crate::language::pick("Cerco in rete…", "Searching the web…"),
             ("strumento", Some("write_file")) => crate::language::pick("Scrivo il file…", "Writing the file…"),
@@ -224,7 +226,9 @@ pub fn status_line(live: &Value) -> String {
     }
     // Waiting for a model busy with another request (a job's turn writing, another chat).
     if let Some(chat) = get(live, "queued_job_chat").as_str() {
-        text = if en {
+        text = if live["kind"] == "routing" {
+            format!("{} · {chat}", say("Attendo che Arc finisca un passo in un’altra chat…", "Waiting for Arc to finish a step in another chat…"))
+        } else if en {
             format!("Arc is finishing a job step in chat {chat}, then it will answer here")
         } else {
             format!("Arc sta finendo un passo del lavoro nella chat {chat}, poi risponde qui")
@@ -403,7 +407,7 @@ pub fn with_queue(live: &mut Value, reading: &Value) {
 
 /// What the engine is reading now; `{}` when nothing (or the engine does not answer in time).
 /// Never asked from the unit tests: they must not reach a running engine.
-async fn engine_reading() -> Value {
+pub(super) async fn engine_reading() -> Value {
     if cfg!(test) {
         return json!({});
     }
@@ -511,7 +515,7 @@ async fn post_status(host: &Host, chat_id: &str, message_id: &str, auth: &Value,
 pub async fn status_tick(host: &Host, shown: &mut Vec<(String, (String, Value, String))>, now: f64) {
     // Asked while some chat answer is open: its status line, and whether the engine still works on it.
     let open = host.active_values().iter().any(|t| !t.truthy("settled") && t.get("kind").as_str() != Some("developer"));
-    let reading = if open { engine_reading().await } else { json!({}) };
+    let reading = if open || !host.routing_values().is_empty() { engine_reading().await } else { json!({}) };
     keep_engine_waits(host, now, &reading);
     let targets = status_targets_reading(host, now, &reading);
     let wanted = |id: &str| targets.iter().find(|(k, _)| k == id).and_then(|(_, t)| t.clone());

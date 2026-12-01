@@ -1789,11 +1789,24 @@
       if (!body || !body.id) return null;
       var messages = (body.messages || []).filter(function (m) { return m.role !== "system"; });
       var first = messages.length === 1 && messages[0].role === "user" && messages[0].content;
+      if (!messages.length && body.user_message) first = body.user_message.content;
       if (Array.isArray(first)) first = first.filter(function (part) { return part.type === "text"; }).map(function (part) { return part.text; }).join(" ");
       var chat = body.chat_id && !String(body.chat_id).startsWith("local:") ? body.chat_id : "";
-      return {id: String(body.id), chat: chat, title: typeof first === "string" ? first.trim().split(/\n/)[0].slice(0, 80) : "", line: ROUTING};
+      var firstSend = !body.chat_id && body.parent_id === null && !!(body.user_message && body.user_message.id);
+      return {id: String(body.id), chat: chat, firstSend: firstSend, title: typeof first === "string" ? first.trim().split(/\n/)[0].slice(0, 80) : "", line: firstSend ? t("Decido come gestire la richiesta…") : ROUTING};
     } catch (e) { return null; }
   }
+
+  // The host can save the draft while another conversation is on screen.
+  // Its message ID identifies the originating tab, even after the visible turn has changed.
+  window.__earendelSavedTurn = function (id, chat) {
+    if (typeof chat !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(chat)) return;
+    if (nativeTurn && nativeTurn.id === id) nativeTurn.chat = chat;
+    notifyTurn({id: id, savedChat: chat});
+  };
+  window.__earendelDraftChat = function () {
+    return nativeTurn && nativeTurn.firstSend && nativeTurn.chat && document.getElementById("message-" + nativeTurn.id) ? nativeTurn.chat : "";
+  };
 
   var polledTurn = "";
   window.__earendelNativeStack = function (chat, data, action) {
@@ -1806,8 +1819,11 @@
     if (nativeTurn && nativeTurn.id !== data.message_id && (!nativeTurn.chat || nativeTurn.chat === chat)) return;
     var line = action || data.step || t("Arc sta lavorando");
     polledTurn = data.message_id;
+    if (pending[polledTurn]) pending[polledTurn].label = line;
     if (nativeTurn && nativeTurn.id === polledTurn && nativeTurn.chat === chat && nativeTurn.line === line) return;
-    nativeTurn = {chat: chat, id: polledTurn, line: line, title: ""};
+    var same = nativeTurn && nativeTurn.id === polledTurn ? nativeTurn : null;
+    nativeTurn = {chat: chat, id: polledTurn, line: line, title: same ? same.title : ""};
+    if (same && same.firstSend) nativeTurn.firstSend = true;
     notifyTurn(nativeTurn);
   };
 
@@ -1817,12 +1833,17 @@
     if (turn) {
       nativeTurn = turn;
       notifyTurn(turn);
-      if (!turn.chat) pending[turn.id] = { sent: Date.now(), line: null };
+      if (!turn.chat) pending[turn.id] = { sent: Date.now(), label: turn.line, line: null };
     }
     var answer = original.apply(this, arguments);
     if (turn && answer && typeof answer.then === "function") {
       var failed = function () { drop(turn.id); finishTurn(turn.id); };
-      answer.then(function (response) { if (response && response.ok === false) failed(); }, failed);
+      answer.then(function (response) {
+        if (response && response.ok === false) failed();
+        else if (turn.firstSend && response && typeof response.clone === "function") {
+          response.clone().json().then(function (body) { window.__earendelSavedTurn(turn.id, body.chat_id); }).catch(function () {});
+        }
+      }, failed);
     }
     return answer;
   };
@@ -1846,7 +1867,7 @@
     if (nativeTurn) {
       var shown = document.getElementById("message-" + nativeTurn.id);
       if (shown && shown.querySelector(".copy-response-button")) finishTurn(nativeTurn.id);
-      else if (shown && !nativeTurn.chat && location.pathname.startsWith("/c/")) {
+      else if (shown && !nativeTurn.firstSend && !nativeTurn.chat && location.pathname.startsWith("/c/")) {
         nativeTurn.chat = location.pathname.slice(3).split("/")[0];
         notifyTurn(nativeTurn);
       }
@@ -1876,7 +1897,7 @@
         item.line.style.cssText = "font-size:0.9375rem;padding:0.125rem 0";
         slot.insertBefore(item.line, slot.firstChild);
       }
-      item.line.textContent = t("{{line}} · Tempo trascorso {{clock}}", {line: ROUTING, clock: clock(now - item.sent)});
+      item.line.textContent = t("{{line}} · Tempo trascorso {{clock}}", {line: item.label, clock: clock(now - item.sent)});
     });
   }
 
@@ -1897,7 +1918,7 @@
 
   function chatId() {
     var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
-    return match ? match[1] : "";
+    return match ? match[1] : (typeof window !== "undefined" && location.pathname === "/" && window.__earendelDraftChat ? window.__earendelDraftChat() : "");
   }
   function stored(key) {
     try { return localStorage.getItem(key); } catch (error) { return null; }
