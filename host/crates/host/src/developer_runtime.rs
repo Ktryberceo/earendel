@@ -50,6 +50,7 @@ use crate::chat_agent::support::monotonic;
 use earendel_core::developer_context::pyobj;
 use earendel_core::developer_intent as di;
 use earendel_job::jobs_py as jp;
+use earendel_sandbox::check_profile::CheckProfile;
 use pycompat::json::Dumps;
 use pycompat::pyre;
 use serde_json::{json, Map, Value};
@@ -877,10 +878,10 @@ pub fn checked_file_directions(rows: &[Value], files: &Value, project_folder: bo
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let ticks = "`".repeat(1 + name.split(|c| c != '`').map(str::len).max().unwrap_or(0));
     let name = format!("{ticks} {name} {ticks}");
-    let open = match (check["profile"].as_str()?, ext.as_str()) {
-        ("check_web", "html" | "htm") => trf!("Apri il file {} nel browser.", name),
-        ("check_static_file", "csv") => trf!("Apri il file {} con un foglio di calcolo.", name),
-        ("check_static_file", "json" | "txt" | "md" | "markdown") => trf!("Apri il file {} con un editor di testo.", name),
+    let open = match (CheckProfile::from_name(check["profile"].as_str()?)?, ext.as_str()) {
+        (CheckProfile::CheckWeb, "html" | "htm") => trf!("Apri il file {} nel browser.", name),
+        (CheckProfile::CheckStaticFile, "csv") => trf!("Apri il file {} con un foglio di calcolo.", name),
+        (CheckProfile::CheckStaticFile, "json" | "txt" | "md" | "markdown") => trf!("Apri il file {} con un editor di testo.", name),
         _ => return None,
     };
     Some(if project_folder { open } else { trf!("Usa Scarica ed estrai il progetto. {}", open) })
@@ -1386,7 +1387,7 @@ pub fn person_command(command: &str, root: &std::path::Path) -> (String, Vec<&'s
 /// the project folder): then the person runs the program with `cargo run`. A fenced level's cargo
 /// build uses the job's own copy and crates, so its delivery keeps `./build/app`.
 pub fn cargo_run(rows: &[Value]) -> bool {
-    rows.iter().any(|row| row["phase"] == "check" && row["profile"] == "cargo_build" && row["ok"] == json!(true) && row["backend"] == "open")
+    rows.iter().any(|row| row["phase"] == "check" && row["profile"] == CheckProfile::CargoBuild.as_str() && row["ok"] == json!(true) && row["backend"] == "open")
 }
 
 /// The run the delivery quotes ([`earendel_job::developer_tools::example_from_where`], else

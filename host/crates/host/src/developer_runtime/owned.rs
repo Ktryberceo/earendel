@@ -13,6 +13,7 @@ use crate::chat_agent::support::monotonic;
 use earendel_core::developer_context::pyobj;
 use earendel_core::developer_intent as di;
 use earendel_job::jobs_py as jp;
+use earendel_sandbox::check_profile::CheckProfile;
 use pycompat::json::Dumps;
 use serde_json::{json, Map, Value};
 
@@ -660,7 +661,7 @@ impl<'e> Rt<'e> {
         for row in &rows {
             if py::dget(row, "phase")? == json!("check")
                 && py::dget(row, "ok")? == json!(true)
-                && py::contains(&json!(["rust_build", "cargo_build"]), &py::dget(row, "profile")?)?
+                && py::contains(&json!([CheckProfile::RustBuild, CheckProfile::CargoBuild]), &py::dget(row, "profile")?)?
             {
                 built = true;
                 break;
