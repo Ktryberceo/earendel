@@ -59,3 +59,72 @@ fn r1_boundaries_a_helper_without_a_project_root_leaves_the_job_available() {
     let corrected = call("read_file", json!({"path":"a"}));
     assert_eq!(block(helper.execute(&corrected, true)).unwrap()["content"], "readable");
 }
+
+#[test]
+fn r1_boundaries_image_document_and_media_readers_propagate_different_errors() {
+    // Configure the native helper only in a child test process: parallel jobs keep theirs.
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    const CHILD: &str = "EARENDEL_TEST_REFUSAL_READERS";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = std::env::temp_dir().join(format!("earendel-reader-refusals-{}", crate::journal::new_job_id()));
+        fs::create_dir(&dir).unwrap();
+        let helper = dir.join("earendel-media");
+        fs::write(&helper, r#"#!/bin/sh
+case "$1" in
+  ocr) case "$(cat "$2")" in
+         blank) echo '{"pages":[{"page":1,"text":""}]}' ;;
+         good) echo '{"pages":[{"page":1,"text":"Label 7"}]}' ;;
+         *) echo '{"error":"unreadable"}' ;;
+       esac ;;
+  probe) echo '{"error":"invalid_recording"}' ;;
+  *) exit 1 ;;
+esac
+"#).unwrap();
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+        let name = "job_tests::r1_boundaries_image_document_and_media_readers_propagate_different_errors";
+        let result = Command::new(std::env::current_exe().unwrap()).args(["--exact", name])
+            .env(CHILD, "1").env("EARENDEL_MEDIA_BIN", helper).env("EARENDEL_MEDIA_CACHE", dir.join("cache")).output();
+        fs::remove_dir_all(&dir).unwrap();
+        let result = result.unwrap();
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && log.contains("1 passed"), "{log}\n{}", String::from_utf8_lossy(&result.stderr));
+        return;
+    }
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    attach(&job, &h, vec![("blank.png", b"blank".to_vec()), ("bad.png", b"bad".to_vec()), ("audio.mp3", vec![0, 1]), ("good.png", b"good".to_vec())]);
+    let read_at = |path| read(&job, &h, json!({"path":path}));
+    for (path, expected) in [
+        ("build/in/blank.png", r#"{"ok":false,"path":"build/in/blank.png","reason":"no_image_text","detail":"OCR found no readable text in this image."}"#),
+        ("build/in/bad.png", r#"{"ok":false,"path":"build/in/bad.png","reason":"image_unreadable","detail":"The image could not be read by OCR."}"#),
+        ("build/in/audio.mp3", r#"{"ok":false,"reason":"media_unreadable","path":"build/in/audio.mp3","detail":"invalid_recording"}"#),
+    ] {
+        assert_eq!(read_at(path).to_string(), expected);
+    }
+    assert_eq!(read_at("build/in/good.png")["content"], "Label 7");
+
+    attach(&job, &h, vec![("bad.pdf", b"%PDF-incomplete".to_vec()), ("good.pdf", document("datasheet.pdf"))]);
+    assert_eq!(read_at("build/in/bad.pdf").to_string(), r#"{"ok":false,"path":"build/in/bad.pdf","reason":"document_unreadable","detail":"This document could not be read. It may be damaged or incomplete."}"#);
+    assert_eq!(read_at("build/in/good.pdf")["ok"], true);
+}
+
+#[test]
+fn r1_boundaries_the_image_size_limit_runs_before_the_vision_gate() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.attrs.lock().unwrap().vision = false;
+    let path = "build/figure.png";
+    let view = || block(job.call_tool(&h, "view_image", &json!({"path":path}), 1)).unwrap().0.unwrap();
+    ws.outputs.lock().unwrap().insert(path.into(), vec![0; 10 * 1024 * 1024 + 1]);
+    assert_eq!(view().to_string(), r#"{"ok":false,"reason":"image_too_large","path":"build/figure.png","detail":"The image is over 10 MB: save a smaller copy and view that."}"#);
+    ws.outputs.lock().unwrap().get_mut(path).unwrap().pop();
+    assert_eq!(view()["reason"], "vision_unavailable");
+}
