@@ -1983,53 +1983,53 @@ mod tests {
         assert!(developer_request(&fresh, true, &routes).unwrap().get("continues").is_none());
         assert!(asks_for_new_program(new) && !asks_for_new_program(current));
     }
-}
 
-#[test]
-fn explicit_output_clauses_set_the_real_job_format() {
-    for (request,format) in [
-        ("Make me a small 3D flying game I can download as a single file called flight.html and play offline. I want to take off from a seaside runway, steer with the arrow keys and fly through three golden rings. Show my score as I go.", "html"),
-        ("Look in your tool catalog for a way to aggregate a table, then use it on movements.csv in this folder. Create totals.csv, with the columns depot,units, one row per depot in alphabetical order. Sum the signed units only where status is shipped. Use the actual input data.", "csv"),
-    ] {
-        let c = routed_contract(request, &json!({"runtime":"python"}));
-        assert_eq!(c["static_format"], format, "{c}");
+    #[test]
+    fn explicit_output_clauses_set_the_real_job_format() {
+        for (request,format) in [
+            ("Make me a small 3D flying game I can download as a single file called flight.html and play offline. I want to take off from a seaside runway, steer with the arrow keys and fly through three golden rings. Show my score as I go.", "html"),
+            ("Look in your tool catalog for a way to aggregate a table, then use it on movements.csv in this folder. Create totals.csv, with the columns depot,units, one row per depot in alphabetical order. Sum the signed units only where status is shipped. Use the actual input data.", "csv"),
+        ] {
+            let c = routed_contract(request, &json!({"runtime":"python"}));
+            assert_eq!(c["static_format"], format, "{c}");
+        }
     }
-}
 
-#[test]
-fn explicit_static_destinations_distinguish_the_deliverable_from_other_roles() {
-    for (request,path) in [
-        ("Read the file index.html for reference. Deliver one HTML file `report.html`.", "report.html"),
-        ("Create a single self-contained HTML page named Guide.HTM for a museum.", "Guide.HTM"),
-        ("Crea una mappa che posso scaricare come un unico file chiamato isole.html.", "isole.html"),
-        ("Create a CSV file named out/totals.csv from input.csv.", "out/totals.csv"),
-        ("Generate summary.md using findings.txt.", "summary.md"),
-        ("Create a single HTML file named map.html. Also include a button to zoom.", "map.html"),
-        ("Create report.json. Example: Write dummy.csv.", "report.json"),
-    ] {
-        assert_eq!(named_static_output(request).as_deref(), Some(path), "{request}");
-    }
-    for request in [
-        "Give me the existing file named flight.html.",
-        "Read a single file called flight.html.",
-        "Explain what a CSV file named totals.csv contains.",
-        "Write a Python program that generates a single file called data.csv.",
-        "Build a script. Create totals.csv when it runs.",
-        "Make an app that exports a chart I can download as a single file called chart.html.",
-        "Create totals.csv and errors.csv.", "Create report.csv or report.json.",
-        "Create totals.csv. Also deliver an image.",
-        "Create a CSV file named totals.csv and an MP3.",
-        "Create a standalone HTML file named flight.html and a separate README.",
-        "Create totals.csv. Create report.pdf.",
-        "Create totals.csv and give me the whole project.",
-        "Write a description. The input data: Create sample.csv.",
-        "Write a description. Example: Create sample.csv.",
-        "Write a description. `Create sample.csv`.",
-        "Write a description.\n> Create sample.csv.",
-        "Create a single file styles.html.js.",
-        "Create /tmp/report.csv.", "Create ../report.csv.", "Create report.csv/subdir.",
-        "Create a Python program.\n\nThe person's next request:\nCreate totals.csv.",
-    ] {
-        assert_eq!(named_static_output(request), None, "{request}");
+    #[test]
+    fn explicit_static_destinations_distinguish_the_deliverable_from_other_roles() {
+        for (request,path) in [
+            ("Read the file index.html for reference. Deliver one HTML file `report.html`.", "report.html"),
+            ("Create a single self-contained HTML page named Guide.HTM for a museum.", "Guide.HTM"),
+            ("Crea una mappa che posso scaricare come un unico file chiamato isole.html.", "isole.html"),
+            ("Create a CSV file named out/totals.csv from input.csv.", "out/totals.csv"),
+            ("Generate summary.md using findings.txt.", "summary.md"),
+            ("Create a single HTML file named map.html. Also include a button to zoom.", "map.html"),
+            ("Create report.json. Example: Write dummy.csv.", "report.json"),
+        ] {
+            assert_eq!(named_static_output(request).as_deref(), Some(path), "{request}");
+        }
+        for request in [
+            "Give me the existing file named flight.html.",
+            "Read a single file called flight.html.",
+            "Explain what a CSV file named totals.csv contains.",
+            "Write a Python program that generates a single file called data.csv.",
+            "Build a script. Create totals.csv when it runs.",
+            "Make an app that exports a chart I can download as a single file called chart.html.",
+            "Create totals.csv and errors.csv.", "Create report.csv or report.json.",
+            "Create totals.csv. Also deliver an image.",
+            "Create a CSV file named totals.csv and an MP3.",
+            "Create a standalone HTML file named flight.html and a separate README.",
+            "Create totals.csv. Create report.pdf.",
+            "Create totals.csv and give me the whole project.",
+            "Write a description. The input data: Create sample.csv.",
+            "Write a description. Example: Create sample.csv.",
+            "Write a description. `Create sample.csv`.",
+            "Write a description.\n> Create sample.csv.",
+            "Create a single file styles.html.js.",
+            "Create /tmp/report.csv.", "Create ../report.csv.", "Create report.csv/subdir.",
+            "Create a Python program.\n\nThe person's next request:\nCreate totals.csv.",
+        ] {
+            assert_eq!(named_static_output(request), None, "{request}");
+        }
     }
 }
