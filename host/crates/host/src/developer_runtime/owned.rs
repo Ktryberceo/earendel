@@ -991,7 +991,7 @@ impl<'e> Rt<'e> {
                     self.sync(writer, Some("write"), vec![reply])?;
                 } else {
                     let detail = busy_detail(&chat, &self.get(&other, "chat_id")?);
-                    let text = py::dumps(&json!({"detail": detail}), &Dumps::default())?;
+                    let text = Dumps::default().dumps(&json!({"detail": detail}));
                     let reply = self.sync(lp, Some("reply"), vec![json!(409), json!(text)])?;
                     self.sync(writer, Some("write"), vec![reply])?;
                 }

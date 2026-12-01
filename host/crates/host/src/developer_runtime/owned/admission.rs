@@ -473,7 +473,7 @@ impl<'e> Rt<'e> {
         if !py::eq(&status, &json!(200)) {
             return Err(RtErr::value("project_chat_unavailable"));
         }
-        let title_event = py::dumps(&json!({"type": "chat:title", "data": title}), &Dumps::default())?.into_bytes();
+        let title_event = Dumps::default().dumps(&json!({"type": "chat:title", "data": title})).into_bytes();
         let event_path = format!("{path}/messages/{}/event", py::quote(message_id)?);
         if let Err(e) = self.exchange(lp, "POST", &event_path, &json_headers, Some(title_event), Some(3.0)) {
             eprintln!("earendel: chat title event not sent: {e:?}");

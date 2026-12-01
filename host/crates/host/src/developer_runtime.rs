@@ -2955,7 +2955,7 @@ impl<'e> Rt<'e> {
                 py::quote(&self.item(turn, "message_id")?)?
             );
             let headers = self.headers_with(&self.item(turn, "auth")?, &[("content-type", "application/json")])?;
-            let body = py::dumps(&json!({"type": "chat:active", "data": {"active": false}}), &Dumps::default())?;
+            let body = Dumps::default().dumps(&json!({"type": "chat:active", "data": {"active": false}}));
             let (status, raw) = self.exchange(lp, "POST", &path, &headers, Some(body.into_bytes()), Some(3.0))?;
             let acknowledged = py::bytes_like(&raw).is_some_and(|b| bytes_strip(&b) == b"true");
             if !py::eq(&status, &json!(200)) || !acknowledged {

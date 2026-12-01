@@ -1,6 +1,6 @@
 # Values crossing the developer runtime
 
-At `b1c4f0c91`, the production host still passes native Rust objects through a table. In
+The production host still passes native Rust objects through a table. In
 `host/src/task_loop/runtime_env.rs` (under `host/crates/`), `turn_ref`, `task_ref` and
 `trace_ref` register the object and return a tagged reference. Reads and writes go back through
 `Env`, and `Env::same` compares identities. Substituting JSON object equality would change who can
@@ -32,6 +32,10 @@ outside this boundary.
   1,024 ASCII payload bytes, allocations during validation fell from 1,615,713 to 15 bytes. These are
   cumulative allocation sizes measured in the isolated validator, excluding fixture construction,
   comparison, serialization and I/O. They do not measure app RSS or end-to-end timing.
+- For a nested chat with 1,000 messages each containing 1,024 ASCII payload bytes, encoding
+  plain JSON directly produced the same 1,051,927 wire bytes. Cumulative allocations during encoding
+  fell from 5,774,537 to 4,234,392 bytes. Another 220 combinations of tags, nesting and serializer
+  options gave identical text or runtime errors, including tuples, special floats and rejected bytes.
 - The complete module still has compatibility calls. Counting the literal prefix `py::` in original
-  paths and in the extracted admission file together, `developer_runtime.rs` goes from 282 to 274
-  occurrences and the owned runtime from 332 to 326. Counts include helper identifiers and strings.
+  paths and in the extracted admission file together, `developer_runtime.rs` goes from 282 to 273
+  occurrences and the owned runtime from 332 to 324. Counts include helper identifiers and strings.

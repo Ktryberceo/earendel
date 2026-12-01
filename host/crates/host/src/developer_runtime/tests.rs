@@ -248,6 +248,22 @@ fn review_receipt_requires_the_current_completed_review() {
 }
 
 #[test]
+fn runtime_json_preserves_wire_format_and_rejects_embedded_handles() {
+    let opts = Dumps::default().ascii(false).indent(2);
+    let native = json!({"ó": [1, null, false], "last": {"𐐷": "è"}});
+    assert_eq!(py::dumps(&native, &opts).unwrap(), opts.dumps(&native));
+    let tuple = json!({"ó": py::tuple(vec![json!(1), Value::Null, json!(false)]), "last": {"𐐷": "è"}});
+    assert_eq!(py::dumps(&tuple, &opts).unwrap(), opts.dumps(&native));
+
+    let odd_key = json!({"\u{0}py": false, "item": py::tuple(vec![json!(1)])});
+    assert_eq!(py::dumps(&odd_key, &opts).unwrap(), opts.dumps(&json!({"\u{0}py": false, "item": [1]})));
+    let invalid = json!([{"row": py::tuple(vec![py::bytes_value(b"x")])}]);
+    let err = py::dumps(&invalid, &opts).unwrap_err();
+    assert!(err.is("TypeError"));
+    assert_eq!(err.message(), "Object of type bytes is not JSON serializable");
+}
+
+#[test]
 fn legacy_tagged_receipts_keep_the_first_matching_key_and_the_wire_order() {
     fn tagged(value: &Value) -> Value {
         let pairs = value.as_object().unwrap().iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>();

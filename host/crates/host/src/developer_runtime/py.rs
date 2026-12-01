@@ -296,6 +296,9 @@ fn json_error(e: pyobj::PyErr) -> RtErr {
 
 /// `json.dumps(value, ...)` refusing what Python cannot serialise.
 pub fn dumps(value: &Value, opts: &pycompat::json::Dumps) -> R<String> {
+    if !pyobj::has_wrapped(value) {
+        return Ok(opts.dumps(value));
+    }
     let plain = jsonable(value)?;
     Ok(opts.dumps(&plain))
 }
