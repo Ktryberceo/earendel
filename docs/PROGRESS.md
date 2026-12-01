@@ -4,6 +4,14 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Explicit delivery paths and Inkling direct generation
+
+- With identical inputs and seed, two direct Inkling runs with a synthetic zero reasoning budget produced zero bytes. Two runs using native Off produced working HTML in 50–64 seconds. The candidate now preserves the model-family control.
+- The previous job selected a generic Python workspace for a request to download a game as one named HTML file. The same wording now resolves the named target in the native contract.
+- On a CSV job replay, finish previously asked for Python source after the correct data was already written. The requested 62-byte CSV now passes its file check on the first finish and is delivered without the original 673-row input or a ZIP.
+- Table calculations reject missing and ambiguous attachment names. A no-query preview can still return the first table with the list of available attachments.
+- The native candidate delivered the self-contained flight game on its first answer in 541 seconds. The downloaded copy reached 300 points offline. Redelivery returned identical bytes but opened a new job, which remains a release blocker.
+
 ## 2026-12-01 — Tool discovery and standalone attachments on the private candidate
 
 - The Rust job records its offered tool names before inference and can discover eligible tools after initial routing.
