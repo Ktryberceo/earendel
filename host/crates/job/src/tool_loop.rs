@@ -383,8 +383,10 @@ fn missing_html_delivery(job: &Job, h: &Host<'_>) -> Option<String> {
 }
 
 /// A stopped text response can become one guarded write. Partial streams, tool calls,
-/// prose and a document without its final closing tag never become workspace files.
-fn completed_html(reply: &Value) -> Option<&str> {
+/// prose and truncated responses never become workspace files. HTML permits omitted
+/// end tags. For a literal document at the end of the request, its supplied bytes
+/// give us an independent boundary even when there is no closing html tag.
+fn completed_html<'a>(reply: &'a Value, request: &str) -> Option<&'a str> {
     if reply["done_reason"] != "stop" {
         return None;
     }
@@ -403,7 +405,8 @@ fn completed_html(reply: &Value) -> Option<&str> {
     let tag = page.split_once('>')?.0;
     let document = tag.eq_ignore_ascii_case("<!doctype html") ||
         tag.split_ascii_whitespace().next()?.eq_ignore_ascii_case("<html");
-    (document && page.get(page.len().saturating_sub(7)..)?.eq_ignore_ascii_case("</html>")).then_some(page)
+    let closed = page.get(page.len().saturating_sub(7)..).is_some_and(|tail| tail.eq_ignore_ascii_case("</html>"));
+    (document && (closed || request.trim_end().ends_with(page))).then_some(page)
 }
 
 /// The actor's generator: `self.chat(model, messages, TOOLS, timeout=..., think=..., ...)`.
@@ -1012,7 +1015,7 @@ impl Job {
             let recovery = next_html.take();
             if let Some(path) = &recovery {
                 view = json!([
-                    {"role":"system","content":format!("Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget. {} {}", earendel_sandbox::offline_html::AUTHOR_NOTE, earendel_sandbox::offline_html::DELIVERY_NOTE)},
+                    {"role":"system","content":format!("Return the complete standalone HTML document as source text. Use <!DOCTYPE html> and a final </html> tag for newly authored pages. Preserve the source when the user asks for an exact copy. Implement the user's request and acceptance criteria within the output budget. {} {}", earendel_sandbox::offline_html::AUTHOR_NOTE, earendel_sandbox::offline_html::DELIVERY_NOTE)},
                     {"role":"user","content":json!({"request":self.inputs.field(Field::Request),"filename":path}).to_string()}
                 ]);
             }
@@ -1156,7 +1159,7 @@ impl Job {
             };
             let direct_html = recovery.is_some();
             if let Some(path) = recovery {
-                let page = completed_html(&reply).filter(|_| missing_html_delivery(self, h).as_ref() == Some(&path));
+                let page = completed_html(&reply, self.inputs.request().unwrap_or_default()).filter(|_| missing_html_delivery(self, h).as_ref() == Some(&path));
                 let calls = page.map(|content| json!([
                     {"function":{"name":"write_file","arguments":{"path":path,"content":content}}},
                     {"function":{"name":"finish","arguments":{"summary":path}}}

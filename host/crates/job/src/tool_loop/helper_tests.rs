@@ -82,3 +82,17 @@ fn an_unused_data_helper_is_used_or_not_delivered() {
     let js = ("main.js".to_string(), "const v = parseFloat(x)".to_string());
     assert_eq!(helper_verdict("leggi_dati.js", &[js], 0), HelperVerdict::Block);
 }
+
+#[test]
+fn literal_html_boundary_rejects_truncation_and_unrequested_open_documents() {
+    let source = "<!doctype html><title>Scores</title><p>Home 2<p>Away 1";
+    let request = format!("Save this source: {source}");
+    for (content, stop, asked) in [
+        (source, "length", request.as_str()),
+        ("<!doctype html><title>Scores</title>", "stop", request.as_str()),
+        (source, "stop", "Create a score page."),
+    ] {
+        let reply = json!({"content":content,"done_reason":stop});
+        assert!(super::completed_html(&reply, asked).is_none());
+    }
+}

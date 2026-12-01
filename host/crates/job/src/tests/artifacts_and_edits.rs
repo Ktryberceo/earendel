@@ -116,6 +116,21 @@ fn html_recovery_delivers_the_missing_named_document_after_thinking_budget() {
 }
 
 #[test]
+fn direct_html_preserves_a_complete_literal_page_with_optional_end_tags() {
+    let source = "<!doctype html><meta charset=utf-8><title>Scores</title><p>Home 2<p>Away 1";
+    let request = format!("Create a single HTML file named score.html. Save this exact source: {source}");
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![json!({"content":source,"done_reason":"stop"})]);
+    let h = host(&ws, &cancel, Some(&actor), None, None);
+    let job = tool_job(earendel_core::developer_intent::routed_contract(&request, &json!({"runtime":"node"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(ws.read_file(&json!("score.html")).unwrap(), json!(source));
+}
+
+#[test]
 fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     let request = "Create a single self-contained HTML page named clock.html for a chess clock.";
     let page = "<!DOCTYPE html><html><title>Clock</title><body>Clock</body></html>";
