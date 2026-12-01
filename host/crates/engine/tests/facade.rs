@@ -3669,7 +3669,10 @@ fn an_answer_from_a_stand_in_names_the_model_that_answered() {
     assert_eq!(v["model"], "qwen3.6:35b-coding", "{v}");
     let v: Value = serde_json::from_slice(&ask(json!({"format": "json"}))).unwrap();
     assert_eq!(v["model"], "qwen3.6:35b-coding", "{v}");
-    let streamed = ask(json!({"stream": true}));
+    let streamed = ask(json!({"stream": true, "options": {"earendel_turn": "stand-in-answer"}}));
+    let (_, record) = request(w.port, "GET", "/earendel/reasoning/applied?turn=stand-in-answer", None);
+    let record: Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record["turns"]["stand-in-answer"]["slot"], "Arc Heavy");
     let frames: Vec<Value> = String::from_utf8_lossy(&streamed).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     assert!(!frames.is_empty() && frames.iter().all(|f| f["model"] == "qwen3.6:35b-coding"), "{frames:?}");
 }

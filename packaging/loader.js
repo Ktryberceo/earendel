@@ -995,6 +995,13 @@
     return fixed[id] || (old && old.name) || id;
   }
   function label(box, record) {
+    // The pinned chat displays the selected model here even when a different local model answered.
+    var heading = box.querySelector && box.querySelector("#response-message-model-name");
+    if (heading && record.slot && record.model) {
+      var quant = String(record.quant || "").replace(/^(Q\d+)_0$/i, "$1");
+      var actual = record.slot + " · " + record.model + (quant ? " " + quant : "");
+      if (heading.textContent !== actual) heading.textContent = actual;
+    }
     var answer = box.getElementsByClassName("chat-assistant")[0];
     var name = answer && answer.previousElementSibling;
     if (!name) return;
@@ -1020,11 +1027,18 @@
       if (saved && saved.level) return label(box, saved);
       // An answer the engine never recorded (older, or from the cloud): asked three times, then left.
       var seen = asked[id] || { at: 0, times: 0 };
+      // A cold model can take longer to load than the initial polls. When the answer first
+      // appears, look again even if the empty bubble already used all three attempts.
+      var content = !seen.hasAnswer && box.querySelector && box.querySelector("#response-content-container");
+      if (content && String(content.textContent || "").trim()) {
+        seen = { at: 0, times: 0, hasAnswer: true };
+      }
+      asked[id] = seen;
       if (seen.times < 3 && Date.now() - seen.at > 15000) wanted.push(id);
     });
     if (!wanted.length) return;
     wanted = wanted.slice(0, 50);
-    wanted.forEach(function (id) { var seen = asked[id] || { at: 0, times: 0 }; asked[id] = { at: Date.now(), times: seen.times + 1 }; });
+    wanted.forEach(function (id) { asked[id].at = Date.now(); asked[id].times++; });
     var token = "";
     try { token = localStorage.getItem("token") || ""; } catch (e) { /* none */ }
     try {
@@ -1034,7 +1048,7 @@
           var turns = (body && body.turns) || {};
           Object.keys(turns).forEach(function (id) {
             if (!turns[id] || !turns[id].level) return;
-            write(SAID + id, { model: turns[id].model || "", level: turns[id].level });
+            write(SAID + id, { model: turns[id].model || "", slot: turns[id].slot, quant: turns[id].quant, level: turns[id].level });
             var box = document.getElementById("message-" + id);
             if (box) label(box, turns[id]);
           });

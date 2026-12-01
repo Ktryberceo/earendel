@@ -2864,7 +2864,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     };
     let reasoning = applied.record(&ran);
     if let Some(turn) = body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80) {
-        remember_applied(inner, turn, &reasoning);
+        let mut record = reasoning.clone();
+        record["slot"] = json!(r.entry.role.label());
+        record["quant"] = json!(entry_quantization(&r.entry));
+        remember_applied(inner, turn, &record);
     }
     if mode == Mode::Chat && crate::prewarm::is_prewarm(&body) {
         if note.is_some() {

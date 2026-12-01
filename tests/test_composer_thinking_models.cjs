@@ -12,6 +12,7 @@ const code = source.slice(start, end);
 
 const storage = {};
 const sent = [];
+let recorded = false;
 const timers = [];
 const documentListeners = {};
 function element(tag) {
@@ -69,7 +70,7 @@ context.fetch = function (input, init) {
   sent.push(request);
   if (request.url.endsWith('/earendel/reasoning')) return Promise.resolve({ok: true, json: () => Promise.resolve(TABLE)});
   if (request.url.includes('/earendel/reasoning/applied?turn=')) {
-    return Promise.resolve({ok: true, json: () => Promise.resolve({turns: {'a-1': {model: 'Qwen3.6 35B-A3B', level: 'acceso', tokens: null}}})});
+    return Promise.resolve({ok: true, json: () => Promise.resolve({turns: recorded ? {'a-1': {model: 'Qwen3.6 35B-A3B', slot: 'Arc Heavy', quant: 'Q8_0', level: 'acceso', tokens: null}} : {}})});
   }
   return Promise.resolve({ok: true});
 };
@@ -145,6 +146,10 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'effort:x',
   const box = element('div');
   box.id = 'message-a-1';
   const name = element('div');
+  const heading = element('span');
+  heading.textContent = 'Arc Medium · Qwen3.8 27B Q8';
+  const content = element('div');
+  box.querySelector = (selector) => ({'#response-message-model-name': heading, '#response-content-container': content})[selector] || null;
   const answer = element('div');
   box.appendChild(name);
   box.appendChild(answer);
@@ -154,12 +159,26 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'effort:x',
   context.document.querySelectorAll = () => [box];
   const byId = context.document.getElementById;
   context.document.getElementById = (id) => (id === 'message-a-1' ? box : byId(id));
+  let now = Date.now();
+  context.Date = {now: () => now};
+  for (let i = 0; i < 3; i++) {
+    context.window.__earendelThinkingAnswers();
+    await flush();
+    now += 16000;
+  }
+  assert.equal(heading.textContent, 'Arc Medium · Qwen3.8 27B Q8');
+  content.textContent = 'Risposta del modello appena caricato';
+  recorded = true;
   context.window.__earendelThinkingAnswers();
   await flush(); await flush(); await flush();
   const mark = name.children.find((c) => c.className === 'earendel-level');
+  assert.equal(heading.textContent, 'Arc Heavy · Qwen3.6 35B-A3B Q8', 'visible name uses the model that answered');
+  heading.textContent = 'Arc Medium · Qwen3.8 27B Q8';
+  context.window.__earendelThinkingAnswers();
+  assert.equal(heading.textContent, 'Arc Heavy · Qwen3.6 35B-A3B Q8', 'a re-render still uses the stored identity');
   assert.ok(mark, 'a mark beside the model name');
   assert.equal(mark.textContent, 'ragionamento: Acceso');
   assert.match(mark.title, /^Qwen3\.6 35B-A3B, ragionamento: Acceso$/);
-  assert.deepEqual(JSON.parse(storage['earendel-level:a-1']), {model: 'Qwen3.6 35B-A3B', level: 'acceso'}, 'kept once known');
+  assert.deepEqual(JSON.parse(storage['earendel-level:a-1']), {model: 'Qwen3.6 35B-A3B', slot: 'Arc Heavy', quant: 'Q8_0', level: 'acceso'}, 'kept once known');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });
