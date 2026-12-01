@@ -1,5 +1,9 @@
 # Refactoring of the Rust host: how to resume (written 2026-11-27)
 
+**2026-12-01 update.** Steps 1 and the original 27-reason portion of step 2 already landed on main
+in `104bae492`. Resume R1 from the [reader refusal measurements](../refactor/BASELINE.md#reader-refusals--2026-12-01)
+and ROADMAP Now. The branch and line counts below describe the November handoff.
+
 <context>
 Earendel's host is a Rust cargo workspace in `host/` (crates `host`, `job`, `core`, `sandbox`, `engine`, `setup`,
 `i18n`, `documents`, `media`, `verify`, `data`, `web`, `pycompat`, `bridge`, `tables`). It was ported from Python

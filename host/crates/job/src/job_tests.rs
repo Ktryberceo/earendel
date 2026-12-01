@@ -2049,7 +2049,10 @@ fn query_table_gives_a_card_and_exact_totals_of_an_attached_table() {
     assert_eq!(sums["rows"], json!([["Alfa Srl", "1200.55"], ["Beta Snc", "79.50"]]), "{sums}");
     let wrong = call(json!({"path": "build/in/fatture.csv", "sql": "SELECT \"Totale\" FROM t"}));
     assert_eq!((wrong["ok"].clone(), wrong["reason"].clone()), (json!(false), json!("query_failed")), "{wrong}");
-    assert_eq!(call(json!({"path": "main.py"}))["reason"], json!("not_a_table"));
+    assert_eq!(
+        call(json!({"path": "main.py"})).to_string(),
+        r#"{"ok":false,"reason":"not_a_table","path":"main.py","detail":"Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls, .ods, .xml, .json, .jsonl, .parquet or SQLite (.sqlite, .db) file."}"#
+    );
     assert_eq!(call(json!({"path": "../../etc/hosts.csv"}))["reason"], json!("file_missing"));
     assert_eq!(call(json!({"path": "build/in/altro.csv"}))["reason"], json!("file_missing"));
 }
@@ -2122,7 +2125,10 @@ fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
     assert_eq!(read(&job, &h, json!({"path": "build/in/riunione.wav"}))["content"], first["content"]);
     assert_eq!(*asked.lock().unwrap(), vec!["POST /v1/audio/transcriptions HTTP/1.1".to_string()]);
     let missing = read(&job, &h, json!({"path": "build/in/altro.mp3"}));
-    assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
+    assert_eq!(
+        missing.to_string(),
+        r#"{"ok":false,"reason":"file_missing","path":"build/in/altro.mp3","detail":"No such file among the project's files or the person's files in build/in/."}"#
+    );
     std::env::remove_var("EARENDEL_ENGINE_PORT");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2861,13 +2867,29 @@ fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
     let left = ask(json!({"question": "Separatore?", "options": "; | ,"}));
     assert!(left["answer"].is_null() && left["detail"].as_str().unwrap().contains("choose"), "{left}");
     // Refusals cost no question; the third question is the last.
-    assert_eq!(ask(json!({"question": "?", "options": ["solo"]}))["reason"], json!("two_or_three_options"));
-    assert_eq!(ask(json!({"question": "", "options": ["a", "b"]}))["reason"], json!("invalid_question"));
+    for (options, expected) in [
+        (json!(["solo"]), r#"{"ok":false,"reason":"two_or_three_options","detail":"Give 2 or 3 different short options (at most 80 characters each)."}"#),
+        (json!(["a", 2]), r#"{"ok":false,"reason":"options_not_strings","detail":"Give 2 or 3 different short options (at most 80 characters each)."}"#),
+        (json!(["a", "é".repeat(81)]), r#"{"ok":false,"reason":"option_too_long","detail":"Give 2 or 3 different short options (at most 80 characters each)."}"#),
+    ] {
+        assert_eq!(ask(json!({"question": "?", "options": options})).to_string(), expected);
+    }
+    for question in [String::new(), "é".repeat(501)] {
+        assert_eq!(
+            ask(json!({"question": question, "options": ["a", "b"]})).to_string(),
+            r#"{"ok":false,"reason":"invalid_question","detail":"Ask one short question (at most 500 characters)."}"#
+        );
+    }
     // The card's free field: the person's own words reach the model as the answer.
     let written = ask(json!({"question": "Che scala?", "options": ["Celsius", "Fahrenheit"]}));
     assert_eq!((written["answer"].clone(), written["written"].clone()), (json!("Kelvin, poi Celsius"), json!(true)), "{written}");
     assert!(written["detail"].as_str().unwrap().contains("own words"), "{written}");
-    assert_eq!(ask(json!({"question": "Quarta?", "options": ["a", "b"]}))["reason"], json!("too_many_questions"));
+    for question in ["Quarta?", ""] {
+        assert_eq!(
+            ask(json!({"question": question, "options": ["a", "b"]})).to_string(),
+            r#"{"ok":false,"reason":"too_many_questions","detail":"You already asked the person the most questions a job may: decide yourself and say which and why in finish."}"#
+        );
+    }
     assert_eq!(gate.asked.lock().unwrap().len(), 3);
     // Without the app's gate (bench, bridge, tests) the tool is not there.
     let refused = block(job.call_tool(&h, "ask_person", &json!({"question": "q", "options": ["a", "b"]}), 1)).unwrap().0.unwrap();
@@ -3084,7 +3106,10 @@ fn view_image_asks_the_local_vision_model_about_an_image_under_build() {
     assert_eq!(message["images"].as_array().unwrap().len(), 1);
     // Refusals the model can act on; none reaches the vision model.
     assert_eq!(call(json!({"path": "plot.py"}))["reason"], json!("not_an_image"));
-    assert_eq!(call(json!({"path": "assets/logo.png"}))["reason"], json!("image_outside_build"));
+    assert_eq!(
+        call(json!({"path": "assets/logo.png"})).to_string(),
+        r#"{"ok":false,"reason":"image_outside_build","path":"assets/logo.png","detail":"Only images under build/ can be viewed: write or copy the image there first."}"#
+    );
     assert_eq!(call(json!({"path": "build/other.png"}))["reason"], json!("file_missing"));
     assert_eq!(see.calls.lock().unwrap().len(), 1);
     // A vision model that fails is a result, not the job's error.

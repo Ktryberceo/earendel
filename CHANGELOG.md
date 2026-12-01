@@ -4,6 +4,7 @@
 
 - Asking for a delivered file in the same chat returns its attachment, including in Project mode and after an interrupted edit.
 - Standalone HTML generation shows the output filename while the model writes the page.
+- The Rust job uses one definition for refusals from its image, recording and table readers, and typed reasons for invalid or over-quota questions to the person. Their JSON format is preserved.
 
 ## 0.3.1-alpha — 2026-12-01
 

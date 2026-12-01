@@ -617,6 +617,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-12-01 — Track the consumers of former parity helpers.** R0 removed six binaries on its original branch. Integration kept the sandbox helper for two Rust integration suites. Current counts and consumers are in the [R1 measurements](refactor/BASELINE.md#reader-refusals--2026-12-01).
+
 - **2026-11-30 — Measure time before the first file.** A GIF job spent 881 of 892 seconds in model calls. A compulsory brief adds work even when a change names the only project file. The one-file edit path now omits it. The stopwatch repeat began with a file read and still took ten minutes. Evidence: `ce95c3b0`, `cbc1e88f` and the GIF journal and G6a in the 30 November trial.
 - **2026-11-30 — Opening the delivered project is a separate execution path.** A Python project with a local interpreter needs that interpreter in both the terminal and its usage instructions. An exported page needs its local libraries, and a failure to copy them belongs in its job history. A command can write generated output in `build/` even where the source-editing tool refuses that directory. Evidence: `94dc9e04`, `8c4323b4`, `0fc5c378`.
 - **2026-11-30 — Preserve the artifact and its usage separately from the transcript.** A successful probe can be a test invocation. Quoting it as the launch command loses the user's arguments. A reached service supplies stronger evidence for an address, and a page's Open action needs the actual publication receipt. Project edits still need their review link and a project that also produces a picture still needs its sources. Evidence: `7cc6c0d0`, `f8f84ab4`, `45594c65`, `b8e3d69d`.
