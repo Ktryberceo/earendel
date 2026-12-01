@@ -110,9 +110,6 @@ fn host<'a>(ws: &'a dyn Workspace, cancel: &'a Flag, chat: &'a dyn Callable) -> 
         briefer: None,
         progress_observer: None,
         live_sink: None,
-        acceptance_generate: None,
-        contract_generate: None,
-        judge_generate: None,
         vision: None,
         review_v2_generate: None,
         overrides: HashMap::new(),
@@ -161,7 +158,7 @@ fn two_parts_build_in_real_copies_run_their_checks_and_merge() {
     let contract = json!({"request": "Statistiche di un testo.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
     let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() },
                        JobsConfig::default(), contract, s("fixture-model"), Value::Null);
-    job.st().tl.parallel = 2;
+    job.with_state(|st| st.tl.parallel = 2);
     crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(2);
     let _ = crate::bridge::block_on(job.run_tool_loop(&h));
@@ -214,7 +211,7 @@ fn tests_the_project_already_had_must_still_pass_at_finish() {
     crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(3);
     let _ = crate::bridge::block_on(job.run_tool_loop(&h));
-    assert!(job.st().tl.opening.iter().any(|m| m.to_string().contains("<existing_tests>The project already has tests that pass now: test_main.py")), "Arc is told at the start");
+    job.with_state(|st| assert!(st.tl.opening.iter().any(|m| m.to_string().contains("<existing_tests>The project already has tests that pass now: test_main.py")), "Arc is told at the start"));
     let rows: Vec<Value> = job.history().into_iter().filter(|r| r["phase"] == "existing_tests").collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!((rows[0]["ok"].clone(), rows[0]["files"].clone()), (json!(true), json!(["test_main.py"])), "measured before the job");
@@ -238,6 +235,27 @@ fn existing_tests_are_found_and_timed_from_their_first_run() {
     assert_eq!(existing_tests_limit(500.0), 300.0);
 }
 
+
+#[test]
+fn refused_parts_keep_their_replies_and_accept_a_corrected_assignment() {
+    use crate::developer_builder::Part;
+
+    let mut args = json!({"files": [], "check": null});
+    let too_many = json!(vec!["a.py"; 21]);
+    let cases = [
+        (json!([]), r#"{"ok":false,"reason":"part_files_required","detail":"A build part lists the files it may create or change, e.g. [\"parser.py\", \"tests/test_parser.py\"]."}"#),
+        (json!(["../a"]), r#"{"ok":false,"reason":"part_path_not_allowed","path":"../a"}"#),
+        (json!(["a.py"]), r#"{"ok":false,"reason":"part_check_required","detail":"A build part names the check that proves it: {\"profile\": \"python_test\", \"path\": \"tests\"} or {\"command\": \"python3 main.py sample.txt\"}."}"#),
+        (too_many, r#"{"ok":false,"reason":"part_too_large","limit":20}"#),
+    ];
+    for (files, expected) in cases {
+        args["files"] = files;
+        assert_eq!(Part::of(&args).unwrap_err().to_string(), expected);
+    }
+    args["files"] = json!(["a.py"]);
+    args["check"] = json!({"command": "python3 a.py"});
+    assert!(Part::of(&args).is_ok());
+}
 
 /// Live test final17: four parts failed their check on "NO TESTS RAN" or `import pytest`, causes a
 /// builder cannot guess from "it failed". The part says to write unittest tests in the check's
@@ -273,13 +291,12 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
         let cancel = Flag::default();
         let h = host(&ws, &cancel, &model);
         let contract = json!({"request": "Che giorno sarà il 25 dicembre 2026? Rispondi senza toccare i file.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
-        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
         crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(2);
         // The contract the checker would run: the program must print the answer.
-        job.st().tl.acceptance_contract = json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
-            {"given": {"args": [], "stdin": "", "keys": "", "files": []}, "sees": "Il programma dice venerdì.", "shows": ["venerdì"]}]});
-        job.st().tl.contract_asked = true;
+        job.with_state(|st| st.tl.acceptance_contract = json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "", "keys": "", "files": []}, "sees": "Il programma dice venerdì.", "shows": ["venerdì"]}]}));
         let _ = crate::bridge::block_on(job.run_tool_loop(&h));
         job.history()
     };
@@ -449,7 +466,7 @@ fn a_follow_up_stays_on_the_file_the_person_opens() {
     assert_eq!(refused["reason"], json!("second_implementation"), "{refused}");
     assert!(refused["detail"].as_str().unwrap().contains("index.html"), "{refused}");
     assert_eq!(write(2)["ok"], json!(true), "written again, it stays");
-    assert!(job.st().tl.delivery_notes.iter().any(|n| n.contains("main.py") && n.contains("index.html")), "{:?}", job.st().tl.delivery_notes);
+    job.with_state(|st| assert!(st.tl.delivery_notes.iter().any(|n| n.contains("main.py") && n.contains("index.html")), "{:?}", st.tl.delivery_notes));
 }
 
 /// collaudo-unica, 2026-11-25: the shell profiles through the job's workspace on the real sandbox, as

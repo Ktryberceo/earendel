@@ -2,6 +2,7 @@
 //! The sandbox runtime remains available to jobs that actually request a program.
 use crate::jobs_host::{Workspace, JR};
 use crate::jobs_py::s;
+use earendel_sandbox::check_profile::CheckProfile;
 use pycompat::{pyre, re::I};
 use serde_json::{json, Value};
 
@@ -137,31 +138,32 @@ pub(crate) fn page_facts(page: &Value) -> Vec<String> {
 
 impl crate::developer_job::Job {
     pub(crate) fn page_notice(&self, checks: &[Value]) -> Option<Value> {
-        let mut state = self.st();
-        if state.tl.page_facts_told || state.tl.limit_reached.is_some() {
-            return None;
-        }
-        let print_wanted = print_requested(state.contract["request"].as_str().unwrap_or(""));
-        let mut observations = Vec::new();
-        for row in checks.iter().filter(|row| row["profile"] == "check_web") {
-            // Print CSS alone triggers the browser's A4 measurement. Normal pagination still
-            // belongs in the receipt, but it does not call the model back to an otherwise clean page.
-            if !print_wanted && row["ok"] == true && row["print"]["pages"].as_u64().is_some_and(|n| n > 0)
-                && row["print"]["last_nearly_empty"] == false && screen_facts(row).is_empty()
-            {
-                continue;
+        self.with_state(|state| {
+            if state.tl.page_facts_told || state.tl.limit_reached.is_some() {
+                return None;
             }
-            let facts = crate::jobs_py::list(&row["observations"]);
-            let what = format!("check_web {}", row["path"].as_str().unwrap_or(""));
-            if !state.tl.ran.iter().any(|run| run["what"] == what && run["observations"] == row["observations"]) {
-                observations.extend_from_slice(facts);
+            let print_wanted = print_requested(self.inputs.request().unwrap_or(""));
+            let mut observations = Vec::new();
+            for row in checks.iter().filter(|row| row["profile"] == CheckProfile::CheckWeb.as_str()) {
+                // Normal A4 pagination stays in the receipt. Only explicit print requests
+                // or an observed issue warrant another model turn.
+                if !print_wanted && row["ok"] == true && row["print"]["pages"].as_u64().is_some_and(|n| n > 0)
+                    && row["print"]["last_nearly_empty"] == false && screen_facts(row).is_empty()
+                {
+                    continue;
+                }
+                let facts = crate::jobs_py::list(&row["observations"]);
+                let what = format!("{} {}", CheckProfile::CheckWeb.as_str(), row["path"].as_str().unwrap_or(""));
+                if !state.tl.ran.iter().any(|run| run["what"] == what && run["observations"] == row["observations"]) {
+                    observations.extend_from_slice(facts);
+                }
             }
-        }
-        if observations.is_empty() {
-            return None;
-        }
-        state.tl.page_facts_told = true;
-        Some(json!({"reason":"page_facts", "observations":observations,
-            "detail":"The browser observed these facts. If you want to change the page, edit it now. Calling finish again delivers it with the latest observations."}))
+            if observations.is_empty() {
+                return None;
+            }
+            state.tl.page_facts_told = true;
+            Some(json!({"reason":"page_facts", "observations":observations,
+                "detail":"The browser observed these facts. If you want to change the page, edit it now. Calling finish again delivers it with the latest observations."}))
+        })
     }
 }

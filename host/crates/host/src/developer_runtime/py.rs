@@ -152,13 +152,33 @@ pub fn hashable(v: &Value) -> R<()> {
     }
 }
 
+/// A JSON object or a bridge dictionary with keys of arbitrary types.
+pub(super) enum DictRef<'a> {
+    Plain(&'a Map<String, Value>),
+    Tagged(&'a Value),
+}
+
+impl<'a> DictRef<'a> {
+    pub(super) fn from_value(value: &'a Value) -> Option<Self> {
+        match (value, pyobj::kind(value)) {
+            (Value::Object(map), None) => Some(Self::Plain(map)),
+            (_, Some("dict")) => Some(Self::Tagged(value)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn get(&self, key: &str) -> Option<&'a Value> {
+        match self {
+            Self::Plain(map) => map.get(key),
+            Self::Tagged(dict) => tagged_dict_get(dict, &json!(key)),
+        }
+    }
+}
+
 /// `d.get(key)` on a plain value (AttributeError when it has no `get`).
 pub fn dget(d: &Value, key: &str) -> R<Value> {
-    if let Some(map) = jp::plain_dict(d) {
-        return Ok(map.get(key).cloned().unwrap_or(Value::Null));
-    }
-    if pyobj::kind(d) == Some("dict") {
-        return Ok(tagged_dict_get(d, &json!(key)).unwrap_or(Value::Null));
+    if let Some(dict) = DictRef::from_value(d) {
+        return Ok(dict.get(key).cloned().unwrap_or(Value::Null));
     }
     Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'get'", type_name(d))))
 }
@@ -171,22 +191,19 @@ pub fn dget_any(d: &Value, key: &Value) -> R<Value> {
     hashable(key)?;
     match key {
         Value::String(s) => dget(d, s),
-        _ if pyobj::kind(d) == Some("dict") => Ok(tagged_dict_get(d, key).unwrap_or(Value::Null)),
+        _ if pyobj::kind(d) == Some("dict") => Ok(tagged_dict_get(d, key).cloned().unwrap_or(Value::Null)),
         _ => Ok(Value::Null),
     }
 }
 
-fn tagged_dict_get(d: &Value, key: &Value) -> Option<Value> {
-    d["items"].as_array()?.iter().find(|pair| eq(&pair[0], key)).map(|pair| pair[1].clone())
+fn tagged_dict_get<'a>(d: &'a Value, key: &Value) -> Option<&'a Value> {
+    d["items"].as_array()?.iter().find(|pair| eq(&pair[0], key)).map(|pair| &pair[1])
 }
 
 /// `d[key]` on a plain value.
 pub fn ditem(d: &Value, key: &str) -> R<Value> {
-    if let Some(map) = jp::plain_dict(d) {
-        return map.get(key).cloned().ok_or_else(|| RtErr::key(key));
-    }
-    if pyobj::kind(d) == Some("dict") {
-        return tagged_dict_get(d, &json!(key)).ok_or_else(|| RtErr::key(key));
+    if let Some(dict) = DictRef::from_value(d) {
+        return dict.get(key).cloned().ok_or_else(|| RtErr::key(key));
     }
     match d {
         Value::Null => Err(RtErr::raise("TypeError", "'NoneType' object is not subscriptable")),

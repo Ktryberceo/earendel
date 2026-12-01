@@ -171,7 +171,7 @@ Next, in this order:
 5. `todo` — Speed of Heavy on small jobs (17 min for a 500-line Rust tool: read the journal turn by turn).
 6. `paused` — Slim chat (2,325 → 917 MB, branch `ai/snellimento-chat`): live checks, then merge.
 7. `in_progress` — Rust host cleanup. R0 and the first 27 typed R1 reasons are on main (`104bae492`).
-   The readers and ask_person refusals are typed on `ai/r1-tool-tables`. Next: review connector refusals;
+   Readers, person questions and connector refusals are typed on `ai/r1-tool-tables`. Next: validate the combined job changes;
    integration still requires the complete checks and live comparison.
    [Measurements](docs/refactor/BASELINE.md#reader-refusals--2026-12-01) · [Plan](docs/refactor/PLAN.md).
 8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).

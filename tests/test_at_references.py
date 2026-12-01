@@ -37,7 +37,8 @@ class AtReferencesWiring(unittest.TestCase):
         self.assertIn('delivered_root(host, &json!(chat_id), None, headers)', files)
         self.assertIn('crate::at_references::list_files(&root)', files)
         handle = (ROOT / 'host/crates/host/src/task_loop/handle.rs').read_text()
-        route = handle[handle.index('route == "/earendel/chat-files"'):]
+        self.assertIn('("GET", "/earendel/chat-files") => self.chat_files().await', handle)
+        route = handle[handle.index('async fn chat_files(self)'):]
         route = route[:route.index('super::completion::chat_files(')]
         self.assertIn('crate::capabilities::refusal(&request)', route)  # the native app only, as Capacità
         self.assertIn('authenticated(host, &headers)', route)

@@ -717,6 +717,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "pycompat",
+ "serde",
  "serde_json",
  "zip 8.6.0",
 ]
@@ -850,6 +851,7 @@ dependencies = [
  "lol_html",
  "pycompat",
  "rustix 1.1.5",
+ "serde",
  "serde_json",
  "sha2",
  "socket2",

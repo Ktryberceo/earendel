@@ -18,6 +18,7 @@
 //! [`crate::leases`], [`crate::runs`], [`crate::artifacts`], [`crate::observe`] and
 //! [`crate::staging`].
 
+use crate::check_profile::CheckProfile;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -38,16 +39,16 @@ pub const MAX_FILES: usize = 128;
 /// `MAX_SOURCE_BYTES = 1024 * 1024`
 pub const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
 /// `PROFILES`
-pub const PROFILES: &[&str] = &[
-    "rust_build", "rust_test", "cargo_build", "cargo_test", "python_check", "python_test", "node_check", "node_test",
-    "launch_gui", "launch_cli", "diagnose",
-];
+pub const PROFILES: &[&str] = &CheckProfile::names([
+    CheckProfile::RustBuild, CheckProfile::RustTest, CheckProfile::CargoBuild, CheckProfile::CargoTest, CheckProfile::PythonCheck, CheckProfile::PythonTest, CheckProfile::NodeCheck, CheckProfile::NodeTest,
+    CheckProfile::LaunchGui, CheckProfile::LaunchCli, CheckProfile::Diagnose,
+]);
 /// `LOOPBACK_PROFILES`
-pub const LOOPBACK_PROFILES: &[&str] = &["python_test", "node_test"];
+pub const LOOPBACK_PROFILES: &[&str] = &CheckProfile::names([CheckProfile::PythonTest, CheckProfile::NodeTest]);
 /// `CHILD_PROFILES`: profiles whose program may start child processes, so code that calls ffmpeg
 /// or another allowlisted program can be tested (M1.4). Exec stays limited to the toolchain,
 /// ffmpeg and ffprobe; leftovers that leave the process group are swept after the run (_sweep).
-pub const CHILD_PROFILES: &[&str] = &["python_test", "node_test", "launch_cli"];
+pub const CHILD_PROFILES: &[&str] = &CheckProfile::names([CheckProfile::PythonTest, CheckProfile::NodeTest, CheckProfile::LaunchCli]);
 /// `COMMAND_TOOLS`: run_command: the only programs a job may start by name, in Python's order.
 pub const COMMAND_TOOLS: &[(&str, &str)] = &[
     ("python3", "python"),
@@ -1234,7 +1235,7 @@ impl Prerequisites {
             "sandbox_available": self.sandbox_available,
             "app_signing_available": self.app_signing_available,
             // sorted(LOOPBACK_PROFILES)
-            "loopback_profiles": ["node_test", "python_test"],
+            "loopback_profiles": [CheckProfile::NodeTest, CheckProfile::PythonTest],
             "sdk": self.sdk,
             "runtime_child_processes": true,
             "node_test_isolation_none": self.node_test_isolation_none,

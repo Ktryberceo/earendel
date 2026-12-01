@@ -8,6 +8,7 @@
 //! (same sandbox, same guarded writer). It can never finish the job, ask the person or delegate
 //! again. Off by default (`ToolLoopJob.delegate`), as in Python.
 
+use crate::refusals::{refusal, Reason};
 use crate::developer_job::{Generator, Host, Job};
 use crate::pyshared::Fut;
 use crate::developer_tools as dt;
@@ -106,38 +107,29 @@ fn size(messages: &[Value]) -> JR<usize> {
     Ok(py::dumps_utf8(&Value::Array(messages.to_vec()))?.len())
 }
 
-pub(crate) fn refusal(reason: &str, detail: Vec<(&str, Value)>) -> Value {
-    let mut out = dict(vec![("ok", json!(false)), ("reason", s(reason))]);
-    for (k, v) in detail {
-        py::set(&mut out, k, v);
-    }
-    out
-}
-
 /// Run one subagent for Arc's delegate call; returns the bounded result Arc sees.
 pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
     if !job.a().delegate {
-        return Ok(refusal("delegate_disabled", vec![]));
+        return Ok(Reason::DelegateDisabled.without_detail());
     }
     let task = text::strip(&py::str_of(py::idx(arguments, "task")?)).to_string();
     let kind = get(arguments, "kind");
     let kind = if py::truthy(kind) { py::str_of(kind) } else { "explore".to_string() };
     if !KINDS.iter().any(|(k, _)| *k == kind) {
-        return Ok(refusal("unknown_kind", vec![("kinds", kind_names())]));
+        return Ok(Reason::UnknownKind.with_fields([("kinds", kind_names())]));
     }
     if task.is_empty() {
-        return Ok(refusal("empty_task", vec![]));
+        return Ok(Reason::EmptyTask.without_detail());
     }
     if text::len(&task) > TASK_CHARS {
-        return Ok(refusal("task_too_long", vec![("limit", json!(TASK_CHARS))]));
+        return Ok(Reason::TaskTooLong.with_fields([("limit", json!(TASK_CHARS))]));
     }
-    let delegations = {
-        let mut st = job.st();
+    let delegations = job.with_state(|st| {
         st.tl.delegations += 1;
         st.tl.delegations
-    };
+    });
     if delegations > DELEGATIONS_PER_JOB {
-        return Ok(refusal("delegation_limit", vec![("limit", json!(DELEGATIONS_PER_JOB))]));
+        return Ok(Reason::DelegationLimit.with_fields([("limit", json!(DELEGATIONS_PER_JOB))]));
     }
     if kind == "build" {
         let part = match crate::developer_builder::Part::of(arguments) {
@@ -147,7 +139,7 @@ pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> 
         return crate::developer_builder::build(job, h, task, part, turn).await;
     }
     // The Agenti panel lists the subagent from here (agent_board.rs); the person may stop it.
-    let model = py::str_of(&job.st().model);
+    let model = job.with_state(|st| py::str_of(&st.model));
     let agent = job.board().open(&kind, &task, &model);
     job.live(h, "step", &format!("Delego ({kind}): {}", text::head(&task, 120)));
     let before = if kind == "experiment" {
@@ -262,10 +254,10 @@ impl Generator for SubagentGenerator<'_> {
     fn generate<'a>(&'a self, model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             // The window this model is served at, as Arc's own turn sends (tool_loop.rs ActorGenerator).
-            let num_ctx = self.job.st().tl.cfg.num_ctx_for(model.as_str().unwrap_or(""));
+            let num_ctx = self.job.with_state(|st| st.tl.cfg.num_ctx_for(model.as_str().unwrap_or("")));
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
-            let level = self.job.st().tl.cfg.think_level.clone();
+            let level = self.job.with_state(|st| st.tl.cfg.think_level.clone());
             // The person's level for this job reaches its subagents too, on a turn that would think.
             let chosen = level.as_deref().filter(|_| self.may_choose).and_then(crate::developer_tools::chosen_thinking);
             let think = chosen.unwrap_or_else(|| self.think.clone());
@@ -302,7 +294,7 @@ pub(crate) struct Subagent<'a> {
 /// What Arc receives when the person stopped the subagent from the Agenti panel.
 fn stopped(job: &Job, h: &Host<'_>) -> Value {
     job.live(h, "step", "  aiuto fermato dalla persona");
-    refusal(crate::agent_board::STOPPED_REASON, vec![("detail", s(crate::agent_board::STOPPED_DETAIL))])
+    Reason::StoppedByPerson.with_fields([("detail", s(crate::agent_board::STOPPED_DETAIL))])
 }
 
 impl<'a> Subagent<'a> {
@@ -324,16 +316,17 @@ impl<'a> Subagent<'a> {
     /// exceeds Arc's own view. No wall clock (founder, 2026-11-29: no time cap cuts a slow model):
     /// turns, the conversation and the person's Stop bound every helper.
     pub(crate) fn budget(&self) -> (i64, usize) {
-        let st = self.job.st();
-        let cfg = &st.tl.cfg;
-        let view = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
-        let scaled = |base: usize| (base as u128 * view as u128 / dt::TOOL_CONTEXT_BYTES as u128) as usize;
-        match self.part {
-            // Settings › Helpers raise a builder's steps too.
-            Some(_) => (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view)),
-            // Impostazioni › Modelli › Sotto-agenti: the steps the person chose (today's by default).
-            None => (cfg.subagent_turns, scaled(CONTEXT_BYTES)),
-        }
+        self.job.with_state(|st| {
+            let cfg = &st.tl.cfg;
+            let view = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
+            let scaled = |base: usize| (base as u128 * view as u128 / dt::TOOL_CONTEXT_BYTES as u128) as usize;
+            match self.part {
+                // Settings › Helpers raise a builder's steps too.
+                Some(_) => (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view)),
+                // Impostazioni › Modelli › Sotto-agenti: the steps the person chose (today's by default).
+                None => (cfg.subagent_turns, scaled(CONTEXT_BYTES)),
+            }
+        })
     }
 
     fn tools(&self) -> Value {
@@ -398,7 +391,7 @@ impl<'a> Subagent<'a> {
         let job = self.job;
         let h = self.h;
         let mut messages = self.opening()?;
-        let model = job.st().model.clone();
+        let model = job.with_state(|st| st.model.clone());
         let thinks = match h.thinking_supported {
             Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,
             None => json!(h.transport.thinking_supported(&model).await?),
@@ -434,7 +427,7 @@ impl<'a> Subagent<'a> {
             let forced = budget.is_some();
             // thinks and not forced
             // Sotto-agenti › Ragionamento «Spento» (no budget): the subagent answers without thinking.
-            let off = job.st().tl.cfg.subagent_think_bytes == 0;
+            let off = job.with_state(|st| st.tl.cfg.subagent_think_bytes) == 0;
             let think = if py::truthy(&thinks) { json!(!forced && !off) } else { thinks.clone() };
             let tools = if forced { json!([report().clone()]) } else { self.tools() };
             // The person's level for the job applies unless this turn must report or helpers were
@@ -454,13 +447,13 @@ impl<'a> Subagent<'a> {
                     if error.message() == "developer_deadline" {
                         return Err(error);
                     }
-                    return Ok(refusal(&format!("subagent_{}", py::or(error.message(), "timeout")), vec![]));
+                    return Ok(refusal(&format!("subagent_{}", py::or(error.message(), "timeout")), []));
                 }
                 Err(error) if error.is("ValueError") => {
                     if ["project_context_too_large", "host_support_changed"].contains(&error.message()) {
                         return Err(error);
                     }
-                    return Ok(refusal(&format!("subagent_{}", error.message()), vec![]));
+                    return Ok(refusal(&format!("subagent_{}", error.message()), []));
                 }
                 Err(error) => return Err(error),
             };
@@ -504,7 +497,7 @@ impl<'a> Subagent<'a> {
                     return Ok(answer(&dict(vec![("result", s(content))]), budget));
                 }
                 if forced {
-                    return Ok(refusal("subagent_no_report", vec![("detail", s("The helper stopped without a report or a word."))]));
+                    return Ok(Reason::SubagentNoReport.with_fields([("detail", s("The helper stopped without a report or a word."))]));
                 }
                 // Audit 2026-11-29: empty replies went on until the turns ran out. After the job's own
                 // streak limit the helper is asked for its report at once, as at a budget; a builder's
@@ -520,7 +513,7 @@ impl<'a> Subagent<'a> {
             }
             empty_streak = 0;
             if forced {
-                return Ok(refusal("subagent_no_report", vec![]));
+                return Ok(Reason::SubagentNoReport.without_detail());
             }
             let content = get(&reply, "content");
             let mut assistant = dict(vec![
@@ -555,7 +548,7 @@ impl<'a> Subagent<'a> {
         let function = if py::is_dict(item) { get(item, "function").clone() } else { Value::Null };
         let name = if py::is_dict(&function) { get(&function, "name").clone() } else { s("") };
         if !runs {
-            return Ok(refusal("not_executed", vec![("detail", s(&format!(
+            return Ok(Reason::NotExecuted.with_fields([("detail", s(&format!(
                 "Not run: a turn runs at most {MAX_CALLS_PER_TURN} calls that change or run something and {} reads. Send it again next turn if you still need it.",
                 crate::developer_tools::MAX_READS_PER_TURN
             )))]));
@@ -565,7 +558,7 @@ impl<'a> Subagent<'a> {
             _ => {
                 // The tools this helper is offered (view_image only with vision), report last.
                 let tools: Vec<Value> = py::list(&self.tools()).iter().map(|tool| tool["function"]["name"].clone()).collect();
-                return Ok(refusal("not_allowed_for_subagent", vec![("tools", Value::Array(tools))]));
+                return Ok(Reason::NotAllowedForSubagent.with_fields([("tools", Value::Array(tools))]));
             }
         };
         let raw = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
@@ -581,7 +574,7 @@ impl<'a> Subagent<'a> {
         };
         // A background command belongs to Arc's own turns: a helper's would outlive its report.
         if name == "run_command" && py::str_or_empty(get(&arguments, "background")) == "true" {
-            return Ok(refusal("background_not_for_subagent", vec![]));
+            return Ok(Reason::BackgroundNotForSubagent.without_detail());
         }
         if let Some(part) = &self.part {
             if let Some(refused) = part.refuse_outside(&name, &arguments) {
@@ -607,7 +600,7 @@ fn answer(arguments: &Value, budget: Option<&str>) -> Value {
     }
     let text_value = match py::text_of(&found) {
         Some(t) if !text::strip(&t).is_empty() => text::strip(&t).to_string(),
-        _ => return refusal("subagent_empty_report", vec![]),
+        _ => return Reason::SubagentEmptyReport.without_detail(),
     };
     let mut out = dict(vec![("ok", json!(true)), ("result", s(text::head(&text_value, RESULT_CHARS)))]);
     if text::len(&text_value) > RESULT_CHARS {

@@ -1,0 +1,466 @@
+use super::*;
+
+impl Job {
+    /// Returns (result, final_job_result_or_None).
+    pub async fn call_tool(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        if let Some(refusal) = self.rewrite_during_rework(h, name, arguments, turn) {
+            return Ok((Some(refusal), None));
+        }
+        if let Some(refusal) = self.second_implementation(h, name, arguments, turn) {
+            return Ok((Some(refusal), None));
+        }
+        let out = self.call_tool_as(h, name, arguments, turn, true).await?;
+        if name == "write_file" && out.0.as_ref().is_some_and(|r| py::truthy(get(r, "ok"))) {
+            let path = py::str_or_empty(get(arguments, "path"));
+            self.tl(|t| {
+                t.written_files.insert(path);
+            });
+        }
+        Ok(out)
+    }
+
+    /// [`Self::call_tool`] for a helper (a builder part, a subagent): a part rewrites the files it was
+    /// given, so only Arc's own calls get the rewrite rule.
+    pub async fn call_tool_for_helper(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        self.call_tool_as(h, name, arguments, turn, false).await
+    }
+
+    /// The tools themselves; `own`: Arc's own call rather than a helper's.
+    async fn call_tool_as(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, own: bool) -> JR<(Option<Value>, Option<Value>)> {
+        if dt::is_web_tool(name) {
+            return Ok((Some(self.web_tool(h, name, arguments).await?), None));
+        }
+        if name == crate::connector_tool::NAME {
+            return Ok((Some(self.connector_tool(h, arguments, turn).await?), None));
+        }
+        if name == crate::connector_tool::WRITE_NAME {
+            return Ok((Some(self.connector_write(h, arguments, turn).await?), None));
+        }
+        if name == crate::person_questions::NAME {
+            return Ok((Some(self.ask_person(h, arguments, turn).await?), None));
+        }
+        let rows = h.workspace.list_files()?;
+        let mut paths: Vec<(String, Value)> = Vec::new();
+        for row in py::list(&rows) {
+            let path = py::str_of(py::idx(row, "path")?);
+            match paths.iter_mut().find(|(p, _)| *p == path) {
+                Some(slot) => slot.1 = row.clone(),
+                None => paths.push((path, row.clone())),
+            }
+        }
+        let find = |p: &str| paths.iter().find(|(k, _)| k == p).map(|(_, r)| r.clone());
+        let sorted_paths = || {
+            let mut v: Vec<String> = paths.iter().map(|(p, _)| p.clone()).collect();
+            v.sort();
+            json!(listed_paths(v))
+        };
+        let arg = |k: &str| get(arguments, k).clone();
+        let support = self.with_state(|st| st.support.clone());
+        // arguments.get('on', 'current'), read only by run_check and run_command (after delete_file).
+        let on = if py::has(arguments, "on") { py::str_of(&arg("on")) } else { "current".to_string() };
+        match name {
+            "list_files" => {
+                let files: Vec<Value> = paths
+                    .iter()
+                    .map(|(p, r)| {
+                        let mut item = Value::from_iter([("path", s(p)), ("bytes", get(r, "bytes").clone()), ("sha256", get(r, "sha256").clone())]);
+                        if py::truthy(&support) && support["path"].as_str() == Some(p.as_str()) {
+                            item["read_only"] = json!(true);
+                        }
+                        item
+                    })
+                    .collect();
+                if files.len() > LISTED {
+                    let mask = listed_mask(&paths.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>());
+                    let more = files.len() - LISTED;
+                    let shown: Vec<Value> = files.into_iter().zip(mask).filter_map(|(f, keep)| keep.then_some(f)).collect();
+                    return Ok((Some(Value::from_iter([("ok", json!(true)), ("files", Value::Array(shown)), ("more", json!(more)), ("detail", s(&more_note(more)))])), None));
+                }
+                return Ok((Some(Value::from_iter([("ok", json!(true)), ("files", Value::Array(files))])), None));
+            }
+            crate::search_files::NAME => {
+                let (pattern, glob) = (py::str_or_empty(&arg("pattern")), py::str_or_empty(&arg("glob")));
+                let mut files = Vec::new();
+                for (path, _) in &paths {
+                    // Only a glob: no file is read. A file that is not text counts as skipped.
+                    let text = if pattern.is_empty() { None } else { h.workspace.read_file(&s(path)).ok().and_then(|c| py::text_of(&c)) };
+                    files.push((path.clone(), text));
+                }
+                return Ok((Some(crate::search_files::search(&files, &pattern, &glob)), None));
+            }
+            "read_file" => {
+                let path = arg("path");
+                if let Some(kind) = earendel_media::Kind::of(&py::str_of(&path)) {
+                    let shown = py::str_of(&path);
+                    let listed = find(&shown).is_some();
+                    return Ok((Some(self.read_media(h, &shown, kind, &arg("page"), listed).await?), None));
+                }
+                let Some(row) = find(&py::str_of(&path)) else {
+                    if let Some(read) = self.read_input(&py::str_of(&path), &arg("page")).await {
+                        return Ok((Some(read), None));
+                    }
+                    // A file the project holds that is no source (not text, or larger than one
+                    // source): it exists, and commands read it in parts (audit 2026-11-29).
+                    let shown = py::str_of(&path);
+                    if let Some(other) = py::list(&h.workspace.list_other_files().unwrap_or(Value::Null)).iter().find(|r| py::str_of(get(r, "path")) == shown) {
+                        let detail = format!(
+                            "{shown} exists ({} bytes) but is not a source read_file shows: it is not UTF-8 text, or larger than {} MiB. Read parts of it with run_command: head -c 2000, sed -n '1,80p', grep -n 'word'.",
+                            get(other, "bytes"),
+                            earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES >> 20
+                        );
+                        return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::NotASource.value()), ("path", path.clone()), ("detail", s(&detail))])), None));
+                    }
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::FileMissing.value()), ("files", sorted_paths())])), None));
+                };
+                let content = h.workspace.read_file(&path)?;
+                let t = py::text_of(&content).unwrap_or_default();
+                let limit = self.tcfg().read_limit_bytes;
+                if py::has(arguments, "from_line") || py::has(arguments, "lines") {
+                    let (from, lines) = (py::str_or_empty(&arg("from_line")), py::str_or_empty(&arg("lines")));
+                    return Ok((Some(dt::read_lines(&path, get(&row, "sha256"), &t, &from, &lines, limit)), None));
+                }
+                let mut out = Value::from_iter([("ok", json!(true)), ("path", path.clone()), ("sha256", get(&row, "sha256").clone()), ("content", s(&dt::excerpt(&t, limit)))]);
+                if py::encode(&content)?.len() > limit {
+                    out["truncated"] = json!(true);
+                    out["note"] = s("The middle of the file is left out: read it with from_line, or find the lines with search_files.");
+                }
+                return Ok((Some(out), None));
+            }
+            _ => {}
+        }
+        if name == "write_file" || name == "apply_edit" {
+            let candidate = if py::truthy(&arg("content")) { arg("content") } else if py::truthy(&arg("new")) { arg("new") } else { s("") };
+            if dt::elided_marker(&py::str_of(&candidate)) {
+                // 2026-10-20 native test: the model copied the history placeholder "[10264 bytes
+                // elided]" into a source file. Shortened history is never content.
+                return Ok((
+                    Some(Value::from_iter([
+                        ("ok", json!(false)),
+                        ("reason", Reason::PlaceholderContent.value()),
+                        ("path", arg("path")),
+                        ("detail", s("The text \"[N bytes elided]\" only marks an earlier call that was shortened in your history; it is not file content. Read the file with read_file and write the real, complete content.")),
+                    ])),
+                    None,
+                ));
+            }
+        }
+        match name {
+            "write_file" => {
+                let (path, content) = (arg("path"), arg("content"));
+                let before = find(&py::str_of(&path)).map(|r| get(&r, "sha256").clone()).unwrap_or(Value::Null);
+                let after = py::sha_text(&content)?;
+                if py::eq(&before, &s(&after)) {
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", path), ("detail", s("The file already has exactly this content."))])), None));
+                }
+                let plan = Value::from_iter([("files", json!([{"path": path.clone(), "content": content.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
+                if let Some(failure) = self.write(h, &plan)? {
+                    return Ok((Some(failure), None));
+                }
+                Ok((
+                    Some(Value::from_iter([
+                        ("ok", json!(true)),
+                        ("path", path),
+                        ("bytes", json!(py::encode(&content)?.len())),
+                        ("sha256", s(&after)),
+                        ("changed", json!(!py::eq(&before, &s(&after)))),
+                    ])),
+                    None,
+                ))
+            }
+            "apply_edit" => {
+                let path = arg("path");
+                let Some(row) = find(&py::str_of(&path)) else {
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
+                };
+                if py::eq(&arg("old"), &arg("new")) {
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", path), ("detail", s("old and new are identical: the edit would change nothing."))])), None));
+                }
+                let plan = Value::from_iter([
+                    ("files", json!([])),
+                    ("edits", json!([{"path": path.clone(), "before_sha256": get(&row, "sha256").clone(), "old": arg("old"), "new": arg("new")}])),
+                    ("checks", json!([])),
+                    ("finish", json!(false)),
+                    ("summary", s("")),
+                ]);
+                if let Some(mut failure) = self.write(h, &plan)? {
+                    let current = h.workspace.read_file(&path)?;
+                    let closest = dt::closest_fragment(&py::str_of(&current), &py::str_of(&arg("old")), 1);
+                    let missed = py::dumps_default(&failure)?.contains("missing");
+                    if !closest.is_empty() && missed {
+                        failure = py::merge(&failure, &Value::from_iter([
+                            ("did_you_mean", s(&closest)),
+                            ("detail", s("old does not occur in the file. These are the actual lines that look most like it: copy old exactly from them.")),
+                        ]));
+                    }
+                    if missed {
+                        // Two misses on a file: the model cannot quote it. The whole rewrite is then the
+                        // way out and is taken at once (rewrite_during_rework reads edit_refusals).
+                        let shown = py::str_of(&path);
+                        let misses = self.tl(|t| {
+                            let n = t.edit_misses.entry(shown.clone()).or_insert(0);
+                            *n += 1;
+                            *n
+                        });
+                        // One miss is enough to take the whole rewrite next: refusing it cost 148 s of
+                        // generation on Qwen3.6 35B (i5 on 83bc1000), and the model then deleted the file.
+                        self.tl(|t| {
+                            t.edit_refusals.insert(shown.clone(), LONG_REWRITE_REFUSALS);
+                        });
+                        if misses >= 2 {
+                            failure = py::merge(&failure, &Value::from_iter([("way_out", Value::String(format!(
+                                "{misses} edits of {shown} did not match its text. Do not send the same edit again. Either quote a short old, one to three lines copied exactly from did_you_mean or from read_file, or write the whole corrected file with write_file: it is accepted now."
+                            )))]));
+                        }
+                    }
+                    return Ok((Some(failure), None));
+                }
+                let t = h.workspace.read_file(&path)?;
+                let bytes = py::encode(&t)?;
+                Ok((Some(Value::from_iter([("ok", json!(true)), ("path", path), ("bytes", json!(bytes.len())), ("sha256", s(&text::sha256_hex(&bytes)))])), None))
+            }
+            "run_command" if py::str_or_empty(&arg("background")) == "true" => {
+                let stdin = if py::has(arguments, "stdin") { arg("stdin") } else { Value::Null };
+                Ok((Some(self.start_background(h, &py::str_of(&arg("command")), turn, &stdin).await?), None))
+            }
+            "run_check" | "run_command" | "try_input_variants" | "observe_app" | "check_web"
+                if self.background_running().is_some()
+                    && !(name == "run_command" && self.a().shell && !dt::runs_app(&py::str_of(&arg("command"))))
+                    // The page the background command serves, on its own port (review 2026-11-29).
+                    && !(name == "check_web" && earendel_sandbox::web::loopback_port(&py::str_or_empty(&arg("path"))).is_some()) =>
+            {
+                let id = self.background_running().unwrap_or(0);
+                let web = if name == "check_web" && h.workspace.terminal() == "open" { " Use run_command with curl at the service address, or stop the service and check its project HTML." } else if name == "check_web" { " check_web can open the page it serves: path http://127.0.0.1:PORT/ on one of its ports." } else { "" };
+                Ok((Some(Value::from_iter([
+                    ("ok", json!(false)),
+                    ("reason", Reason::BackgroundRunning.value()),
+                    ("id", json!(id)),
+                    ("detail", Value::String(format!("Background command {id} is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\".{web}"))),
+                ])), None))
+            }
+            dt::COMMAND_STATUS => {
+                let stop = py::str_or_empty(&arg("stop")) == "true";
+                Ok((Some(self.command_status(h, &py::str_or_empty(&arg("id")), stop)), None))
+            }
+            "delete_file" => Ok((Some(self.delete_file(h, &arg("path"), turn)?), None)),
+            crate::notebook_edit::NAME => {
+                let path = arg("path");
+                let shown = py::str_of(&path);
+                if !shown.to_lowercase().ends_with(".ipynb") {
+                    return Ok((Some(Reason::NotANotebook.with_detail("notebook_edit changes .ipynb files; use apply_edit for other files.")), None));
+                }
+                if find(&shown).is_none() {
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
+                }
+                let current = py::text_of(&h.workspace.read_file(&path)?).unwrap_or_default();
+                let opt = |k: &str| if py::has(arguments, k) { Some(py::str_or_empty(&arg(k))) } else { None };
+                let id = earendel_sandbox::exec::uuid4_hex();
+                let changed = match crate::notebook_edit::edit(&current, &py::str_or_empty(&arg("cell")), &py::str_or_empty(&arg("mode")), opt("source").as_deref(), opt("cell_type").as_deref(), &id[..8]) {
+                    Ok(text) => text,
+                    Err((reason, detail)) => return Ok((Some(json!({"ok": false, "reason": reason, "detail": detail})), None)),
+                };
+                if dt::elided_marker(&changed) {
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::PlaceholderContent.value()), ("path", path)])), None));
+                }
+                let plan = Value::from_iter([("files", json!([{"path": path.clone(), "content": changed.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
+                if let Some(mut failure) = self.write_plan(h, &plan, true)? {
+                    if failure["reason"] == "file_too_large" {
+                        // Only the strict level's per-file size reaches here; the general words
+                        // (split the file, grow it with apply_edit) do not fit a notebook.
+                        let detail = format!(
+                            "With this change the notebook would pass the {} KiB one file may hold at the strict terminal level: keep the cell smaller, clear large outputs, or split the notebook in two.",
+                            self.cfg().ws.max_file_bytes / 1024
+                        );
+                        py::set(&mut failure, "detail", s(&detail));
+                    }
+                    return Ok((Some(failure), None));
+                }
+                let notebook: Value = serde_json::from_str(&changed).unwrap_or(Value::Null);
+                let mut out = Value::from_iter([("ok", json!(true)), ("path", path), ("sha256", s(&py::sha_text(&s(&changed))?))]);
+                if let Some(m) = crate::notebook_edit::summary(&notebook).as_object() {
+                    for (k, v) in m {
+                        out[k] = v.clone();
+                    }
+                }
+                Ok((Some(out), None))
+            }
+            dt::QUERY_TABLE => {
+                let path = py::str_or_empty(&arg("path"));
+                let listed = find(&path).is_some();
+                Ok((Some(self.query_table(h, &path, &py::str_or_empty(&arg("sql")), &py::str_or_empty(&arg("limit")), listed).await?), None))
+            }
+            dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
+            "run_check" | "run_command" if !(on == "current" || on == "previous") => {
+                Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::InvalidOn.value()), ("allowed", json!(["current", "previous"]))])), None))
+            }
+            "run_check" => {
+                let check = Value::from_iter([("profile", arg("profile")), ("path", if py::has(arguments, "path") { arg("path") } else { s("") })]);
+                // An imported project's recipe steps (build, test) run through the same tool.
+                let recipe_step = arg("profile").as_str() == Some(crate::developer_job::RECIPE_PROFILE)
+                    && h.workspace.read_recipe()?.is_some_and(|r| r["commands"].get(py::str_of(&check["path"])).is_some());
+                if !recipe_step && !arg("profile").as_str().is_some_and(|p| dt::TOOL_PROFILES.contains(&p)) {
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnsupportedProfile.value()), ("allowed", json!(dt::TOOL_PROFILES))])), None));
+                }
+                if on == "previous" {
+                    let profile = py::str_of(&arg("profile"));
+                    if !(profile.ends_with("_test") || profile.ends_with("_check")) {
+                        // A build on the old files would leave build/app older than the source.
+                        return Ok((Some(json!({"ok": false, "reason": Reason::PreviousOnlyForTestsAndCommands.as_str()})), None));
+                    }
+                    let shown = self
+                        .on_previous(h, turn, || self.run_one_check(h, &check, turn, "previous"), |row| self.check_feedback(h, &check, &row))
+                        .await?;
+                    return Ok((Some(shown), None));
+                }
+                self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
+                let row = self.run_one_check(h, &check, turn, "actor").await?;
+                let what = format!("{} {}", py::str_of(&check["profile"]), py::str_of(&check["path"])).trim().to_string();
+                self.note_ran(&what, &what, &row);
+                Ok((Some(self.check_feedback(h, &check, &row)?), None))
+            }
+            "run_command" => {
+                let stdin = if py::has(arguments, "stdin") { arg("stdin") } else { Value::Null };
+                let command = py::str_of(&arg("command"));
+                if on == "previous" {
+                    if dt::runs_app(&command) {
+                        return Ok((
+                            Some(Reason::PreviousOnlyForTestsAndCommands.with_detail("build/app is built from the current files; use run_check rust_test with on=previous to run tests on the old code.")),
+                            None,
+                        ));
+                    }
+                    let shown = self.on_previous(h, turn, || self.run_command_with(h, &command, turn, &stdin, false, false), Ok).await?;
+                    return Ok((Some(shown), None));
+                }
+                let shown = self.run_command(h, &command, turn, &stdin, own).await?;
+                if py::truthy(get(&shown, "moved_to_background")) {
+                    // Still running: what ran is told when it ends (command_status), not now.
+                    return Ok((Some(shown), None));
+                }
+                // The model's own comments are not what ran; a command of comments only is no fact.
+                let ran = dt::without_comments(&command);
+                if !ran.is_empty() {
+                    self.note_ran(&ran_key(&ran), &ran, &shown);
+                }
+                Ok((Some(shown), None))
+            }
+            "try_input_variants" => {
+                let how = if py::has(arguments, "how") { py::str_of(&arg("how")) } else { "file".into() };
+                Ok((Some(self.try_input_variants(h, &py::str_of(&arg("command")), &arg("input"), &how, turn).await?), None))
+            }
+            "check_web" => {
+                let steps = if py::has(arguments, "steps") { arg("steps") } else { json!([]) };
+                let path = if py::has(arguments, "path") { arg("path") } else { s("") };
+                let shown = self.check_web(h, &steps, &path).await?;
+                let page = if py::truthy(&path) { py::str_of(&path) } else { py::str_or_empty(get(&shown, "path")) };
+                self.note_ran(&format!("check_web {page}"), &format!("check_web {page}").trim().to_string(), &shown);
+                Ok((Some(shown), None))
+            }
+            "observe_app" => {
+                let opt = |k: &str| if py::has(arguments, k) { arg(k) } else { s("") };
+                Ok((Some(self.observe_app(h, &opt("seconds"), &opt("keys"), &opt("screen"), &opt("screen_after"), turn).await?), None))
+            }
+            "update_plan" => {
+                let (plan, note) = match checked_plan(&arg("steps")) {
+                    Ok(checked) => checked,
+                    Err(detail) => return Ok((Some(Reason::InvalidPlan.with_detail(detail)), None)),
+                };
+                // The exchange this turn adds holds the plan (add_exchange runs after the calls).
+                let revision = self.tl(|t| {
+                    t.plan = plan.clone();
+                    t.plan_exchange = t.exchanges.len();
+                    t.plan_revision += 1;
+                    t.plan_revision
+                });
+                self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("plan")), ("plan", plan.clone())]));
+                self.assistant_note(h, turn, get(arguments, "note"));
+                if let Some(sink) = h.live_sink {
+                    let _ = sink.call_sync(vec![s("plan"), json!({"revision": revision, "steps": plan})], Map::new());
+                }
+                let mut result = Value::from_iter([("ok", json!(true)), ("plan", plan)]);
+                if let Some(note) = note {
+                    result["note"] = s(note);
+                }
+                Ok((Some(result), None))
+            }
+            "read_skill" => {
+                let dir = self.cfg().scripts_dir.join("developer-skills");
+                let level = h.workspace.terminal();
+                let name = py::str_or_empty(&arg("name"));
+                let offered = level != "open" || !dt::FENCED_SKILLS.contains(&name.as_str());
+                match earendel_core::developer_skills::read(&dir, &arg("name")).ok().filter(|_| offered) {
+                    Some(content) => {
+                        let content = dt::skill_for(&name, &content, &level);
+                        // Which skills a job read, for its outcome per skill (M1.24, skill_usage).
+                        self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("skill_read")), ("name", arg("name"))]));
+                        Ok((Some(Value::from_iter([("ok", json!(true)), ("name", arg("name")), ("content", s(&content))])), None))
+                    }
+                    None => {
+                        let names: Vec<Value> = self.skills_at(&level).into_iter().map(|(n, _)| s(&n)).collect();
+                        Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownSkill.value()), ("skills", Value::Array(names))])), None))
+                    }
+                }
+            }
+            "install_package" => {
+                // The open terminal installs as the Mac does (founder decision 2026-11-30): the tool is
+                // not offered there, and a call to it is answered as any tool that is not.
+                if h.workspace.terminal() == "open" {
+                    return Ok((Some(Value::from_iter([("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))])), None));
+                }
+                let ecosystem = if py::has(arguments, "ecosystem") { arg("ecosystem") } else { s("") };
+                Ok((Some(h.workspace.install_package(&arg("name"), &ecosystem)?), None))
+            }
+            "delegate" => {
+                // Boxed: the subagent runs its tools through this method again.
+                let run: Fut<'_, JR<Value>> = Box::pin(crate::developer_subagent::delegate(self, h, arguments, turn));
+                Ok((Some(run.await?), None))
+            }
+            _ => {
+                // The person wrote while this turn was generating (a page written in one turn: the
+                // message came at second 25 of 67 and the delivery said «non l'ho applicato»): the
+                // model reads it and applies it before it delivers, twice at most and only while a
+                // turn is left; after that the delivery names what was not applied.
+                let pending = self.tl(|t| !t.corrections.is_empty());
+                if pending && turn < self.with_state(|st| st.tl.max_turns) && self.tl(|t| { t.finish_deferred += 1; t.finish_deferred }) <= 2 {
+                    let said = self.tl(|t| std::mem::take(&mut t.corrections)).join("» «");
+                    self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("finish_deferred")), ("chars", json!(said.chars().count()))]));
+                    return Ok((Some(Value::from_iter([
+                        ("ok", json!(false)),
+                        ("reason", Reason::PersonWrote.value()),
+                        ("detail", Value::String(format!("Not delivered yet. While you were working the person wrote in the chat: «{said}». These are the person's own words: apply them to the files now (where they differ from the request, they win), then call finish again."))),
+                    ])), None));
+                }
+                // The final checks need the sandbox: a command still running in the background stops.
+                self.stop_background();
+                let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
+                let summary = self.with_web_sources(&arg("summary"));
+                // What Arc did not run and why: a fact of the delivery, the latest finish's only.
+                // How the person uses it beyond the command (a service's routes, a library's call): the same.
+                let said = |key: &str| text::strip(&py::str_or_empty(&arg(key))).to_string();
+                let (not_run, how_to_use) = (said("not_run"), said("how_to_use"));
+                let note = (!not_run.is_empty()).then(|| trf!("Cosa Arc non ha eseguito: {}", text::head(&not_run, 300)));
+                let usage = (!how_to_use.is_empty()).then(|| trf!("Come si usa: {}", text::head(&how_to_use, 300)));
+                self.tl(|t| {
+                    for old in [std::mem::replace(&mut t.not_run_note, note.clone()), std::mem::replace(&mut t.how_to_use_note, usage.clone())].into_iter().flatten() {
+                        t.delivery_notes.retain(|n| *n != old);
+                    }
+                });
+                for note in [note, usage].into_iter().flatten() {
+                    self.delivery_note(note);
+                }
+                self.tl(|t| {
+                    t.memory_note = memory;
+                    t.finish_summary = summary.clone();
+                });
+                // The reserve kept for the limit pass exists so that a finish in flight can complete
+                // (audit 2026-11-29: a finish in the last minutes failed its own deadline check and the
+                // limit pass ran every check again, «stopped at the time limit»). The model's own
+                // finish runs to the real deadline; the reserve comes back if the work goes on.
+                let reserve = self.with_state(|st| std::mem::take(&mut st.reserve_s));
+                let outcome = self.finish(h, &summary, turn).await;
+                if !matches!(&outcome, Ok((_, Some(_)))) {
+                    self.with_state(|st| st.reserve_s = reserve);
+                }
+                outcome
+            }
+        }
+    }
+}

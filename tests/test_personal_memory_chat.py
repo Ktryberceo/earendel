@@ -114,7 +114,8 @@ class Wiring(unittest.TestCase):
         completion = (ROOT / 'host/crates/host/src/task_loop/completion.rs').read_text()
         self.assertIn('crate::personal_memory::keep_explicit(', completion)
         handle = (ROOT / 'host/crates/host/src/task_loop/handle.rs').read_text()
-        route = handle[handle.index('route == crate::personal_memory::ROUTE'):]
+        self.assertIn('route == crate::personal_memory::ROUTE || route.starts_with("/earendel/memory/") => self.memory().await', handle)
+        route = handle[handle.index('async fn memory(self)'):]
         route = route[:route.index('crate::personal_memory::answer(')]
         self.assertIn('crate::capabilities::refusal(&request)', route)  # the native app only, as Capacità
         self.assertIn('let Some(user) = caller(host, &auth_from(&headers)).await?', route)  # a login Open WebUI accepts

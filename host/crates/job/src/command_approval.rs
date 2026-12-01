@@ -4,6 +4,7 @@
 //! deadline; a no, an expired request, a cancelled job or a deadline reached is a no. Without an
 //! installed gate (bench runner, bridge, tests) every command runs as before.
 
+use crate::refusals::Reason;
 use std::sync::OnceLock;
 
 /// The host's answer to "may this command run?".
@@ -50,7 +51,7 @@ thread_local! {
 }
 
 /// What the model reads when the person said no (or did not answer in time).
-pub const DENIED: &str = "command_denied";
+pub const DENIED: &str = Reason::CommandDenied.as_str();
 pub const DENIED_DETAIL: &str = "La persona non ha approvato questo comando (o non ha risposto in tempo). Non riprovarlo uguale: trova un'altra strada che non cancelli né sovrascriva file, oppure spiega perché serve.";
 
 /// Waits for `gate`'s answer about `argv`: true when it may run. `left` is the seconds the asker

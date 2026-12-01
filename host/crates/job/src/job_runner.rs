@@ -12,7 +12,7 @@
 //!   `earendel-migrate` runner next to this binary);
 //! - `job_class(workspace, contract, model, notify=notify)` and `job.run()` → [`run`], with the
 //!   production defaults the Python class gets (`chat=chat_turn`, `reviewer=generate_review`, the
-//!   brief, acceptance and review v2 through `chat_turn`) as Rust callables on one configurable
+//!   brief and review v2 through `chat_turn`) as Rust callables on one configurable
 //!   Ollama endpoint ([`Endpoint`]). The Python code hard-codes port 11434 in those defaults; the
 //!   runner takes the endpoint from `OLLAMA_URL` (the same variable `resident_model` reads) so
 //!   tests can point it at a fake server.
@@ -24,6 +24,10 @@
 //! Not supported (bench tasks never need them): migration and read-only verification contracts
 //! (the plan engine's copied-data stage/promote path), chat-kind tasks (`run_chat_job`), and the
 //! person's attached files (`bench/run.py` passes none to developer jobs).
+
+use earendel_core::developer_contract::Field;
+mod traced;
+pub use traced::Traced;
 
 use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
 use crate::developer_jobs::JobsConfig;
@@ -110,7 +114,6 @@ pub struct Spec {
     /// `--review-model` (`bench/run.py REVIEW_MODEL`), else the app's choice.
     pub review_model: Option<String>,
     pub brief: bool,
-    pub acceptance: bool,
     pub shell: bool,
     /// `bench/run.py --delegate`: Arc may hand focused questions to subagents (off by default).
     pub delegate: bool,
@@ -150,7 +153,6 @@ impl Spec {
             endpoint: Endpoint::parse(&url)?,
             review_model: v["review_model"].as_str().filter(|m| !m.is_empty()).map(str::to_string),
             brief: flag("brief"),
-            acceptance: flag("acceptance"),
             shell: flag("shell"),
             delegate: v.get("delegate").map(py::truthy).unwrap_or(false),
             parallel: v["parallel"].as_u64().map(|n| n.clamp(1, 4) as usize).unwrap_or(1),
@@ -188,7 +190,7 @@ pub fn contract_for(task: &Value, request: &str) -> Option<Value> {
 }
 
 /// `developer_runtime.developer_job_class(contract)` with the app setting forced to the bench
-/// loop, then `bench/run.py job_class_for`'s `--no-brief/--no-acceptance/--no-shell`.
+/// loop, then the bench's brief and shell settings.
 #[derive(Debug, Clone)]
 pub struct JobClass {
     pub kind: Kind,
@@ -197,24 +199,22 @@ pub struct JobClass {
 }
 
 impl JobClass {
-    pub fn select(contract: &Value, loop_name: &str, review_model: Option<&str>, brief: bool, acceptance: bool, shell: bool) -> JobClass {
+    pub fn select(contract: &Value, loop_name: &str, review_model: Option<&str>, brief: bool, shell: bool) -> JobClass {
         let engine = if loop_name == "plan" { "plan" } else { "tools" };
-        if engine != "tools" || py::get(contract, "needs_migration") == &json!(true) || py::get(contract, "source_readonly") == &json!(true) {
+        if engine != "tools" || py::get(contract, Field::NeedsMigration.name()) == &json!(true) || py::get(contract, Field::SourceReadonly.name()) == &json!(true) {
             return JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" };
         }
-        Self::tools(review_model, brief, acceptance, shell)
+        Self::tools(review_model, brief, shell)
     }
 
     /// The tool loop's class (`select` past the plan engine's choice, and a project past its frame).
-    pub fn tools(review_model: Option<&str>, brief: bool, acceptance: bool, shell: bool) -> JobClass {
-        // with_review_v2(ToolLoopJob, model=review_model()); brief_first = True. No acceptance
-        // examples, contract or checker since the founder decision of 2026-11-25: facts, no verdict.
-        let mut attrs = ClassAttrs { brief_first: true, acceptance_first: false, contract_first: false, ..ClassAttrs::default() };
-        attrs.review_v2_model = review_model.map(s).unwrap_or(Value::Null);
-        attrs.review_v2_thinking = json!(true);
-        attrs.brief_first &= brief;
-        attrs.acceptance_first &= acceptance;
-        attrs.shell &= shell;
+    pub fn tools(review_model: Option<&str>, brief: bool, shell: bool) -> JobClass {
+        let attrs = ClassAttrs {
+            brief_first: brief,
+            shell,
+            review_v2_model: review_model.map(s).unwrap_or(Value::Null),
+            ..ClassAttrs::default()
+        };
         JobClass { kind: Kind { tool_loop: true, review_v2: true }, attrs, name: "ToolLoopJobReviewV2" }
     }
 
@@ -477,10 +477,6 @@ impl RustWs {
         self.ws.clone()
     }
 
-    /// `workspace.export_zip()` etc. need the config for a fresh workspace (acceptance oracle).
-    pub fn config(&self) -> &HostConfig {
-        &self.config
-    }
 }
 
 impl RustWs {
@@ -760,218 +756,6 @@ impl Workspace for RustWs {
     }
 }
 
-/// Parity tooling: every workspace call the job makes (the methods Python calls, not attribute
-/// reads), with its first argument and its result, as JSON lines (`trace` in the spec).
-pub struct Traced<'w> {
-    inner: Box<dyn Workspace + 'w>,
-    log: Arc<Mutex<std::fs::File>>,
-}
-
-/// Calls whose Python return value the job ignores (the Rust trait returns nothing).
-const NO_RESULT: [&str; 6] = ["write_file", "rollback_file", "write_output", "remove_output", "package_app", "write_memory"];
-
-impl<'w> Traced<'w> {
-    pub fn new(inner: Box<dyn Workspace + 'w>, log: Arc<Mutex<std::fs::File>>) -> Traced<'w> {
-        Traced { inner, log }
-    }
-
-    pub fn note(log: &Mutex<std::fs::File>, call: &str, key: Value, outcome: &JR<Value>) {
-        let mut entry = Map::new();
-        entry.insert("call".into(), s(call));
-        entry.insert("key".into(), key);
-        match outcome {
-            Ok(v) => entry.insert("result".into(), if NO_RESULT.contains(&call) { Value::Null } else { v.clone() }),
-            Err(e) => entry.insert("raised".into(), json!([e.type_name(), e.message()])),
-        };
-        let mut file = log.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = writeln!(file, "{}", Value::Object(entry));
-    }
-
-    fn rec<T: Clone + Into<Value>>(&self, call: &str, key: Value, outcome: JR<T>) -> JR<T> {
-        let shown = outcome.clone().map(Into::into);
-        Traced::note(&self.log, call, key, &shown);
-        outcome
-    }
-}
-
-fn unit(outcome: JR<()>) -> JR<Value> {
-    outcome.map(|()| Value::Null)
-}
-
-impl Workspace for Traced<'_> {
-    fn has(&self, name: &str) -> bool {
-        self.inner.has(name)
-    }
-    fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
-        self.inner.start_shell(line, timeout, stdin)
-    }
-    fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
-        self.inner.start_shell_idle(line, timeout, stdin, idle_s)
-    }
-    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
-        self.inner.prepare_background(line)
-    }
-    fn root(&self) -> JR<Option<String>> {
-        self.inner.root()
-    }
-    fn list_files(&self) -> JR<Value> {
-        self.rec("list_files", Value::Null, self.inner.list_files())
-    }
-    fn read_file(&self, path: &Value) -> JR<Value> {
-        self.rec("read_file", path.clone(), self.inner.read_file(path))
-    }
-    fn write_file(&self, path: &Value, text: &Value) -> JR<()> {
-        self.rec("write_file", path.clone(), unit(self.inner.write_file(path, text))).map(|_| ())
-    }
-    fn rollback_file(&self, path: &Value) -> JR<()> {
-        self.rec("rollback_file", path.clone(), unit(self.inner.rollback_file(path))).map(|_| ())
-    }
-    fn delete_file(&self, path: &Value) -> JR<Value> {
-        self.rec("delete_file", path.clone(), self.inner.delete_file(path))
-    }
-    fn read_output(&self, path: &Value, limit: usize) -> JR<Value> {
-        self.rec("read_output", path.clone(), self.inner.read_output(path, limit))
-    }
-    fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
-        self.inner.read_output_bytes(path, limit)
-    }
-    fn parts(&self, path: &Value) -> JR<()> {
-        self.inner.parts(path)
-    }
-    fn lock(&self) -> JR<()> {
-        self.inner.lock()
-    }
-    fn unlock(&self) -> JR<()> {
-        self.inner.unlock()
-    }
-    fn running(&self) -> JR<bool> {
-        self.inner.running()
-    }
-    fn prerequisites(&self) -> JR<Value> {
-        self.rec("prerequisites", Value::Null, self.inner.prerequisites())
-    }
-    fn commands(&self) -> JR<Value> {
-        self.rec("commands", Value::Null, self.inner.commands())
-    }
-    fn check_identity(&self, profile: &Value, path: &Value) -> JR<Value> {
-        self.rec("check_identity", profile.clone(), self.inner.check_identity(profile, path))
-    }
-    fn run<'a>(&'a self, profile: Value, path: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let key = profile.clone();
-            let outcome = self.inner.run(profile, path, cancel, timeout).await;
-            self.rec("run", key, outcome)
-        })
-    }
-    fn run_command<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let key = argv.clone();
-            let outcome = self.inner.run_command(argv, cancel, timeout, stdin).await;
-            self.rec("run_command", key, outcome)
-        })
-    }
-    fn run_command_in<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>, cwd: String) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let key = argv.clone();
-            let outcome = self.inner.run_command_in(argv, cancel, timeout, stdin, cwd).await;
-            self.rec("run_command", key, outcome)
-        })
-    }
-    fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let key = line.clone();
-            let outcome = self.inner.run_shell(line, cancel, timeout, stdin).await;
-            self.rec("run_shell", key, outcome)
-        })
-    }
-    fn terminal(&self) -> String {
-        self.inner.terminal()
-    }
-    fn run_shell_open<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let key = line.clone();
-            let outcome = self.inner.run_shell_open(line, cancel, timeout, stdin).await;
-            self.rec("run_shell_open", key, outcome)
-        })
-    }
-    fn list_other_files(&self) -> JR<Value> {
-        self.inner.list_other_files()
-    }
-    fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let key = seconds.clone();
-            let outcome = self.inner.observe_app(seconds, keys, cancel, screen, screen_after).await;
-            self.rec("observe_app", key, outcome)
-        })
-    }
-    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value, print: bool) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let key = path.clone();
-            let outcome = self.inner.check_web(path, steps, cancel, print).await;
-            self.rec("check_web", key, outcome)
-        })
-    }
-    fn remove_output(&self, path: &str) -> JR<()> {
-        self.rec("remove_output", s(path), unit(self.inner.remove_output(path))).map(|_| ())
-    }
-    fn write_output(&self, path: &str, data: &Value) -> JR<()> {
-        self.rec("write_output", s(path), unit(self.inner.write_output(path, data))).map(|_| ())
-    }
-    fn remove_stray_outputs(&self) -> JR<Value> {
-        self.rec("remove_stray_outputs", Value::Null, self.inner.remove_stray_outputs())
-    }
-    fn bring_libraries(&self) -> JR<Value> {
-        self.rec("bring_libraries", Value::Null, self.inner.bring_libraries())
-    }
-    fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
-        self.rec("install_package", name.clone(), self.inner.install_package(name, ecosystem))
-    }
-    fn package_app(&self) -> JR<()> {
-        self.rec("package_app", Value::Null, unit(self.inner.package_app())).map(|_| ())
-    }
-    fn export_zip(&self) -> JR<Value> {
-        self.rec("export_zip", Value::Null, self.inner.export_zip())
-    }
-    fn read_memory(&self) -> JR<Value> {
-        self.rec("read_memory", Value::Null, self.inner.read_memory())
-    }
-    fn write_memory(&self, text: &str) -> JR<()> {
-        self.rec("write_memory", s(text), unit(self.inner.write_memory(text))).map(|_| ())
-    }
-    fn read_recipe(&self) -> JR<Option<Value>> {
-        self.inner.read_recipe()
-    }
-    fn run_recipe<'a>(&'a self, step: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let key = step.clone();
-            let outcome = self.inner.run_recipe(step, cancel, timeout).await;
-            self.rec("run_recipe", key, outcome)
-        })
-    }
-    fn data_inspect(&self, data_id: &Value) -> JR<Value> {
-        self.inner.data_inspect(data_id)
-    }
-    fn discard_migration(&self, stage: &Value) -> JR<()> {
-        self.inner.discard_migration(stage)
-    }
-    fn promote_migration(&self, stage: &Value, cancel: Value) -> JR<Value> {
-        self.inner.promote_migration(stage, cancel)
-    }
-    fn recover_migration_promotion(&self, stage: &Value) -> JR<Value> {
-        self.inner.recover_migration_promotion(stage)
-    }
-    fn stage_migration<'a>(&'a self, data_id: Value, version: Value, path: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>> {
-        self.inner.stage_migration(data_id, version, path, cancel, timeout)
-    }
-    fn open_fresh<'a>(&'a self, root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
-        Box::pin(async move {
-            let fresh = self.inner.open_fresh(root).await;
-            Traced::note(&self.log, "__init__", s(&root.to_string_lossy()), &fresh.as_ref().map(|_| Value::Null).map_err(Clone::clone));
-            Ok(Box::new(Traced::new(fresh?, self.log.clone())) as Box<dyn Workspace + 'a>)
-        })
-    }
-}
-
 fn unsupported(what: &str) -> JobError {
     JobError::raise("RuntimeError", format!("earendel-job-runner does not support {what} (the plan engine's copied-data path)"))
 }
@@ -1062,9 +846,6 @@ impl<'a> Observers<'a> {
             briefer: None,
             progress_observer: self.progress_observer,
             live_sink: self.live_sink,
-            acceptance_generate: None,
-            contract_generate: None,
-            judge_generate: None,
             vision: None,
             review_v2_generate: None,
             overrides: HashMap::new(),
@@ -1119,7 +900,7 @@ impl earendel_core::ollama_stream::Sink for StreamSink<'_> {
 }
 
 /// `developer_tools.chat_turn` on the configured port: the job's `chat`, the brief's and the
-/// acceptance/review v2 `ollama_generate`'s `chat` default. The `port` the Python callers pass
+/// review v2 `ollama_generate`'s `chat` default. The `port` the Python callers pass
 /// (11434) is replaced by the endpoint's.
 pub struct ChatFn<'a> {
     pub port: u16,
@@ -1173,7 +954,7 @@ impl Callable for ChatFn<'_> {
             // The person's Stop ends the model turn in progress, not only the next one (motore-difetti,
             // 2026-11-25: job 16cba03b generated 53 s after the Stop before it saw the cancel).
             let cancelled = on_cancel(observers.map(|o| o.cancel));
-            let chat = observers.map(|o| o.job.st().tl.chat_id.clone());
+            let chat = observers.map(|o| o.job.with_state(|st| st.tl.chat_id.clone()));
             match crate::ollama::chat_turn_with_budget(&turn, &mut sink, cancelled, budget, chat.as_deref()).await {
                 Ok((reply, metrics)) => Ok(py::tuple(vec![reply, Value::Object(metrics)])),
                 Err(crate::ollama::Raised(raised)) => Err(raised_error(&raised)),
@@ -1305,12 +1086,13 @@ impl Outcome {
 
 /// `job.messages`: the complete transcript (None when empty, as `if transcript:`).
 fn transcript(job: &Job) -> Option<Value> {
-    let st = job.st();
-    let mut out = st.tl.opening.clone();
-    for exchange in &st.tl.exchanges {
-        out.extend(exchange.iter().map(|(full, _)| full.clone()));
-    }
-    (!out.is_empty()).then_some(Value::Array(out))
+    job.with_state(|st| {
+        let mut out = st.tl.opening.clone();
+        for exchange in &st.tl.exchanges {
+            out.extend(exchange.iter().map(|(full, _)| full.clone()));
+        }
+        (!out.is_empty()).then_some(Value::Array(out))
+    })
 }
 
 /// `run_job` without the evidence writes (the wrapper writes transcript and payload).
@@ -1325,14 +1107,14 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     let Some(mut contract) = contract_for(&spec.task, &spec.request) else {
         return Outcome::Harness("request_not_selected: developer_request() returned no contract".into());
     };
-    if py::truthy(py::get(&contract, "skill_error")) {
-        return Outcome::Harness(format!("request_rejected: {}", py::str_of(py::get(&contract, "skill_error"))));
+    if py::truthy(py::get(&contract, Field::SkillError.name())) {
+        return Outcome::Harness(format!("request_rejected: {}", py::str_of(py::get(&contract, Field::SkillError.name()))));
     }
     let review = match &spec.review_model {
         Some(model) => Some(model.clone()),
         None => review_model(&spec.endpoint),
     };
-    let mut class = JobClass::select(&contract, &spec.loop_name, review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+    let mut class = JobClass::select(&contract, &spec.loop_name, review.as_deref(), spec.brief, spec.shell);
     class.attrs.delegate = spec.delegate;
     let cancel_event = spec.stop.clone().unwrap_or_default();
     let config = HostConfig { python: spec.python.clone(), support_dir: Some(spec.scripts_dir.join("developer-support")) };
@@ -1369,7 +1151,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         return Outcome::Harness(format!("workspace admission failed: {}", py::str_of(py::get(&admission, "reason"))));
     }
     let tools = py::get(py::get(&admission, "prerequisites"), "tools");
-    let runtime = py::str_of(py::get(&contract, "runtime"));
+    let runtime = py::str_of(py::get(&contract, Field::Runtime.name()));
     let required = REQUIRED_TOOLS.iter().find(|(r, _)| *r == runtime).map(|(_, t)| *t).unwrap_or(&[]);
     let missing: Vec<&str> = required.iter().copied().filter(|name| !py::truthy(py::get(tools, name))).collect();
     if !missing.is_empty() {
@@ -1383,7 +1165,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         match crate::developer_jobs::plan_frame_fits(workspace, &cfg) {
             Ok(true) => {}
             Ok(false) => {
-                class = JobClass::tools(review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+                class = JobClass::tools(review.as_deref(), spec.brief, spec.shell);
                 class.attrs.delegate = spec.delegate;
             }
             Err(error) => return Outcome::Exception { kind: error.type_name(), message: error.message().to_string(), transcript: None },
@@ -1391,9 +1173,9 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     }
     let review_name = class.review_v2_model();
     let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract.clone(), s(&spec.model), Value::Null);
-    job.st().tl.parallel = spec.parallel;
+    job.with_state(|st| st.tl.parallel = spec.parallel);
     let _board = spec.board_log.clone().map(|path| BoardLog::start(job.board(), path));
-    job.st().tl.cfg = tools_cfg;
+    job.with_state(|st| st.tl.cfg = tools_cfg);
     out.send(&json!({"event": "log", "text": format!("job class {}, runtime {}, review model {}", class.name, runtime, review_name.clone().unwrap_or_else(|| spec.model.clone()))}));
 
     let cancel = RunnerCancel(cancel_event);
@@ -1414,9 +1196,6 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         briefer: None,
         progress_observer: Some(&progress),
         live_sink: None,
-        acceptance_generate: None,
-        contract_generate: None,
-        judge_generate: None,
         vision: None,
         review_v2_generate: None,
         overrides: HashMap::new(),
@@ -1596,6 +1375,29 @@ mod tests {
     }
 
     #[test]
+    fn public_bench_contracts_keep_their_serialized_bytes() {
+        let tasks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/tasks");
+        let mut count = 0;
+        for entry in std::fs::read_dir(tasks).unwrap() {
+            let folder = entry.unwrap().path();
+            if !folder.is_dir() {
+                continue;
+            }
+            let task: Value = serde_json::from_slice(&std::fs::read(folder.join("task.json")).unwrap()).unwrap();
+            if task["kind"] == "chat" {
+                continue;
+            }
+            let request = std::fs::read_to_string(folder.join("request.txt")).unwrap();
+            let wire = contract_for(&task, &request).unwrap_or_else(|| panic!("no developer contract for {}", folder.display()));
+            let bytes = serde_json::to_vec(&wire).unwrap();
+            let typed: earendel_core::developer_contract::Contract = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(serde_json::to_vec(&typed).unwrap(), bytes, "{}", folder.display());
+            count += 1;
+        }
+        assert!(count > 0);
+    }
+
+    #[test]
     fn contract_follows_the_route_of_task_json() {
         let task = json!({"language": "python"});
         let contract = contract_for(&task, "Scrivi un programma Python decoder.py che decodifica i frame.").expect("contract");
@@ -1603,18 +1405,33 @@ mod tests {
     }
 
     #[test]
+    fn legacy_acceptance_option_does_not_change_the_bench_job_class() {
+        let mut input = json!({"request":"run it","model":"fixture","project":".","python":"python3","scripts_dir":".",
+            "ollama_url":"http://127.0.0.1:11434","brief":false,"shell":true});
+        for legacy_value in [None, Some(true), Some(false)] {
+            if let Some(value) = legacy_value {
+                input["acceptance"] = json!(value);
+            }
+            let spec = Spec::from_json(&input).unwrap();
+            let class = JobClass::select(&json!({"runtime":"python"}), &spec.loop_name, None, spec.brief, spec.shell);
+            assert_eq!(class.name, "ToolLoopJobReviewV2");
+            assert!(class.kind.tool_loop && !class.attrs.brief_first && class.attrs.shell);
+        }
+    }
+
+    #[test]
     fn job_class_matches_developer_runtime() {
         let contract = json!({"runtime": "python"});
-        let class = JobClass::select(&contract, "tool", Some(HEAVY_MODEL), true, true, true);
+        let class = JobClass::select(&contract, "tool", Some(HEAVY_MODEL), true, true);
         assert_eq!(class.name, "ToolLoopJobReviewV2");
-        assert!(class.attrs.brief_first && !class.attrs.acceptance_first && !class.attrs.contract_first && class.attrs.shell);
+        assert!(class.attrs.brief_first && class.attrs.shell);
         assert_eq!(class.review_v2_model().as_deref(), Some(HEAVY_MODEL));
-        let off = JobClass::select(&contract, "tool", None, false, false, false);
-        assert!(!off.attrs.brief_first && !off.attrs.acceptance_first && !off.attrs.shell);
+        let off = JobClass::select(&contract, "tool", None, false, false);
+        assert!(!off.attrs.brief_first && !off.attrs.shell);
         assert_eq!(off.review_v2_model(), None);
-        assert_eq!(JobClass::select(&contract, "plan", None, true, true, true).name, "DeveloperJob");
+        assert_eq!(JobClass::select(&contract, "plan", None, true, true).name, "DeveloperJob");
         let migration = json!({"runtime": "python", "needs_migration": true});
-        assert_eq!(JobClass::select(&migration, "tool", None, true, true, true).name, "DeveloperJob");
+        assert_eq!(JobClass::select(&migration, "tool", None, true, true).name, "DeveloperJob");
     }
 
     #[test]

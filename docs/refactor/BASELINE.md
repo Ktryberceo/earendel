@@ -300,3 +300,72 @@ question, then a valid and an empty question after the quota. It checks that onl
 reach the simulated person, alongside the existing choice, free-text and delegated answers.
 
 Verified on `6c9994fea`: seven byte comparisons passed, and the isolated job library suite finished with 468 passed, zero failed and two already ignored.
+
+## Roadmap inventory — 2026-12-01 at 7e44de315
+
+| Stage | Verified evidence and work remaining |
+| --- | --- |
+| R0 | Main contains the removal; one sandbox helper still serves the ported integration tests (see above). |
+| R1 | 38 typed reasons before the connector family. Tool results, control signals in job history and errors originating in other components need separate treatment. Live comparison pending. |
+| R2 | Ten offered check profiles, three sandbox-internal profiles, plus job-level web, file, recipe and migration checks. Recipes can carry new names. |
+| R3 | At least 19 job/host source files read contract fields directly. Unknown keys and key order cross journals and HTTP. |
+| R4 | 263 lines contain self.st() in job/src. There are also job.st() calls, tests and external consumers in runtime_env.rs. |
+| R5 | The tool loop and the host runtime (top-level module and owned.rs) have respectively 751, 286 and 339 py::/pyv::/pyobj:: occurrences. Tagged values, floats and stringification require semantic tests. |
+| R6 | Six job files exceed 1,500 lines, including job_tests.rs. tool_loop.rs has 7,416 lines, host handle.rs 1,524, owned.rs 1,733. Split after concurrent edits to those regions settle. |
+| R7 | ToolLoop carries review_v2, yet finish builds facts then calls deliver directly. The plan engine can still call review(). Calls that read existing reports and checker facts cannot be deleted on the strength of the flag alone. Live journal comparison pending. |
+| R8 | The engine facade has 5,048 lines. The plan makes a split conditional on a change needing it. The model-slot qualification owns the live engine. |
+
+Estimate for the complete implementation and tests: 3–6 person-weeks, not a measured duration.
+R3 and R5 dominate uncertainty. The main chat owns the live comparisons, single build and final merge.
+
+### R7 journal baseline from the archived November 26 app trial
+
+Five archived jobs of `output/collaudo-02b1e52a/out/n*/.earendel/journal/*.jsonl`
+identify the engine as `ToolLoopJobReviewV2`. Counting the `role` on each row with
+`kind == "model"` gives 286 actor calls and zero reviewer calls. Counts by job are
+80 (n1-bash), 23 (n2-pandas), 70 (n3-express), 80 (n4-pyproj), and 33 (n5-rust).
+The final journal row records failure for n1 and delivery for n2–n5. The other
+requests in the series have no project journal at this location. This measures
+recorded calls on the earlier build. It cannot certify a new build or the Plan
+engine. The Plan engine still calls review when its checks reach that step.
+
+### R1 connector and helper checkpoint
+
+The baseline test in `878bf37d6` exercises both connector tools with a non-object
+argument, a denied write, and the ten-write budget. The same test passed after
+`fc200ff11`, together with the person-question golden, both refusal-table tests
+and the shipping tool-loop finish test. It uses an in-memory connector. Service
+errors are forwarded, including their original fields. There are 106 stable
+codes in the table (38 before this group), including fixed history stop reasons.
+The enumeration alone does not demonstrate the retry policy of each tool.
+
+At `6707acd51`, relative to `7e44de315`, the tool loop contains 29 calls to
+`py::set` (154 before), 149 literal `dict(vec![` constructors (234 before),
+and zero `s(&format!(` calls (36 before). These are source counts, not a latency
+measurement. The full workspace and the same-model live series still gate integration.
+
+### Local integration checkpoint after the connector work
+
+The integration branch is `ai/r1-tool-tables`. The app qualification branch
+`ai/delivery-final` at `d3b67b678` already contains the person-question commit
+and its seven byte comparisons (`7e44de315` is the common ancestor). On December 1
+the machine ran the app's model and multiple qualification builds simultaneously.
+The additional private, single-job release builds and full check were stopped
+when load average exceeded 600. Their incomplete runs provide no pass result.
+
+| Stage | Branch evidence | Still open |
+| --- | --- | --- |
+| R1 | Five focused tests after the connector change passed; the job library passed 468 with 2 ignored. Actual quota progression and the default read-only refusal have additional tests in `8e08523e3`. | Run the additional tests on the combined head; other tool families still need per-refusal byte and recovery checks. |
+| R2 | `522c8fc31`, `913c9b4c2`: fixed profiles, sandbox dispatch, runner evidence and opening instructions. Ten offered names retain their order across five schemas/fixtures. | Combined build and tests. Two host checks still compare profile names when composing delivery text. |
+| R3 | `53e225e17`, `cca862082`: immutable contract inputs and preserved wire object. Preliminary comparison matched 130 reconstructed contracts; the archives lack full original wire objects. | Final comparison after the field-construction change, bench fixtures and workspace suite. |
+| R4 | `467519bdb`, `a5effe460`: reproduced nested-state deadlock, 5.01 s. No remaining guard accessor in job/src. | Pass the regression and the job suite on the combined branch. |
+| R5 | Direct writes on known objects, flat JSON constructors, owned formatted strings, in-place scalar normalization. | Dynamic and tagged values in the tool loop and the two host runtime modules. |
+| R6 | Journal, runner, tool tests and job tests were split. Four of six job files originally above 1,500 lines are below the limit. | tool_loop.rs overlaps the live qualification. rea_job.rs contributes its own source hash to receipts. HTTP routing and admission are held for the coordinator. |
+| R7 | 286 archived actor calls, zero recorded reviewer calls; the shipping tool-loop fixture delivers facts without calling either reviewer. | Live before/after texts; the supported Plan path can invoke a reviewer. |
+| R8 | The roadmap makes this split conditional on a necessary engine change. | The engine is being qualified by the main chat; this branch leaves the facade in place. |
+
+A non-mutating merge simulation against that qualification revision flags developer_job.rs,
+static_delivery.rs, tool_loop.rs and job_tests.rs. The tests from the last file moved to
+feature files in `1e357dfdb`. Reconcile the live fixes and their assertions when the
+coordinator builds the combined candidate. Tests, the affected bench, live series and
+the final merge are still required. No result has been appended to bench/results.jsonl.

@@ -24,6 +24,7 @@
 //!   expired scope surfaces as [`RtErr::Expired`] until its own scope turns it into TimeoutError,
 //!   so an inner `except TimeoutError` never catches an outer deadline, as in Python.
 
+use earendel_core::developer_contract::Field;
 pub mod answer;
 pub mod jobs;
 pub mod learn;
@@ -49,6 +50,7 @@ use crate::chat_agent::support::monotonic;
 use earendel_core::developer_context::pyobj;
 use earendel_core::developer_intent as di;
 use earendel_job::jobs_py as jp;
+use earendel_sandbox::check_profile::CheckProfile;
 use pycompat::json::Dumps;
 use pycompat::pyre;
 use serde_json::{json, Map, Value};
@@ -603,45 +605,41 @@ pub fn project_request(body: &Value, routes: &di::Routes) -> Value {
 
 /// `is_rea(contract)`.
 pub fn is_rea(contract: &Value) -> bool {
-    py::is_dict(contract) && py::dget(contract, "skill_id").is_ok_and(|v| v == json!("rea.static.feature"))
+    py::is_dict(contract) && py::dget(contract, Field::SkillId.name()).is_ok_and(|v| v == json!("rea.static.feature"))
 }
 
 /// `support_receipt(value)`: persist host tool identities only, never model instructions or
 /// caller roots.
 pub fn support_receipt(value: &Value) -> Value {
-    if !py::is_dict(value)
-        || py::dget(value, "path").map(|p| p != json!("earendel_macos.rs")).unwrap_or(true)
-        || ["source_sha256", "workspace_sha256"].iter().any(|k| !py::hex64(&py::dget(value, k).unwrap_or(Value::Null)))
-    {
+    let Some(dict) = py::DictRef::from_value(value) else { return Value::Null };
+    let field = |key| dict.get(key).unwrap_or(&Value::Null);
+    let path = field("path");
+    let source = field("source_sha256");
+    let workspace = field("workspace_sha256");
+    if path != "earendel_macos.rs" || !py::hex64(source) || !py::hex64(workspace) {
         return Value::Null;
     }
-    let mut out = Map::new();
-    for key in ["path", "source_sha256", "workspace_sha256"] {
-        out.insert(key.into(), py::dget(value, key).unwrap_or(Value::Null));
-    }
-    Value::Object(out)
+    json!({"path": path, "source_sha256": source, "workspace_sha256": workspace})
 }
 
 /// `review_receipt(job)` over `getattr(job, 'review_report', None)`: current job evidence only;
 /// never inherited from a caller/ancestor receipt.
 pub fn review_receipt_of(value: &Value) -> Value {
     const HASHES: [&str; 4] = ["review_fingerprint", "source_fingerprint", "request_sha256", "summary_sha256"];
-    let g = |k: &str| py::dget(value, k).unwrap_or(Value::Null);
-    let model = g("model");
-    if !py::is_dict(value)
-        || g("state") != json!("model_review_completed")
-        || !g("finish").is_boolean()
-        || HASHES.iter().any(|k| !py::hex64(&g(k)))
-        || g("acceptance_verified") != json!(false)
-        || g("execution_observed") != json!(false)
-        || !model.is_string()
-        || model.as_str().is_some_and(|m| m.chars().count() > 128)
+    let Some(dict) = py::DictRef::from_value(value) else { return Value::Null };
+    let field = |key| dict.get(key).unwrap_or(&Value::Null);
+    if field("state") != "model_review_completed"
+        || !field("finish").is_boolean()
+        || HASHES.iter().any(|key| !py::hex64(field(key)))
+        || field("acceptance_verified").as_bool() != Some(false)
+        || field("execution_observed").as_bool() != Some(false)
+        || field("model").as_str().is_none_or(|model| model.chars().count() > 128)
     {
         return Value::Null;
     }
     let mut out = Map::new();
     for key in ["state", "finish", "model"].into_iter().chain(HASHES).chain(["acceptance_verified", "execution_observed"]) {
-        out.insert(key.into(), g(key));
+        out.insert(key.into(), field(key).clone());
     }
     Value::Object(out)
 }
@@ -880,10 +878,10 @@ pub fn checked_file_directions(rows: &[Value], files: &Value, project_folder: bo
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let ticks = "`".repeat(1 + name.split(|c| c != '`').map(str::len).max().unwrap_or(0));
     let name = format!("{ticks} {name} {ticks}");
-    let open = match (check["profile"].as_str()?, ext.as_str()) {
-        ("check_web", "html" | "htm") => trf!("Apri il file {} nel browser.", name),
-        ("check_static_file", "csv") => trf!("Apri il file {} con un foglio di calcolo.", name),
-        ("check_static_file", "json" | "txt" | "md" | "markdown") => trf!("Apri il file {} con un editor di testo.", name),
+    let open = match (CheckProfile::from_name(check["profile"].as_str()?)?, ext.as_str()) {
+        (CheckProfile::CheckWeb, "html" | "htm") => trf!("Apri il file {} nel browser.", name),
+        (CheckProfile::CheckStaticFile, "csv") => trf!("Apri il file {} con un foglio di calcolo.", name),
+        (CheckProfile::CheckStaticFile, "json" | "txt" | "md" | "markdown") => trf!("Apri il file {} con un editor di testo.", name),
         _ => return None,
     };
     Some(if project_folder { open } else { trf!("Usa Scarica ed estrai il progetto. {}", open) })
@@ -1391,7 +1389,7 @@ pub fn person_command(command: &str, root: &std::path::Path) -> (String, Vec<&'s
 /// the project folder): then the person runs the program with `cargo run`. A fenced level's cargo
 /// build uses the job's own copy and crates, so its delivery keeps `./build/app`.
 pub fn cargo_run(rows: &[Value]) -> bool {
-    rows.iter().any(|row| row["phase"] == "check" && row["profile"] == "cargo_build" && row["ok"] == json!(true) && row["backend"] == "open")
+    rows.iter().any(|row| row["phase"] == "check" && row["profile"] == CheckProfile::CargoBuild.as_str() && row["ok"] == json!(true) && row["backend"] == "open")
 }
 
 /// The run the delivery quotes ([`earendel_job::developer_tools::example_from_where`], else
@@ -1627,10 +1625,10 @@ fn window_bundle(root: &std::path::Path) -> Option<String> {
 /// folder included (founder, 2026-11-30: «a me interessa sempre il risultato in chat»). No remark that
 /// does not apply to this kind of project, no internal terms.
 pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<(String, Vec<String>)> {
-    let runtime = py::dget(contract, "runtime")?;
-    let packaged_window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
-    let open = contract["open_terminal"] == true;
-    let window = packaged_window || (open && contract["window_app"] == true);
+    let runtime = py::dget(contract, Field::Runtime.name())?;
+    let packaged_window = py::truthy(&py::dget(contract, Field::NeedsLaunch.name())?) && runtime.as_str() == Some("rust");
+    let open = contract[Field::OpenTerminal.name()] == true;
+    let window = packaged_window || (open && contract[Field::WindowApp.name()] == true);
     // A web page at the project's top (prova guidata 2026-11-27, «pong»: an index.html and a
     // small server.py read as a Python command-line program): the page opens by itself beside the
     // chat (ChatBrowser.swift), so the delivery says that, and no Terminal command.
@@ -1638,7 +1636,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     let has_page = root.as_ref().and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|entries| {
         entries.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.to_ascii_lowercase().ends_with(".html")) && e.path().is_file())
     });
-    if !window && (has_page || py::dget(contract, "role")?.as_str() == Some("frontend")) {
+    if !window && (has_page || py::dget(contract, Field::Role.name())?.as_str() == Some("frontend")) {
         return Ok((tr("È una pagina web: si apre da sola nel browser accanto alla chat; il globo in alto la riapre, e la trovi anche in Artifacts.").to_string(), Vec::new()));
     }
     let swift_sources = open && window && root.as_ref().and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|entries|
@@ -1646,7 +1644,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     let kind = if window {
         tr("un’app con finestra")
     } else {
-        match py::dget(contract, "role")?.as_str() {
+        match py::dget(contract, Field::Role.name())?.as_str() {
             // A project the job started and kept running as a service is one, whatever the request said.
             Some("backend") => tr("un servizio"),
             _ if example.get("service") == Some(&json!(true)) => tr("un servizio"),
@@ -1695,7 +1693,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     }
     // A Cargo package the open level built with cargo (`cargo_run`, from the job's checks): the person
     // runs it with `cargo run`, as anyone does a Rust project; build/app is the same program.
-    let cargo = runtime.as_str() == Some("rust") && contract.get("cargo_run") == Some(&json!(true));
+    let cargo = runtime.as_str() == Some("rust") && contract.get(Field::CargoRun.name()) == Some(&json!(true));
     let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
     let (recorded, printed) = (field("command")?, field("output")?);
     let (mut command, mut output) = (None, None);
@@ -1724,7 +1722,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
     }
     // A service starts with the project's own start script (package.json), unless the job started it
     // with another run, the one that answered at the address (live 2026-11-30, J7).
-    let role = py::dget(contract, "role")?;
+    let role = py::dget(contract, Field::Role.name())?;
     let service = example.get("service") == Some(&json!(true));
     let starts = service || role.as_str() == Some("backend");
     let address = example.get("address").and_then(Value::as_str).filter(|_| service);
@@ -2210,17 +2208,13 @@ impl<'e> Rt<'e> {
                 if py::truthy(&path) {
                     let text = py::str_of(&path);
                     let mut value = py::loads_file(&py::read_bytes(&text)?)?;
-                    match value.as_object_mut() {
-                        Some(map) if pyobj::kind(&Value::Object(map.clone())).is_none() => {
-                            map.insert("cleanup_unconfirmed".into(), json!(false));
-                        }
-                        _ => {
-                            return Err(RtErr::raise(
-                                "TypeError",
-                                format!("'{}' object does not support item assignment", py::type_name(&value)),
-                            ))
-                        }
+                    if jp::plain_dict(&value).is_none() {
+                        return Err(RtErr::raise(
+                            "TypeError",
+                            format!("'{}' object does not support item assignment", py::type_name(&value)),
+                        ));
                     }
+                    value["cleanup_unconfirmed"] = Value::Bool(false);
                     self.private_write(&py::path_value(&text), &value)?;
                 }
                 let lp = self.get(turn, "rea_loop")?;
@@ -2322,13 +2316,13 @@ impl<'e> Rt<'e> {
         }
         let contract = self.get(turn, "developer_contract")?;
         let contract = if py::truthy(&contract) { contract } else { json!({}) };
-        if !(py::truthy(&self.get(&contract, "export_desktop")?)
-            && py::truthy(&self.get(&contract, "needs_launch")?)
-            && self.get(&contract, "runtime")? == json!("rust"))
+        if !(py::truthy(&self.get(&contract, Field::ExportDesktop.name())?)
+            && py::truthy(&self.get(&contract, Field::NeedsLaunch.name())?)
+            && self.get(&contract, Field::Runtime.name())? == json!("rust"))
         {
             return Ok(Value::Null);
         }
-        let slug = self.get(&contract, "project_slug")?;
+        let slug = self.get(&contract, Field::ProjectSlug.name())?;
         let name = if py::slug_ok(&slug) { slug } else { s("Progetto") };
         let desktop = if py::truthy(desktop) { desktop.clone() } else { py::path_value(&py::join(&self.env.home()?, "Desktop")) };
         // The verified ZIP remains the deliverable; never claim a Desktop copy.
@@ -2367,7 +2361,7 @@ impl<'e> Rt<'e> {
         } else {
             json!({})
         };
-        if py::truthy(&progress) {
+        if progress.as_object().is_some_and(|fields| !fields.is_empty()) {
             value.insert("progress".into(), progress);
         }
         let mut support = self.support_receipt(&self.attr_or_none(&job, "support")?)?;
@@ -2728,7 +2722,7 @@ impl<'e> Rt<'e> {
         // «Review or undo» stays in sight for a change to a project that was there before: in the app the
         // closed line's contents are only read by the panel, where a link is text (founder, 2026-11-30).
         let contract = self.get(turn, "developer_contract")?;
-        let change = py::is_dict(&contract) && py::dget(&contract, "continues")? == json!(true);
+        let change = py::is_dict(&contract) && py::dget(&contract, Field::Continues.name())? == json!(true);
         let (diffs, undo) = if change { (diffs, undo) } else { ([diffs, undo].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n"), String::new()) };
         Ok(answer::message(result, facts, details, &title, &blocks, &diffs, &undo))
     }
@@ -3101,8 +3095,8 @@ impl<'e> Rt<'e> {
     pub fn job_choice(&self, contract: &Value) -> R<JobChoice> {
         let engine = self.env.engine()?;
         if engine != json!("tools")
-            || self.get(contract, "needs_migration")? == json!(true)
-            || self.get(contract, "source_readonly")? == json!(true)
+            || self.get(contract, Field::NeedsMigration.name())? == json!(true)
+            || self.get(contract, Field::SourceReadonly.name())? == json!(true)
         {
             return Ok(JobChoice::Plan);
         }
@@ -3179,10 +3173,9 @@ impl<'e> Rt<'e> {
 
     /// `chat_commands.fetch_input(loop, turn, item)`.
     fn fetch_input(&self, lp: &Value, turn: &Value, item: &Value) -> R<Vec<u8>> {
-        if py::dhas(item, "data") {
-            let data = py::ditem(item, "data")?;
+        if let Some(data) = jp::plain_dict(item).and_then(|fields| fields.get("data")) {
             let Some(data) = data.as_str() else {
-                return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'partition'", py::type_name(&data))));
+                return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'partition'", py::type_name(data))));
             };
             let (header, encoded) = data.split_once(',').unwrap_or((data, ""));
             if !header.contains(";base64") {
@@ -3216,12 +3209,11 @@ fn bytes_strip(b: &[u8]) -> &[u8] {
 /// renamed over the target (never through a link).
 pub fn private_write(path: &Value, value: &Value) -> R<()> {
     let raw = py::dumps(value, &Dumps::default().ascii(false).indent(2))?;
-    let raw = py::encode(&json!(raw))?;
     let path = py::path_of(path, "is_symlink")?;
-    if py::is_symlink(&path) {
+    if std::path::Path::new(&path).is_symlink() {
         return Err(RtErr::value("unsafe_job_record"));
     }
-    py::write_private(&path, &raw, &uuid4_hex())
+    py::write_private(&path, raw.as_bytes(), &uuid4_hex())
 }
 
 /// `ancestor_project` with the route memo and the `support_receipt` the module uses.

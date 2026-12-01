@@ -18,6 +18,7 @@
 //! Paths are bytes, as Python's `os.fsencode` sees them; a Python `str` with surrogate escapes
 //! maps to and from them ([`fs`]).
 
+use earendel_core::developer_contract::Field;
 use crate::jobs_host::{JobError, JR};
 use crate::jobs_py as py;
 use earendel_core::developer_context::pyobj;
@@ -474,14 +475,14 @@ impl ExternalAgentJob {
             );
         }
         let contract = h.contract()?;
-        let runtime = py::get(&contract, "runtime");
-        if !py::has(&contract, "runtime") {
+        let runtime = py::get(&contract, Field::Runtime.name());
+        if !py::has(&contract, Field::Runtime.name()) {
             return Err(JobError::raise("KeyError", "'runtime'"));
         }
-        if !py::has(&contract, "request") {
+        if !py::has(&contract, Field::Request.name()) {
             return Err(JobError::raise("KeyError", "'request'"));
         }
-        let request = str_of(py::get(&contract, "request"));
+        let request = str_of(py::get(&contract, Field::Request.name()));
         let open = h.terminal() == "open";
         let rules = match (runtime.as_str(), open) {
             (Some("rust"), true) if note.is_empty() && !crate::developer_job::rust_single_file(&request) =>

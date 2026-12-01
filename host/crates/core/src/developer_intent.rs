@@ -4,6 +4,7 @@
 //!
 //! The route memo (`_ROUTES` in Python) is explicit state: [`Routes`].
 
+use crate::developer_contract::{Contract, Field};
 use earendel_i18n::{tr, trf};
 use crate::py::{self, get, list, truthy};
 use pycompat::pyre;
@@ -860,6 +861,10 @@ pub fn static_file_format(request: &str) -> Option<&'static str> {
 
 /// `_contract`: the developer contract a request selects by keywords.
 pub fn contract(request: &str) -> Value {
+    typed_contract(request).into_value()
+}
+
+pub fn typed_contract(request: &str) -> Contract {
     let intent = selection_str(request);
     // A picture or a file only a program makes «for my website» is that file, not a site (live test 2026-11-30, item 27).
     let front = !asks_for_program_made_file(request) && pyre!(r"\b(?:frontend|front[ -]end|sito|website|interfaccia)\b", I).is_search(&intent);
@@ -890,26 +895,26 @@ pub fn contract(request: &str) -> Value {
         || graphical
         || (runtime == Some("rust") && pyre!(r"\b(?:giocabile|playable)\b", I).is_search(&intent));
     let mut result = Map::new();
-    result.insert("skill_id".into(), py::s(DEVELOPER_ID));
-    result.insert("skill_version".into(), py::s(DEVELOPER_VERSION));
-    result.insert("request".into(), py::s(request));
-    result.insert("request_sha256".into(), py::s(&sha256_hex(request.as_bytes())));
-    result.insert("role".into(), py::s(role));
-    result.insert("runtime".into(), runtime.map(py::s).unwrap_or(Value::Null));
-    result.insert("project_slug".into(), Value::Null);
+    Field::SkillId.insert(&mut result, py::s(DEVELOPER_ID));
+    Field::SkillVersion.insert(&mut result, py::s(DEVELOPER_VERSION));
+    Field::Request.insert(&mut result, py::s(request));
+    Field::RequestSha256.insert(&mut result, py::s(&sha256_hex(request.as_bytes())));
+    Field::Role.insert(&mut result, py::s(role));
+    Field::Runtime.insert(&mut result, runtime.map(py::s).unwrap_or(Value::Null));
+    Field::ProjectSlug.insert(&mut result, Value::Null);
     if let Some(format) = format {
-        result.insert("static_format".into(), py::s(format));
+        Field::StaticFormat.insert(&mut result, py::s(format));
     }
-    result.insert("needs_build".into(), Value::Bool(!web_page && needs_build));
-    result.insert("needs_launch".into(), Value::Bool(!web_page && (launch().is_search(&intent) || graphical)));
-    result.insert("export_desktop".into(), Value::Bool(desktop().is_search(&intent)));
+    Field::NeedsBuild.insert(&mut result, Value::Bool(!web_page && needs_build));
+    Field::NeedsLaunch.insert(&mut result, Value::Bool(!web_page && (launch().is_search(&intent) || graphical)));
+    Field::ExportDesktop.insert(&mut result, Value::Bool(desktop().is_search(&intent)));
     let request_value = py::s(request);
-    result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
-    result.insert("source_readonly".into(), Value::Bool(source_verification_requested(&request_value)));
+    Field::NeedsMigration.insert(&mut result, Value::Bool(migration_requested(&request_value)));
+    Field::SourceReadonly.insert(&mut result, Value::Bool(source_verification_requested(&request_value)));
     let continues = last_follow(request).is_some();
-    result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(|r| run_only_in(r, continues) || inspection_requested(r))));
-    result.insert("limit_s".into(), json!(DEVELOPER_LIMIT_S));
-    result.insert("prerequisites".into(), prerequisites(runtime));
+    Field::RunOnly.insert(&mut result, Value::Bool(last_request(request).is_some_and(|r| run_only_in(r, continues) || inspection_requested(r))));
+    Field::LimitS.insert(&mut result, json!(DEVELOPER_LIMIT_S));
+    Field::Prerequisites.insert(&mut result, prerequisites(runtime));
     let names: Vec<String> = pyre!(r#"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)"#, I)
         .findall(request)
         .iter()
@@ -925,7 +930,7 @@ pub fn contract(request: &str) -> Value {
     if !names.is_empty() {
         let first = &names[0];
         if names.iter().all(|n| n == first) && slug().is_fullmatch(first) {
-            result.insert("project_slug".into(), py::s(first));
+            Field::ProjectSlug.insert(&mut result, py::s(first));
         } else {
             set_invalid(&mut result);
         }
@@ -939,13 +944,13 @@ pub fn contract(request: &str) -> Value {
     }
     // A read-only job answers the person's last message; the earlier change requests stay in the
     // chat (live final27t, 2026-11-03: «aggiungi --decimali…» was part of a question's request).
-    if result.get("run_only") == Some(&Value::Bool(true)) {
+    if result.get(Field::RunOnly.name()) == Some(&Value::Bool(true)) {
         if let Some(last) = last_request(request).filter(|last| *last != request) {
-            result.insert("request".into(), py::s(last));
-            result.insert("request_sha256".into(), py::s(&sha256_hex(last.as_bytes())));
+            Field::Request.insert(&mut result, py::s(last));
+            Field::RequestSha256.insert(&mut result, py::s(&sha256_hex(last.as_bytes())));
         }
     }
-    Value::Object(result)
+    Value::Object(result).into()
 }
 
 /// The route memo: routes decided by chat_agent for message texts seen by this process, so a

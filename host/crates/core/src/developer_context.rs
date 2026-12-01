@@ -38,6 +38,18 @@ pub mod pyobj {
 
     pub const PY: &str = "\u{0}py";
     pub const RAISE: &str = "\u{0}raise";
+    /// `bool(v)`.
+    pub fn truthy(v: &Value) -> bool {
+        match kind(v) {
+            None => crate::py::truthy(v),
+            Some("str") => v["units"].as_array().is_some_and(|a| !a.is_empty()),
+            Some("bytes") | Some("bytearray") => v["hex"].as_str().is_some_and(|h| !h.is_empty()),
+            Some("tuple") | Some("dict") => v["items"].as_array().is_some_and(|a| !a.is_empty()),
+            Some("float") => true, // nan and inf are truthy
+            Some(_) => true,
+        }
+    }
+
     /// Nesting accepted by [`loads`]; one more level raises RecursionError, as CPython 3.12's C
     /// scanner does (10,000-level C recursion budget; 9,997 levels decode from a top-level call).
     /// 3.12's limit moves down by the C frames its caller already holds and its error path

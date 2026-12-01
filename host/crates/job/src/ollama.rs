@@ -8,6 +8,7 @@
 //! is the exception the Python code raises, with the same `metrics` attached where Python
 //! attaches them ([`Raised`]).
 
+use earendel_sandbox::check_profile::CheckProfile;
 use earendel_core::developer_context::pyobj;
 use earendel_core::ollama_stream::{
     self as stream, code, dict_get, BodyReader, ChatStream, Fail, HookRaise, PlanStream, Sink, READER_LIMIT,
@@ -600,8 +601,8 @@ fn migration_allowed(schema: &Value) -> Result<bool, Stop> {
             node = dict_get(node, key).ok_or_else(|| Stop::Py { kind: "KeyError", args: vec![json!(key)] })?;
         }
         let found = match node {
-            Value::Array(items) => items.iter().any(|i| i.as_str() == Some("sqlite_migrate")),
-            Value::String(s) => s.contains("sqlite_migrate"),
+            Value::Array(items) => items.iter().any(|i| i.as_str() == Some(CheckProfile::SqliteMigrate.as_str())),
+            Value::String(s) => s.contains(CheckProfile::SqliteMigrate.as_str()),
             _ => return Err(Stop::Py { kind: "TypeError", args: vec![json!("argument of type is not iterable")] }),
         };
         if found {

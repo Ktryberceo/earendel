@@ -14,6 +14,7 @@
 //! The host's part ([`Env::learning_after_job`], [`Env::learning_drain`], [`Env::learning_yield`])
 //! is Python's own module in the bridge and [`native`] in the Rust host.
 
+use earendel_core::developer_contract::Field;
 use super::{py, Rt, R};
 use serde_json::{json, Map, Value};
 
@@ -32,8 +33,8 @@ impl Rt<'_> {
         let contract = if py::truthy(&contract) { contract } else { json!({}) };
         let reviewer = self.attr_or_none(job, "review_v2_model")?;
         let model = if py::truthy(&reviewer) { reviewer } else { self.get(body, "model")? };
-        let request = self.get_or(&contract, "request", json!(""))?;
-        let runtime = self.get_or(&contract, "runtime", json!(""))?;
+        let request = self.get_or(&contract, Field::Request.name(), json!(""))?;
+        let runtime = self.get_or(&contract, Field::Runtime.name(), json!(""))?;
         let brief = self.attr_or_none(job, "brief")?;
         let result = if py::is_ref(result) { self.sync(result, Some("copy"), vec![])? } else { result.clone() };
         // The person's outcome reaches the job by its journal's id (lessons.rs), not the record's name.

@@ -7,6 +7,7 @@
 //! a tool that changes data only after the person's yes on the app's card for exactly that call,
 //! every time: the job waits for it within its deadline, and a no or no answer is a result.
 
+use crate::refusals::Reason;
 use serde_json::{json, Value};
 
 pub const NAME: &str = "connector_read";
@@ -35,7 +36,7 @@ pub trait Connectors: Send + Sync {
     /// One write attempt for `chat`: done (`ok`), refused, or `{"ok": false, "reason":
     /// "confirmation_needed", "pending": id}` while the card waits for the person.
     fn write(&self, _connector: &str, _tool: &str, _arguments: &Value, _chat: &str) -> Value {
-        json!({"ok": false, "reason": "write_not_allowed"})
+        Reason::WriteNotAllowed.without_detail()
     }
     /// The person's answer on card `pending`: None waiting, Some(yes), Some(false) for a no or a
     /// card that expired.
@@ -117,12 +118,16 @@ pub fn extend(tools: &mut Value, connectors: Option<&dyn Connectors>) {
 
 /// The `arguments` string as an object: empty means `{}`; anything but a JSON object is refused.
 pub fn parse_arguments(text: &str) -> Result<Value, &'static str> {
+    validated_arguments(text).map_err(Reason::as_str)
+}
+
+pub(crate) fn validated_arguments(text: &str) -> Result<Value, Reason> {
     if text.trim().is_empty() {
         return Ok(json!({}));
     }
     match serde_json::from_str::<Value>(text) {
         Ok(value) if value.is_object() => Ok(value),
-        _ => Err("arguments_not_an_object"),
+        _ => Err(Reason::ArgumentsNotAnObject),
     }
 }
 
@@ -174,6 +179,12 @@ mod tests {
         fn read(&self, _connector: &str, _tool: &str, _arguments: &Value) -> Value {
             json!({"ok": true})
         }
+    }
+
+    #[test]
+    fn a_read_only_connector_returns_the_original_write_refusal() {
+        let reply = Fake(Vec::new()).write("linear", "create_issue", &json!({}), "chat");
+        assert_eq!(reply.to_string(), r#"{"ok":false,"reason":"write_not_allowed"}"#);
     }
 
     #[test]

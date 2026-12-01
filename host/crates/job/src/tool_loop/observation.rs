@@ -1,0 +1,235 @@
+use super::*;
+use super::commands::WorkspaceReply;
+
+impl Job {
+    /// A job with a page to open: the request is a frontend, the acceptance contract expects a page,
+    /// or the project had an HTML page of its own when the job started (revisione 2026-11-29: a Python
+    /// tool that writes report.html beside it could not look at it). Decided from the job's start
+    /// (`start_files`), never from the files of the moment: the tool table sits at the head of the
+    /// prompt, and a tool that joined it partway through would make the engine read the whole
+    /// conversation again (review of 5b919a98: 100K tokens are about 5 minutes on Heavy). A page
+    /// written during the job is offered from the next request on.
+    pub fn web_job(&self, h: &Host<'_>) -> bool {
+        h.workspace.has("check_web")
+            && (self.inputs.static_format() == Some("html")
+                || self.inputs.field(Field::Role).as_str() == Some("frontend")
+                || self.with_state(|st| st.tl.start_files.iter().any(|p| {
+                    let p = p.to_ascii_lowercase();
+                    p.ends_with(".html") || p.ends_with(".htm")
+                })))
+    }
+
+    /// The names of the tools offered this turn, for a refusal that lists what can be called.
+    pub fn offered_tool_names(&self, h: &Host<'_>) -> Value {
+        Value::Array(offered_tools(self, h).as_array().into_iter().flatten().map(|tool| tool["function"]["name"].clone()).collect())
+    }
+
+    /// `check_web`: the host serves the project's page and drives it in its browser; Arc reads what
+    /// a person would have seen (text, controls, console errors, missing files).
+    pub async fn check_web(&self, h: &Host<'_>, steps: &Value, path: &Value) -> JR<Value> {
+        if !self.web_job(h) {
+            return Ok(Reason::NotAWebPage.with_detail("check_web is offered when the request is a page or the project had an HTML page when the job started, and this job had neither: run the program with run_command or its checks with run_check. A page written in this job can be opened with check_web from the next request on."));
+        }
+        // A model may send the list as JSON text.
+        let steps = match steps.as_str() {
+            Some(t) => serde_json::from_str::<Value>(t).unwrap_or(Value::Null),
+            None => steps.clone(),
+        };
+        let path = if path.as_str() == Some("") {
+            let request = self.inputs.field(Field::Request);
+            let Some(path) = crate::static_delivery::entry("html", &crate::developer_checker::source_paths(h.workspace), request.as_str().unwrap_or("")) else {
+                return Ok(json!({"ok":false,"reason":Reason::AmbiguousStaticFile.as_str()}));
+            };
+            s(&path)
+        } else {
+            s(&py::str_of(path))
+        };
+        let started = monotonic();
+        let print = crate::static_delivery::print_requested(self.inputs.request().unwrap_or(""));
+        let mut result = h.workspace.check_web(path.clone(), steps, h.cancel.as_value(), print).await?;
+        if h.workspace.terminal() == "open" && result["reason"] == "not_a_leased_port" {
+            result["reason"] = json!("project_page_required");
+            result["detail"] = json!("Give check_web the project-relative HTML path. To test a running service, use run_command with curl at the address it prints.");
+        }
+        self.spent("web", started);
+        let report = WorkspaceReply::read(&result);
+        self.history_push(Value::from_iter([
+            ("phase", s("web")),
+            ("ok", report.field("ok").clone()),
+            ("reason", report.field("reason").clone()),
+            ("console", json!(report.field("console").as_array().map_or(0, Vec::len))),
+        ]));
+        let mut feedback = Value::from_iter([("ok", json!(report.flag("ok")))]);
+        feedback["path"] = path;
+        feedback["observations"] = json!(crate::static_delivery::page_facts(&result));
+        for key in ["reason", "detail", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
+            let v = report.field(key);
+            if !(v.is_null() || py::eq(v, &json!(false)) || v.as_array().is_some_and(Vec::is_empty)) {
+                feedback[key] = v.clone();
+            }
+        }
+        let steps = report.field("steps").as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut steps_done = 0;
+        for step in steps {
+            if WorkspaceReply::read(step).flag("ok") {
+                steps_done += 1;
+            } else if feedback.get("failed_step").is_none() {
+                feedback["failed_step"] = step.clone();
+            }
+        }
+        feedback["steps_done"] = json!(steps_done);
+        feedback["text"] = s(text::head(&report.text("text"), 1500));
+        // What the page draws, in words: with one model loaded there is no vision model to look at
+        // the screenshot (collaudo-unica 2026-11-25: a quarter of the pitch, unnoticed).
+        let seen = report.field("seen");
+        if seen.as_array().is_some_and(|rows| !rows.is_empty()) {
+            feedback["drawing"] = seen.clone();
+        }
+        // What each step did, as the page showed it: one call tells the model what the page answers to
+        // each action (collaudo-app, build 20: six check_web calls typing different values, after the
+        // first had passed, because only the final page came back).
+        if !steps.is_empty() {
+            feedback["page_before"] = s(text::head(&report.text("text_before"), 300));
+            let after: Vec<Value> = steps.iter().map(|r| json!({
+                "step": get(r, "step"), "action": get(r, "action"), "target": get(r, "target"), "text": get(r, "text"),
+                "ok": get(r, "ok"), "page_after": text::head(&WorkspaceReply::read(r).text("page_text"), 300)})).collect();
+            feedback["after_each_step"] = Value::Array(after);
+            // What changed on its own and what did not: the numbers on the page before and after each
+            // step (football on build 23: a score rising with no input, a frozen timer).
+            let mut before = report.text("text_before");
+            let mut changes = Vec::new();
+            for r in steps {
+                let step = WorkspaceReply::read(r);
+                let after = step.text("page_text");
+                let line = number_changes(&before, &after);
+                if let Some(line) = line.filter(|_| step.flag("ok")) {
+                    let action = step.text("action");
+                    let how = if action == "wait" { format!("in {} s without input", get(r, "seconds").as_f64().unwrap_or(1.0)) } else { format!("after {action}") };
+                    changes.push(json!(format!("step {}: {line} {how}", py::str_of(get(r, "step")))));
+                }
+                before = after;
+            }
+            if !changes.is_empty() {
+                feedback["changes"] = Value::Array(changes);
+            }
+        }
+        if report.field("reason").as_str() == Some("invalid_steps") {
+            feedback["accepted"] = s(WEB_STEPS_HELP);
+        }
+        Ok(feedback)
+    }
+
+    pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
+        if !self.inputs.needs_launch() || !h.workspace.has("observe_app") {
+            if h.workspace.terminal() == "open" && self.inputs.field(Field::WindowApp) == &json!(true) {
+                return Ok(Reason::ObservationUnavailable.with_detail("observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."));
+            }
+            return Ok(Reason::NotAWindowApp.with_detail("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."));
+        }
+        let raw = py::str_of(seconds);
+        let seconds = if text::strip(&raw).is_empty() {
+            py::float(6.0)
+        } else {
+            match parse_float(&raw) {
+                Some(x) => py::float(x),
+                None => return Ok(Reason::InvalidSeconds.with_detail("seconds is a number, such as \"6\".")),
+            }
+        };
+        let (rebuilt, failure) = self.rebuild_if_stale(h, turn).await?;
+        if let Some(failure) = failure {
+            return Ok(failure);
+        }
+        let state = self.source_state(h)?;
+        let clean = |v: &Value| s(&py::str_of(v).replace([' ', '#'], ""));
+        let observing = monotonic();
+        let result = h
+            .workspace
+            .observe_app(seconds, s(&py::str_of(keys).replace(' ', "")), h.cancel.as_value(), clean(screen), clean(screen_after))
+            .await?;
+        self.spent("observe", observing);
+        let report = WorkspaceReply::read(&result);
+        let frames = report.field("frames").as_array().map(Vec::as_slice).unwrap_or_default();
+        self.history_push(Value::from_iter([
+            ("phase", s("observe")),
+            ("ok", report.field("ok").clone()),
+            ("frames", json!(frames.len())),
+            ("reason", report.field("reason").clone()),
+        ]));
+        let written = report.field("working_directory_writes").clone();
+        self.tl(|t| t.working_directory_writes = py::truthy(&written).then(|| (state.clone(), written.clone())));
+        if report.flag("ok") && !frames.is_empty() {
+            self.tl(|t| t.observed_state = Some(state));
+        }
+        let mut feedback = Value::from_iter([("ok", json!(report.flag("ok"))), ("frames_recorded", json!(frames.len()))]);
+        if py::truthy(&written) {
+            feedback["working_directory_writes"] = written.clone();
+            feedback["detail"] = s(dt::WORKING_DIRECTORY_NOTE);
+        }
+        for key in ["reason", "exit_code", "timed_out"] {
+            let v = report.field(key);
+            if !(v.is_null() || py::eq(v, &json!(false))) {
+                feedback[key] = v.clone();
+            }
+        }
+        let noise = ["Connection invalid", "NSXPCSharedListener", "hiservices-xpcservice", "sandbox_extension_issue"];
+        let stderr_text = report.text("stderr");
+        let stderr: Vec<&str> = py::splitlines(&stderr_text).into_iter().filter(|line| !noise.iter().any(|w| line.contains(w))).collect();
+        let stderr = stderr.join("\n");
+        if let Some(rebuilt) = &rebuilt {
+            feedback["rebuilt_first"] = s(rebuilt);
+        }
+        feedback["timeline"] = Value::Array(dt::frame_timeline(frames, 8)?);
+        let sizes: Vec<(Value, Value)> = frames
+            .iter()
+            .filter(|f| get(f, "width").is_number() || get(f, "width").is_boolean())
+            .map(|f| (get(f, "width").clone(), get(f, "height").clone()))
+            .collect();
+        if let Some((width, height)) = sizes.last() {
+            feedback["window"] = Value::from_iter([("width", dt::py_round(width)?), ("height", dt::py_round(height)?)]);
+        }
+        let captures: Vec<&Value> = report.field("captures").as_array().into_iter().flatten().filter(|c| get(c, "colors").is_array()).collect();
+        if let Some((first, rest)) = captures.split_first() {
+            // Keep the first capture and at most the last two after it.
+            let picked = std::iter::once(first).chain(rest[rest.len().saturating_sub(2)..].iter()).copied();
+            let mut shown_captures = Vec::new();
+            for c in picked {
+                let t = c.get("t").cloned().unwrap_or(json!(0));
+                let t = dt::py_float(&t)?;
+                let mut colors = Vec::new();
+                for pair in c["colors"].as_array().into_iter().flatten().take(8) {
+                    let items = crate::pyshared::pyv::iter(pair).map_err(JobError::from)?;
+                    if items.len() != 2 {
+                        let n = items.len();
+                        return Err(JobError::value(if n > 2 { "too many values to unpack (expected 2)".to_string() } else { format!("not enough values to unpack (expected 2, got {n})") }));
+                    }
+                    colors.push(format!("{} {}%", py::fstr(&items[0]), dt::format_g(&items[1])?));
+                }
+                shown_captures.push(Value::from_iter([
+                    ("t", py::float(dt::round1(t))),
+                    ("size", Value::String(format!("{}x{}", py::fstr(get(c, "width")), py::fstr(get(c, "height"))))),
+                    ("colors", s(&colors.join(", "))),
+                ]));
+            }
+            feedback["screen_captures"] = Value::Array(shown_captures);
+        }
+        let screen_text = py::str_of(screen).replace([' ', '#'], "");
+        let shown: Vec<&str> = screen_text.split(',').filter(|c| !c.is_empty()).collect();
+        if !shown.is_empty() && report.flag("ok") {
+            let mut phases = vec![format!("from the start: exactly {} flat colors #{}", shown.len(), shown.join(", #"))];
+            if py::truthy(screen_after) {
+                let after_text = py::str_of(screen_after).replace([' ', '#'], "");
+                let Some((at, after)) = after_text.split_once(':') else {
+                    return Err(JobError::value("not enough values to unpack (expected 2, got 1)"));
+                };
+                let later: Vec<&str> = after.split(',').filter(|c| !c.is_empty()).collect();
+                phases.push(format!("from second {at}: exactly {} flat colors #{}", later.len(), later.join(", #")));
+            }
+            let received = if captures.is_empty() { "" } else { "screen_captures shows the colours the app's capture really received. " };
+            feedback["known_input"] = Value::String(format!("The host covered the display with {} (equal vertical stripes). The menu bar, the Dock when shown and the app's own window stay above the stripes, and a capture of the screen includes them: {received}Compare the window's answers in the timeline with this, value by value. If they do not match what the request asks the app to report about this screen, the app is wrong: find the cause and fix it before finish.", phases.join("; ")));
+        }
+        if !text::strip(&stderr).is_empty() {
+            feedback["stderr"] = s(&tail(&dt::failure_focus(&stderr), 1500));
+        }
+        Ok(feedback)
+    }
+}

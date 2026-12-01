@@ -1,0 +1,555 @@
+//! Admission of a local project, from the authenticated chat to the registered worker.
+
+use super::{continued_contract, interrupted_notes, project_runtimes, unpack_pair};
+use crate::chat_agent::support::monotonic;
+use crate::developer_runtime::{job_chat_title, kw, py, s, uuid4, uuid4_hex, Rt, RtErr, PREFERENCES_FILE, R};
+use crate::language::tr;
+use earendel_core::{developer_context::pyobj, developer_contract::Field, developer_intent as di};
+use earendel_job::jobs_py as jp;
+use pycompat::json::Dumps;
+use serde_json::{json, Map, Value};
+use std::ops::ControlFlow;
+
+struct Admission<'a> {
+    lp: &'a Value,
+    writer: &'a Value,
+    body: &'a Value,
+    auth: &'a Value,
+    trace: &'a Value,
+    turn: &'a Value,
+    message_id: &'a Value,
+    direct: &'a Value,
+}
+
+struct AdmissionChat {
+    chat_id: Value,
+    user: Value,
+    user_key: String,
+    json_headers: Value,
+    path: String,
+    saved: Value,
+}
+
+struct ProjectBinding {
+    slug: Value,
+    root: String,
+    contract: Value,
+}
+
+/// Chat history is updated in place only for ordinary JSON objects. A bridge tag
+/// (also a tagged dictionary) retains the legacy setdefault error at this boundary.
+fn saved_chat_object(value: &mut Value) -> R<&mut Map<String, Value>> {
+    match (pyobj::kind(value).is_none(), value) {
+        (true, Value::Object(map)) => Ok(map),
+        (_, other) => Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'setdefault'", py::type_name(other)))),
+    }
+}
+
+fn validate_saved_branch(saved: &mut Value, user_key: &str, user: &Value, message_id: &Value) -> R<()> {
+    let history = saved_chat_object(saved)?.entry("history").or_insert_with(|| json!({}));
+    let messages = saved_chat_object(history)?.entry("messages").or_insert_with(|| json!({}));
+    let messages = saved_chat_object(messages)?;
+    let existing_user = messages.get(user_key).unwrap_or(&Value::Null);
+    if !existing_user.is_null() {
+        let mismatch = !py::is_dict(existing_user) || {
+            let mut differs = false;
+            for key in ["role", "content", "parentId"] {
+                if !py::eq(&py::dget(existing_user, key)?, &py::dget(user, key)?) {
+                    differs = true;
+                    break;
+                }
+            }
+            differs
+        };
+        if mismatch {
+            return Err(RtErr::value("developer_turn_mismatch"));
+        }
+    }
+    py::hashable(message_id)?;
+    let existing_reply = message_id.as_str().and_then(|id| messages.get(id)).unwrap_or(&Value::Null);
+    if !existing_reply.is_null()
+        && (!py::is_dict(existing_reply)
+            || py::dget(existing_reply, "role")? != json!("assistant")
+            || !py::eq(&py::dget(existing_reply, "parentId")?, &py::ditem(user, "id")?))
+    {
+        return Err(RtErr::value("developer_turn_mismatch"));
+    }
+    let user_parent = py::dget(user, "parentId")?;
+    if !user_parent.is_null()
+        && (user_parent.as_str().is_none_or(|id| !messages.contains_key(id)) || py::eq(&user_parent, &py::ditem(user, "id")?))
+    {
+        return Err(RtErr::value("developer_parent_unavailable"));
+    }
+    Ok(())
+}
+
+impl<'e> Rt<'e> {
+    /// `_admit(...)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit(
+        &self,
+        lp: &Value,
+        writer: &Value,
+        body: &Value,
+        headers: &Value,
+        trace: &Value,
+        contract: &Value,
+        auth: &Value,
+        window: &Value,
+        message_id: &Value,
+        direct: &Value,
+        turn: &Value,
+    ) -> R<bool> {
+        if let Some(g) = self.global("_admit") {
+            let args = vec![
+                lp.clone(),
+                writer.clone(),
+                body.clone(),
+                headers.clone(),
+                trace.clone(),
+                contract.clone(),
+                auth.clone(),
+                window.clone(),
+                message_id.clone(),
+                direct.clone(),
+                turn.clone(),
+            ];
+            return Ok(py::truthy(&self.awaited(&g, None, args, Map::new())?));
+        }
+        // A chat set to a cloud model in the selector names it in `model`; the host marked it
+        // (cloud_projects::JOB_KEY). Everything here runs as for Arc's own model, and only the job's
+        // model is decided, with the project's consent, once the project is known.
+        let local_body;
+        let body = match self.cloud_body(lp, body)? {
+            Some(b) => {
+                local_body = b;
+                &local_body
+            }
+            None => body,
+        };
+        let request = Admission { lp, writer, body, auth, trace, turn, message_id, direct };
+        let user_id = match self.admission_account(&request)? {
+            ControlFlow::Break(answer) => return Ok(answer),
+            ControlFlow::Continue(user_id) => user_id,
+        };
+        let (owner, records) = self.admission_directories(&user_id)?;
+        let rea = self.is_rea(contract)?;
+        if rea && self.has_unconfirmed_cleanup(&records)? {
+            return self.respond(
+                lp,
+                writer,
+                409,
+                &json!({"reason": "cleanup_unconfirmed", "detail":
+                    tr("La chiusura di una precedente analisi non è confermata. Usa Stop se il lavoro è ancora visibile; dopo un riavvio serve una verifica delle risorse registrate prima di riprendere.")}),
+            );
+        }
+        let record = py::join(&records, &format!("{}.json", py::sha_text(message_id)?));
+        if py::is_symlink(&record) {
+            return Err(RtErr::value("unsafe_job_record"));
+        }
+        let identity = json!({"request_sha256": py::ditem(contract, Field::RequestSha256.name())?, "model": py::ditem(body, "model")?, "window": window});
+        if py::exists(&record) {
+            return self.replay(lp, writer, body, &record, &identity, auth, message_id, direct, turn);
+        }
+        let chat = self.load_admission_chat(&request, contract)?;
+        let project = self.bind_admission_project(&request, contract, &owner, &records, &chat, rea)?;
+        let workspace = match self.prepare_admission_workspace(&request, &project, &owner, &user_id, rea)? {
+            ControlFlow::Break(answer) => return Ok(answer),
+            ControlFlow::Continue(workspace) => workspace,
+        };
+        let chat_id = self.save_admission_chat(&request, chat)?;
+        self.start_admitted_job(&request, &project.contract, &records, &record, identity, chat_id, workspace, rea)
+    }
+
+    fn admission_account(&self, request: &Admission) -> R<ControlFlow<bool, Value>> {
+        let &Admission { lp, writer, body, auth, .. } = request;
+        let (status, raw) = self.exchange(lp, "GET", "/api/v1/auths/", auth, None, Some(3.0))?;
+        let user_id = if py::eq(&status, &json!(200)) {
+            match py::loads(&raw) {
+                Ok(v) => py::dget(&v, "id")?,
+                Err(e) if e.is("ValueError") => Value::Null,
+                Err(e) => return Err(e),
+            }
+        } else {
+            Value::Null
+        };
+        if !py::is_str(&user_id) || !py::contains(&self.chat_models(lp)?, &py::dget(body, "model")?)? {
+            return self.respond(lp, writer, 403, &json!({"detail": tr("Utente o modello locale non disponibile.")})).map(ControlFlow::Break);
+        }
+        let (status, tasks) = self.exchange(lp, "GET", "/api/tasks", auth, None, Some(3.0))?;
+        if !py::eq(&status, &json!(200)) || !py::eq(&py::dget(&py::loads(&tasks)?, "tasks")?, &json!([])) {
+            return self.respond(lp, writer, 409, &json!({"detail": tr("Il modello sta già lavorando. Attendi il risultato prima del progetto.")})).map(ControlFlow::Break);
+        }
+        Ok(ControlFlow::Continue(user_id))
+    }
+
+    fn admission_directories(&self, user_id: &Value) -> R<(String, String)> {
+        let base = self.projects_base()?;
+        if py::with_parents(&base).iter().any(|p| py::is_symlink(p)) {
+            return Err(RtErr::value("unsafe_project_directory"));
+        }
+        py::mkdir(&base, 0o700, true)?;
+        let owner = py::join(&base, &py::sha_text(user_id)?[..24]);
+        if py::is_symlink(&owner) {
+            return Err(RtErr::value("unsafe_project_directory"));
+        }
+        py::mkdir(&owner, 0o700, false)?;
+        let records = py::join(&owner, ".earendel-jobs");
+        if py::is_symlink(&records) {
+            return Err(RtErr::value("unsafe_job_directory"));
+        }
+        py::mkdir(&records, 0o700, false)?;
+        Ok((owner, records))
+    }
+
+    fn has_unconfirmed_cleanup(&self, records: &str) -> R<bool> {
+        // A failed ownership cleanup survives backend restart. Never admit a new analysis
+        // merely because its former coroutine/CLI disappeared.
+        for stale in py::glob_json(records)? {
+            if py::is_symlink(&stale) {
+                return Err(RtErr::value("unsafe_job_record"));
+            }
+            if py::size(&stale)? > 1024 * 1024 {
+                continue;
+            }
+            let value = py::loads_file(&py::read_bytes(&stale)?)?;
+            if py::dget(&value, "capability")? == json!("rea.static.feature") && py::dget(&value, "cleanup_unconfirmed")? == json!(true) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn load_admission_chat(&self, request: &Admission, contract: &Value) -> R<AdmissionChat> {
+        let &Admission { lp, body, auth, direct, turn, message_id, .. } = request;
+        let chat_id = py::dget(body, "chat_id")?;
+        let mut chat_id = if py::truthy(&chat_id) { chat_id } else { s("") };
+        let user = if py::is_dict(direct) {
+            direct.clone()
+        } else {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            json!({"id": uuid4(), "role": "user", "content": py::ditem(contract, Field::Request.name())?, "parentId": null, "timestamp": now})
+        };
+        let user_id_value = py::dget(&user, "id")?;
+        if !py::is_str(&user_id_value)
+            || !py::truthy(&py::ditem(&user, "id")?)
+            || py::dget(&user, "role")? != json!("user")
+            || !py::is_str(&py::dget(&user, "content")?)
+        {
+            return Err(RtErr::value("developer_user_invalid"));
+        }
+        let user_key = user_id_value.as_str().unwrap_or("").to_string();
+        let json_headers = self.headers_with(auth, &[("content-type", "application/json")])?;
+        if !py::truthy(&chat_id) {
+            let mut messages = Map::new();
+            messages.insert(user_key.clone(), user.clone());
+            let request = py::dget(&user, "content")?;
+            let title = crate::chat_commands::titled(request.as_str().unwrap_or(""), tr("Progetto locale"));
+            let chat = json!({"title": title, "models": [py::ditem(body, "model")?], "messages": [],
+                              "history": {"currentId": user_key, "messages": messages}, "tags": []});
+            let request = py::dumps(&json!({"chat": chat}), &Dumps::default())?.into_bytes();
+            let (status, raw) = self.exchange(lp, "POST", "/api/v1/chats/new", &json_headers, Some(request), None)?;
+            chat_id = if py::eq(&status, &json!(200)) { py::dget(&py::loads(&raw)?, "id")? } else { Value::Null };
+            if !py::truthy(&chat_id) {
+                return Err(RtErr::value("project_chat_unavailable"));
+            }
+            self.set(turn, "chat_id", chat_id.clone())?;
+        }
+        let path = format!("/api/v1/chats/{}", py::quote(&chat_id)?);
+        let (status, raw) = self.exchange(lp, "GET", &path, auth, None, None)?;
+        if !py::eq(&status, &json!(200)) {
+            return Err(RtErr::value("project_chat_unavailable"));
+        }
+        let mut saved = py::ditem(&py::loads(&raw)?, "chat")?;
+        validate_saved_branch(&mut saved, &user_key, &user, message_id)?;
+        Ok(AdmissionChat { chat_id, user, user_key, json_headers, path, saved })
+    }
+
+    fn bind_admission_project(&self, request: &Admission, contract: &Value, owner: &str, records: &str, chat: &AdmissionChat, rea: bool) -> R<ProjectBinding> {
+        let &Admission { body, message_id, turn, .. } = request;
+        let AdmissionChat { chat_id, saved, user, .. } = chat;
+        // An explicit current name selects an owned project. Otherwise only a host receipt on
+        // this saved branch can select a previous workspace.
+        let content = py::ditem(user, "content")?;
+        let current = self.project_request(&json!({"user_message": content}))?;
+        let current = if py::truthy(&current) { current } else { json!({}) };
+        // A development message in a chat that already has a project continues it unless it asks
+        // for a new program; the host receipt on the branch, not the router's memory, says which.
+        let previous = if !rea
+            && (self.project_continuation(&content)?
+                || py::truthy(&self.get(&current, "project_slug")?)
+                || py::truthy(&self.get(contract, Field::Continues.name())?)
+                || !content.as_str().is_some_and(di::asks_for_new_program))
+        {
+            self.ancestor_project(&py::path_value(records), chat_id, &saved["history"]["messages"], user)?
+        } else {
+            Value::Null
+        };
+        let previous_or = if py::truthy(&previous) { previous.clone() } else { json!({}) };
+        let mut slug = self.get(&current, "project_slug")?;
+        if !py::truthy(&slug) {
+            slug = self.get(&previous_or, "workspace_slug")?;
+        }
+        if !py::truthy(&slug) {
+            slug = self.get(contract, Field::ProjectSlug.name())?;
+        }
+        if !py::truthy(&slug) {
+            slug = Value::String(format!("progetto-{}", &py::sha_text(message_id)?[..12]));
+        }
+        self.set(turn, "chat_id", chat_id.clone())?;
+        let receipt_binding = json!({"workspace_slug": slug, "user_message_id": py::ditem(user, "id")?, "assistant_message_id": message_id,
+                                     "user_message_sha256": py::sha_text(&content)?, "user_parent_id": py::dget(user, "parentId")?});
+        self.set(turn, "developer_receipt", receipt_binding)?;
+        let support = if py::truthy(&previous) && py::eq(&py::ditem(&previous, "workspace_slug")?, &slug) {
+            self.get(&previous_or, "host_support")?
+        } else {
+            Value::Null
+        };
+        self.set(turn, "developer_host_support", support)?;
+        // A live preview cannot race the next admitted source write/check. The host stops only
+        // previews of this authenticated account's controlled copy.
+        let slug_text = match slug.as_str() {
+            Some(text) => text.to_string(),
+            None => return Err(RtErr::raise("TypeError", format!("unsupported operand type(s) for /: 'PosixPath' and '{}'", py::type_name(&slug)))),
+        };
+        let root = py::join(owner, &slug_text);
+        if !rea { self.set(turn, "developer_project_root", s(&root))?; }
+        let reopened = !rea
+            && ((py::truthy(&previous) && py::eq(&py::ditem(&previous, "workspace_slug")?, &slug))
+                || (py::truthy(&self.get(&current, "project_slug")?) && !project_runtimes(&root).is_empty()));
+        let mut admitted = if reopened { continued_contract(contract, &root) } else { contract.clone() };
+        if reopened && previous["workspace_slug"] == slug && previous["unfinished"].is_object() {
+            let unfinished = &previous["unfinished"];
+            let path = std::path::Path::new(&root);
+            let (brief, plan) = interrupted_notes(path, chat_id, &previous)
+                .unwrap_or_else(|| (unfinished["request"].as_str().unwrap_or("").to_owned(), Value::Null));
+            let request = admitted["request"].as_str().unwrap_or("");
+            if !brief.is_empty() && !request.starts_with(&brief) {
+                let request = format!("{brief}{}{request}", di::follow_label());
+                let mut resumed = di::routed_contract(&request, &body[crate::chat_agent::ROUTE_KEY]);
+                if let Some(thinking) = contract.get(Field::Thinking.name()) { resumed["thinking"] = thinking.clone(); }
+                admitted = continued_contract(&resumed, &root);
+            }
+            let ending = crate::task_loop::recall::project_ending(unfinished["state"].as_str().unwrap_or(""), unfinished["reason"].as_str().unwrap_or(""));
+            admitted["resume_context"] = json!({"ending":ending,"files":crate::task_loop::recall::project_entries(path),"last_plan":plan});
+        }
+        // Both the admission check and the worker construct a job. Give both the same contract.
+        admitted["assistant_message_id"] = message_id.clone();
+        self.set(turn, "developer_request_contract", contract.clone())?;
+        self.set(turn, "developer_contract", admitted.clone())?;
+        Ok(ProjectBinding { slug, root, contract: admitted })
+    }
+
+    fn prepare_admission_workspace(&self, request: &Admission, project: &ProjectBinding, owner: &str, user_id: &Value, rea: bool) -> R<ControlFlow<bool, Value>> {
+        let &Admission { lp, writer, turn, body, .. } = request;
+        let ProjectBinding { root, contract, slug } = project;
+        let mut workspace = Value::Null;
+        if !rea {
+            self.env.sessions_stop_project(root)?;
+            workspace = self.env.workspace(root)?;
+        }
+        if self.get(contract, Field::NeedsMigration.name())? == json!(true) {
+            let selected = match self.env.sessions_migration_binding(user_id, slug) {
+                Ok(v) if v.is_null() => Err(RtErr::value("copied_data_selection_required")),
+                other => other,
+            };
+            let selected = match selected {
+                Ok(v) => v,
+                Err(e) if e.caught() => {
+                    return self.respond(lp, writer, 400, &json!({"detail":
+                        tr("Seleziona una copia SQLite chiusa in Progetti locali → Copia database prima di chiedere la migrazione.")})).map(ControlFlow::Break);
+                }
+                Err(e) => return Err(e),
+            };
+            self.set(turn, "developer_selected_data", selected)?;
+        }
+        if rea {
+            // An analysis can only bind an imported, owner-authenticated project. _project checks
+            // the receipt. It never creates a target from a model slug.
+            let bound = (|| -> R<Value> {
+                let pair = self.env.sessions_project(user_id, slug)?;
+                let (ws, imported) = unpack_pair(&pair)?;
+                workspace = ws;
+                self.set(turn, "rea_import_receipt", self.item(&imported, "import_receipt")?)?;
+                Ok(Value::Null)
+            })();
+            match bound {
+                Ok(_) => {}
+                Err(e) if e.caught() => {
+                    return self.respond(lp, writer, 403, &json!({"reason": "project_owner_mismatch", "detail":
+                        tr("Progetto importato non disponibile per questa finestra. Selezionalo in Progetti locali.")})).map(ControlFlow::Break);
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            // Tool identity is checked before constructing the complete source context.
+            let job_class = self.developer_job_class(contract)?;
+            self.set(turn, "developer_job_class", job_class.clone())?;
+            let built = (|| -> R<Value> {
+                let mut kwargs = kw(vec![("prepared_support", self.item(turn, "developer_host_support")?)]);
+                if !self.get(turn, "developer_selected_data")?.is_null() {
+                    kwargs.insert("migration_binding".into(), self.item(turn, "developer_selected_data")?);
+                }
+                let model = self.cloud_job_model(turn, body, root)?;
+                let job = self.sync_kw(&job_class, None, vec![workspace.clone(), contract.clone(), model], kwargs)?;
+                if self.has_attr(&job, "preferences_path")? {
+                    // The person's language and formats, per account next to their projects (M1.16).
+                    self.set_attr(&job, "preferences_path", py::path_value(&py::join(owner, PREFERENCES_FILE)))?;
+                }
+                if self.env.same(&job_class, &self.module_value("DeveloperJob")) {
+                    // The tool loop reads files on demand and elides its own context, so only
+                    // the current engine needs the complete context up front.
+                    self.sync(&job, Some("context"), vec![])?;
+                }
+                Ok(job)
+            })();
+            let job = match built {
+                Ok(job) => job,
+                Err(e) if e.is("ValueError") => {
+                    let reason = e.message();
+                    let detail = match reason.as_str() {
+                        "source_verification_sources_required" => tr("Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto."),
+                        "source_verification_sql_required" => tr("La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo messaggio."),
+                        "project_context_too_large" => tr("Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova."),
+                        _ => return Err(e),
+                    };
+                    return self.respond(lp, writer, 400, &json!({"reason": reason, "detail": detail})).map(ControlFlow::Break);
+                }
+                Err(e) => return Err(e),
+            };
+            let identified = self.support_receipt(&self.attr_or_none(&job, "support")?)?;
+            if !identified.is_null() {
+                // Bind the admitted tool bytes into the initial receipt and worker. A later SDK
+                // change must fail the existing receipt check, not be reclassified as ordinary
+                // application source by a second constructor.
+                self.set(turn, "developer_host_support", identified)?;
+            }
+        }
+        Ok(ControlFlow::Continue(workspace))
+    }
+
+    fn save_admission_chat(&self, request: &Admission, chat: AdmissionChat) -> R<Value> {
+        let &Admission { lp, turn, body, message_id, .. } = request;
+        let AdmissionChat { chat_id, user, user_key, json_headers, path, mut saved } = chat;
+        let existing_user = &saved["history"]["messages"][&user_key];
+        let empty = json!({});
+        let existing = if py::truthy(existing_user) { existing_user } else { &empty };
+        let children_value = py::dget(existing, "childrenIds")?;
+        let mut children: Vec<Value> = match &children_value {
+            v if !py::truthy(v) => Vec::new(),
+            Value::Array(items) => items.iter().filter(|c| c.is_string()).cloned().collect(),
+            other => py::items(other).unwrap_or_default().into_iter().filter(|c| c.is_string()).collect(),
+        };
+        children.push(message_id.clone());
+        let mut unique: Vec<Value> = Vec::new();
+        for child in children {
+            if !unique.iter().any(|u| py::eq(u, &child)) {
+                unique.push(child);
+            }
+        }
+        let mut merged = jp::plain_dict(existing).cloned().unwrap_or_default();
+        for (k, v) in jp::plain_dict(&user).cloned().unwrap_or_default() {
+            merged.insert(k, v);
+        }
+        merged.insert("childrenIds".into(), Value::Array(unique));
+        let message_key = message_id.as_str().unwrap_or("").to_string();
+        {
+            let messages = saved["history"]["messages"].as_object_mut().unwrap();
+            messages.insert(user_key.clone(), Value::Object(merged));
+            messages.insert(
+                message_key.clone(),
+                json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
+                       "model": self.answering_model(turn, body)?, "content": tr("Preparo il progetto locale."), "done": false}),
+            );
+            saved["history"].as_object_mut().unwrap().insert("currentId".into(), message_id.clone());
+        }
+        // The page sets its header only on Open WebUI's title event, which a job's chat never got:
+        // the tab had the title, the header read «New Chat» (prova guidata 2026-11-28).
+        let request_text = py::dget(&user, "content")?;
+        let title = job_chat_title(saved["title"].as_str().unwrap_or(""), request_text.as_str().unwrap_or(""));
+        saved.as_object_mut().unwrap().insert("title".into(), json!(title));
+        let request = py::dumps(&json!({"chat": saved}), &Dumps::default())?.into_bytes();
+        let (status, _) = self.exchange(lp, "POST", &path, &json_headers, Some(request), None)?;
+        if !py::eq(&status, &json!(200)) {
+            return Err(RtErr::value("project_chat_unavailable"));
+        }
+        let title_event = py::dumps(&json!({"type": "chat:title", "data": title}), &Dumps::default())?.into_bytes();
+        let event_path = format!("{path}/messages/{}/event", py::quote(message_id)?);
+        if let Err(e) = self.exchange(lp, "POST", &event_path, &json_headers, Some(title_event), Some(3.0)) {
+            eprintln!("earendel: chat title event not sent: {e:?}");
+        }
+        // A new chat's page takes its chat id only from the response that follows, and drops an event
+        // for another chat: post_live tells the title again once it has had time (live 2026-11-30).
+        self.set(turn, "chat_title_pending", json!(title))?;
+        self.set(turn, "chat_title_at", pycompat::json::float(monotonic()))?;
+        self.set(turn, "chat_id", chat_id.clone())?;
+        Ok(chat_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_admitted_job(&self, request: &Admission, contract: &Value, records: &str, record: &str, identity: Value, chat_id: Value, workspace: Value, rea: bool) -> R<bool> {
+        let &Admission { lp, writer, trace, body, turn, message_id, .. } = request;
+        let binding = self.activity_identity(turn)?;
+        self.set(turn, "developer_activity_binding", binding)?;
+        self.set_attr(trace, "skill", json!({"skill_id": py::ditem(contract, Field::SkillId.name())?, "skill_version": py::ditem(contract, Field::SkillVersion.name())?}))?;
+        let task_id = format!("earendel-project-{}", uuid4_hex());
+        let response = json!({"status": true, "chat_id": chat_id, "task_ids": [task_id]});
+        self.set(turn, "developer_response", response.clone())?;
+        self.set(turn, "developer_activity_required", json!(true))?;
+        self.set(turn, "provider_tasks", json!({"\u{0}py": "set", "items": [task_id]}))?;
+        let receipt = self.job_receipt(turn, &identity, "running", vec![])?;
+        let record_value = py::path_value(record);
+        if !rea {
+            let pointer = py::join(records, &format!("chat-{}.ref", py::sha_text(&chat_id)?));
+            self.private_write(&py::path_value(&pointer), message_id)?;
+        }
+        self.private_write(&record_value, &receipt)?;
+        let (runner, runner_kwargs) = if rea {
+            let mut runner_kwargs = kw(vec![("presence_penalty", json!(0))]);
+            let models = self.chat_models(lp)?;
+            let first = py::items(&models)
+                .and_then(|items| items.into_iter().next())
+                .ok_or_else(|| RtErr::raise("IndexError", "list index out of range"))?;
+            if py::eq(&py::ditem(body, "model")?, &first) {
+                runner_kwargs.insert("thinking".into(), json!(false));
+                runner_kwargs.insert("explanation_mode".into(), self.env.rea_aggregate_mode()?);
+            }
+            (self.env.rea_runner()?, runner_kwargs)
+        } else {
+            (self.module_value("run_owned"), Map::new())
+        };
+        let args = vec![lp.clone(), body.clone(), turn.clone(), workspace.clone(), record_value.clone(), identity.clone()];
+        let task = self.env.create_task(&runner, args, runner_kwargs)?;
+        self.set(turn, "task", task.clone())?;
+        self.env.on_done_finish_owned(&task, vec![lp.clone(), turn.clone(), record_value, identity, chat_id, message_id.clone()])?;
+        self.respond(lp, writer, 200, &response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_branch_keeps_legacy_error_precedence_and_initializes_missing_history() {
+        let user = json!({"role": "user", "content": "a", "id": "u", "parentId": null});
+        let mut saved = json!({});
+        validate_saved_branch(&mut saved, "u", &user, &json!("a")).unwrap();
+        assert_eq!(saved.to_string(), r#"{"history":{"messages":{}}}"#);
+
+        let error = |mut saved: Value, id: Value, parent: Value| {
+            let mut input = user.clone();
+            input["parentId"] = parent;
+            validate_saved_branch(&mut saved, "u", &input, &id).unwrap_err()
+        };
+        let invalid = json!({"history": {"messages": {"\u{0}py": "dict", "items": []}}});
+        let err = error(invalid, json!([]), json!("missing"));
+        assert!(err.is("AttributeError"));
+        assert_eq!(err.message(), "'dict' object has no attribute 'setdefault'");
+
+        let mismatch = json!({"history": {"messages": {"u": {"role":"assistant"}}}});
+        assert_eq!(error(mismatch, json!([]), json!("missing")).message(), "developer_turn_mismatch");
+        assert_eq!(error(json!({}), json!([]), json!("missing")).message(), "unhashable type: 'list'");
+        assert_eq!(error(json!({}), json!("a"), json!("missing")).message(), "developer_parent_unavailable");
+    }
+}

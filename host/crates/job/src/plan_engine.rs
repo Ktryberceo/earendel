@@ -3,6 +3,8 @@
 //! applies it through the guarded writer, runs the mandatory checks and, on finish, the static
 //! review, packaging and export.
 
+use earendel_sandbox::check_profile::CheckProfile;
+use earendel_core::developer_contract::Runtime;
 use crate::developer_job::{CallableGenerator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
 use crate::jobs_host::{monotonic, JobError, JR};
@@ -11,23 +13,24 @@ use serde_json::{json, Map, Value};
 
 impl Job {
     fn context_prerequisites_row(&self, row: &mut Map<String, Value>) {
-        if let Some(p) = self.st().host_context_prerequisites.clone() {
+        if let Some(p) = self.with_state(|st| st.host_context_prerequisites.clone()) {
             row.insert("host_context_prerequisites".into(), p);
         }
     }
 
     fn retained_with(&self, error: &JobError) {
         let detail = error.attr("plan_error").cloned();
-        let mut st = self.st();
-        let mut rows: Vec<Value> = st.feedback.iter().filter(|row| py::has(row, "profile")).cloned().collect();
-        let mut row = Map::new();
-        row.insert("ok".into(), json!(false));
-        row.insert("reason".into(), s(error.message()));
-        if let Some(detail) = detail {
-            row.insert("plan_error".into(), detail);
-        }
-        rows.push(Value::Object(row));
-        st.feedback = rows;
+        self.with_state(|st| {
+            let mut rows: Vec<Value> = st.feedback.iter().filter(|row| py::has(row, "profile")).cloned().collect();
+            let mut row = Map::new();
+            row.insert("ok".into(), json!(false));
+            row.insert("reason".into(), s(error.message()));
+            if let Some(detail) = detail {
+                row.insert("plan_error".into(), detail);
+            }
+            rows.push(Value::Object(row));
+            st.feedback = rows;
+        })
     }
 
     /// `DeveloperJob.run`.
@@ -36,25 +39,23 @@ impl Job {
         let outcome = match outcome {
             Ok(value) => Ok(value),
             Err(error) if error.is_cancelled() => {
-                {
-                    let mut st = self.st();
+                self.with_state(|st| {
                     if st.review_status == "pending" {
                         st.review_status = "incomplete".into();
                     }
-                }
+                });
                 h.cancel.set();
                 Err(error)
             }
             Err(error) if error.is("TimeoutError") || error.is("OSError") || error.is("ValueError") => {
-                let review_incomplete = {
-                    let mut st = self.st();
+                let review_incomplete = self.with_state(|st| {
                     let pending = st.review_status == "pending";
                     if pending {
                         st.review_status = "incomplete".into();
                     }
                     pending
-                };
-                let deadline = self.st().deadline;
+                });
+                let deadline = self.with_state(|st| st.deadline);
                 let reason = if error.message().is_empty() {
                     if monotonic() >= deadline { "developer_deadline".to_string() } else { "local_model_timeout".to_string() }
                 } else {
@@ -74,19 +75,20 @@ impl Job {
                     row.insert("scope".into(), s("model_static_review"));
                 }
                 self.history_push(Value::Object(row));
-                let st = self.st();
-                Ok(dict(vec![
-                    ("ok", json!(false)),
-                    ("reason", s(&reason)),
-                    ("metrics", metrics),
-                    ("history", Value::Array(st.history.clone())),
-                    ("review_status", s(&st.review_status)),
-                    ("model_review", st.review_report.clone()),
-                ]))
+                self.with_state(|st| {
+                    Ok(dict(vec![
+                        ("ok", json!(false)),
+                        ("reason", s(&reason)),
+                        ("metrics", metrics),
+                        ("history", Value::Array(st.history.clone())),
+                        ("review_status", s(&st.review_status)),
+                        ("model_review", st.review_report.clone()),
+                    ]))
+                })
             }
             Err(error) => Err(error),
         };
-        if !self.st().migration_ready {
+        if !self.with_state(|st| st.migration_ready) {
             self.close_migration(h)?;
         }
         outcome
@@ -95,7 +97,7 @@ impl Job {
     async fn run_plan_rounds(&self, h: &Host<'_>) -> JR<Value> {
         self.prepare_support(h, false)?;
         let cfg = self.cfg();
-        let migration_allowed = !self.st().migration_binding.is_null();
+        let migration_allowed = !self.with_state(|st| st.migration_binding.is_null());
         for step in 1..=cfg.max_rounds {
             self.remaining(h)?;
             self.close_migration(h)?;
@@ -138,17 +140,17 @@ impl Job {
             self.context_prerequisites_row(&mut row);
             self.history_push(Value::Object(row));
             let prepared = async {
-                let failed_checks = self.st().feedback.iter().any(|row| py::has(row, "profile") && !py::truthy(get(row, "ok")));
+                let failed_checks = self.with_state(|st| st.feedback.iter().any(|row| py::has(row, "profile") && !py::truthy(get(row, "ok"))));
                 let report = self.current_review(h)?;
                 let unfinished_review_repair = !py::truthy(get(&plan, "finish")) && !report.is_null() && !py::truthy(py::idx(&report, "finish")?);
                 let exhausted_review_repair = self.review_repair_required(h)?;
                 let before_binding = self.verification_binding(h)?;
-                let readonly = self.st().source_readonly;
+                let readonly = self.with_state(|st| st.source_readonly);
                 let any_source = |job: &Job| -> JR<bool> {
                     Ok(job.source_snapshot(h)?.values().any(|t| !pycompat::text::strip(&py::str_of(t)).is_empty()))
                 };
                 let require = !readonly && (failed_checks || unfinished_review_repair || exhausted_review_repair) && any_source(self)?;
-                let support = self.st().support.clone();
+                let support = self.with_state(|st| st.support.clone());
                 dj::apply_plan_changes(
                     h.workspace,
                     &plan,
@@ -164,7 +166,7 @@ impl Job {
                 // Applying validated files/edits first observes effective
                 // bytes, including identical files and no-op edits. A new
                 // canonical check remains useful work on unchanged source.
-                let mut checks: Vec<Value> = py::list(get(&plan, "checks")).iter().filter(|c| get(c, "profile").as_str() != Some("sqlite_migrate")).cloned().collect();
+                let mut checks: Vec<Value> = py::list(get(&plan, "checks")).iter().filter(|c| get(c, "profile").as_str() != Some(CheckProfile::SqliteMigrate.as_str())).cloned().collect();
                 checks.extend(self.mandatory_checks(h)?);
                 let binding = self.verification_binding(h)?;
                 let mut identities = std::collections::BTreeSet::new();
@@ -173,7 +175,7 @@ impl Job {
                 }
                 if let Some(current) = binding.as_ref().filter(|b| Some(*b) == before_binding.as_ref()) {
                     if !py::truthy(get(&plan, "finish")) && !identities.is_empty() {
-                        let done = self.st().completed_check_batches.get(current).cloned().unwrap_or_default();
+                        let done = self.with_state(|st| st.completed_check_batches.get(current).cloned().unwrap_or_default());
                         if identities.is_subset(&done) {
                             return Err(JobError::value("unfinished_verification_no_progress"));
                         }
@@ -199,13 +201,13 @@ impl Job {
                 }
                 Err(error) => return Err(error),
             };
-            self.st().feedback = Vec::new();
+            self.with_state(|st| st.feedback = Vec::new());
             self.current_review(h)?; // A changed path/byte/request/SDK invalidates the previous report.
             self.progress_event(h, Some("check"), true, vec![]);
             self.phase(h, "Progetto: eseguo build e test.").await?;
             // Run SQL once, last, against the final source snapshot. Caller
             // checks cannot select a different SQL file or data identity.
-            if py::list(get(&plan, "checks")).iter().any(|c| get(c, "profile").as_str() == Some("sqlite_migrate")) && !migration_allowed {
+            if py::list(get(&plan, "checks")).iter().any(|c| get(c, "profile").as_str() == Some(CheckProfile::SqliteMigrate.as_str())) && !migration_allowed {
                 return Err(JobError::value("copied_data_selection_required"));
             }
             let mut checked = std::collections::BTreeSet::new();
@@ -236,24 +238,23 @@ impl Job {
                 for (k, v) in row {
                     history_row.insert(k, v);
                 }
-                {
-                    let mut st = self.st();
+                self.with_state(|st| {
                     st.feedback.push(feedback_row);
                     st.history.push(Value::Object(history_row));
-                }
+                });
                 if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
                     return Err(JobError::cancelled());
                 }
             }
             if let Some(binding) = &binding {
-                let all_ok = self.st().feedback.iter().all(|row| {
+                let all_ok = self.with_state(|st| st.feedback.iter().all(|row| {
                     py::truthy(get(row, "ok")) && !py::truthy(get(row, "timed_out")) && !py::truthy(get(row, "cancelled"))
-                });
+                }));
                 if !checked.is_empty() && self.remaining(h)? > 0.0 && all_ok && Some(binding.clone()) == self.verification_binding(h)? {
-                    self.st().completed_check_batches.entry(binding.clone()).or_default().extend(checked.iter().cloned());
+                    self.with_state(|st| st.completed_check_batches.entry(binding.clone()).or_default().extend(checked.iter().cloned()));
                 }
             }
-            let all_ok = self.st().feedback.iter().all(|x| py::truthy(get(x, "ok")));
+            let all_ok = self.with_state(|st| st.feedback.iter().all(|x| py::truthy(get(x, "ok"))));
             if py::truthy(get(&plan, "finish")) && !checks.is_empty() && all_ok {
                 let mut reconsideration = Value::Null;
                 if self.review_no_progress(h)? {
@@ -262,7 +263,7 @@ impl Job {
                     // The actor may disagree with a mistaken critic. Preserve
                     // that response without forcing arbitrary edits or treating
                     // either model's prose as verified behavioral acceptance.
-                    let identity = self.st().review_attempt.as_ref().map(|a| s(&a.identity)).unwrap_or(Value::Null);
+                    let identity = self.with_state(|st| st.review_attempt.as_ref().map(|a| s(&a.identity)).unwrap_or(Value::Null));
                     self.history_push(dict(vec![
                         ("step", json!(step)),
                         ("phase", s("review_progress")),
@@ -275,22 +276,23 @@ impl Job {
                         ("reconsideration_requested", json!(!reconsideration.is_null())),
                     ]));
                     if reconsideration.is_null() {
-                        let st = self.st();
-                        return Ok(dict(vec![
-                            ("ok", json!(false)),
-                            ("reason", s("review_no_progress")),
-                            ("history", Value::Array(st.history.clone())),
-                            ("review_status", s(&st.review_status)),
-                            ("model_review", st.review_report.clone()),
-                        ]));
+                        return self.with_state(|st| {
+                            Ok(dict(vec![
+                                ("ok", json!(false)),
+                                ("reason", s("review_no_progress")),
+                                ("history", Value::Array(st.history.clone())),
+                                ("review_status", s(&st.review_status)),
+                                ("model_review", st.review_report.clone()),
+                            ]))
+                        });
                     }
                 }
                 if !self.review(h, json!(step), get(&plan, "summary").clone(), reconsideration).await? {
                     continue;
                 }
                 self.remaining(h)?;
-                let contract = self.contract();
-                if get(&contract, "runtime").as_str() == Some("rust") && py::truthy(get(&contract, "needs_launch")) {
+                let contract = &self.inputs;
+                if contract.runtime() == Some(Runtime::Rust) && contract.needs_launch() {
                     h.workspace.package_app()?;
                 }
                 self.progress_event(h, Some("export"), true, vec![]);
@@ -305,29 +307,31 @@ impl Job {
                     return Err(JobError::value("review_source_changed"));
                 }
                 let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
-                let mut st = self.st();
-                st.migration_ready = !st.migration_binding.is_null();
-                return Ok(dict(vec![
-                    ("ok", json!(true)),
-                    ("payload", payload),
-                    ("name", s("progetto.zip")),
-                    ("sha256", s(&py::sha256_hex(&bytes))),
-                    ("bytes", json!(bytes.len())),
-                    ("history", Value::Array(st.history.clone())),
-                    ("model_review", st.review_report.clone()),
-                    ("host_support", st.support.clone()),
-                    ("launch_observed", json!(false)),
-                    ("desktop_saved", json!(false)),
-                ]));
+                return self.with_state(|st| {
+                    st.migration_ready = !st.migration_binding.is_null();
+                    Ok(dict(vec![
+                        ("ok", json!(true)),
+                        ("payload", payload),
+                        ("name", s("progetto.zip")),
+                        ("sha256", s(&py::sha256_hex(&bytes))),
+                        ("bytes", json!(bytes.len())),
+                        ("history", Value::Array(st.history.clone())),
+                        ("model_review", st.review_report.clone()),
+                        ("host_support", st.support.clone()),
+                        ("launch_observed", json!(false)),
+                        ("desktop_saved", json!(false)),
+                    ]))
+                });
             }
         }
-        let st = self.st();
-        Ok(dict(vec![
-            ("ok", json!(false)),
-            ("reason", s("correction_limit")),
-            ("history", Value::Array(st.history.clone())),
-            ("review_status", s(&st.review_status)),
-            ("model_review", st.review_report.clone()),
-        ]))
+        self.with_state(|st| {
+            Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("correction_limit")),
+                ("history", Value::Array(st.history.clone())),
+                ("review_status", s(&st.review_status)),
+                ("model_review", st.review_report.clone()),
+            ]))
+        })
     }
 }

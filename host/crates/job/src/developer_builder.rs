@@ -15,8 +15,10 @@
 //! Several build calls in one turn run at the same time, up to the job's `parallel` cap, which the
 //! host sets from the engine's free slots and memory ([`run_bounded`], tool_loop.rs).
 
+use crate::refusals::{refusal, Reason};
+use earendel_sandbox::check_profile::CheckProfile;
 use crate::developer_job::{Host, Job};
-use crate::developer_subagent::{refusal, Subagent};
+use crate::developer_subagent::Subagent;
 use crate::jobs_host::{JobError, Workspace, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 use pycompat::text;
@@ -65,13 +67,13 @@ impl Part {
             _ => Vec::new(),
         };
         if files.is_empty() {
-            return Err(refusal("part_files_required", vec![("detail", s("A build part lists the files it may create or change, e.g. [\"parser.py\", \"tests/test_parser.py\"]."))]));
+            return Err(Reason::PartFilesRequired.with_fields([("detail", s("A build part lists the files it may create or change, e.g. [\"parser.py\", \"tests/test_parser.py\"]."))]));
         }
         if files.len() > MAX_PART_FILES {
-            return Err(refusal("part_too_large", vec![("limit", json!(MAX_PART_FILES))]));
+            return Err(Reason::PartTooLarge.with_fields([("limit", json!(MAX_PART_FILES))]));
         }
         if let Some(bad) = files.iter().find(|p| p.starts_with('/') || p.split('/').any(|c| c == ".." || c == ".earendel" || c == "build")) {
-            return Err(refusal("part_path_not_allowed", vec![("path", s(bad))]));
+            return Err(Reason::PartPathNotAllowed.with_fields([("path", s(bad))]));
         }
         let check = match &check {
             Value::Object(m) if m.get("profile").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) => {
@@ -83,10 +85,9 @@ impl Part {
             }
             Value::String(command) if !command.trim().is_empty() => sandbox_check(command).unwrap_or_else(|| json!({"command": command})),
             _ => {
-                return Err(refusal(
-                    "part_check_required",
-                    vec![("detail", s("A build part names the check that proves it: {\"profile\": \"python_test\", \"path\": \"tests\"} or {\"command\": \"python3 main.py sample.txt\"}."))],
-                ))
+                return Err(Reason::PartCheckRequired.with_detail(
+                    "A build part names the check that proves it: {\"profile\": \"python_test\", \"path\": \"tests\"} or {\"command\": \"python3 main.py sample.txt\"}.",
+                ));
             }
         };
         Ok(Part { files, check })
@@ -98,7 +99,7 @@ impl Part {
 
     /// What the builder reads about its part.
     pub fn opening(&self, open: bool) -> String {
-        let tests = if self.check["profile"] == "python_test" {
+        let tests = if self.check["profile"] == CheckProfile::PythonTest.as_str() {
             let folder = self.check["path"].as_str().filter(|p| !p.is_empty()).unwrap_or("tests");
             let runner = if open {
                 "with pytest when installed in your project venv (python3 -m venv .venv, then .venv/bin/python -m pip install pytest), otherwise with unittest"
@@ -122,7 +123,7 @@ impl Part {
             return None;
         }
         let path = get(arguments, "path").as_str().unwrap_or("");
-        (!self.allows(path)).then(|| refusal("outside_part", vec![("path", s(path)), ("files", json!(self.files))]))
+        (!self.allows(path)).then(|| Reason::OutsidePart.with_fields([("path", s(path)), ("files", json!(self.files))]))
     }
 
     /// A smaller part for a second builder when the first ran out of thinking budget (live test
@@ -143,7 +144,7 @@ impl Part {
         }
         let left: Vec<String> = self.files.iter().filter(|f| !keep.contains(f)).cloned().collect();
         let path = if keep.len() == 1 { keep[0].clone() } else { String::new() };
-        Some((Part { files: keep, check: json!({"profile": "python_check", "path": path}) }, left))
+        Some((Part { files: keep, check: json!({"profile": CheckProfile::PythonCheck, "path": path}) }, left))
     }
 
     /// The tool call that runs the check, and its arguments.
@@ -184,7 +185,7 @@ pub fn sandbox_check(command: &str) -> Option<Value> {
         }
     }?;
     let clean = !folder.is_empty() && !folder.starts_with('/') && folder.split('/').all(|c| !c.is_empty() && c != ".." && c != ".");
-    clean.then(|| json!({"profile": "python_test", "path": folder}))
+    clean.then(|| json!({"profile": CheckProfile::PythonTest, "path": folder}))
 }
 
 /// The check a brief's part is proved by, decided by the host: its test command, else the Python
@@ -202,7 +203,7 @@ pub fn part_check(part: &Value, runtime: &str) -> Option<Value> {
             name.starts_with("test_") && name.ends_with(".py")
         }) {
             let folder = test.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default();
-            return Some(json!({"profile": "python_test", "path": folder}));
+            return Some(json!({"profile": CheckProfile::PythonTest, "path": folder}));
         }
     }
     let runner = ["python3 ", "python ", "node ", "npm ", "cargo ", "go ", "bash ", "sh ", "./"];
@@ -319,9 +320,6 @@ fn on<'b>(h: &'b Host<'b>, workspace: &'b dyn Workspace) -> Host<'b> {
         briefer: h.briefer,
         progress_observer: h.progress_observer,
         live_sink: h.live_sink,
-        acceptance_generate: h.acceptance_generate,
-        contract_generate: h.contract_generate,
-        judge_generate: h.judge_generate,
         vision: h.vision,
         review_v2_generate: h.review_v2_generate,
         overrides: h.overrides.clone(),
@@ -339,15 +337,12 @@ fn on<'b>(h: &'b Host<'b>, workspace: &'b dyn Workspace) -> Host<'b> {
 /// What a builder reads when its report came back because the part's check failed.
 pub fn check_feedback(part: &Part, checked: &Value, open: bool) -> Value {
     let output = excerpt(checked);
-    refusal(
-        "part_check_failed",
-        vec![
-            ("check", part.check.clone()),
-            ("exit_code", get(checked, "exit_code").clone()),
-            ("output", s(&output)),
-            ("detail", s(&check_detail(part, &output, open))),
-        ],
-    )
+    Reason::PartCheckFailed.with_fields([
+        ("check", part.check.clone()),
+        ("exit_code", get(checked, "exit_code").clone()),
+        ("output", s(&output)),
+        ("detail", s(&check_detail(part, &output, open))),
+    ])
 }
 
 /// What the builder reads when its check failed: the usual words, or the cause when it is one a
@@ -439,8 +434,8 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
 pub const BUDGET_REASON: &str = "subagent_thinking_budget";
 
 async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64, retry: bool) -> JR<Value> {
-    let Some(root) = h.workspace.root()? else { return Ok(refusal("builder_unavailable", vec![])) };
-    let model = py::str_of(&job.st().model);
+    let Some(root) = h.workspace.root()? else { return Ok(Reason::BuilderUnavailable.without_detail()) };
+    let model = job.with_state(|st| py::str_of(&st.model));
     let agent = job.board().open("build", &task, &model);
     let copy_root = PathBuf::from(&root).join(PARTS_DIR).join(&agent.id);
     let started_at = crate::journal::now_s();
@@ -561,17 +556,17 @@ async fn build_in_copy(
         job.current_review(h)?;
     }
     let reason = if !reported {
-        report.get("reason").and_then(Value::as_str).unwrap_or("subagent_failed").to_string()
+        report.get("reason").and_then(Value::as_str).unwrap_or(Reason::SubagentFailed.as_str()).to_string()
     } else if !check_ok {
-        "part_check_failed".to_string()
+        Reason::PartCheckFailed.as_str().to_string()
     } else if !changes.outside.is_empty() {
-        "outside_part".to_string()
+        Reason::OutsidePart.as_str().to_string()
     } else {
-        "merge_conflict".to_string()
+        Reason::MergeConflict.as_str().to_string()
     };
     // Kept files the project already had: the builder's version is now there in place of the earlier one.
     let replaced: Vec<String> = changes.clean.iter().filter(|p| base.contains_key(*p)).cloned().collect();
-    let mut out = refusal(&reason, vec![("check", check), ("kept", json!(changes.clean)), ("changed", json!(changes.all()))]);
+    let mut out = refusal(&reason, [("check", check), ("kept", json!(changes.clean)), ("changed", json!(changes.all()))]);
     py::set(&mut out, "detail", s(&handed_back_detail(&reason, &changes, check_ok, &replaced)));
     if !replaced.is_empty() {
         py::set(&mut out, "replaced", json!(replaced));
@@ -759,7 +754,7 @@ async fn join_all<'a, T: 'a>(futures: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>
 
 /// A workspace that cannot open a copy (the bridge's Python one) refuses the part.
 fn unavailable(error: &JobError) -> Value {
-    refusal("builder_unavailable", vec![("detail", s(text::head(error.message(), 300)))])
+    Reason::BuilderUnavailable.with_fields([("detail", s(text::head(error.message(), 300)))])
 }
 
 #[cfg(test)]

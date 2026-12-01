@@ -441,6 +441,11 @@ fn test_unknown_profile_arguments_platform_and_missing_tools_fail_closed() {
     // `([], 1)` and `('rust_build', True)` arrive as a non-string profile / NaN timeout at the
     // JSON boundary; the typed equivalents:
     for (profile, timeout) in [
+        // Job-level checks have wire names but cannot run as sandbox commands.
+        ("check_web", 1.0),
+        ("check_static_file", 1.0),
+        ("recipe", 1.0),
+        ("sqlite_migrate", 1.0),
         ("sh", 1.0),
         ("", 1.0),
         ("rust_build", f64::NAN),

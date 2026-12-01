@@ -77,9 +77,6 @@ fn host<'a>(ws: &'a dyn Workspace, cancel: &'a Flag) -> Host<'a> {
         briefer: None,
         progress_observer: None,
         live_sink: None,
-        acceptance_generate: None,
-        contract_generate: None,
-        judge_generate: None,
         vision: None,
         review_v2_generate: None,
         overrides: HashMap::new(),
@@ -219,6 +216,11 @@ fn a_background_command_gets_its_own_stream_under_the_call_that_started_it() {
     let other = opened.intent(3, "run_command", &json!({"command": "echo beside"}));
     crate::bridge::block_on(journaled.run_shell(json!("echo beside"), Value::Null, json!(30), Value::Null)).unwrap();
     opened.result(&other, &json!({"ok": true}), None, None);
+    // The foreground command can finish before the background shell has even printed.
+    let ready = std::time::Instant::now();
+    while !run.output_since(0).0.contains("from-background") && ready.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     run.stop();
     let started = std::time::Instant::now();
     while run.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(10) {
@@ -703,7 +705,7 @@ fn job_start_names_the_chat() {
     let contract = json!({"request": "Fai un gioco.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
     for chat in ["0dbed5f6-8bca-43c0-83af-ae69dade3410", ""] {
         let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract.clone(), s("m"), Value::Null);
-        job.st().tl.chat_id = chat.into();
+        job.with_state(|st| st.tl.chat_id = chat.into());
         job.defer_journal(json!({"model": "m", "request": contract["request"], "route": "developer"}));
         job.open_journal(&ws);
         let read = journal::read(job.journal().unwrap().path()).unwrap();

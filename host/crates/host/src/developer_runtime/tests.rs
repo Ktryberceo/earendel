@@ -248,6 +248,27 @@ fn review_receipt_requires_the_current_completed_review() {
 }
 
 #[test]
+fn legacy_tagged_receipts_keep_the_first_matching_key_and_the_wire_order() {
+    fn tagged(value: &Value) -> Value {
+        let pairs = value.as_object().unwrap().iter().map(|(key, value)| json!([key, value])).collect::<Vec<_>>();
+        json!({"\u{0}py": "dict", "items": pairs})
+    }
+    let plain = support();
+    let mut wrapped = tagged(&plain);
+    let pairs = wrapped["items"].as_array_mut().unwrap();
+    pairs.insert(0, json!([1, "ignored"]));
+    pairs.push(json!(["path", "ignored-later-path"]));
+    assert_eq!(support_receipt(&wrapped).to_string(), plain.to_string());
+
+    let review = json!({"state": "model_review_completed", "finish": false, "model": "è".repeat(128),
+                        "review_fingerprint": "a".repeat(64), "source_fingerprint": "b".repeat(64),
+                        "request_sha256": "c".repeat(64), "summary_sha256": "d".repeat(64),
+                        "acceptance_verified": false, "execution_observed": false});
+    assert_eq!(review_receipt_of(&tagged(&review)).to_string(), review.to_string());
+    assert_eq!(review_receipt_of(&json!({"\u{0}py": "tuple", "state": "model_review_completed"})), Value::Null);
+}
+
+#[test]
 fn continuation_openers_continue_and_creations_start_new_work() {
     for text in ["ok vai", "Sì, procedi", "per favore continua", "Modifica il progetto Rust aggiungendo controlli.", "ok vai e poi metti l eseguibile su desktop"] {
         assert!(project_continuation(&json!(text)), "{text}");
@@ -444,10 +465,10 @@ fn a_parent_cycle_or_missing_parent_is_unavailable() {
 fn the_engine_choice_builds_the_classes_python_builds() {
     let plan = JobChoice::Plan.class();
     assert_eq!(plan.name, "DeveloperJob");
-    assert!(!plan.kind.tool_loop && !plan.kind.review_v2 && !plan.attrs.brief_first && !plan.attrs.acceptance_first);
+    assert!(!plan.kind.tool_loop && !plan.kind.review_v2 && !plan.attrs.brief_first);
     let tools = JobChoice::ToolLoop { review_model: json!("qwen3.6:35b-coding") }.class();
     assert_eq!(tools.name, "ToolLoopJobReviewV2");
-    assert!(tools.kind.tool_loop && tools.kind.review_v2 && tools.attrs.brief_first && !tools.attrs.acceptance_first && !tools.attrs.contract_first && tools.attrs.shell);
+    assert!(tools.kind.tool_loop && tools.kind.review_v2 && tools.attrs.brief_first && tools.attrs.shell);
     assert_eq!(tools.attrs.review_v2_model, json!("qwen3.6:35b-coding"));
     assert_eq!(tools.attrs.review_v2_thinking, json!(true));
     let job = JobChoice::Plan.construct(Default::default(), json!({"runtime": "rust"}), json!("m"), Value::Null);
@@ -1842,13 +1863,13 @@ fn a_jobs_chat_has_a_title_and_the_page_hears_it() {
     assert_eq!(super::job_chat_title("New Chat", "Un metronomo"), crate::chat_commands::titled("Un metronomo", crate::language::tr("Progetto locale")));
     assert_eq!(super::job_chat_title("Nuova chat", "Un metronomo"), crate::chat_commands::titled("Un metronomo", crate::language::tr("Progetto locale")));
     assert_eq!(super::job_chat_title("Foto per data", long), "Foto per data", "a real title stays");
-    let owned = include_str!("owned.rs");
-    assert!(owned.contains("super::job_chat_title(") && owned.contains("\"chat:title\""), "admission sets it and sends the event");
+    let admission = include_str!("owned/admission.rs");
+    assert!(admission.contains("let title = job_chat_title(") && admission.contains("\"chat:title\""), "admission sets it and sends the event");
     // Live 2026-11-30 (dist-alpha-df00c486): a new chat's page learns its chat id only from the job's
     // response (Chat.svelte: `chatId.set(res.chat_id)`), which follows admission; Open WebUI drops an
     // event for another chat (`event.chat_id === $chatId`), so the header stayed «New Chat». The title is
     // told again with a live post once the page has had time to take its chat.
-    assert!(owned.contains("self.set(turn, \"chat_title_pending\", json!(title))?;"), "admission keeps the title for later");
+    assert!(admission.contains("self.set(turn, \"chat_title_pending\", json!(title))?;"), "admission keeps the title for later");
     let runtime = include_str!("../developer_runtime.rs");
     let post = &runtime[runtime.find("pub fn post_live").unwrap()..];
     let post = &post[..post.find("\n    }\n").unwrap()];

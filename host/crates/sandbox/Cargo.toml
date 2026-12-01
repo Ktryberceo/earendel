@@ -13,6 +13,7 @@ earendel-i18n = { path = "../i18n" }
 rustix.workspace = true
 socket2.workspace = true
 libc.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 pycompat = { path = "../pycompat" }

@@ -10,6 +10,7 @@
 //! (tests/rust_port/jobs/extract_texts.py) and pinned against Python by
 //! tests/rust_port/jobs/texts_diff.py.
 
+use earendel_sandbox::check_profile::CheckProfile;
 use crate::jobs_host::{JobError, Workspace, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 use earendel_core::developer_context::{self as dc, pyobj, WorkspaceLimits};
@@ -30,7 +31,7 @@ pub const CONTEXT_BYTES: usize = 262144 - 4096 - 1024;
 pub const MACOS_API_EXAMPLE_ID: &str = "earendel_macos.counter.v1";
 pub const MACOS_API_EXAMPLE: &str = include_str!("jobs_texts/jobs_macos_api_example.txt");
 pub const PROFILES: [&str; 7] =
-    ["rust_build", "rust_test", "python_check", "python_test", "node_check", "node_test", "sqlite_migrate"];
+    CheckProfile::names([CheckProfile::RustBuild, CheckProfile::RustTest, CheckProfile::PythonCheck, CheckProfile::PythonTest, CheckProfile::NodeCheck, CheckProfile::NodeTest, CheckProfile::SqliteMigrate]);
 pub const INSTRUCTION: &str = include_str!("jobs_texts/jobs_instruction.txt");
 /// INSTRUCTION without the Rust blocks (computed in Python by exact block removal).
 pub const NON_RUST_INSTRUCTION: &str = include_str!("jobs_texts/jobs_non_rust_instruction.txt");
@@ -142,7 +143,7 @@ pub fn non_rust_context_prerequisites(prerequisites: &Value) -> Value {
     if matches!(map.get("sdk_available"), Some(Value::Bool(_))) {
         map.shift_remove("sdk_available");
     }
-    let disabled = json!({"cargo_build": "untrusted_build_script_lifecycle", "cargo_test": "untrusted_build_script_lifecycle"});
+    let disabled = json!({(CheckProfile::CargoBuild.as_str()): "untrusted_build_script_lifecycle", (CheckProfile::CargoTest.as_str()): "untrusted_build_script_lifecycle"});
     if map.get("disabled_profiles").is_some_and(|v| dict_eq(v, &disabled)) {
         map.shift_remove("disabled_profiles");
     }
@@ -388,7 +389,7 @@ fn validate_plan_bounded(value: &Value, migration_allowed: bool, max_plan_bytes:
         if !py::is_str(profile) {
             return Err(invalid_plan(&format!("{field}.profile"), "type_mismatch", vec![("allowed", json!(["string"]))]));
         }
-        let mut profiles: Vec<&str> = PROFILES.iter().copied().filter(|p| migration_allowed || *p != "sqlite_migrate").collect();
+        let mut profiles: Vec<&str> = PROFILES.iter().copied().filter(|p| migration_allowed || *p != CheckProfile::SqliteMigrate.as_str()).collect();
         profiles.sort();
         if !profile.as_str().is_some_and(|p| profiles.contains(&p)) {
             return Err(invalid_plan(&format!("{field}.profile"), "unsupported_value", vec![("allowed", json!(profiles))]));
@@ -397,7 +398,7 @@ fn validate_plan_bounded(value: &Value, migration_allowed: bool, max_plan_bytes:
         if !py::is_str(path) {
             return Err(invalid_plan(&format!("{field}.path"), "type_mismatch", vec![("allowed", json!(["string"]))]));
         }
-        if profile.as_str() == Some("sqlite_migrate") && !matches!(path.as_str(), Some("") | Some("migration.sql")) {
+        if profile.as_str() == Some(CheckProfile::SqliteMigrate.as_str()) && !matches!(path.as_str(), Some("") | Some("migration.sql")) {
             return Err(invalid_plan(&format!("{field}.path"), "unsupported_value", vec![("allowed", json!(["", "migration.sql"]))]));
         }
     }
@@ -788,7 +789,7 @@ pub fn rust_error_summary(feedback: &[Value], workspace_root: Option<&str>, max_
     let mut parsed = 0i64;
     for entry in feedback {
         let profile = get(entry, "profile");
-        let Some(name) = profile.as_str().filter(|p| ["rust_build", "rust_test", "cargo_build", "cargo_test"].contains(p)) else {
+        let Some(name) = profile.as_str().filter(|p| matches!(CheckProfile::from_name(p), Some(CheckProfile::RustBuild | CheckProfile::RustTest | CheckProfile::CargoBuild | CheckProfile::CargoTest))) else {
             continue;
         };
         let stderr = if py::has(entry, "stderr") { py::str_of(get(entry, "stderr")) } else { String::new() };
@@ -888,7 +889,7 @@ fn plan_schema_inner(messages: &Value, cfg: &JobsConfig) -> Value {
         schema["properties"]["checks"]["items"]["properties"]["profile"]["enum"]
             .as_array_mut()
             .expect("enum")
-            .push(s("sqlite_migrate"));
+            .push(s(CheckProfile::SqliteMigrate.as_str()));
     }
     let source = item(&context, "source");
     let feedback = item(&context, "last_feedback");
@@ -1042,8 +1043,8 @@ pub fn compact_migration_feedback(entry: &Value, bounded: &Value, binding: &Valu
         return (bounded.clone(), false);
     }
     let mut result = bounded.as_object().cloned().unwrap_or_default();
-    match profile.as_str() {
-        Some("sqlite_migrate") => {
+    match profile.as_str().and_then(CheckProfile::from_name) {
+        Some(CheckProfile::SqliteMigrate) => {
             let proof = get(entry, "migration_proof");
             let fields = ["name", "type", "not_null", "primary_key"];
             let path_hash = get(entry, "path").as_str().and_then(|p| source_hashes.get(p)).cloned().unwrap_or(Value::Null);
@@ -1175,7 +1176,7 @@ pub fn compact_migration_feedback(entry: &Value, bounded: &Value, binding: &Valu
             }
             result.insert("stdout_ref".into(), s("migration_proof"));
         }
-        Some("node_test") => {
+        Some(CheckProfile::NodeTest) => {
             let output = if py::has(entry, "stdout") { get(entry, "stdout").clone() } else { s("") };
             let Some(output) = output.as_str().map(String::from) else {
                 return (bounded.clone(), false);
@@ -1201,7 +1202,7 @@ pub fn compact_migration_feedback(entry: &Value, bounded: &Value, binding: &Valu
             result.insert("stdout_counts".into(), Value::Object(counts));
             result.insert("stdout_sha256".into(), s(&py::sha256_hex(output.as_bytes())));
         }
-        Some("python_test") => {
+        Some(CheckProfile::PythonTest) => {
             let output = get(entry, "stderr");
             let Some(output) = output.as_str().map(String::from) else {
                 return (bounded.clone(), false);
@@ -1257,8 +1258,8 @@ fn py_int(digits: &str) -> i128 {
 /// summary is not a pass: on 2026-10-19 a suite whose setup never finished exited 0 through a
 /// forced process.exit(0) with empty output, and the host counted it as passing (LEARNINGS).
 pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
-    match profile {
-        "rust_test" | "cargo_test" => {
+    match CheckProfile::from_name(profile)? {
+        CheckProfile::RustTest | CheckProfile::CargoTest => {
             let rows = pyre!(r"test result: \w+\. (\d+) passed; (\d+) failed").findall(output);
             if rows.is_empty() {
                 return None;
@@ -1273,7 +1274,7 @@ pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
             }
             Some((ran, failed))
         }
-        "python_test" => {
+        CheckProfile::PythonTest => {
             let runs = pyre!(r"^Ran (\d+) tests?\b", pycompat::re::M).findall(output);
             if runs.is_empty() {
                 // pytest's own summary: «3 passed in 0.02s», «1 failed, 2 passed in 0.10s», «2 errors in …».
@@ -1297,7 +1298,7 @@ pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
             }
             Some((total, bad))
         }
-        "node_test" => {
+        CheckProfile::NodeTest => {
             let runs = pyre!("^[\u{2139}#] tests (\\d+)$", pycompat::re::M).findall(output);
             if runs.is_empty() {
                 // `npm test` at the open level runs the project's own runner: jest's «Tests: 1 failed,
@@ -1312,11 +1313,12 @@ pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
         // («== tests/x.sh»), and a script's exit code is its verdict. The files that ran are the
         // evidence (collaudo 2026-11-26: a passing shell_test, «10 passed, 0 failed», exit 0, was
         // answered `no_test_summary` for 25 minutes, whatever summary the script printed).
-        "shell_test" => {
+        CheckProfile::ShellTest => {
             let files = pyre!(r"^== \S+\.(?:sh|bash|zsh)\s*$", pycompat::re::M).findall(output);
             (!files.is_empty()).then_some((files.len() as i128, 0))
         }
-        _ => None,
+        CheckProfile::NodeCheck | CheckProfile::PythonCheck | CheckProfile::RustBuild | CheckProfile::CargoBuild | CheckProfile::ShellCheck | CheckProfile::Diagnose | CheckProfile::LaunchGui | CheckProfile::LaunchCli
+        | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => None,
     }
 }
 

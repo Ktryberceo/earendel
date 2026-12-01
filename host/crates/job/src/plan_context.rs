@@ -2,7 +2,9 @@
 //!
 //! Every byte here is what the model reads; the strings are Python's, in Python's order.
 
-use crate::developer_job::{edit_path_field, Host, Job};
+use earendel_sandbox::check_profile::CheckProfile;
+use earendel_core::developer_contract::Field;
+use crate::developer_job::{RequiredField, edit_path_field, Host, Job};
 use crate::developer_jobs::{self as dj};
 use crate::jobs_host::{JobError, JR};
 use crate::jobs_py::{self as py, dict, get, s};
@@ -80,18 +82,15 @@ fn compact_migration_feedback(h: &Host<'_>, item: &Value, bounded: &Value, bindi
 }
 
 pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
-    job.st().host_context_prerequisites = None;
+    job.with_state(|st| st.host_context_prerequisites = None);
     let cfg = job.cfg();
     let snapshot = job.source_snapshot(h)?;
     let report = job.current_review(h)?;
     let review_repair_required = job.review_repair_required(h)?;
     let actual_prerequisites = h.workspace.prerequisites()?;
-    let (history, feedback_rows, support, prepared, binding, readonly) = {
-        let st = job.st();
-        (st.history.clone(), st.feedback.clone(), st.support.clone(), st.prepared_support.clone(), st.migration_binding.clone(), st.source_readonly)
-    };
-    let contract = job.contract();
-    let runtime = py::idx(&contract, "runtime")?.clone();
+    let (history, feedback_rows, support, prepared, binding, readonly) = job.with_state(|st| (st.history.clone(), st.feedback.clone(), st.support.clone(), st.prepared_support.clone(), st.migration_binding.clone(), st.source_readonly));
+    let contract = &job.inputs;
+    let runtime = contract.required(Field::Runtime)?.clone();
     // Only this job's observed consecutive source failures count. A resume
     // receipt supplies feedback, not a fabricated history of rejected edits.
     let streak = |reason: &str| {
@@ -145,7 +144,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
     let example = py::truthy(&support)
         && prepared.is_null()
         && rust
-        && py::truthy(get(&contract, "needs_launch"))
+        && contract.needs_launch()
         && snapshot.is_empty()
         && feedback_rows.is_empty()
         && history.is_empty();
@@ -237,9 +236,9 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         missing.dedup();
         if !missing.is_empty() {
             // The check names only the reason; say where the host looks for tests.
-            let where_ = |name: &str| match name {
-                "python_test" => Some("Python tests are unittest files named test_*.py inside a tests/ directory (tests/test_<name>.py), not at the project root."),
-                "node_test" => Some("Node tests are files ending in .test.js, .test.cjs or .test.mjs."),
+            let where_ = |name: &str| match CheckProfile::from_name(name) {
+                Some(CheckProfile::PythonTest) => Some("Python tests are unittest files named test_*.py inside a tests/ directory (tests/test_<name>.py), not at the project root."),
+                Some(CheckProfile::NodeTest) => Some("Node tests are files ending in .test.js, .test.cjs or .test.mjs."),
                 _ => None,
             };
             let notes: Vec<&str> = missing.iter().filter_map(|name| where_(name)).collect();
@@ -326,14 +325,14 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
             prerequisites.insert("frontend_preview".into(), s(dj::NODE_PREVIEW_SPEC));
         }
         c.insert("prerequisites".into(), Value::Object(prerequisites));
-        c.insert("request".into(), py::idx(&contract, "request")?.clone());
-        if let Some(context) = contract.get("resume_context") { c.insert("previous_job".into(), context.clone()); }
+        c.insert("request".into(), contract.required(Field::Request)?.clone());
+        if let Some(context) = contract.as_value().get(Field::ResumeContext.name()) { c.insert("previous_job".into(), context.clone()); }
         c.insert("runtime".into(), runtime.clone());
-        c.insert("role".into(), py::idx(&contract, "role")?.clone());
+        c.insert("role".into(), contract.required(Field::Role)?.clone());
         c.insert("source".into(), Value::Object(snapshot.clone()));
         // A project larger than this message: the sources left out are named, so the plan neither
         // recreates nor deletes them by mistake (coordinator, 2026-11-29).
-        let omitted = job.st().frame_omitted.clone();
+        let omitted = job.with_state(|st| st.frame_omitted.clone());
         if !omitted.is_empty() {
             let shown: Vec<&String> = omitted.iter().take(200).collect();
             c.insert("sources_not_shown".into(), json!({
@@ -377,7 +376,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         ]);
         if py::dumps_len_utf8(&messages)? <= cfg.context_bytes {
             if compact_feedback {
-                job.st().host_context_prerequisites = Some(actual_prerequisites.clone());
+                job.with_state(|st| st.host_context_prerequisites = Some(actual_prerequisites.clone()));
             }
             return Ok(messages);
         }
@@ -404,7 +403,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         for (index, mut row) in rows.into_iter().enumerate() {
             if let Some(original) = feedback_rows.get(index) {
                 let profile = get(original, "profile");
-                let applies = profile.as_str().is_some_and(|p| p == "python_test" || p == "python_check")
+                let applies = matches!(profile.as_str().and_then(CheckProfile::from_name), Some(CheckProfile::PythonTest | CheckProfile::PythonCheck))
                     && ok_false(original)
                     && !py::has(&row, "stderr_same_as_sha256");
                 if applies {
@@ -457,7 +456,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
                     let proof = get(&row, "migration_proof").clone();
                     let keys = ["input_ref", "sql_sha256_ref", "runner_sha256", "candidate", "tables_ref", "append_columns"];
                     let shaped = py::plain_dict(&proof).is_some_and(|m| m.len() == keys.len() && keys.iter().all(|k| m.contains_key(*k)));
-                    if row_is(&row, "profile", "sqlite_migrate")
+                    if row_is(&row, "profile", CheckProfile::SqliteMigrate.as_str())
                         && shaped
                         && row_is(&proof, "input_ref", "sqlite_migration.selected_data")
                         && row_is(&proof, "tables_ref", "sqlite_migration.selected_data.current.tables")
@@ -521,7 +520,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         // role/template allowance. Outer HTTP JSON escape bytes are transport,
         // not prompt text. This is not a tokenizer or a token-fit claim.
         if dc::context_size(&messages)? <= cfg.context_bytes {
-            job.st().host_context_prerequisites = Some(actual_prerequisites);
+            job.with_state(|st| st.host_context_prerequisites = Some(actual_prerequisites));
             return Ok(messages);
         }
     }

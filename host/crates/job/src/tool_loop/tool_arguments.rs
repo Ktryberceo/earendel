@@ -1,0 +1,107 @@
+use super::*;
+
+impl Job {
+    pub fn tool_arguments(&self, name: &str, arguments: &Value) -> JR<Value> {
+        let Some((required, optional)) = dt::tool_contract(name).filter(|_| name != "delegate" || self.a().delegate) else {
+            return Err(JobError::value(Reason::UnknownTool.as_str()));
+        };
+        let mut arguments = arguments.clone();
+        if let Some(t) = pyobj::py_str(&arguments).map(|t| t.lossy()) {
+            arguments = if text::strip(&t).is_empty() {
+                json!({})
+            } else {
+                pyobj::loads(&s(&t), &pyobj::Loads::default()).map_err(|_| JobError::value(Reason::InvalidArguments.as_str()))?
+            };
+        }
+        if !py::is_dict(&arguments) {
+            return Err(JobError::value(Reason::InvalidArguments.as_str()));
+        }
+        let keys: Vec<String> = match py::plain_dict(&arguments) {
+            Some(m) => m.keys().cloned().collect(),
+            None => vec!["\u{0}nonstr".into()],
+        };
+        let fits = required.iter().all(|r| keys.iter().any(|k| k == r))
+            && keys.iter().all(|k| required.contains(&k.as_str()) || optional.contains(&k.as_str()));
+        if !fits {
+            // Audit 2026-11-29: a bare code left the model guessing which name was wrong.
+            let unknown: Vec<String> = keys.iter().filter(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str())).cloned().collect();
+            let missing: Vec<String> = required.iter().filter(|r| !keys.iter().any(|k| k == *r)).map(|r| r.to_string()).collect();
+            let quoted = |names: &[String]| names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+            let mut detail = Vec::new();
+            if !unknown.is_empty() {
+                detail.push(format!("{name} has no argument {}", quoted(&unknown)));
+            }
+            if !missing.is_empty() {
+                detail.push(format!("it needs {}", quoted(&missing)));
+            }
+            let allowed: Vec<String> = required.iter().chain(optional.iter()).map(|n| n.to_string()).collect();
+            let detail = format!("{}. Send the call again with only these arguments: {}.", detail.join("; "), quoted(&allowed));
+            return Err(JobError::value(Reason::ArgumentsMismatch.as_str()).with("unknown", json!(unknown)).with("missing", json!(missing)).with("detail", s(&detail)));
+        }
+        if name == "update_plan" {
+            if let Some(steps) = arguments["steps"].as_str() {
+                let parsed = pyobj::loads(&s(steps), &pyobj::Loads::default()).map_err(|_| JobError::value(Reason::InvalidArguments.as_str()))?;
+                arguments["steps"] = parsed;
+            }
+        }
+        // A build part's files (a list) and check (an object) are structured (developer_builder.rs).
+        let structured = |k: &str| k == "steps" || (name == "delegate" && (k == "files" || k == "check")) || (name == crate::person_questions::NAME && k == "options");
+        // A number or a boolean in a text slot is taken as its text (audit 2026-11-29: `"background":
+        // true`, `"seconds": 10` were refused): booleans as "true"/"false", whole numbers without ".0".
+        for (key, value) in arguments.as_object_mut().expect("validated tool arguments") {
+            if structured(key) || py::is_str(value) {
+                continue;
+            }
+            let text = match value {
+                Value::Bool(b) => Some(b.to_string()),
+                Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+                    (Some(i), _, _) => Some(i.to_string()),
+                    (_, Some(u), _) => Some(u.to_string()),
+                    (_, _, Some(f)) if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 => Some(format!("{}", f as i64)),
+                    (_, _, Some(f)) => Some(f.to_string()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(text) = text else {
+                return Err(JobError::value(Reason::ArgumentsMustBeStrings.as_str()).with(
+                    "detail",
+                    Value::String(format!("The argument `{key}` must be one text value (not an object, a list or null). Send the same call with `{key}` as a string, or leave it out when it is optional.")),
+                ));
+            };
+            *value = Value::String(text);
+        }
+        // «./src/main.py» names the same file as «src/main.py»: the leading ./ is dropped, not refused
+        // as unsafe_path (audit 2026-11-29), before the repeat guard and the writer see the path.
+        if matches!(name, "write_file" | "apply_edit" | "read_file" | "delete_file" | "notebook_edit") {
+            if let Some(path) = arguments.get("path").and_then(Value::as_str) {
+                let mut trimmed = path;
+                while let Some(rest) = trimmed.strip_prefix("./") {
+                    trimmed = rest.trim_start_matches('/');
+                }
+                if trimmed.len() != path.len() && !trimmed.is_empty() {
+                    let trimmed = trimmed.to_string();
+                    arguments["path"] = Value::String(trimmed);
+                }
+            }
+        }
+        Ok(arguments)
+    }
+
+    /// What the model reads when [`Self::tool_arguments`] refused a call: the reason, what it said
+    /// (`detail`, the `unknown` and `missing` names) and the tool's arguments. The caller adds
+    /// `tools`, the names it offers (the job's turn and a helper are offered different ones).
+    pub fn argument_refusal(&self, name: &str, error: &JobError) -> Value {
+        let delegate = self.a().delegate;
+        let mut result = Value::from_iter([("ok", json!(false)), ("reason", s(error.message()))]);
+        for key in ["detail", "unknown", "missing"] {
+            if let Some(value) = error.attr(key) {
+                result[key] = value.clone();
+            }
+        }
+        if let Some((required, optional)) = dt::tool_contract(name).filter(|_| name != "delegate" || delegate) {
+            result["expected"] = json!({"required": required, "optional": optional});
+        }
+        result
+    }
+}

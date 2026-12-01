@@ -4,6 +4,7 @@
 //! Every child goes through [`Sandbox::execute`] (`ffi::spawn`). Python's coroutines become
 //! blocking calls: where Python awaited `_probe`/`_execute`, these block the calling thread.
 
+use crate::check_profile::CheckProfile;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -18,7 +19,7 @@ use crate::probe;
 use crate::sweep::py_realpath;
 use crate::workspace::{
     digest, Error, Prerequisites, Result, Row, Workspace, CHILD_PROFILES, COMMAND_TOOLS,
-    LOOPBACK_PROFILES, MAX_COMMAND_ARGS, MAX_COMMAND_ARG_CHARS, MAX_SHELL_CHARS, PROFILES,
+    LOOPBACK_PROFILES, MAX_COMMAND_ARGS, MAX_COMMAND_ARG_CHARS, MAX_SHELL_CHARS,
     SHELL_COMMAND,
 };
 use crate::{WorkspaceError, MAX_ARCHIVE_BYTES};
@@ -397,20 +398,20 @@ impl Workspace {
     /// build and test. Invalid inputs keep their raw identity and still reach run's original
     /// rejection; this method neither executes nor changes check authority.
     pub fn check_identity(&self, profile: &str, path: &str) -> Identity {
-        if !["node_test", "python_test", "rust_build", "rust_test"].contains(&profile) {
+        let Some(profile @ (CheckProfile::NodeTest | CheckProfile::PythonTest | CheckProfile::RustBuild | CheckProfile::RustTest)) = CheckProfile::from_name(profile) else {
             return Identity::Raw;
-        }
+        };
         let identity = || -> Result<Identity> {
             // run admits the whole source tree before resolving commands.
             // Preserve that rejection for foreign/symlink/binary entries.
             self.sources()?;
-            let (commands, _) = self.commands_for(profile, path)?;
-            if profile == "rust_build" || profile == "rust_test" {
-                return Ok(Identity::Rust(profile.to_owned(), commands));
+            let (commands, _) = self.commands_for_with(profile, path, None)?;
+            if profile == CheckProfile::RustBuild || profile == CheckProfile::RustTest {
+                return Ok(Identity::Rust(profile.as_str().to_owned(), commands));
             }
-            if profile == "python_test" {
+            if profile == CheckProfile::PythonTest {
                 return Ok(Identity::Python(
-                    profile.to_owned(),
+                    profile.as_str().to_owned(),
                     if path.is_empty() {
                         "tests".into()
                     } else {
@@ -422,7 +423,7 @@ impl Workspace {
             // jest or vitest through the summary wrapper: the runner and the path asked.
             if commands[0].get(1).is_some_and(|arg| arg == "-e") {
                 let runner = if commands[0].iter().any(|arg| arg.ends_with("/vitest.mjs")) { "vitest" } else { "jest" };
-                return Ok(Identity::Node(profile.to_owned(), vec![runner.to_owned(), path.to_owned()]));
+                return Ok(Identity::Node(profile.as_str().to_owned(), vec![runner.to_owned(), path.to_owned()]));
             }
             // The files after the runner's own flags (`--test`, `--test-isolation=none`, `--test-force-exit`).
             let files = commands[0][1..]
@@ -435,7 +436,7 @@ impl Workspace {
                         .ok_or(Error::Value)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok(Identity::Node(profile.to_owned(), files))
+            Ok(Identity::Node(profile.as_str().to_owned(), files))
         };
         identity().unwrap_or(Identity::Raw)
     }
@@ -447,15 +448,16 @@ impl Workspace {
         profile: &str,
         path: &str,
     ) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
+        let profile = CheckProfile::from_name(profile).ok_or(WorkspaceError::UnknownProfile)?;
         self.commands_for_with(profile, path, self.cargo_registries(profile))
     }
 
     /// Where a cargo check's crates come from: at a tolerant level (a job's protected or open
     /// terminal, whose commands fetch from crates.io) the registries through the proxy while the Mac
     /// is online, so the checks at finish build what the terminal built; else the offline mirror.
-    pub(crate) fn cargo_registries(&self, profile: &str) -> Option<u16> {
+    pub(crate) fn cargo_registries(&self, profile: CheckProfile) -> Option<u16> {
         let fenced = self.terminal.tolerant() && !self.open();
-        (matches!(profile, "cargo_build" | "cargo_test") && fenced).then(|| self.registries.resolve()).flatten()
+        (matches!(profile, CheckProfile::CargoBuild | CheckProfile::CargoTest) && fenced).then(|| self.registries.resolve()).flatten()
     }
 
     /// The open level: the Mac's own terminal, whose checks run the project's own commands.
@@ -467,17 +469,17 @@ impl Workspace {
     /// developer types it in the project folder: `cargo test` / `cargo build`, `npm test` when
     /// package.json has a test script, pytest or unittest with the project's own venv. None for a
     /// profile that runs as at every level.
-    fn open_commands(&self, profile: &str, path: &str) -> Result<Option<Vec<Vec<String>>>> {
+    fn open_commands(&self, profile: CheckProfile, path: &str) -> Result<Option<Vec<Vec<String>>>> {
         match profile {
-            "cargo_build" | "cargo_test" => {
+            CheckProfile::CargoBuild | CheckProfile::CargoTest => {
                 let cargo = self.tool_path("cargo").ok_or(WorkspaceError::CargoDisabledUntrustedBuildScripts)?;
-                let mut command = vec![cargo, if profile == "cargo_test" { "test" } else { "build" }.to_string(), "--quiet".into()];
-                if profile == "cargo_build" {
+                let mut command = vec![cargo, if profile == CheckProfile::CargoTest { "test" } else { "build" }.to_string(), "--quiet".into()];
+                if profile == CheckProfile::CargoBuild {
                     command.push("--bins".into());
                 }
                 Ok(Some(vec![command]))
             }
-            "node_test" if path.is_empty() => {
+            CheckProfile::NodeTest if path.is_empty() => {
                 let script = self.root.read("package.json", false).ok()
                     .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                     .and_then(|v| v.pointer("/scripts/test").and_then(Value::as_str).map(str::to_owned))
@@ -493,7 +495,9 @@ impl Workspace {
                     .or_else(|| crate::workspace::which_in("npm", &crate::terminal::open_path()));
                 Ok(npm.map(|npm| vec![vec![npm, "test".into()]]))
             }
-            _ => Ok(None),
+            CheckProfile::NodeTest | CheckProfile::NodeCheck | CheckProfile::PythonCheck | CheckProfile::PythonTest | CheckProfile::RustBuild | CheckProfile::RustTest
+            | CheckProfile::ShellCheck | CheckProfile::ShellTest | CheckProfile::LaunchGui | CheckProfile::LaunchCli | CheckProfile::Diagnose
+            | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => Ok(None),
         }
     }
 
@@ -506,7 +510,7 @@ impl Workspace {
     /// offline mirror).
     pub(crate) fn commands_for_with(
         &self,
-        profile: &str,
+        profile: CheckProfile,
         path: &str,
         registries: Option<u16>,
     ) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
@@ -518,7 +522,7 @@ impl Workspace {
         let build = self.path_of("build");
         let tool = |name: &str| self.tool_path(name);
         match profile {
-            "rust_build" | "rust_test" => {
+            CheckProfile::RustBuild | CheckProfile::RustTest => {
                 let rustc = tool("rustc").ok_or(WorkspaceError::MissingRustc)?;
                 let clang = match (tool("clang"), self.sdk.as_deref().filter(|s| !s.is_empty())) {
                     (Some(clang), Some(_)) => clang,
@@ -529,7 +533,7 @@ impl Workspace {
                 let source = self.input(path, default)?;
                 let binary = format!(
                     "{build}/{}",
-                    if profile == "rust_test" {
+                    if profile == CheckProfile::RustTest {
                         "tests"
                     } else {
                         "app"
@@ -544,27 +548,27 @@ impl Workspace {
                     "-C".into(),
                     format!("linker={clang}"),
                 ];
-                if profile == "rust_test" {
+                if profile == CheckProfile::RustTest {
                     let mut test = command;
                     test.push("--test".into());
                     return Ok((vec![test, vec![binary]], vec![]));
                 }
                 Ok((vec![command], vec!["build/app"]))
             }
-            "diagnose" => Ok((self.diagnose_commands(path)?, vec![])),
+            CheckProfile::Diagnose => Ok((self.diagnose_commands(path)?, vec![])),
             // Cargo only for a package that runs no external code at compile time (no dependencies,
             // no build.rs, no proc macro, no .cargo config: coordinator, 2026-11-25), offline, on the
             // copy [`Workspace::stage_cargo_package`] left in build/cargo, with its own CARGO_HOME
             // (the run's private home), rustc and the linker the rustc profile uses. With
             // `registries` (a tolerant level, online) the crates come from crates.io through the proxy.
-            "cargo_build" | "cargo_test" => {
+            CheckProfile::CargoBuild | CheckProfile::CargoTest => {
                 let cargo = tool("cargo").ok_or(WorkspaceError::CargoDisabledUntrustedBuildScripts)?;
                 let rustc = tool("rustc").ok_or(WorkspaceError::MissingRustc)?;
                 let clang = match (tool("clang"), self.sdk.as_deref().filter(|s| !s.is_empty())) {
                     (Some(clang), Some(_)) => clang,
                     _ => return Err(WorkspaceError::MissingMacosSdk.into()),
                 };
-                let verb = if profile == "cargo_test" { "test" } else { "build" };
+                let verb = if profile == CheckProfile::CargoTest { "test" } else { "build" };
                 let mut command = vec![cargo, verb.into()];
                 if registries.is_none() {
                     command.push("--offline".into());
@@ -593,12 +597,12 @@ impl Workspace {
                     let answer = crate::offline::not_in_place(&crate::toolchains::mirror_dir(), "cargo", "");
                     return Err(if answer["reason"] == "package_mirror_downloading" { WorkspaceError::PackageMirrorDownloading } else { WorkspaceError::PackageMirrorUnavailable }.into());
                 }
-                if profile == "cargo_build" {
+                if profile == CheckProfile::CargoBuild {
                     command.push("--bins".into());
                 }
                 Ok((vec![command], vec![]))
             }
-            "python_check" => {
+            CheckProfile::PythonCheck => {
                 let sources = if path.is_empty() {
                     self.sources()?
                         .into_iter()
@@ -622,7 +626,7 @@ impl Workspace {
                 command.extend(sources);
                 Ok((vec![command], vec![]))
             }
-            "python_test" => {
+            CheckProfile::PythonTest => {
                 let directory = if path.is_empty() { "tests" } else { path };
                 parts(directory, false)?;
                 let full = self.root.path().join(directory);
@@ -652,9 +656,9 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                     vec![],
                 ))
             }
-            "node_check" | "node_test" => {
+            CheckProfile::NodeCheck | CheckProfile::NodeTest => {
                 let node = tool("node").ok_or(WorkspaceError::MissingNode)?;
-                if profile == "node_check" {
+                if profile == CheckProfile::NodeCheck {
                     return Ok((
                         vec![vec![node, "--check".into(), self.input(path, "main.js")?]],
                         vec![],
@@ -709,11 +713,11 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                 command.extend(tests);
                 Ok((vec![command], vec![]))
             }
-            "launch_gui" | "launch_cli" => {
+            CheckProfile::LaunchGui | CheckProfile::LaunchCli => {
                 if !path.is_empty() {
                     return Err(WorkspaceError::ProfilePathForbidden.into());
                 }
-                if profile == "launch_gui" {
+                if profile == CheckProfile::LaunchGui {
                     if let Some(packaged) = self.packaged_app.clone() {
                         self.check_app(&packaged.path, false)?;
                         if digest(&self.check_artifact("build/app", false)?)
@@ -727,7 +731,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                 self.check_artifact("build/app", false)?;
                 Ok((vec![vec![format!("{build}/app")]], vec![]))
             }
-            _ => Err(WorkspaceError::UnknownProfile.into()),
+            CheckProfile::ShellCheck | CheckProfile::ShellTest | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => Err(WorkspaceError::UnknownProfile.into()),
         }
     }
 
@@ -984,13 +988,17 @@ except (SyntaxError, ValueError) as e:
         cancel: Option<&Event>,
         timeout: f64,
     ) -> Result<Report> {
-        if matches!(profile, "shell_check" | "shell_test") && valid_timeout(timeout) {
-            return self.run_shell_profile(profile, path, cancel, timeout);
-        }
         let base = Report::base(true);
-        if !PROFILES.contains(&profile) || !valid_timeout(timeout) {
+        if !valid_timeout(timeout) {
             return Ok(base.with_reason("invalid_profile_or_timeout"));
         }
+        let profile = match CheckProfile::from_name(profile) {
+            Some(p @ (CheckProfile::ShellCheck | CheckProfile::ShellTest)) => return self.run_shell_profile(p, path, cancel, timeout),
+            Some(p @ (CheckProfile::NodeCheck | CheckProfile::NodeTest | CheckProfile::PythonCheck | CheckProfile::PythonTest | CheckProfile::RustBuild |
+                CheckProfile::RustTest | CheckProfile::CargoBuild | CheckProfile::CargoTest | CheckProfile::LaunchGui | CheckProfile::LaunchCli | CheckProfile::Diagnose)) => p,
+            None | Some(CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate) =>
+                return Ok(base.with_reason("invalid_profile_or_timeout")),
+        };
         if self.terminal != crate::terminal::Terminal::Open && !self.sandbox_ready() {
             return Ok(Report {
                 prerequisites: Some(self.prerequisites()),
@@ -1027,19 +1035,19 @@ except (SyntaxError, ValueError) as e:
     /// and `.zsh` source (or `path`) through `bash -n`, or `zsh -n` for a zsh script, then shellcheck
     /// at error severity on the bash ones when it is installed; every error is reported, not only the
     /// first. shell_test: each script of `tests/` (or `path`), which runs the script on test data.
-    fn run_shell_profile(&mut self, profile: &str, path: &str, cancel: Option<&Event>, timeout: f64) -> Result<Report> {
+    fn run_shell_profile(&mut self, profile: CheckProfile, path: &str, cancel: Option<&Event>, timeout: f64) -> Result<Report> {
         const SCRIPTS: [&str; 3] = [".sh", ".bash", ".zsh"];
         let is_script = |p: &str| SCRIPTS.iter().any(|s| p.ends_with(s));
-        let folder = if profile == "shell_test" { format!("{}/", if path.is_empty() { "tests" } else { path.trim_end_matches('/') }) } else { String::new() };
+        let folder = if profile == CheckProfile::ShellTest { format!("{}/", if path.is_empty() { "tests" } else { path.trim_end_matches('/') }) } else { String::new() };
         let mut files: Vec<String> = self
             .sources()?
             .into_iter()
             .map(|row| row.path)
-            .filter(|p| is_script(p) && if profile == "shell_test" { p.starts_with(&folder) } else { path.is_empty() || p == path })
+            .filter(|p| is_script(p) && if profile == CheckProfile::ShellTest { p.starts_with(&folder) } else { path.is_empty() || p == path })
             .collect();
         files.sort();
         if files.is_empty() {
-            let reason = if profile == "shell_test" { "missing_tests" } else { "missing_shell_source" };
+            let reason = if profile == CheckProfile::ShellTest { "missing_tests" } else { "missing_shell_source" };
             return Ok(Report::base(true).with_reason(reason));
         }
         let zsh = |p: &str| p.ends_with(".zsh") || self.source_bytes(p).ok().is_some_and(|t| String::from_utf8_lossy(&t).lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("zsh")));
@@ -1048,7 +1056,7 @@ except (SyntaxError, ValueError) as e:
         let mut line = String::from("rc=0");
         for file in &files {
             let shell = if zsh(file) { "zsh" } else { "bash" };
-            if profile == "shell_check" {
+            if profile == CheckProfile::ShellCheck {
                 line.push_str(&format!("; {shell} -n {} || rc=1", quote(file)));
                 if shellcheck && shell == "bash" {
                     line.push_str(&format!("; shellcheck --severity=error --format=gcc {} || rc=1", quote(file)));
@@ -1063,7 +1071,7 @@ except (SyntaxError, ValueError) as e:
 
     fn run_steps(
         &mut self,
-        profile: &str,
+        profile: CheckProfile,
         path: &str,
         cancel: Option<&Event>,
         timeout: f64,
@@ -1085,7 +1093,7 @@ except (SyntaxError, ValueError) as e:
             });
         }
         let before = self.source_hashes()?;
-        let cargo = profile == "cargo_build" || profile == "cargo_test";
+        let cargo = profile == CheckProfile::CargoBuild || profile == CheckProfile::CargoTest;
         // The fenced levels build a checked copy; the open level builds the project as it is.
         if cargo && !self.open() {
             self.stage_cargo_package()?;
@@ -1093,10 +1101,10 @@ except (SyntaxError, ValueError) as e:
         let registries = self.cargo_registries(profile);
         let (commands, produced) = self.commands_for_with(profile, path, registries)?;
         let (loopback, gui) = (
-            LOOPBACK_PROFILES.contains(&profile),
-            profile == "launch_gui",
+            LOOPBACK_PROFILES.contains(&profile.as_str()),
+            profile == CheckProfile::LaunchGui,
         );
-        let children = CHILD_PROFILES.contains(&profile);
+        let children = CHILD_PROFILES.contains(&profile.as_str());
         // At the open level a check runs as the open commands do, without the sandbox (audit
         // 2026-11-29: a test that worked as a command failed as a check, and the build at finish
         // ran offline); its report says so, and the job's delivery note too.
@@ -1110,8 +1118,8 @@ except (SyntaxError, ValueError) as e:
             }
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
-        let rust = profile == "rust_build" || profile == "rust_test" || cargo;
-        let diagnose = profile == "diagnose";
+        let rust = profile == CheckProfile::RustBuild || profile == CheckProfile::RustTest || cargo;
+        let diagnose = profile == CheckProfile::Diagnose;
         if !open && (rust || diagnose) && !self.probe(private, false, false, true, false)? {
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
@@ -1139,7 +1147,7 @@ except (SyntaxError, ValueError) as e:
             // pass only because they ran from the project folder (2026-10-29 S4, LEARNINGS): the
             // Rust test binary and a window app start in an empty folder of their own. It stays
             // inside the workspace, where the leftover sweep recognises the run's processes.
-            let outside = (profile == "rust_test" && index == 1) || profile == "launch_gui";
+            let outside = (profile == CheckProfile::RustTest && index == 1) || profile == CheckProfile::LaunchGui;
             let working = outside.then(|| step_private.join("cwd"));
             if let Some(working) = &working {
                 mkdir(working)?;
@@ -1199,7 +1207,7 @@ except (SyntaxError, ValueError) as e:
                 });
             }
         }
-        if result.ok && profile == "cargo_build" {
+        if result.ok && profile == CheckProfile::CargoBuild {
             // The program is build/app, as with rustc, so the person runs it the same way.
             if let Some(binary) = self.cargo_binary() {
                 let payload = self.root.bytes(&binary, true, crate::MAX_ARCHIVE_BYTES)?;

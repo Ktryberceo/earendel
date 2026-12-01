@@ -12,6 +12,7 @@
 //! agents stay listed with their outcome; each board carries its project folder, which ties it to
 //! the account that owns it.
 
+use crate::refusals::Reason;
 use crate::jobs_host::monotonic;
 use pycompat::text;
 use serde_json::{json, Value};
@@ -24,7 +25,7 @@ use tokio::sync::Notify;
 /// Boards kept after their job ended (the panel lists the session's finished agents).
 pub const KEEP: usize = 12;
 /// What a subagent returns to Arc when the person stopped it.
-pub const STOPPED_REASON: &str = "stopped_by_person";
+pub const STOPPED_REASON: &str = Reason::StoppedByPerson.as_str();
 pub const STOPPED_DETAIL: &str = "fermato dalla persona";
 const GOAL_CHARS: usize = 160;
 const SUMMARY_CHARS: usize = 240;

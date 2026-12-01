@@ -7,7 +7,8 @@
 //! the same source, a further finish gets the host's "review_no_progress" stop instead of the
 //! cached rejection again (u05, 2026-10-19: 60 finishes on one unchanged source).
 
-use crate::developer_job::{Generator, Host, Job};
+use earendel_core::developer_contract::Field;
+use crate::developer_job::{RequiredField, Generator, Host, Job};
 use crate::developer_review_v2::{self as v2, Generate, Validator};
 use crate::pyshared::{Fut, Generated, PyFail};
 use crate::jobs_host::{Callable, JobError, Scope, JR};
@@ -103,16 +104,16 @@ impl Generate for V2Generate<'_> {
 
 impl Job {
     fn review_v2_fingerprint(&self, h: &Host<'_>) -> JR<String> {
-        let contract = self.contract();
+        let contract = &self.inputs;
         let snapshot = Value::Object(self.source_snapshot(h)?);
-        let support = self.st().support.clone();
-        v2::fingerprint(py::idx(&contract, "request")?, py::idx(&contract, "runtime")?, py::idx(&contract, "role")?, &snapshot, &support)
+        let support = self.with_state(|st| st.support.clone());
+        v2::fingerprint(contract.required(Field::Request)?, contract.required(Field::Runtime)?, contract.required(Field::Role)?, &snapshot, &support)
             .map_err(JobError::from)
     }
 
     /// Only complete observations on the exact delivered page qualify for a single-call review.
     fn observed_web_checks(&self, h: &Host<'_>, source: &Map<String, Value>) -> JR<Option<Value>> {
-        if self.contract_get("static_format") != "html" || source.len() != 1 {
+        if self.inputs.field(Field::StaticFormat) != "html" || source.len() != 1 {
             return Ok(None);
         }
         let path = source.keys().next().expect("one source").to_ascii_lowercase();
@@ -120,73 +121,75 @@ impl Job {
             return Ok(None);
         }
         let state = self.source_state(h)?;
-        let st = self.st();
-        let verdict = &st.tl.checker_verdict;
-        let contract = &st.tl.acceptance_contract;
-        if contract["kind"] != "web" || verdict["state"] != "observed_pass" || verdict["source_state"] != state {
-            return Ok(None);
-        }
-        let (Some(observed), Some(checks)) = (verdict["observed"].as_array(), contract["checks"].as_array()) else { return Ok(None) };
-        if checks.is_empty() || observed.len() != checks.len() || verdict["ran"] != checks.len() || verdict["checks"] != checks.len() {
-            return Ok(None);
-        }
-        let mut rows = Vec::with_capacity(checks.len());
-        for (index, (row, check)) in observed.iter().zip(checks).enumerate() {
-            if row["origin"] != "check" || row["index"] != index || row["ran"] != true || row["timed_out"] != false
-                || row["observed"].as_str().is_none_or(|s| s.trim().is_empty()) {
+        self.with_state(|st| {
+            let verdict = &st.tl.checker_verdict;
+            let contract = &st.tl.acceptance_contract;
+            if contract["kind"] != "web" || verdict["state"] != "observed_pass" || verdict["source_state"] != state {
                 return Ok(None);
             }
-            rows.push(json!({"given":check["given"], "expected":check["sees"], "observed":row["observed"]}));
-        }
-        Ok(Some(Value::Array(rows)))
+            let (Some(observed), Some(checks)) = (verdict["observed"].as_array(), contract["checks"].as_array()) else { return Ok(None) };
+            if checks.is_empty() || observed.len() != checks.len() || verdict["ran"] != checks.len() || verdict["checks"] != checks.len() {
+                return Ok(None);
+            }
+            let mut rows = Vec::with_capacity(checks.len());
+            for (index, (row, check)) in observed.iter().zip(checks).enumerate() {
+                if row["origin"] != "check" || row["index"] != index || row["ran"] != true || row["timed_out"] != false
+                    || row["observed"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                    return Ok(None);
+                }
+                rows.push(json!({"given":check["given"], "expected":check["sees"], "observed":row["observed"]}));
+            }
+            Ok(Some(Value::Array(rows)))
+        })
     }
 
     fn observed_cli_checks(&self, h: &Host<'_>, source: &Map<String, Value>) -> JR<Option<Value>> {
-        if source.len() != 1 || !self.script_only() || ReviewBudget::for_source(source, &self.contract_get("request")).tokens > 1600
+        if source.len() != 1 || !self.script_only() || ReviewBudget::for_source(source, self.inputs.field(Field::Request)).tokens > 1600
             || h.workspace.read_recipe()?.is_some() {
             return Ok(None);
         }
         let path = source.keys().next().expect("one source");
         let state = self.source_state(h)?;
-        let st = self.st();
-        let contract = &st.tl.acceptance_contract;
-        let verdict = &st.tl.checker_verdict;
-        let unjudged = verdict["state"] == "reserved" && verdict["reason"] == "not_judged"
-            && verdict["problems"].as_array().is_none_or(|list| list.iter().all(|p| p[0] == "not_judged"));
-        if contract["kind"] != "cli" || (verdict["state"] != "observed_pass" && !unjudged) || verdict["source_state"] != state
-            || verdict["cli_contract_sha256"] != py::sha256_hex(contract.to_string().as_bytes()) {
-            return Ok(None);
-        }
-        let (Some(rows), Some(checks)) = (verdict["observed"].as_array(), contract["checks"].as_array()) else { return Ok(None) };
-        let acceptance = &verdict["host_acceptance"];
-        if !acceptance.is_null() && (acceptance["ok"] != true || acceptance["waived"] == true || py::truthy(&acceptance["example_failures"])
-            || py::truthy(&acceptance["disagreements"]) || py::truthy(&acceptance["unvalidated_disagreements"])) {
-            return Ok(None);
-        }
-        if checks.is_empty() || verdict["checks"] != checks.len() || verdict["ran"] != rows.iter().filter(|r| r["ran"] == true).count() {
-            return Ok(None);
-        }
-        let mut primary = Vec::new();
-        let mut supplemental = Vec::new();
-        for row in rows {
-            if row["origin"] != "check" {
-                supplemental.push(row);
-                continue;
-            }
-            let index = primary.len();
-            let Some(check) = checks.get(index) else { return Ok(None) };
-            if row["index"] != index || row["ran"] != true || row["timed_out"] != false || row["exit_code"] != 0
-                || py::truthy(&row["missing"]) || row["observed"].as_str().is_none_or(|text| text.trim().is_empty())
-                || crate::developer_checker::script_of(contract, &check["given"]).as_ref() != Some(path) {
+        self.with_state(|st| {
+            let contract = &st.tl.acceptance_contract;
+            let verdict = &st.tl.checker_verdict;
+            let unjudged = verdict["state"] == "reserved" && verdict["reason"] == "not_judged"
+                && verdict["problems"].as_array().is_none_or(|list| list.iter().all(|p| p[0] == "not_judged"));
+            if contract["kind"] != "cli" || (verdict["state"] != "observed_pass" && !unjudged) || verdict["source_state"] != state
+                || verdict["cli_contract_sha256"] != py::sha256_hex(contract.to_string().as_bytes()) {
                 return Ok(None);
             }
-            primary.push(json!({"index":index,"given":check["given"],"expected":check["sees"],"shows":check["shows"],
-                "exit_code":row["exit_code"],"observed":row["observed"]}));
-        }
-        if primary.len() != checks.len() { return Ok(None); }
-        Ok(Some(json!({"state":verdict["state"],"reason":verdict["reason"],"problems":verdict["problems"],
-            "command":contract["command"],"output":contract["output"],"primary":primary,"supplemental":supplemental,
-            "host_acceptance":verdict["host_acceptance"]})))
+            let (Some(rows), Some(checks)) = (verdict["observed"].as_array(), contract["checks"].as_array()) else { return Ok(None) };
+            let acceptance = &verdict["host_acceptance"];
+            if !acceptance.is_null() && (acceptance["ok"] != true || acceptance["waived"] == true || py::truthy(&acceptance["example_failures"])
+                || py::truthy(&acceptance["disagreements"]) || py::truthy(&acceptance["unvalidated_disagreements"])) {
+                return Ok(None);
+            }
+            if checks.is_empty() || verdict["checks"] != checks.len() || verdict["ran"] != rows.iter().filter(|r| r["ran"] == true).count() {
+                return Ok(None);
+            }
+            let mut primary = Vec::new();
+            let mut supplemental = Vec::new();
+            for row in rows {
+                if row["origin"] != "check" {
+                    supplemental.push(row);
+                    continue;
+                }
+                let index = primary.len();
+                let Some(check) = checks.get(index) else { return Ok(None) };
+                if row["index"] != index || row["ran"] != true || row["timed_out"] != false || row["exit_code"] != 0
+                    || py::truthy(&row["missing"]) || row["observed"].as_str().is_none_or(|text| text.trim().is_empty())
+                    || crate::developer_checker::script_of(contract, &check["given"]).as_ref() != Some(path) {
+                    return Ok(None);
+                }
+                primary.push(json!({"index":index,"given":check["given"],"expected":check["sees"],"shows":check["shows"],
+                    "exit_code":row["exit_code"],"observed":row["observed"]}));
+            }
+            if primary.len() != checks.len() { return Ok(None); }
+            Ok(Some(json!({"state":verdict["state"],"reason":verdict["reason"],"problems":verdict["problems"],
+                "command":contract["command"],"output":contract["output"],"primary":primary,"supplemental":supplemental,
+                "host_acceptance":verdict["host_acceptance"]})))
+        })
     }
 
     pub(crate) fn insufficient_review(report: &Value) -> bool {
@@ -236,26 +239,27 @@ impl Job {
     }
 
     pub fn current_review_v2(&self, h: &Host<'_>) -> JR<Value> {
-        if self.st().review_report.is_null() {
+        if self.with_state(|st| st.review_report.is_null()) {
             return Ok(Value::Null);
         }
         let fingerprint = self.review_v2_fingerprint(h)?;
-        let cli = self.st().review_report.get("cli_evidence_sha256").is_some();
+        let cli = self.with_state(|st| st.review_report.get("cli_evidence_sha256").is_some());
         let key = if cli { "cli_evidence_sha256" } else { "web_evidence_sha256" };
-        let expected = self.st().review_report[key].as_str().map(str::to_owned);
+        let expected = self.with_state(|st| st.review_report[key].as_str().map(str::to_owned));
         let evidence_changed = if let Some(expected) = expected {
             let source = self.source_snapshot(h)?;
             (if cli { self.observed_cli_checks(h, &source)? } else { self.observed_web_checks(h, &source)? })
                 .is_none_or(|rows| py::sha256_hex(rows.to_string().as_bytes()) != expected)
         } else { false };
-        let mut st = self.st();
-        if evidence_changed || !py::eq(py::idx(&st.review_report, "review_fingerprint")?, &s(&fingerprint)) {
-            st.review_report = Value::Null;
-            st.report_gen += 1;
-            st.review_status = "not_started".into();
-            return Ok(Value::Null);
-        }
-        Ok(st.review_report.clone())
+        self.with_state(|st| {
+            if evidence_changed || !py::eq(py::idx(&st.review_report, "review_fingerprint")?, &s(&fingerprint)) {
+                st.review_report = Value::Null;
+                st.report_gen += 1;
+                st.review_status = "not_started".into();
+                return Ok(Value::Null);
+            }
+            Ok(st.review_report.clone())
+        })
     }
 
     pub fn review_no_progress_v2(&self, h: &Host<'_>) -> JR<bool> {
@@ -264,9 +268,10 @@ impl Job {
             return Ok(false);
         }
         let key = py::str_of(py::idx(&report, "review_fingerprint")?);
-        let mut st = self.st();
-        let refusals = st.review_v2_refused.get_or_insert_with(Default::default);
-        Ok(refusals.get(&key).copied().unwrap_or(0) >= self.a().refusals_per_source)
+        self.with_state(|st| {
+            let refusals = st.review_v2_refused.get_or_insert_with(Default::default);
+            Ok(refusals.get(&key).copied().unwrap_or(0) >= self.a().refusals_per_source)
+        })
     }
 
     pub async fn review_v2(&self, h: &Host<'_>, step: Value) -> JR<bool> {
@@ -275,36 +280,36 @@ impl Job {
             let finish = py::idx(&current, "finish")?.clone();
             if !py::truthy(&finish) && !Self::insufficient_review(&current) {
                 let key = py::str_of(py::idx(&current, "review_fingerprint")?);
-                let mut st = self.st();
-                let refusals = st.review_v2_refused.get_or_insert_with(Default::default);
-                *refusals.entry(key).or_insert(0) += 1;
+                self.with_state(|st| {
+                    let refusals = st.review_v2_refused.get_or_insert_with(Default::default);
+                    *refusals.entry(key).or_insert(0) += 1;
+                })
             }
             return Ok(py::truthy(&finish));
         }
-        let reviewer_model = if py::truthy(&self.a().review_v2_model) { self.a().review_v2_model.clone() } else { self.st().model.clone() };
+        let reviewer_model = if py::truthy(&self.a().review_v2_model) { self.a().review_v2_model.clone() } else { self.with_state(|st| st.model.clone()) };
         let model = match h.review_v2_generate {
             Some(f) => ModelGenerate::Injected(f),
             None => ModelGenerate::Ollama(reviewer_model.clone()),
         };
-        self.st().review_status = "pending".into();
+        self.with_state(|st| st.review_status = "pending".into());
         self.progress_event(h, Some("review"), true, vec![]);
         self.phase(h, earendel_i18n::tr("Progetto: controllo i requisiti uno per uno.")).await?;
         let fingerprint_before = self.review_v2_fingerprint(h)?;
-        let contract = self.contract();
+        let contract = &self.inputs;
         let source = self.source_snapshot(h)?;
-        let request = py::idx(&contract, "request")?;
+        let request = contract.required(Field::Request)?;
         let budget = ReviewBudget::for_source(&source, request);
         let generate = V2Generate { job: self, h, model, remaining_tokens: Cell::new(budget.tokens) };
         let web_evidence = self.observed_web_checks(h, &source)?;
         let cli_evidence = self.observed_cli_checks(h, &source)?;
         let evidence_hash = web_evidence.as_ref().map(|rows| py::sha256_hex(rows.to_string().as_bytes()));
         let snapshot = Value::Object(source);
-        let (support, checks, brief) = {
-            let st = self.st();
+        let (support, checks, brief) = self.with_state(|st| {
             let checks: Vec<Value> = st.feedback.iter().filter(|row| py::has(row, "profile")).cloned().collect();
             (st.support.clone(), checks, if self.kind.tool_loop { st.tl.brief.clone() } else { Value::Null })
-        };
-        let no_thinking = self.st().review_no_thinking.clone();
+        });
+        let no_thinking = self.with_state(|st| st.review_no_thinking.clone());
         let options = v2::ReviewOptions {
             // For a small deliverable use the same schemas and evidence without a separate reasoning pass.
             thinking: if budget.tokens <= 2048 { json!(false) } else { self.a().review_v2_thinking.clone() },
@@ -318,9 +323,9 @@ impl Job {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(budget.seconds);
         let result = v2::run_review_v2(
             &generate,
-            py::idx(&contract, "request")?,
-            py::idx(&contract, "runtime")?,
-            py::idx(&contract, "role")?,
+            contract.required(Field::Request)?,
+            contract.required(Field::Runtime)?,
+            contract.required(Field::Role)?,
             &snapshot,
             &support,
             &Value::Array(checks),
@@ -341,12 +346,13 @@ impl Job {
             }
             Err(error) => {
                 if matches!(error.message(), "review_time_budget_exhausted" | "review_token_budget_exhausted") {
-                    let mut st = self.st();
-                    st.review_status = "incomplete".into();
-                    st.history.push(json!({
-                        "phase": "review_incomplete", "step": step, "reason": error.message(),
-                        "wall_limit_s": budget.seconds, "output_token_limit": budget.tokens,
-                    }));
+                    self.with_state(|st| {
+                        st.review_status = "incomplete".into();
+                        st.history.push(json!({
+                            "phase": "review_incomplete", "step": step, "reason": error.message(),
+                            "wall_limit_s": budget.seconds, "output_token_limit": budget.tokens,
+                        }));
+                    })
                 }
                 return Err(JobError::from(error));
             }
@@ -373,7 +379,7 @@ impl Job {
             ("reviewer", s("v2")),
             ("review_fingerprint", fingerprint.clone()),
             ("source_fingerprint", fingerprint.clone()),
-            ("request_sha256", s(&py::sha_text(py::idx(&contract, "request")?)?)),
+            ("request_sha256", s(&py::sha_text(contract.required(Field::Request)?)?)),
             ("summary_sha256", s(&py::sha_text(&summary)?)),
         ]);
         if let Some(hash) = evidence_hash.filter(|_| result["metrics"].get("web_review").is_some()) {
@@ -389,32 +395,33 @@ impl Job {
                 report["incomplete_reason"] = reason.clone();
             }
         }
-        let mut st = self.st();
-        for runaway in v2::runaway_steps(get(&result, "metrics")) {
-            if !st.review_no_thinking.contains(&runaway) {
-                st.review_no_thinking.push(runaway);
+        self.with_state(|st| {
+            for runaway in v2::runaway_steps(get(&result, "metrics")) {
+                if !st.review_no_thinking.contains(&runaway) {
+                    st.review_no_thinking.push(runaway);
+                }
             }
-        }
-        st.review_report = report.clone();
-        st.report_gen += 1;
-        st.review_status = if py::truthy(&finish) { "completed".into() } else if result.get("incomplete_reason").is_some() { "incomplete".into() } else { "concern".into() };
-        if !py::truthy(&finish) {
-            st.review_v2_refused.get_or_insert_with(Default::default).insert(py::str_of(&fingerprint), 1);
-        }
-        let mut row = Map::new();
-        row.insert("step".into(), step);
-        row.insert("phase".into(), s("review"));
-        row.insert("wall_limit_s".into(), json!(budget.seconds));
-        row.insert("output_token_limit".into(), json!(budget.tokens));
-        row.insert("scope".into(), s("model_static_review_v2"));
-        for (k, v) in report.as_object().expect("dict") {
-            row.insert(k.clone(), v.clone());
-        }
-        for key in ["requirements", "defects", "searches", "judge", "trace_coverage", "reasons", "dropped", "metrics"] {
-            row.insert(key.into(), get(&result, key).clone());
-        }
-        st.history.push(Value::Object(row));
-        Ok(py::truthy(&finish))
+            st.review_report = report.clone();
+            st.report_gen += 1;
+            st.review_status = if py::truthy(&finish) { "completed".into() } else if result.get("incomplete_reason").is_some() { "incomplete".into() } else { "concern".into() };
+            if !py::truthy(&finish) {
+                st.review_v2_refused.get_or_insert_with(Default::default).insert(py::str_of(&fingerprint), 1);
+            }
+            let mut row = Map::new();
+            row.insert("step".into(), step);
+            row.insert("phase".into(), s("review"));
+            row.insert("wall_limit_s".into(), json!(budget.seconds));
+            row.insert("output_token_limit".into(), json!(budget.tokens));
+            row.insert("scope".into(), s("model_static_review_v2"));
+            for (k, v) in report.as_object().expect("dict") {
+                row.insert(k.clone(), v.clone());
+            }
+            for key in ["requirements", "defects", "searches", "judge", "trace_coverage", "reasons", "dropped", "metrics"] {
+                row.insert(key.into(), get(&result, key).clone());
+            }
+            st.history.push(Value::Object(row));
+            Ok(py::truthy(&finish))
+        })
     }
 }
 

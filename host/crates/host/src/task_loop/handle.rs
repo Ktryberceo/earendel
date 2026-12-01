@@ -605,12 +605,7 @@ fn text(v: &Value) -> String {
 /// connection's headers name who asks and from which chat.
 async fn session_search_mcp(method: &str, headers: &Headers, reader: &mut OwnedReadHalf, rest: Vec<u8>, writer: &Writer) -> Res<()> {
     use crate::session_search as ss;
-    let caller = crate::web_search::Caller {
-        host: header(headers, "host").to_string(),
-        origin: header(headers, "origin").to_string(),
-        fetch_site: header(headers, "sec-fetch-site").to_string(),
-        authorization: header(headers, "authorization").to_string(),
-    };
+    let caller = native_caller(headers);
     let given = caller.authorization.strip_prefix("Bearer ").unwrap_or("").trim().to_string();
     let key_ok = ss::local_key().is_some_and(|k| k.len() == given.len() && k.bytes().zip(given.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0);
     if crate::web_search::refusal(&caller).is_some() || !key_ok {
@@ -635,12 +630,7 @@ async fn session_search_mcp(method: &str, headers: &Headers, reader: &mut OwnedR
 #[allow(clippy::too_many_arguments)]
 async fn connectors(host: &Arc<Host>, method: &str, route: &str, path: &str, headers: &Headers, reader: &mut OwnedReadHalf, rest: Vec<u8>, writer: &Writer) -> Res<()> {
     use crate::connectors::{self as c, routes};
-    let caller = crate::web_search::Caller {
-        host: header(headers, "host").to_string(),
-        origin: header(headers, "origin").to_string(),
-        fetch_site: header(headers, "sec-fetch-site").to_string(),
-        authorization: header(headers, "authorization").to_string(),
-    };
+    let caller = native_caller(headers);
     let blocking = |f: Box<dyn FnOnce() -> routes::Reply + Send>| async move {
         tokio::task::spawn_blocking(f).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))
     };
@@ -813,61 +803,95 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         let io = ControlIo { reader: shared.clone(), writer: writer.clone(), method, route, headers, rest };
         return host.services.sessions.handle_control(host, io).await;
     }
-    if route == crate::cloud_projects::ROUTE {
+    let request = RoutedRequest { host, reader, writer, method, route, path, headers, rest };
+    request.dispatch(&head_text).await
+}
+
+/// A request whose client credentials have already been checked. The selected handler
+/// owns the buffered body prefix and reads the remainder at most once.
+struct RoutedRequest<'a> {
+    host: &'a Arc<Host>,
+    reader: &'a mut OwnedReadHalf,
+    writer: &'a Writer,
+    method: String,
+    route: String,
+    path: String,
+    headers: Headers,
+    rest: Vec<u8>,
+}
+
+fn native_caller(headers: &Headers) -> crate::web_search::Caller {
+    crate::web_search::Caller {
+        host: header(headers, "host").to_string(),
+        origin: header(headers, "origin").to_string(),
+        fetch_site: header(headers, "sec-fetch-site").to_string(),
+        authorization: header(headers, "authorization").to_string(),
+    }
+}
+
+impl RoutedRequest<'_> {
+    async fn dispatch(self, head_text: &str) -> Res<()> {
+        match (self.method.as_str(), self.route.as_str()) {
+            (_, crate::cloud_projects::ROUTE) => self.project_cloud().await,
+            (_, route) if route.starts_with("/earendel/routines") => self.routines().await,
+            (_, crate::tables_route::ROUTE) => self.attachment(crate::tables_route::answer).await,
+            (_, crate::media_route::ROUTE) => self.attachment(crate::media_route::answer).await,
+            (_, route) if route.starts_with("/earendel/web/") => self.web_search().await,
+            ("GET", "/earendel/chat-files") => self.chat_files().await,
+            (_, crate::session_search::MCP_PATH) => self.session_search().await,
+            (_, crate::connectors::ROUTE | crate::connectors::MCP_PATH) => self.connectors().await,
+            (_, route) if route.starts_with("/earendel/connectors/") => self.connectors().await,
+            (_, route) if route == crate::person_questions::ROUTE || route.starts_with("/earendel/questions/") => self.questions().await,
+            (_, route) if route == crate::command_approval::ROUTE || route.starts_with("/earendel/commands/") => self.commands().await,
+            (_, route) if route == "/earendel/capabilities" || route.starts_with("/earendel/capabilities/") => self.capabilities().await,
+            (_, route) if crate::cloud_gate::is_route(route) => self.cloud_settings().await,
+            ("GET" | "DELETE", route) if crate::lessons::is_route(route) => self.lessons().await,
+            (_, route) if route == crate::personal_memory::ROUTE || route.starts_with("/earendel/memory/") => self.memory().await,
+            ("GET", route) if ENGINE_READS.contains(&route) => self.engine_read().await,
+            ("GET", "/earendel/models/heavy") => self.heavy_model().await,
+            ("GET", "/earendel/jobs") => self.jobs().await,
+            (_, route) if super::artifacts::is_route(route) => self.artifacts().await,
+            ("GET", crate::session_search::SIDEBAR_PATH) => self.sidebar().await,
+            (_, route) if super::workspace::is_workspace_route(route) => self.workspace().await,
+            ("GET", "/earendel/running") => self.running().await,
+            (_, route) if route.starts_with("/earendel/verification") => self.verification().await,
+            ("POST", "/earendel/stop") => self.stop().await,
+            ("GET", MODULE_PATH) => self.health().await,
+            _ => self.upstream(head_text).await,
+        }
+    }
+
+    async fn project_cloud(self) -> Res<()> {
+        let Self { host, reader, writer, method, headers, rest, .. } = self;
         // Progetti › «Consenti il cloud»: the signed-in owner, from the app only (as the routines).
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
         let answer = crate::routines::http::project_cloud(host, &method, &headers, &body).await?;
         writer.write(&answer).await?;
-        return Ok(());
+        Ok(())
     }
-    if route.starts_with("/earendel/routines") {
+
+    async fn routines(self) -> Res<()> {
+        let Self { host, reader, writer, method, route, headers, rest, .. } = self;
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
         let answer = crate::routines::http::answer(host, &method, &route, &headers, &body).await?;
         writer.write(&answer).await?;
-        return Ok(());
+        Ok(())
     }
-    if route == crate::tables_route::ROUTE {
-        let caller = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+
+    async fn attachment(self, answer: fn(&str, &[u8], &crate::web_search::Caller, Option<&str>, &std::path::Path) -> (i64, String)) -> Res<()> {
+        let Self { reader, writer, method, headers, rest, .. } = self;
+        let caller = native_caller(&headers);
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
-        let method = method.to_string();
-        let (code, answer) = tokio::task::spawn_blocking(move || {
-            crate::tables_route::answer(&method, &body, &caller, crate::web_search::local_key(), &crate::tables_route::uploads())
-        })
-        .await
-        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
-        writer.write(&reply_json(code, &answer)).await?;
-        return Ok(());
+        let (code, payload) = tokio::task::spawn_blocking(move || {
+            answer(&method, &body, &caller, crate::web_search::local_key(), &crate::tables_route::uploads())
+        }).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &payload)).await
     }
-    if route == crate::media_route::ROUTE {
-        let caller = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
-        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
-        let method = method.to_string();
-        let (code, answer) = tokio::task::spawn_blocking(move || {
-            crate::media_route::answer(&method, &body, &caller, crate::web_search::local_key(), &crate::tables_route::uploads())
-        })
-        .await
-        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
-        writer.write(&reply_json(code, &answer)).await?;
-        return Ok(());
-    }
-    if route.starts_with("/earendel/web/") {
+
+    async fn web_search(self) -> Res<()> {
+        let Self { reader, writer, method, route, path, headers, rest, .. } = self;
         let query = web::urlparse(&path)?.query;
-        let caller = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let caller = native_caller(&headers);
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
         let (method, route) = (method.to_string(), route.to_string());
         let answer = tokio::task::spawn_blocking(move || {
@@ -880,17 +904,14 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             eprintln!("[earendel-host] {line}");
         }
         writer.write(&reply_json(answer.code, &answer.body)).await?;
-        return Ok(());
+        Ok(())
     }
-    if method == "GET" && route == "/earendel/chat-files" {
+
+    async fn chat_files(self) -> Res<()> {
+        let Self { host, writer, path, headers, .. } = self;
         // The composer's "@" picker (at_references): the files of the project the host reads for
         // this chat, by the rule the turn uses (completion::delivered_root). The native app only.
-        let request = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let request = native_caller(&headers);
         if let Some(reason) = crate::capabilities::refusal(&request) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
@@ -907,23 +928,24 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
         let value = super::completion::chat_files(host, &chat, &auth_from(&headers)).await?;
         writer.write(&reply_json(200, &text(&value))).await?;
-        return Ok(());
+        Ok(())
     }
-    if route == crate::session_search::MCP_PATH {
-        return session_search_mcp(&method, &headers, reader, rest, writer).await;
+
+    async fn session_search(self) -> Res<()> {
+        let Self { reader, writer, method, headers, rest, .. } = self;
+        session_search_mcp(&method, &headers, reader, rest, writer).await
     }
-    if route == crate::connectors::ROUTE || route.starts_with("/earendel/connectors/") || route == crate::connectors::MCP_PATH {
-        return connectors(host, &method, &route, &path, &headers, reader, rest, writer).await;
+
+    async fn connectors(self) -> Res<()> {
+        let Self { host, reader, writer, method, route, path, headers, rest } = self;
+        connectors(host, &method, &route, &path, &headers, reader, rest, writer).await
     }
-    if route == crate::person_questions::ROUTE || route.starts_with("/earendel/questions/") {
+
+    async fn questions(self) -> Res<()> {
+        let Self { host, reader, writer, method, route, headers, rest, .. } = self;
         // A job's question to the person (ask_person): the same guard as the command approvals.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
-        let caller = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let caller = native_caller(&headers);
         if let Some(reason) = crate::capabilities::refusal(&caller) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
@@ -934,18 +956,15 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
         let (code, value) = crate::person_questions::shared().answer_route(&method, &route, &body);
         writer.write(&reply_json(code, &text(&value))).await?;
-        return Ok(());
+        Ok(())
     }
-    if route == crate::command_approval::ROUTE || route.starts_with("/earendel/commands/") {
+
+    async fn commands(self) -> Res<()> {
+        let Self { host, reader, writer, method, route, headers, rest, .. } = self;
         // Impostazioni › Sicurezza: the app lists and answers Arc's commands waiting for a yes,
         // with Capacità's refusal (no web page) and the signed-in person only.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
-        let caller = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let caller = native_caller(&headers);
         if let Some(reason) = crate::capabilities::refusal(&caller) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
@@ -956,17 +975,14 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
         let (code, value) = crate::command_approval::shared().answer(&method, &route, &body);
         writer.write(&reply_json(code, &text(&value))).await?;
-        return Ok(());
+        Ok(())
     }
-    if route == "/earendel/capabilities" || route.starts_with("/earendel/capabilities/") {
+
+    async fn capabilities(self) -> Res<()> {
+        let Self { host, reader, writer, method, route, headers, rest, .. } = self;
         // The native app's Capacità page (capabilities.rs): the signed-in person only.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
-        let caller = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let caller = native_caller(&headers);
         if let Some(reason) = crate::capabilities::refusal(&caller) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
@@ -980,18 +996,15 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             .await
             .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
         writer.write(&reply_json(code, &text(&value))).await?;
-        return Ok(());
+        Ok(())
     }
-    if crate::cloud_gate::is_route(&route) {
+
+    async fn cloud_settings(self) -> Res<()> {
+        let Self { host, reader, writer, method, route, headers, rest, .. } = self;
         // Impostazioni → Modelli cloud and the status bar's model choice: the signed-in person,
         // from the app (no web page: the same refusal as Capacità).
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
-        let request = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let request = native_caller(&headers);
         if let Some(reason) = crate::capabilities::refusal(&request) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
@@ -1030,16 +1043,13 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             sync_selector(host, &auth, &value).await;
         }
         writer.write(&reply_json(code, &text(&value))).await?;
-        return Ok(());
+        Ok(())
     }
-    if crate::lessons::is_route(&route) && (method == "GET" || method == "DELETE") {
+
+    async fn lessons(self) -> Res<()> {
+        let Self { host, writer, method, route, headers, .. } = self;
         // Memoria › Cosa ho imparato (lessons.rs): the signed-in person's own lessons and recipes.
-        let request = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let request = native_caller(&headers);
         if let Some(reason) = crate::capabilities::refusal(&request) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
@@ -1053,17 +1063,14 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             .await
             .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
         writer.write(&reply_json(code, &text(&value))).await?;
-        return Ok(());
+        Ok(())
     }
-    if route == crate::personal_memory::ROUTE || route.starts_with("/earendel/memory/") {
+
+    async fn memory(self) -> Res<()> {
+        let Self { host, reader, writer, method, route, headers, rest, .. } = self;
         // The native app's Memoria page (personal_memory.rs): the signed-in person only, as Capacità.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
-        let request = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let request = native_caller(&headers);
         if let Some(reason) = crate::capabilities::refusal(&request) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
@@ -1079,9 +1086,11 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             .await
             .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
         writer.write(&reply_json(code, &text(&value))).await?;
-        return Ok(());
+        Ok(())
     }
-    if method == "GET" && ENGINE_READS.contains(&route.as_str()) {
+
+    async fn engine_read(self) -> Res<()> {
+        let Self { host, writer, path, headers, .. } = self;
         // Impostazioni › Fornitori › Arc: the engine's «Questo Mac» and its catalog, for the person signed in.
         // The chat page: each model's levels of reasoning and the level each answer ran at (2026-11-29).
         if !authenticated(host, &headers).await? {
@@ -1099,9 +1108,11 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             Some(v) => writer.write(&reply_json(200, &text(&v))).await?,
             None => writer.write(&reply_json(502, &text(&json!({"reason": "engine_unavailable"})))).await?,
         }
-        return Ok(());
+        Ok(())
     }
-    if method == "GET" && route == "/earendel/models/heavy" {
+
+    async fn heavy_model(self) -> Res<()> {
+        let Self { host, writer, path, headers, .. } = self;
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;
         } else {
@@ -1111,9 +1122,11 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             let value = tokio::task::spawn_blocking(move || host2.services.heavy.status(details)).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
             writer.write(&reply_json(200, &text(&value))).await?;
         }
-        return Ok(());
+        Ok(())
     }
-    if method == "GET" && route == "/earendel/jobs" {
+
+    async fn jobs(self) -> Res<()> {
+        let Self { host, writer, headers, .. } = self;
         // The native app's notification: only jobs whose chat Open WebUI shows this caller. Its
         // poll also keeps the login of approved external clients bound after a host restart.
         // A valid login lists, as before; only a login with a known user id rebinds clients.
@@ -1128,19 +1141,18 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             let listed = visible_jobs(host, &auth_from(&headers)).await?;
             writer.write(&reply_json(200, &text(&listed))).await?;
         }
-        return Ok(());
+        Ok(())
     }
-    if super::artifacts::is_route(&route) {
-        return super::artifacts::handle(host, &method, &route, &headers, writer).await;
+
+    async fn artifacts(self) -> Res<()> {
+        let Self { host, writer, method, route, headers, .. } = self;
+        super::artifacts::handle(host, &method, &route, &headers, writer).await
     }
-    if method == "GET" && route == crate::session_search::SIDEBAR_PATH {
+
+    async fn sidebar(self) -> Res<()> {
+        let Self { host, writer, path, headers, .. } = self;
         // The sidebar's search (session_search.rs): the native app, for the signed-in person.
-        let request = crate::web_search::Caller {
-            host: header(&headers, "host").to_string(),
-            origin: header(&headers, "origin").to_string(),
-            fetch_site: header(&headers, "sec-fetch-site").to_string(),
-            authorization: header(&headers, "authorization").to_string(),
-        };
+        let request = native_caller(&headers);
         if let Some(reason) = crate::capabilities::refusal(&request) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
@@ -1161,12 +1173,16 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
                 writer.write(&reply_json(500, &text(&json!({"reason": "search_failed"})))).await?;
             }
         }
-        return Ok(());
+        Ok(())
     }
-    if super::workspace::is_workspace_route(&route) {
-        return super::workspace::handle(host, &method, &route, &headers, writer).await;
+
+    async fn workspace(self) -> Res<()> {
+        let Self { host, writer, method, route, headers, .. } = self;
+        super::workspace::handle(host, &method, &route, &headers, writer).await
     }
-    if method == "GET" && route == "/earendel/running" {
+
+    async fn running(self) -> Res<()> {
+        let Self { host, writer, headers, .. } = self;
         // The window's own Stop: the chats where this window and account have a project job running.
         let window = header(&headers, WINDOW_HEADER).to_string();
         let user = if window_ok(&window) { caller(host, &auth_from(&headers)).await? } else { None };
@@ -1177,9 +1193,11 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
                 writer.write(&reply_json(200, &text(&json!({"chats": chats})))).await?;
             }
         }
-        return Ok(());
+        Ok(())
     }
-    if route.starts_with("/earendel/verification") {
+
+    async fn verification(self) -> Res<()> {
+        let Self { host, reader, writer, method, route, headers, rest, .. } = self;
         // Native controls use the authenticated local account; no CORS mutation.
         let auth = auth_from(&headers);
         if let Some(user) = caller(host, &auth).await? {
@@ -1226,9 +1244,11 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         } else {
             writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await?;
         }
-        return Ok(());
+        Ok(())
     }
-    if method == "POST" && route == "/earendel/stop" {
+
+    async fn stop(self) -> Res<()> {
+        let Self { host, writer, headers, .. } = self;
         // Keyed by the window, but only for the account that owns that window's work.
         let window_id = header(&headers, WINDOW_HEADER).to_string();
         let user = if window_ok(&window_id) { caller(host, &auth_from(&headers)).await? } else { None };
@@ -1250,117 +1270,123 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             let ok = truthy(get(&result, "stopped"));
             writer.write(&reply_json(if ok { 200 } else { 502 }, &text(&result))).await?;
         }
-        return Ok(());
+        Ok(())
     }
-    if method == "GET" && route == MODULE_PATH {
+
+    async fn health(self) -> Res<()> {
+        let Self { host, writer, .. } = self;
         let up = host.exchange("GET", "/api/version", &Headers::new(), None, HEALTH_TIMEOUT).await?;
         let (code, payload) = health_payload(host, up.status == 200);
         writer.write(&reply_json(code, &text(&payload))).await?;
-        return Ok(());
+        Ok(())
     }
-    if is_upgrade(&headers) {
-        let mut inner = writer.inner().lock().await;
-        let Sink::Tcp(half) = &mut *inner else { return Err(Fail::new("OSError", "not a socket")) };
-        let mut both = Joined { read: reader, write: half };
-        return tunnel(&mut both, &head_text, &rest).await;
-    }
-    let body = read_body(reader, &headers, rest).await?;
-    if let Some((kind, value)) = view::stop_target(&method, &path)? {
-        let owned: Vec<_> = host
-            .active_values()
-            .into_iter()
-            .filter(|t| {
-                t.truthy("developer_contract")
-                    && ((kind == "task" && t.provider_tasks().contains(&value)) || (kind == "chat" && t.get("chat_id") == json!(value)))
-            })
-            .collect();
-        // Every Stop is written to the host's log with what it matched (collaudo-app, build 23: a
-        // development job went on for 2 min 48 s after the chat's Stop, and nothing showed why).
-        eprintln!("[earendel-host] stop {kind} {value}: {} running job(s) matched", owned.len());
-        if !owned.is_empty() {
-            let auth = Value::Object(auth_from(&headers));
-            let window = json!(header(&headers, WINDOW_HEADER));
-            if owned.iter().any(|t| t.get("auth") != auth || t.get("window_id") != window) {
-                writer.write(&reply_json(403, &text(&json!({"detail": crate::language::tr("Il progetto appartiene a un\u{2019}altra finestra.")})))).await?;
-            } else {
-                cancel_turns(host, kind, &value);
-                let results = super::turns::gather(owned.iter().map(|t| stop_provider(host, t)).collect()).await?;
-                let all = results.iter().all(|r| *r);
-                writer.write(&reply_json(if all { 200 } else { 503 }, &text(&json!({"status": all})))).await?;
-            }
-            return Ok(());
+
+    async fn upstream(self, head_text: &str) -> Res<()> {
+        let Self { host, reader, writer, method, route, path, headers, rest } = self;
+        if is_upgrade(&headers) {
+            let mut inner = writer.inner().lock().await;
+            let Sink::Tcp(half) = &mut *inner else { return Err(Fail::new("OSError", "not a socket")) };
+            let mut both = Joined { read: reader, write: half };
+            return tunnel(&mut both, head_text, &rest).await;
         }
-        if kind == "task" && value.starts_with("earendel-project-") {
-            // No job of this window owns it: still stop any turn that carries it, then say not found.
-            cancel_turns(host, kind, &value);
-            writer.write(&reply_json(404, &text(&json!({"status": false})))).await?;
-            return Ok(());
-        }
-        cancel_turns(host, kind, &value);
-        host.record(&step_line(0, "stop"));
-        if kind == "chat" {
-            // Open WebUI stops its own answer and saves it as it is: one stopped before its first
-            // word was an empty bubble (prova guidata 2026-11-28). Once it has saved, say so.
-            let (host, chat, auth) = (host.clone(), value.clone(), auth_from(&headers));
-            tokio::task::spawn_local(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                if let Err(e) = super::completion::fill_stopped_answer(&host, &chat, &auth).await {
-                    eprintln!("[earendel-host] stopped answer of chat {chat} not filled: {e:?}");
+        let body = read_body(reader, &headers, rest).await?;
+        if let Some((kind, value)) = view::stop_target(&method, &path)? {
+            let owned: Vec<_> = host
+                .active_values()
+                .into_iter()
+                .filter(|t| {
+                    t.truthy("developer_contract")
+                        && ((kind == "task" && t.provider_tasks().contains(&value)) || (kind == "chat" && t.get("chat_id") == json!(value)))
+                })
+                .collect();
+            // Every Stop is written to the host's log with what it matched (collaudo-app, build 23: a
+            // development job went on for 2 min 48 s after the chat's Stop, and nothing showed why).
+            eprintln!("[earendel-host] stop {kind} {value}: {} running job(s) matched", owned.len());
+            if !owned.is_empty() {
+                let auth = Value::Object(auth_from(&headers));
+                let window = json!(header(&headers, WINDOW_HEADER));
+                if owned.iter().any(|t| t.get("auth") != auth || t.get("window_id") != window) {
+                    writer.write(&reply_json(403, &text(&json!({"detail": crate::language::tr("Il progetto appartiene a un\u{2019}altra finestra.")})))).await?;
+                } else {
+                    cancel_turns(host, kind, &value);
+                    let results = super::turns::gather(owned.iter().map(|t| stop_provider(host, t)).collect()).await?;
+                    let all = results.iter().all(|r| *r);
+                    writer.write(&reply_json(if all { 200 } else { 503 }, &text(&json!({"status": all})))).await?;
                 }
-            });
-        }
-    }
-    if method == "POST" && view::completion_path(&path)? {
-        if view::from_another_page(&headers) {
-            // Chat turns come from the chat's own page or the app, never from a page served
-            // elsewhere on this Mac.
-            let detail = String::from_utf8(dumps(&json!({"detail": "forbidden: Earendel's chat only"}))).unwrap_or_default();
-            return writer.write(&reply_json(403, &detail)).await;
-        }
-        return handle_completion(host, writer, &path, &headers, body).await;
-    }
-    let asset = literal_input::asset_path(&route);
-    let mut headers = headers;
-    if asset != route || route == literal_input::CHUNK || header(&headers, "accept").contains("text/html") {
-        // Transformed resources cannot use upstream conditional/cache validators.
-        headers.retain(|k, _| k != "if-none-match" && k != "if-modified-since");
-    }
-    let forwarded_path = web::replace_first(&path, &route, &asset);
-    let mut ex = host.exchange(&method, &forwarded_path, &headers, if body.is_empty() { None } else { Some(&body) }, super::CHAT_TIMEOUT).await?;
-    if method == "GET" && ex.status == 200 {
-        if let Some(id) = route.strip_prefix("/api/v1/chats/").filter(|id| super::workspace::chat_id_ok(id)) {
-            let auth = auth_from(&headers);
-            match super::recall::recover_opened_chat(host, id, &auth, &ex.payload).await {
-                Ok(true) => ex = host.exchange("GET", &forwarded_path, &auth, None, super::CHAT_TIMEOUT).await?,
-                Ok(false) => {}
-                Err(error) => eprintln!("earendel: could not restore an interrupted project reply: {error:?}"),
+                return Ok(());
+            }
+            if kind == "task" && value.starts_with("earendel-project-") {
+                // No job of this window owns it: still stop any turn that carries it, then say not found.
+                cancel_turns(host, kind, &value);
+                writer.write(&reply_json(404, &text(&json!({"status": false})))).await?;
+                return Ok(());
+            }
+            cancel_turns(host, kind, &value);
+            host.record(&step_line(0, "stop"));
+            if kind == "chat" {
+                // Open WebUI stops its own answer and saves it as it is: one stopped before its first
+                // word was an empty bubble (prova guidata 2026-11-28). Once it has saved, say so.
+                let (host, chat, auth) = (host.clone(), value.clone(), auth_from(&headers));
+                tokio::task::spawn_local(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    if let Err(e) = super::completion::fill_stopped_answer(&host, &chat, &auth).await {
+                        eprintln!("[earendel-host] stopped answer of chat {chat} not filled: {e:?}");
+                    }
+                });
             }
         }
-    }
-    let (status, mut response_headers, mut payload) = (ex.status, ex.headers, ex.payload);
-    // An attached document is read while the person types the question (prewarm.rs).
-    if method == "POST" && matches!(route.as_str(), "/api/v1/files/" | "/api/v1/files") && status == 200 {
-        super::prewarm::upload_seen(host, &headers, header(&headers, WINDOW_HEADER), &payload);
-    } else if method == "DELETE" && status == 200 {
-        if let Some(file) = route.strip_prefix("/api/v1/files/").filter(|f| !f.is_empty() && !f.contains('/')) {
-            super::prewarm::file_removed(file);
+        if method == "POST" && view::completion_path(&path)? {
+            if view::from_another_page(&headers) {
+                // Chat turns come from the chat's own page or the app, never from a page served
+                // elsewhere on this Mac.
+                let detail = String::from_utf8(dumps(&json!({"detail": "forbidden: Earendel's chat only"}))).unwrap_or_default();
+                return writer.write(&reply_json(403, &detail)).await;
+            }
+            return handle_completion(host, writer, &path, &headers, body).await;
         }
+        let asset = literal_input::asset_path(&route);
+        let mut headers = headers;
+        if asset != route || route == literal_input::CHUNK || header(&headers, "accept").contains("text/html") {
+            // Transformed resources cannot use upstream conditional/cache validators.
+            headers.retain(|k, _| k != "if-none-match" && k != "if-modified-since");
+        }
+        let forwarded_path = web::replace_first(&path, &route, &asset);
+        let mut ex = host.exchange(&method, &forwarded_path, &headers, if body.is_empty() { None } else { Some(&body) }, super::CHAT_TIMEOUT).await?;
+        if method == "GET" && ex.status == 200 {
+            if let Some(id) = route.strip_prefix("/api/v1/chats/").filter(|id| super::workspace::chat_id_ok(id)) {
+                let auth = auth_from(&headers);
+                match super::recall::recover_opened_chat(host, id, &auth, &ex.payload).await {
+                    Ok(true) => ex = host.exchange("GET", &forwarded_path, &auth, None, super::CHAT_TIMEOUT).await?,
+                    Ok(false) => {}
+                    Err(error) => eprintln!("earendel: could not restore an interrupted project reply: {error:?}"),
+                }
+            }
+        }
+        let (status, mut response_headers, mut payload) = (ex.status, ex.headers, ex.payload);
+        // An attached document is read while the person types the question (prewarm.rs).
+        if method == "POST" && matches!(route.as_str(), "/api/v1/files/" | "/api/v1/files") && status == 200 {
+            super::prewarm::upload_seen(host, &headers, header(&headers, WINDOW_HEADER), &payload);
+        } else if method == "DELETE" && status == 200 {
+            if let Some(file) = route.strip_prefix("/api/v1/files/").filter(|f| !f.is_empty() && !f.contains('/')) {
+                super::prewarm::file_removed(file);
+            }
+        }
+        if method == "GET" && asset == literal_input::CHUNK && status == 200 {
+            payload = literal_input::patch_chunk(&payload).map_err(super::fail_of_exc)?;
+            response_headers.retain(|k, _| k != "etag" && k != "last-modified");
+            response_headers.insert("cache-control".into(), json!("no-store"));
+        }
+        if method == "GET" && route == "/api/config" {
+            payload = view::shown_name_for(&payload, crate::chat_server::native());
+        } else if header(&response_headers, "content-type").contains("text/html") {
+            payload = view::shown_title(&payload, crate::chat_server::native());
+            payload = literal_input::html(&payload);
+            response_headers.retain(|k, _| k != "etag" && k != "last-modified");
+            response_headers.insert("cache-control".into(), json!("no-store"));
+        }
+        let length = if method == "HEAD" { Some(response_headers.get("content-length").map(view::py_str).unwrap_or_else(|| "0".into())) } else { None };
+        writer.write(&forward_response(status, &response_headers, &payload, length.as_deref())?).await
     }
-    if method == "GET" && asset == literal_input::CHUNK && status == 200 {
-        payload = literal_input::patch_chunk(&payload).map_err(super::fail_of_exc)?;
-        response_headers.retain(|k, _| k != "etag" && k != "last-modified");
-        response_headers.insert("cache-control".into(), json!("no-store"));
-    }
-    if method == "GET" && route == "/api/config" {
-        payload = view::shown_name_for(&payload, crate::chat_server::native());
-    } else if header(&response_headers, "content-type").contains("text/html") {
-        payload = view::shown_title(&payload, crate::chat_server::native());
-        payload = literal_input::html(&payload);
-        response_headers.retain(|k, _| k != "etag" && k != "last-modified");
-        response_headers.insert("cache-control".into(), json!("no-store"));
-    }
-    let length = if method == "HEAD" { Some(response_headers.get("content-length").map(view::py_str).unwrap_or_else(|| "0".into())) } else { None };
-    writer.write(&forward_response(status, &response_headers, &payload, length.as_deref())?).await
 }
 
 /// `bytes.replace(old, new)`

@@ -2,6 +2,7 @@
 //! Claude Code's NotebookEdit). The model never rewrites the notebook's JSON by hand: it names a
 //! cell by number and the host writes valid nbformat through the guarded writer, as write_file.
 
+use crate::refusals::Reason;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 
@@ -77,23 +78,23 @@ pub fn summary(notebook: &Value) -> Value {
 /// The notebook `text` with the edit applied, as nbformat writes it (1-space indent, sorted keys,
 /// final newline). `id` is the new cell's id when the notebook's format has cell ids (4.5 and later).
 pub fn edit(text: &str, cell: &str, mode: &str, source: Option<&str>, cell_type: Option<&str>, id: &str) -> Result<String, (&'static str, String)> {
-    let mut notebook: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| ("not_a_notebook", e.to_string()))?;
+    let mut notebook: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| (Reason::NotANotebook.as_str(), e.to_string()))?;
     let with_id = notebook["nbformat"].as_u64() == Some(4) && notebook["nbformat_minor"].as_u64().is_some_and(|m| m >= 5);
     let Some(cells) = notebook.get_mut("cells").and_then(Value::as_array_mut) else {
-        return Err(("not_a_notebook", "No cells list: is this a Jupyter notebook?".into()));
+        return Err((Reason::NotANotebook.as_str(), "No cells list: is this a Jupyter notebook?".into()));
     };
     let count = cells.len();
-    let number: usize = cell.trim().parse().map_err(|_| ("invalid_cell", format!("cell is a number from 1 to {count}.")))?;
+    let number: usize = cell.trim().parse().map_err(|_| (Reason::InvalidCell.as_str(), format!("cell is a number from 1 to {count}.")))?;
     let kind = match cell_type.map(str::trim).filter(|k| !k.is_empty()) {
         None => None,
         Some(k @ ("code" | "markdown")) => Some(k),
-        Some(_) => return Err(("invalid_cell_type", "cell_type is code or markdown.".into())),
+        Some(_) => return Err((Reason::InvalidCellType.as_str(), "cell_type is code or markdown.".into())),
     };
     let in_range = (1..=count).contains(&number);
     match mode {
-        "replace" | "delete" if !in_range => return Err(("cell_out_of_range", format!("The notebook has {count} cells, numbered from 1."))),
-        "insert" if number > count => return Err(("cell_out_of_range", format!("Insert after a cell from 0 to {count}."))),
-        "replace" | "insert" if source.is_none() => return Err(("source_required", "Give the cell's complete source.".into())),
+        "replace" | "delete" if !in_range => return Err((Reason::CellOutOfRange.as_str(), format!("The notebook has {count} cells, numbered from 1."))),
+        "insert" if number > count => return Err((Reason::CellOutOfRange.as_str(), format!("Insert after a cell from 0 to {count}."))),
+        "replace" | "insert" if source.is_none() => return Err((Reason::SourceRequired.as_str(), "Give the cell's complete source.".into())),
         "replace" => {
             let at = &mut cells[number - 1];
             let current = at["cell_type"].as_str().unwrap_or("code").to_string();
@@ -110,12 +111,12 @@ pub fn edit(text: &str, cell: &str, mode: &str, source: Option<&str>, cell_type:
         "delete" => {
             cells.remove(number - 1);
         }
-        _ => return Err(("invalid_mode", "mode is replace, insert or delete.".into())),
+        _ => return Err((Reason::InvalidMode.as_str(), "mode is replace, insert or delete.".into())),
     }
     let mut out = Vec::new();
     let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
     let mut writer = serde_json::Serializer::with_formatter(&mut out, formatter);
-    serde::Serialize::serialize(&notebook, &mut writer).map_err(|e| ("not_a_notebook", e.to_string()))?;
+    serde::Serialize::serialize(&notebook, &mut writer).map_err(|e| (Reason::NotANotebook.as_str(), e.to_string()))?;
     let mut text = String::from_utf8(out).unwrap_or_default();
     text.push('\n');
     Ok(text)

@@ -1,12 +1,8 @@
 //! The engine choice of `developer_job_class` and the job it builds, with the Rust job classes
 //! of `earendel-job`.
 //!
-//! Python returns a class: `DeveloperJob` (the plan engine) or
-//! `with_review_v2(ToolLoopJob, model=review_model())` with `brief_first = acceptance_first =
-//! True`. Here the choice is [`JobChoice`]; [`JobChoice::class`] gives the Rust job's kind and
-//! class attributes (the same values the Python class has), and [`JobChoice::construct`] builds
-//! the job as `job_class(workspace, contract, model, prepared_support=...)` constructs it. The
-//! part of the constructor that talks to the workspace is `Job::init` (it needs the job's host).
+//! Plan jobs implement migrations and read-only verification. Ordinary tool-loop jobs use a
+//! brief and deliver the facts of what ran. `Job::init` completes workspace-dependent setup.
 
 use earendel_job::developer_job::{ClassAttrs, Job, Kind};
 use earendel_job::developer_jobs::JobsConfig;
@@ -17,8 +13,7 @@ use serde_json::{json, Value};
 pub enum JobChoice {
     /// `DeveloperJob`: the previous engine (setting "plan"), migrations, read-only verification.
     Plan,
-    /// The tool loop with reviewer v2, reviewed by `review_model` (Heavy when installed) or by the
-    /// job's own model (`None`).
+    /// The tool loop retains the configured review model in its metadata.
     ToolLoop { review_model: Value },
 }
 
@@ -29,12 +24,7 @@ impl JobChoice {
             JobChoice::Plan => JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" },
             JobChoice::ToolLoop { review_model } => {
                 let attrs = ClassAttrs {
-                    // spec first (M1.8); run the program before the review (2026-10-19)
                     brief_first: true,
-                    // No acceptance examples, contract or checker: the host no longer judges the
-                    // work (founder decision 2026-11-25); it delivers facts and the person decides.
-                    acceptance_first: false,
-                    contract_first: false,
                     review_v2_model: review_model.clone(),
                     review_v2_thinking: json!(true),
                     ..ClassAttrs::default()

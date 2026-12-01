@@ -8,6 +8,8 @@
 //! mutex that is never held across a call into the host, so a progress read can run while a
 //! generation is awaited (the Python job is read the same way from the event loop).
 
+use earendel_sandbox::check_profile::CheckProfile;
+use earendel_core::developer_contract::{Contract, Field, Runtime};
 use crate::developer_jobs::{self as dj, JobsConfig};
 use crate::pyshared::Fut;
 use crate::jobs_host::{monotonic, Callable, Cancel, JobError, Scope, Workspace, JR};
@@ -18,7 +20,7 @@ use pycompat::json::Dumps;
 use pycompat::pyre;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 /// Which Python class this job is.
 #[derive(Debug, Clone, Default)]
@@ -32,9 +34,6 @@ pub struct Kind {
 pub struct ClassAttrs {
     pub brief_first: bool,
     pub shell: bool,
-    pub acceptance_first: bool,
-    /// Acceptance contract and independent checker (0.3.1, developer_checker).
-    pub contract_first: bool,
     /// `delegate` (developer_subagent, 2026-10-26): Arc may hand a focused question to a
     /// fresh-context subagent; off until measured.
     pub delegate: bool,
@@ -62,8 +61,6 @@ impl Default for ClassAttrs {
         ClassAttrs {
             brief_first: false,
             shell: true,
-            acceptance_first: false,
-            contract_first: false,
             delegate: false,
             vision: true,
             input_dir: "build/in".into(),
@@ -93,10 +90,7 @@ pub struct Host<'a> {
     pub briefer: Option<&'a dyn Callable>,
     pub progress_observer: Option<&'a dyn Callable>,
     pub live_sink: Option<&'a dyn Callable>,
-    pub acceptance_generate: Option<&'a dyn Callable>,
-    /// The checker's injected calls (tests): the contract, the judge, the vision model.
-    pub contract_generate: Option<&'a dyn Callable>,
-    pub judge_generate: Option<&'a dyn Callable>,
+    /// The optional vision-model callback used by view_image.
     pub vision: Option<&'a dyn Callable>,
     pub review_v2_generate: Option<&'a dyn Callable>,
     /// Methods replaced on the instance (`job.wait_for_engine = f`, `patch.object(job, 'check')`).
@@ -173,7 +167,6 @@ pub struct ReviewAttempt {
 /// Every attribute of the Python job.
 #[derive(Debug, Clone)]
 pub struct State {
-    pub contract: Value,
     pub model: Value,
     pub review_report: Value,
     pub report_gen: u64,
@@ -227,12 +220,27 @@ pub struct State {
     pub board: std::sync::Arc<crate::agent_board::Board>,
 }
 
+// One thread may enter several different jobs. Detect re-entry before trying to lock,
+// including A → B → A. Pop the location on unwind as well as on success.
+thread_local! {
+    static HELD_STATES: std::cell::RefCell<Vec<(usize, &'static std::panic::Location<'static>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct StateAccess;
+impl Drop for StateAccess {
+    fn drop(&mut self) {
+        HELD_STATES.with_borrow_mut(|held| { held.pop(); });
+    }
+}
+
 pub struct Job {
+    pub inputs: Contract,
     pub kind: Kind,
     /// Class attributes, refreshed by each bridge call (an instance may set one).
     pub attrs: Mutex<ClassAttrs>,
     pub cfg: Mutex<JobsConfig>,
-    pub state: Mutex<State>,
+    state: Mutex<State>,
 }
 
 /// `min(a, b)` as Python returns it (the first minimal argument keeps its type).
@@ -262,9 +270,33 @@ pub fn py_max(a: Value, b: Value) -> Value {
     }
 }
 
+/// Required fields keep the job's dictionary errors for malformed historical contracts.
+pub(crate) trait RequiredField {
+    fn required(&self, field: Field) -> JR<&Value>;
+}
+
+impl RequiredField for Contract {
+    fn required(&self, field: Field) -> JR<&Value> {
+        py::idx(self.as_value(), field.name())
+    }
+}
+
 impl Job {
-    pub fn st(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    /// Run one synchronous operation on this job's state. References to its fields stay
+    /// inside the closure; compute values needed by another job operation before entering it.
+    #[track_caller]
+    pub fn with_state<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
+        let key = std::ptr::from_ref(self).addr();
+        let caller = std::panic::Location::caller();
+        HELD_STATES.with_borrow_mut(|held| {
+            if let Some((_, first)) = held.iter().find(|(job, _)| *job == key) {
+                panic!("nested job state access at {caller}; already held at {first}");
+            }
+            held.push((key, caller));
+        });
+        let _access = StateAccess;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut state)
     }
 
     /// The class attributes (`self.shell`, `self.INPUT_DIR`, ...).
@@ -277,43 +309,42 @@ impl Job {
     }
 
     pub fn contract(&self) -> Value {
-        self.st().contract.clone()
+        self.inputs.as_value().clone()
     }
 
     pub fn contract_get(&self, key: &str) -> Value {
-        get(&self.st().contract, key).clone()
+        get(self.inputs.as_value(), key).clone()
     }
 
     /// `self.contract[key]` (KeyError when missing).
     pub fn contract_idx(&self, key: &str) -> JR<Value> {
-        let contract = self.contract();
-        py::idx(&contract, key).cloned()
+        py::idx(self.inputs.as_value(), key).cloned()
     }
 
     pub fn history_push(&self, row: Value) {
-        self.st().history.push(row);
+        self.with_state(|st| st.history.push(row));
     }
 
     /// Record this job's tool calls in `journal` (journal.rs).
     pub fn attach_journal(&self, journal: std::sync::Arc<crate::journal::Journal>) {
-        self.st().journal = Some(journal);
+        self.with_state(|st| st.journal = Some(journal));
     }
 
     /// Journal this job when it runs, with `fields` for `job_start`. The host builds a job once to
     /// validate a request and again to run it; only the run may leave a journal.
     pub fn defer_journal(&self, fields: Value) {
-        self.st().journal_fields = Some(fields);
+        self.with_state(|st| st.journal_fields = Some(fields));
     }
 
     /// Open the deferred journal on `ws`, once (`journal::begin`).
     /// `job_start` names the chat the job runs for, so the app's side panel lists a chat's own jobs
     /// (founder, 2026-11-30: Background activity is the open chat's).
     pub fn open_journal(&self, ws: &dyn crate::jobs_host::Workspace) {
-        let Some(mut fields) = self.st().journal_fields.take() else { return };
-        if self.st().journal.is_some() {
+        let Some(mut fields) = self.with_state(|st| st.journal_fields.take()) else { return };
+        if self.with_state(|st| st.journal.is_some()) {
             return;
         }
-        let chat = self.st().tl.chat_id.clone();
+        let chat = self.with_state(|st| st.tl.chat_id.clone());
         if let (false, Some(map)) = (chat.is_empty(), fields.as_object_mut()) {
             map.entry("chat_id").or_insert(Value::String(chat));
         }
@@ -323,27 +354,26 @@ impl Job {
     }
 
     pub fn journal(&self) -> Option<std::sync::Arc<crate::journal::Journal>> {
-        self.st().journal.clone()
+        self.with_state(|st| st.journal.clone())
     }
 
     /// The job's live tree for the Agenti panel (agent_board.rs).
     pub fn board(&self) -> std::sync::Arc<crate::agent_board::Board> {
-        self.st().board.clone()
+        self.with_state(|st| st.board.clone())
     }
 
     pub fn history(&self) -> Vec<Value> {
-        self.st().history.clone()
+        self.with_state(|st| st.history.clone())
     }
 
     /// `DeveloperJob.__init__` (and `ToolLoopJob.__init__` for a tool loop). `limit_s` arrives
     /// as the contract's value; `round_limit` as MAX_ROUNDS at construction.
     pub fn new(kind: Kind, attrs: ClassAttrs, cfg: JobsConfig, mut contract: Value, model: Value, prepared_support: Value) -> Job {
-        if let Some(format) = contract["request"].as_str().and_then(crate::static_delivery::format) {
-            contract["static_format"] = json!(format);
+        if let Some(format) = contract[Field::Request.name()].as_str().and_then(crate::static_delivery::format) {
+            contract[Field::StaticFormat.name()] = json!(format);
         }
         let started = monotonic();
         let state = State {
-            contract,
             model,
             review_report: Value::Null,
             report_gen: 0,
@@ -382,16 +412,15 @@ impl Job {
             journal_fields: None,
             board: std::sync::Arc::default(),
         };
-        Job { kind, attrs: Mutex::new(attrs), cfg: Mutex::new(cfg), state: Mutex::new(state) }
+        Job { inputs: Contract::from(contract), kind, attrs: Mutex::new(attrs), cfg: Mutex::new(cfg), state: Mutex::new(state) }
     }
 
     /// The body of `DeveloperJob.__init__` that talks to the workspace.
     pub async fn init(&self, h: &Host<'_>, migration_binding: Value) -> JR<()> {
         let cfg = self.cfg();
-        let contract = self.contract();
-        {
-            let mut st = self.st();
-            let limit = if py::has(&contract, "limit_s") { get(&contract, "limit_s").clone() } else { json!(cfg.developer_limit_s as i64) };
+        let contract = &self.inputs;
+        self.with_state(|st| {
+            let limit = contract.optional(Field::LimitS).cloned().unwrap_or_else(|| json!(cfg.developer_limit_s as i64));
             let limit = py_min(limit, json!(cfg.developer_limit_s as i64));
             st.deadline = st.started + py::num(&limit).unwrap_or(f64::NAN);
             let mut progress = Map::new();
@@ -409,19 +438,19 @@ impl Job {
                 progress.insert(k.into(), v);
             }
             st.progress = progress;
-        }
+        });
         if !migration_binding.is_null() {
-            if get(&contract, "needs_migration") != &json!(true) {
+            if !contract.needs_migration() {
                 return Err(JobError::value("migration_not_requested"));
             }
-            self.st().migration_binding = migration_binding;
+            self.with_state(|st| st.migration_binding = migration_binding);
             self.validate_migration_binding(h)?;
-        } else if get(&contract, "needs_migration") == &json!(true) {
+        } else if contract.needs_migration() {
             return Err(JobError::value("copied_data_selection_required"));
         }
-        let readonly = get(&contract, "source_readonly") == &json!(true)
-            && get(&contract, "runtime").as_str().is_some_and(|r| r == "node" || r == "python");
-        self.st().source_readonly = readonly;
+        let readonly = contract.source_readonly()
+            && matches!(contract.runtime(), Some(Runtime::Node | Runtime::Python));
+        self.with_state(|st| st.source_readonly = readonly);
         if readonly {
             // Unbounded here: past the plan engine's limits the job's first context says why,
             // with the detail in its history, rather than an init exception with the code alone.
@@ -429,13 +458,13 @@ impl Job {
             if !snapshot.values().any(|t| !pycompat::text::strip(&py::str_of(t)).is_empty()) {
                 return Err(JobError::value("source_verification_sources_required"));
             }
-            let has_binding = !self.st().migration_binding.is_null();
+            let has_binding = !self.with_state(|st| st.migration_binding.is_null());
             let sql = snapshot.get("migration.sql").map(py::str_of).unwrap_or_default();
             if has_binding && pycompat::text::strip(&sql).is_empty() {
                 return Err(JobError::value("source_verification_sql_required"));
             }
         }
-        if !self.st().prepared_support.is_null() {
+        if !self.with_state(|st| st.prepared_support.is_null()) {
             self.prepare_support(h, false)
         } else {
             // An imported project has no ancestor job receipt. Recognize only
@@ -446,7 +475,7 @@ impl Job {
 
     /// Only the authenticated host resolver supplies copied-data identity.
     pub fn validate_migration_binding(&self, h: &Host<'_>) -> JR<()> {
-        let binding = self.st().migration_binding.clone();
+        let binding = self.with_state(|st| st.migration_binding.clone());
         let keys = ["data_id", "generation", "original_sha256", "current"];
         let ok = py::plain_dict(&binding).is_some_and(|m| m.len() == keys.len() && keys.iter().all(|k| m.contains_key(*k)));
         if !ok {
@@ -473,20 +502,16 @@ impl Job {
 
     /// A stage is held and migration.sql is still the file it ran.
     pub fn migration_sql_current(&self, h: &Host<'_>) -> JR<bool> {
-        let (staged, held) = {
-            let st = self.st();
-            (st.migration_sql.clone(), !st.migration_stage.is_null())
-        };
+        let (staged, held) = self.with_state(|st| (st.migration_sql.clone(), !st.migration_stage.is_null()));
         Ok(held && staged.is_some() && staged == self.migration_sql_sha(h)?)
     }
 
     pub fn close_migration(&self, h: &Host<'_>) -> JR<()> {
-        let stage = {
-            let mut st = self.st();
+        let stage = self.with_state(|st| {
             st.migration_ready = false;
             st.migration_sql = None;
             std::mem::take(&mut st.migration_stage)
-        };
+        });
         if !stage.is_null() {
             h.workspace.discard_migration(&stage)?;
         }
@@ -495,10 +520,7 @@ impl Job {
 
     /// Runtime final phase, after reviewed sources were byte-verified/uploaded.
     pub async fn commit_migration(&self, h: &Host<'_>) -> JR<Value> {
-        let (binding, result, ready, stage) = {
-            let st = self.st();
-            (st.migration_binding.clone(), st.migration_result.clone(), st.migration_ready, st.migration_stage.clone())
-        };
+        let (binding, result, ready, stage) = self.with_state(|st| (st.migration_binding.clone(), st.migration_result.clone(), st.migration_ready, st.migration_stage.clone()));
         if binding.is_null() {
             return Ok(Value::Null);
         }
@@ -534,7 +556,7 @@ impl Job {
                         if py::num(&observed["generation"]) == generation && py::eq(&observed["current"]["sha256"], &candidate["sha256"]) {
                             let mut pending = observed.as_object().cloned().unwrap_or_default();
                             pending.insert("publication_pending".into(), json!(true));
-                            self.st().migration_result = Value::Object(pending);
+                            self.with_state(|st| st.migration_result = Value::Object(pending));
                         }
                         return Err(recovery);
                     }
@@ -543,7 +565,7 @@ impl Job {
             }
             Err(error) => return Err(error),
         };
-        self.st().migration_result = result.clone();
+        self.with_state(|st| st.migration_result = result.clone());
         Ok(result)
     }
 
@@ -554,13 +576,13 @@ impl Job {
 
     /// Seed empty projects or recognize an exact imported graphical Rust tool.
     pub fn prepare_support(&self, h: &Host<'_>, imported_only: bool) -> JR<()> {
-        let contract = self.contract();
-        let prepared = self.st().prepared_support.clone();
-        let runtime = py::idx(&contract, "runtime")?.clone();
+        let contract = &self.inputs;
+        let prepared = self.with_state(|st| st.prepared_support.clone());
+        let runtime = contract.required(Field::Runtime)?.clone();
         if !prepared.is_null() && runtime.as_str() != Some("rust") {
             return Err(JobError::value("host_support_runtime_mismatch"));
         }
-        if prepared.is_null() && (runtime.as_str() != Some("rust") || !py::truthy(get(&contract, "needs_launch"))) {
+        if prepared.is_null() && (runtime.as_str() != Some("rust") || !contract.needs_launch()) {
             return Ok(());
         }
         let paths = h.workspace.list_files()?;
@@ -612,28 +634,28 @@ impl Job {
         } else {
             h.workspace.write_file(&definition["path"], &s(&payload))?;
         }
-        self.st().support = definition;
+        self.with_state(|st| st.support = definition);
         Ok(())
     }
 
     pub fn progress_snapshot(&self, now: Option<f64>) -> Value {
         let now = now.unwrap_or_else(monotonic);
-        let st = self.st();
-        let age = |when: f64| -> Value {
-            let ms = ((now - when) * 1000.0).trunc();
-            json!((ms.max(0.0) as i64).min(3_600_000))
-        };
-        let mut value = st.progress.clone();
-        value.insert("phase_elapsed_ms".into(), age(st.phase_at));
-        value.insert("last_event_age_ms".into(), age(st.last_event));
-        value.insert("last_fragment_age_ms".into(), st.last_fragment.map(age).unwrap_or(Value::Null));
-        dj::clean_job_progress(&Value::Object(value))
+        self.with_state(|st| {
+            let age = |when: f64| -> Value {
+                let ms = ((now - when) * 1000.0).trunc();
+                json!((ms.max(0.0) as i64).min(3_600_000))
+            };
+            let mut value = st.progress.clone();
+            value.insert("phase_elapsed_ms".into(), age(st.phase_at));
+            value.insert("last_event_age_ms".into(), age(st.last_event));
+            value.insert("last_fragment_age_ms".into(), st.last_fragment.map(age).unwrap_or(Value::Null));
+            dj::clean_job_progress(&Value::Object(value))
+        })
     }
 
     pub fn progress_event(&self, h: &Host<'_>, phase: Option<&str>, force: bool, counts: Vec<(&str, Value)>) {
         let now = monotonic();
-        let emit = {
-            let mut st = self.st();
+        let emit = self.with_state(|st| {
             if let Some(phase) = phase {
                 st.progress.insert("phase".into(), s(phase));
                 st.phase_at = now;
@@ -643,28 +665,27 @@ impl Job {
             }
             st.last_event = now;
             h.progress_observer.is_some() && (force || st.progress_emitted_at.is_none_or(|at| now - at >= 1.0))
-        };
+        });
         if emit {
             // Observability is never allowed to change generation/check outcomes.
             let snapshot = self.progress_snapshot(Some(now));
             if let Some(observer) = h.progress_observer {
                 let _ = observer.call_sync(vec![snapshot], Map::new());
             }
-            self.st().progress_emitted_at = Some(now);
+            self.with_state(|st| st.progress_emitted_at = Some(now));
         }
     }
 
     /// The current value of a progress counter, plus one.
     pub fn bump(&self, key: &str) -> Value {
-        let n = py::num(get(&Value::Object(self.st().progress.clone()), key)).unwrap_or(0.0) as i64;
+        let n = py::num(get(&Value::Object(self.with_state(|st| st.progress.clone())), key)).unwrap_or(0.0) as i64;
         json!(n + 1)
     }
 
     pub fn stream_progress(&self, h: &Host<'_>, value: &Value) {
         let max_plan_bytes = self.cfg().max_plan_bytes as i128;
         let mut changed = false;
-        {
-            let mut st = self.st();
+        self.with_state(|st| {
             for (source, target) in [("outputbytes", "output_bytes"), ("thinkingbytes", "thinking_bytes")] {
                 let current = get(value, source);
                 let previous = if source == "outputbytes" { st.stream_previous.0 } else { st.stream_previous.1 };
@@ -685,7 +706,7 @@ impl Job {
             if changed {
                 st.last_fragment = Some(monotonic());
             }
-        }
+        });
         if changed {
             self.progress_event(h, None, false, vec![]);
         }
@@ -703,10 +724,7 @@ impl Job {
         if h.cancel.is_set() {
             return Err(JobError::cancelled());
         }
-        let remaining = {
-            let st = self.st();
-            st.deadline - st.reserve_s - monotonic()
-        };
+        let remaining = self.with_state(|st| st.deadline - st.reserve_s - monotonic());
         if remaining <= 0.0 {
             return Err(JobError::timeout("developer_deadline"));
         }
@@ -721,7 +739,7 @@ impl Job {
     /// The listed sources, path to text, without build/ and target/ and the support file; a
     /// plan-engine job reads them through [`Job::source_snapshot`], which keeps its limits.
     fn source_files(&self, h: &Host<'_>) -> JR<Map<String, Value>> {
-        let support = self.st().support.clone();
+        let support = self.with_state(|st| st.support.clone());
         let mut snapshot = Map::new();
         let files = h.workspace.list_files()?;
         for entry in py::items(&files).cloned().unwrap_or_default() {
@@ -753,15 +771,15 @@ impl Job {
         // names the ones left out ([`State::frame_omitted`]). Until then a project that grew past the
         // frame during the job (its own migration.sql included) stopped with source_limit.
         let cfg = self.cfg();
-        let request = py::str_of(&self.contract_get("request"));
-        let binding = py::str_of(&self.st().migration_binding);
+        let request = py::str_of(self.inputs.field(Field::Request));
+        let binding = self.with_state(|st| py::str_of(&st.migration_binding));
         let (selected, omitted) = dj::frame_selection(snapshot, &[request.as_str(), binding.as_str()], &cfg);
-        self.st().frame_omitted = omitted;
+        self.with_state(|st| st.frame_omitted = omitted);
         Ok(selected)
     }
 
     fn support_check(&self) -> JR<()> {
-        let support = self.st().support.clone();
+        let support = self.with_state(|st| st.support.clone());
         if py::truthy(&support) {
             let original = self.support_source()?;
             if !py::eq(&s(&py::sha256_hex(&original)), &support["source_sha256"]) {
@@ -775,18 +793,15 @@ impl Job {
         // Bind both immutable prepared bytes and the authoritative host SDK
         // version; the API description alone never certifies that identity.
         self.support_check()?;
-        let contract = self.contract();
+        let contract = &self.inputs;
         let snapshot = Value::Object(self.source_snapshot(h)?);
-        let (support, binding) = {
-            let st = self.st();
-            (st.support.clone(), st.migration_binding.clone())
-        };
+        let (support, binding) = self.with_state(|st| (st.support.clone(), st.migration_binding.clone()));
         let cfg = self.cfg();
         let migration = s(dj::SQLITE_MIGRATION_SPEC);
         let input = review::ReviewInput {
-            request: py::idx(&contract, "request")?,
-            runtime: py::idx(&contract, "runtime")?,
-            role: py::idx(&contract, "role")?,
+            request: contract.required(Field::Request)?,
+            runtime: contract.required(Field::Runtime)?,
+            role: contract.required(Field::Role)?,
             source: &snapshot,
             host_support: &support,
             context_bytes: &Value::Null,
@@ -800,25 +815,26 @@ impl Job {
         if self.kind.review_v2 {
             return self.current_review_v2(h);
         }
-        if self.st().review_report.is_null() {
+        if self.with_state(|st| st.review_report.is_null()) {
             return Ok(Value::Null);
         }
         let messages = self.review_messages(h)?;
         let current = dc::decode_context(&messages[1]["content"], &self.cfg().ws)?;
-        let mut st = self.st();
-        if !py::eq(py::idx(&current, "review_fingerprint")?, py::idx(&st.review_report, "review_fingerprint")?) {
-            st.review_report = Value::Null;
-            st.report_gen += 1;
-            st.review_status = "not_started".into();
-            return Ok(Value::Null);
-        }
-        Ok(st.review_report.clone())
+        self.with_state(|st| {
+            if !py::eq(py::idx(&current, "review_fingerprint")?, py::idx(&st.review_report, "review_fingerprint")?) {
+                st.review_report = Value::Null;
+                st.report_gen += 1;
+                st.review_status = "not_started".into();
+                return Ok(Value::Null);
+            }
+            Ok(st.review_report.clone())
+        })
     }
 
     /// Exact critic input and fixed review settings, without actor/timing noise.
     pub fn review_identity(&self, messages: &Value) -> JR<String> {
         let schema = review::review_schema(dj::plan_schema())?;
-        let model = self.st().model.clone();
+        let model = self.with_state(|st| st.model.clone());
         let ctx = crate::developer_tools::fallback_context(model.as_str().unwrap_or(""), crate::developer_tools::actor_num_ctx());
         let value = dict(vec![
             ("model", model),
@@ -844,7 +860,7 @@ impl Job {
     }
 
     pub fn check_identity(&self, h: &Host<'_>) -> JR<Vec<Value>> {
-        let feedback = self.st().feedback.clone();
+        let feedback = self.with_state(|st| st.feedback.clone());
         let mut rows = Vec::new();
         for row in &feedback {
             if !py::has(row, "profile") {
@@ -863,10 +879,7 @@ impl Job {
             return self.review_no_progress_v2(h);
         }
         let report = self.current_review(h)?;
-        let (previous, report_gen) = {
-            let st = self.st();
-            (st.review_attempt.clone(), st.report_gen)
-        };
+        let (previous, report_gen) = self.with_state(|st| (st.review_attempt.clone(), st.report_gen));
         if report.is_null() || py::truthy(py::idx(&report, "finish")?) {
             return Ok(false);
         }
@@ -885,15 +898,11 @@ impl Job {
         if self.kind.review_v2 {
             return Ok(false);
         }
-        let (readonly, status) = {
-            let st = self.st();
-            (st.source_readonly, st.review_status.clone())
-        };
+        let (readonly, status) = self.with_state(|st| (st.source_readonly, st.review_status.clone()));
         if readonly || status != "concern" || !self.review_no_progress(h)? {
             return Ok(false);
         }
-        let st = self.st();
-        Ok(st.review_attempt.as_ref().is_some_and(|a| st.review_reconsideration_completed.contains(&a.identity)))
+        self.with_state(|st| Ok(st.review_attempt.as_ref().is_some_and(|a| st.review_reconsideration_completed.contains(&a.identity))))
     }
 
     /// A changed, bounded response requests inspection; it never grants PASS.
@@ -902,28 +911,29 @@ impl Job {
             return Value::Null;
         }
         let bytes = self.cfg().reconsideration_bytes;
-        let mut st = self.st();
-        let Some(previous) = st.review_attempt.clone() else { return Value::Null };
-        let Some(summary) = actor_summary.as_str().filter(|t| !pycompat::text::strip(t).is_empty()) else {
-            return Value::Null;
-        };
-        let digest = py::sha256_hex(summary.as_bytes());
-        let prior = get(&st.review_report, "summary").clone();
-        if summary.len() > bytes
-            || st.review_reconsidered.contains(&previous.identity)
-            || digest == previous.actor_summary_sha256
-            || prior.as_str() == Some(summary)
-        {
-            return Value::Null;
-        }
-        // Consume before constructing/calling the critic. Timeout, Stop or an
-        // invalid response cannot reopen the same unchanged project's allowance.
-        st.review_reconsidered.insert(previous.identity.clone());
-        dict(vec![
-            ("prior_concern", prior),
-            ("actor_response", s(summary)),
-            ("base_review_input_sha256", s(&previous.identity)),
-        ])
+        self.with_state(|st| {
+            let Some(previous) = st.review_attempt.clone() else { return Value::Null };
+            let Some(summary) = actor_summary.as_str().filter(|t| !pycompat::text::strip(t).is_empty()) else {
+                return Value::Null;
+            };
+            let digest = py::sha256_hex(summary.as_bytes());
+            let prior = get(&st.review_report, "summary").clone();
+            if summary.len() > bytes
+                || st.review_reconsidered.contains(&previous.identity)
+                || digest == previous.actor_summary_sha256
+                || prior.as_str() == Some(summary)
+            {
+                return Value::Null;
+            }
+            // Consume before constructing/calling the critic. Timeout, Stop or an
+            // invalid response cannot reopen the same unchanged project's allowance.
+            st.review_reconsidered.insert(previous.identity.clone());
+            dict(vec![
+                ("prior_concern", prior),
+                ("actor_response", s(summary)),
+                ("base_review_input_sha256", s(&previous.identity)),
+            ])
+        })
     }
 
     /// True once the local engine answers again (a restart or an update stops it briefly).
@@ -943,11 +953,8 @@ impl Job {
         // A stream cut by an engine restart (0.2.10 native chat: Ollama updated itself during the
         // review of a correct program) is retried, after the engine answers again: once by default,
         // `generation_retries` times when the person chose (Limiti di Arc).
-        let retries = self.st().tl.cfg.generation_retries;
-        let (poll, wait_limit) = {
-            let st = self.st();
-            (st.tl.cfg.model_wait_poll_s, st.tl.cfg.model_wait_limit_s)
-        };
+        let retries = self.with_state(|st| st.tl.cfg.generation_retries);
+        let (poll, wait_limit) = self.with_state(|st| (st.tl.cfg.model_wait_poll_s, st.tl.cfg.model_wait_limit_s));
         let mut attempt = 0;
         let mut waited = 0.0;
         // The wait for a loading model follows the job's time when it began (its time is given back).
@@ -1012,9 +1019,9 @@ impl Job {
         // produces (the stream's repetition stop, the engine's silence), and only the job's own end
         // bounds it. `generation_limit_s` stays a measure in the history, not a cap.
         let generation_timeout = py::float(remaining - 1.0);
-        self.st().stream_previous = (0, 0);
-        let scope = Scope { deadline: Some(monotonic() + remaining), stream: true, live: self.st().live_active };
-        let model = self.st().model.clone();
+        self.with_state(|st| st.stream_previous = (0, 0));
+        let scope = Scope { deadline: Some(monotonic() + remaining), stream: true, live: self.with_state(|st| st.live_active) };
+        let model = self.with_state(|st| st.model.clone());
         // `async with asyncio.timeout(remaining)`: a Rust generator is cancelled (dropped) at the
         // deadline; a Python one gets the same timeout from the bridge (`Scope::deadline`).
         let outcome = match tokio::time::timeout(
@@ -1032,7 +1039,7 @@ impl Job {
             // The job's own end (the outer timeout above, or a generator's at the deadline) is the
             // deadline; a turn's own timeout (a socket that timed out) while the job still has time is
             // that turn's, and the caller goes on (review 2026-11-29).
-            Err(error) if error.is("TimeoutError") && (error.message().is_empty() || { let st = self.st(); monotonic() >= st.deadline - st.reserve_s - 1.5 }) => {
+            Err(error) if error.is("TimeoutError") && (error.message().is_empty() || self.with_state(|st| monotonic() >= st.deadline - st.reserve_s - 1.5)) => {
                 let metrics = error.metrics_or_cause();
                 return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
             }
@@ -1058,7 +1065,7 @@ impl Job {
             review::with_reconsideration(&base_messages, &reconsideration, &cfg.job_specs(), &cfg.ws)?
         };
         let input_identity = self.review_identity(&messages)?;
-        self.st().review_status = "pending".into();
+        self.with_state(|st| st.review_status = "pending".into());
         self.progress_event(h, Some("review"), true, vec![]);
         self.phase(h, earendel_i18n::tr("Progetto: eseguo una review statica del comportamento.")).await?;
         let generated = self.generation(h, &CallableGenerator(h.reviewer), messages).await?;
@@ -1074,7 +1081,7 @@ impl Job {
             return Err(JobError::value("review_source_changed"));
         }
         let mut report = verdict.as_object().cloned().unwrap_or_default();
-        report.insert("model".into(), self.st().model.clone());
+        report.insert("model".into(), self.with_state(|st| st.model.clone()));
         for key in ["review_fingerprint", "source_fingerprint", "request_sha256"] {
             report.insert(key.into(), py::idx(&captured, key)?.clone());
         }
@@ -1082,8 +1089,7 @@ impl Job {
         let report = Value::Object(report);
         let finish = py::truthy(&verdict["finish"]);
         let checks = self.check_identity(h)?;
-        {
-            let mut st = self.st();
+        self.with_state(|st| {
             st.review_report = report.clone();
             st.report_gen += 1;
             st.review_status = if finish { "completed".into() } else { "concern".into() };
@@ -1113,7 +1119,7 @@ impl Job {
                 row.insert("reconsideration".into(), reconsideration);
             }
             st.history.push(Value::Object(row));
-        }
+        });
         Ok(finish)
     }
 
@@ -1124,25 +1130,26 @@ impl Job {
     /// the moment, so a main.rs written against the opening is still checked with cargo at finish; a
     /// job stopped before its start was noted is read from its files.
     pub fn cargo_form(&self, h: &Host<'_>) -> bool {
-        let st = self.st();
-        let loose = match st.tl.start_state {
-            Some(_) => st.tl.start_files.contains("main.rs"),
-            None => h.workspace.read_file(&s("main.rs")).is_ok(),
-        };
-        h.workspace.terminal() == "open"
-            && self.kind.tool_loop
-            && self.a().shell
-            && !loose
-            && !py::truthy(&st.support)
-            && !rust_single_file(st.contract["request"].as_str().unwrap_or(""))
+        self.with_state(|st| {
+            let loose = match st.tl.start_state {
+                Some(_) => st.tl.start_files.contains("main.rs"),
+                None => h.workspace.read_file(&s("main.rs")).is_ok(),
+            };
+            h.workspace.terminal() == "open"
+                && self.kind.tool_loop
+                && self.a().shell
+                && !loose
+                && !py::truthy(&st.support)
+                && !rust_single_file(self.inputs.as_value()[Field::Request.name()].as_str().unwrap_or(""))
+        })
     }
 
     pub fn mandatory_checks(&self, h: &Host<'_>) -> JR<Vec<Value>> {
         if let Some(f) = h.overrides.get("mandatory_checks") {
             return Ok(py::list(&f.call_sync(vec![], Map::new())?).to_vec());
         }
-        let contract = self.contract();
-        let runtime = py::idx(&contract, "runtime")?.clone();
+        let contract = &self.inputs;
+        let runtime = contract.required(Field::Runtime)?.clone();
         let mut checks = Vec::new();
         // An imported project is built and tested the way its own files say (its recipe), not
         // with the profiles of a project Arc writes from scratch.
@@ -1150,10 +1157,10 @@ impl Job {
         let steps: Vec<&str> = ["build", "test"].into_iter().filter(|step| recipe.as_ref().is_some_and(|r| r["commands"].get(*step).is_some())).collect();
         if !steps.is_empty() {
             checks.extend(steps.into_iter().map(|step| json!({"profile": RECIPE_PROFILE, "path": step})));
-        } else if let Some(format) = contract["static_format"].as_str().filter(|_| recipe.is_none()) {
+        } else if let Some(format) = contract.as_value()[Field::StaticFormat.name()].as_str().filter(|_| recipe.is_none()) {
             let paths = crate::developer_checker::source_paths(h.workspace);
-            let profile = if format == "html" { "check_web" } else { "check_static_file" };
-            let path = crate::static_delivery::entry(format, &paths, contract["request"].as_str().unwrap_or(""));
+            let profile = if format == "html" { CheckProfile::CheckWeb } else { CheckProfile::CheckStaticFile };
+            let path = crate::static_delivery::entry(format, &paths, contract.as_value()[Field::Request.name()].as_str().unwrap_or(""));
             // A data file of a name the host made up (no such file, none named in the request) is not a
             // deliverable to check: collaudo-f72833bb e4 reported «file output.json: no» in a Python
             // project whose request said only «the data saved in a JSON file».
@@ -1174,14 +1181,14 @@ impl Job {
             // the open level a new program is a Cargo package too (live 2026-11-30: a word counter came
             // as one loose main.rs, with no `cargo run` and no `cargo test`): see [`Job::cargo_form`].
             if !has("Cargo.toml") && !self.cargo_form(h) {
-                checks.push(json!({"profile": "rust_build", "path": "main.rs"}));
-                checks.push(json!({"profile": "rust_test", "path": "main.rs"}));
+                checks.push(json!({"profile": CheckProfile::RustBuild, "path": "main.rs"}));
+                checks.push(json!({"profile": CheckProfile::RustTest, "path": "main.rs"}));
             } else {
-                checks.push(json!({"profile": "cargo_build", "path": ""}));
-                checks.push(json!({"profile": "cargo_test", "path": ""}));
+                checks.push(json!({"profile": CheckProfile::CargoBuild, "path": ""}));
+                checks.push(json!({"profile": CheckProfile::CargoTest, "path": ""}));
             }
         } else if runtime.as_str() == Some("python") {
-            let request = contract["request"].as_str().unwrap_or("");
+            let request = contract.field(Field::Request).as_str().unwrap_or("");
             let paths = if recipe.is_none() && earendel_core::developer_intent::asks_for_media_file(request) {
                 let mut paths = crate::developer_checker::source_paths(h.workspace);
                 // Open workspaces list binary output separately from UTF-8 project sources.
@@ -1194,16 +1201,16 @@ impl Job {
                 earendel_media::Kind::of(p).map(|kind| (p.as_str(), kind.name()))
             }));
             if media.is_empty() || paths.iter().any(|p| p.ends_with(".py")) {
-                checks.push(json!({"profile": "python_check", "path": ""}));
-                checks.push(json!({"profile": "python_test", "path": ""}));
+                checks.push(json!({"profile": CheckProfile::PythonCheck, "path": ""}));
+                checks.push(json!({"profile": CheckProfile::PythonTest, "path": ""}));
             } else if paths.iter().any(|p| p.ends_with(".sh")) {
-                checks.push(json!({"profile":"shell_check","path":""}));
+                checks.push(json!({"profile": CheckProfile::ShellCheck,"path":""}));
             }
-            checks.extend(media.into_iter().map(|path| json!({"profile":"check_media","path":path})));
+            checks.extend(media.into_iter().map(|path| json!({"profile":CheckProfile::CheckMedia,"path":path})));
         } else if runtime.as_str() == Some("shell") {
             // Syntax of every script, then the test scripts that run it on test data (collaudo-unica).
-            checks.push(json!({"profile": "shell_check", "path": ""}));
-            checks.push(json!({"profile": "shell_test", "path": ""}));
+            checks.push(json!({"profile": CheckProfile::ShellCheck, "path": ""}));
+            checks.push(json!({"profile": CheckProfile::ShellTest, "path": ""}));
         } else {
             let files = h.workspace.list_files()?;
             let mut paths = Vec::new();
@@ -1218,12 +1225,12 @@ impl Job {
                 paths.push(s("main.js"));
             }
             for path in paths {
-                checks.push(dict(vec![("profile", s("node_check")), ("path", path)]));
+                checks.push(dict(vec![("profile", s(CheckProfile::NodeCheck.as_str())), ("path", path)]));
             }
-            checks.push(json!({"profile": "node_test", "path": ""}));
+            checks.push(json!({"profile": CheckProfile::NodeTest, "path": ""}));
         }
-        if !self.st().migration_binding.is_null() {
-            checks.push(json!({"profile": "sqlite_migrate", "path": "migration.sql"}));
+        if !self.with_state(|st| st.migration_binding.is_null()) {
+            checks.push(json!({"profile": CheckProfile::SqliteMigrate, "path": "migration.sql"}));
         }
         if self.kind.tool_loop && self.script_only() && !self.tests_wanted() {
             checks.retain(|c| !py::str_of(&c["profile"]).ends_with("_test"));
@@ -1235,12 +1242,13 @@ impl Job {
         if let Some(f) = h.overrides.get("check") {
             return f.call(vec![check.clone(), py::float(remaining)], Map::new(), Scope::default()).await;
         }
-        if matches!(check["profile"].as_str(), Some("check_web" | "check_static_file")) && check["path"].is_null() {
+        let profile = get(check, "profile").as_str().and_then(CheckProfile::from_name);
+        if matches!(profile, Some(CheckProfile::CheckWeb | CheckProfile::CheckStaticFile)) && check["path"].is_null() {
             return Ok(json!({"ok":false,"reason":"ambiguous_static_file"}));
         }
-        match get(check, "profile").as_str() {
-            Some("check_web") => {
-                let request = self.contract_get("request");
+        match profile {
+            Some(CheckProfile::CheckWeb) => {
+                let request = self.inputs.field(Field::Request);
                 let print = crate::static_delivery::print_requested(request.as_str().unwrap_or(""));
                 let result = h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value(), print).await?;
                 let mut result = crate::static_delivery::internet_as_requested(request.as_str().unwrap_or(""), result);
@@ -1258,7 +1266,7 @@ impl Job {
                 }
                 return Ok(result);
             }
-            Some("check_media") => {
+            Some(CheckProfile::CheckMedia) => {
                 let path = check["path"].as_str().ok_or_else(|| JobError::value("missing_media_path"))?;
                 let kind = earendel_media::Kind::of(path).ok_or_else(|| JobError::value("unsupported_media_kind"))?;
                 let timeout = py::float(remaining);
@@ -1277,27 +1285,29 @@ impl Job {
                 }
                 return Ok(with_limit_had(result, &timeout));
             }
-            Some("check_static_file") => return crate::static_delivery::check_text(h.workspace, check["path"].as_str().unwrap_or("")),
-            _ => {}
-        }
-        if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
-            // No wall-clock limit of its own (founder decision 2026-11-29): the job's remaining time;
-            // the sandbox stops a run only when it printed nothing and used no CPU for a while.
-            let timeout = py::float(remaining);
-            let result = h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
-            return Ok(with_limit_had(result, &timeout));
-        }
-        if get(check, "profile").as_str() != Some("sqlite_migrate") {
-            let timeout = py::float(remaining);
-            let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
-            // At the open level a check runs without the sandbox, as the open commands do: the
-            // delivery says so (audit 2026-11-29).
-            if get(&result, "backend").as_str() == Some("open") {
-                self.delivery_note(earendel_i18n::tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
+            Some(CheckProfile::CheckStaticFile) => return crate::static_delivery::check_text(h.workspace, check["path"].as_str().unwrap_or("")),
+            Some(CheckProfile::Recipe) => {
+                // No wall-clock limit of its own (founder decision 2026-11-29): the job's remaining time;
+                // the sandbox stops a run only when it printed nothing and used no CPU for a while.
+                let timeout = py::float(remaining);
+                let result = h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+                return Ok(with_limit_had(result, &timeout));
             }
-            return Ok(with_limit_had(result, &timeout));
+            None | Some(CheckProfile::NodeCheck | CheckProfile::NodeTest | CheckProfile::PythonCheck | CheckProfile::PythonTest | CheckProfile::RustBuild |
+                CheckProfile::RustTest | CheckProfile::CargoBuild | CheckProfile::CargoTest | CheckProfile::ShellCheck | CheckProfile::ShellTest |
+                CheckProfile::LaunchGui | CheckProfile::LaunchCli | CheckProfile::Diagnose) => {
+                let timeout = py::float(remaining);
+                let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+                // At the open level a check runs without the sandbox, as the open commands do: the
+                // delivery says so (audit 2026-11-29).
+                if get(&result, "backend").as_str() == Some("open") {
+                    self.delivery_note(earendel_i18n::tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
+                }
+                return Ok(with_limit_had(result, &timeout));
+            }
+            Some(CheckProfile::SqliteMigrate) => {}
         }
-        let binding = self.st().migration_binding.clone();
+        let binding = self.with_state(|st| st.migration_binding.clone());
         if binding.is_null() {
             return Err(JobError::value("copied_data_selection_required"));
         }
@@ -1321,11 +1331,10 @@ impl Job {
             }
             return Ok(stage);
         }
-        {
-            let mut st = self.st();
+        self.with_state(|st| {
             st.migration_stage = stage.clone();
             st.migration_sql = sql;
-        }
+        });
         // Only inert metadata goes to the model, history and receipt. The
         // stage capability and private filesystem paths remain host-only.
         let mut out = py::plain_dict(py::idx(&stage, "execution")?).cloned().unwrap_or_default();
@@ -1338,10 +1347,7 @@ impl Job {
         // Migration staging has its own mutable data lifecycle. Do not suppress
         // its checks using source-only observations; readonly requests also keep
         // their established verification flow.
-        let (readonly, binding) = {
-            let st = self.st();
-            (st.source_readonly, st.migration_binding.clone())
-        };
+        let (readonly, binding) = self.with_state(|st| (st.source_readonly, st.migration_binding.clone()));
         if readonly || !binding.is_null() {
             return Ok(None);
         }
@@ -1351,16 +1357,13 @@ impl Job {
         for (path, text_value) in &source {
             hashes.insert(path.clone(), s(&py::sha_text(text_value)?));
         }
-        let contract = self.contract();
-        let (model, support) = {
-            let st = self.st();
-            (st.model.clone(), st.support.clone())
-        };
+        let contract = &self.inputs;
+        let (model, support) = self.with_state(|st| (st.model.clone(), st.support.clone()));
         let value = dict(vec![
             ("source", Value::Object(hashes)),
-            ("request", py::idx(&contract, "request")?.clone()),
-            ("runtime", py::idx(&contract, "runtime")?.clone()),
-            ("role", py::idx(&contract, "role")?.clone()),
+            ("request", contract.required(Field::Request)?.clone()),
+            ("runtime", contract.required(Field::Runtime)?.clone()),
+            ("role", contract.required(Field::Role)?.clone()),
             ("model", model),
             ("host_support", support),
             ("prerequisites", h.workspace.prerequisites()?),
@@ -1382,7 +1385,7 @@ impl Job {
 }
 
 /// The check profile of an imported project's recipe step (`path` is the step: build or test).
-pub const RECIPE_PROFILE: &str = "recipe";
+pub const RECIPE_PROFILE: &str = CheckProfile::Recipe.as_str();
 
 /// A Rust request that asks for one file: it names a root `main.rs` (not `src/main.rs`: «Un solo file
 /// main.rs, senza crate esterni», «main.rs, no external crates», as every Rust task of the bench with a
