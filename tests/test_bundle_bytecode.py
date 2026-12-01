@@ -6,6 +6,7 @@ shipped .pyc each start of the task module compiled the host from source (0.37 s
 timestamp-based or stale .pyc must stop the build instead of shipping silently.
 """
 import importlib.util
+import marshal
 import os
 import re
 import sys
@@ -92,6 +93,17 @@ class BundleBytecode(unittest.TestCase):
         bundle_bytecode.compile_bundle(resources, LIB)
         self.assertEqual(bundle_bytecode.problems(resources, LIB), [])
         self.assertTrue(pyc(resources / f'{LIB}/shlex.py').exists())
+
+    def test_tracebacks_use_a_stable_bundle_path(self):
+        with tempfile.TemporaryDirectory(prefix="private-build-name-") as root:
+            resources = fake_bundle(root)
+            bundle_bytecode.compile_bundle(resources, LIB)
+            for path in bundle_bytecode.sources(resources, LIB):
+                blob = pyc(path).read_bytes()
+                self.assertNotIn(os.fsencode(root), blob)
+                code = marshal.loads(blob[16:])
+                self.assertEqual(code.co_filename,
+                                 "/Earendel/Contents/Resources/" + path.relative_to(resources).as_posix())
 
     def test_the_build_compiles_with_the_bundled_python_after_every_copy_and_before_signing(self):
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()

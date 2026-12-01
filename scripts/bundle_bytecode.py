@@ -33,6 +33,7 @@ def sources(resources, lib):
 def compile_bundle(resources, lib):
     for path in sources(resources, lib):
         compileall.compile_file(str(path), force=True, quiet=1, legacy=False,
+                                stripdir=str(resources), prependdir="/Earendel/Contents/Resources",
                                 invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
 
 

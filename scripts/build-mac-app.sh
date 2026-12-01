@@ -191,7 +191,17 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
 HOST_BIN_DIR="${EARENDEL_HOST_BIN_DIR:-}"
 if [ -z "$HOST_BIN_DIR" ]; then
   HOST_TARGET="${CARGO_TARGET_DIR:-$PWD/host/target}"
-  (cd host && CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
+  # Cargo's encoded form preserves paths with spaces. Later, more-specific mappings take priority.
+  encoded="${CARGO_ENCODED_RUSTFLAGS:-}"
+  if [ -z "$encoded" ] && [ -n "${RUSTFLAGS:-}" ]; then
+    encoded="$(printf '%s' "$RUSTFLAGS" | tr -s '[:space:]' '\037')"
+  fi
+  for mapping in "$HOME=/home/build" "${CARGO_HOME:-$HOME/.cargo}=/cargo" \
+      "${RUSTUP_HOME:-$HOME/.rustup}=/rustup" "$(rustc --print sysroot)=/rust" \
+      "$(pwd -P)=/sources/earendel" "$HOST_TARGET=/build"; do
+    encoded="${encoded:+$encoded$'\x1f'}--remap-path-prefix=$mapping"
+  done
+  (cd host && CARGO_ENCODED_RUSTFLAGS="$encoded" CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
     -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate \
     -p earendel-engine --bin earendel-engine --bin earendel-tts -p earendel-setup --bin earendel-setup \
     -p earendel-documents --bin earendel-documents)

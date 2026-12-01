@@ -59,20 +59,24 @@ vad_model="ggml-silero-v6.2.0.bin"
 fetch "$vad_model" "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/${vad_model}" \
   "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
 src="${cache}/whisper.cpp-${whisper_tag}"
-if [ ! -x "${src}/build-coreml/bin/whisper-server" ]; then
-  rm -rf "$src"
+voice_build="${src}/build-coreml-portable-paths"
+if [ ! -d "$src" ]; then
   git clone --quiet --depth 1 --branch "$whisper_tag" https://github.com/ggml-org/whisper.cpp.git "$src"
-  if [ "$(git -C "$src" rev-parse HEAD)" != "$whisper_commit" ]; then
-    echo "voice: whisper.cpp ${whisper_tag} is not ${whisper_commit}" >&2
-    exit 1
-  fi
+fi
+if [ "$(git -C "$src" rev-parse HEAD)" != "$whisper_commit" ]; then
+  echo "voice: whisper.cpp ${whisper_tag} is not ${whisper_commit}" >&2
+  exit 1
+fi
+if [ ! -x "${voice_build}/bin/whisper-server" ]; then
   # No Metal: the GPU stays with the chat models. Core ML for the encoder; static libraries, one
   # binary to sign.
-  cmake -S "$src" -B "${src}/build-coreml" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_METAL=OFF \
+  mapped="-ffile-prefix-map=\"$src\"=/sources/whisper.cpp"
+  cmake -S "$src" -B "$voice_build" -DCMAKE_C_FLAGS="$mapped" -DCMAKE_CXX_FLAGS="$mapped" \
+    -DCMAKE_OBJC_FLAGS="$mapped" -DCMAKE_OBJCXX_FLAGS="$mapped" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_METAL=OFF \
     -DWHISPER_COREML=1 -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 >/dev/null
-  cmake --build "${src}/build-coreml" -j 4 --target whisper-server >/dev/null
+  cmake --build "$voice_build" -j 4 --target whisper-server >/dev/null
 fi
-cp "${src}/build-coreml/bin/whisper-server" "${out}/bin/whisper-server"
+cp "${voice_build}/bin/whisper-server" "${out}/bin/whisper-server"
 cp "${cache}/${vad_model}" "${out}/${vad_model}"
 if [ "$weights" = inside ]; then
   cp "${cache}/${whisper_model}" "${out}/${whisper_model}"
