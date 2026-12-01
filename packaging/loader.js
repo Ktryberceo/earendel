@@ -150,7 +150,7 @@
     var link = document.createElement("a");
     link.className = "earendel-scarica";
     link.dataset.fileId = file.id;
-    link.href = "/api/v1/files/" + file.id + "/content?attachment=true";
+    link.href = contentUrl(file.id) + "?attachment=true";
     link.setAttribute("download", file.name);
     link.textContent = t("Scarica");
     link.title = t("Scarica {{name}}", {name: file.name});
@@ -233,13 +233,24 @@
     });
   }
 
+  // The pinned FileItem component binds the rendered file to its own button. A redelivery
+  // can be visible before /chats contains it; its message and payload are already known here.
+  function renderedFile(node) {
+    var item = node && node.__earendelFile;
+    if (!item || item.type !== "file" || !item.id || !item.name) return null;
+    var message = node.closest('[id^="message-"]');
+    if (!message) return null;
+    return Object.assign({}, item, { messageId: message.id.slice(8),
+      role: message.querySelector("#response-content-container") ? "assistant" : "user" });
+  }
+
   function place(node, file, latest) {
     // Equal names in different turns/branches are different artifacts. Bind
     // the control to the saved message, never to filename alone.
     var message = node.closest('[id^="message-"]');
     if (!message || message.id !== "message-" + file.messageId) return;
     var text = node.textContent || "";
-    if (!text.includes(file.name) || text.length > file.name.length + 48) return;
+    if (!node.__earendelFile && (!text.includes(file.name) || text.length > file.name.length + 48)) return;
     if (node.classList.contains("earendel-scarica")) return;
     var kind = file.role === "assistant" && playerKind(file);
     if (node.tagName === "BUTTON" && (kind || readsItself(file))) {
@@ -252,6 +263,7 @@
     var host = node.tagName === "BUTTON" && node.parentElement ? node.parentElement : node;
     var next = host.nextElementSibling;
     if (!(next && next.classList.contains("earendel-scarica") && next.dataset.fileId === file.id)) {
+      if (next && next.classList.contains("earendel-scarica")) next.remove();
       next = scarica(file);
       host.insertAdjacentElement("afterend", next);
     }
@@ -260,9 +272,10 @@
       if (!newer) latest.set(file.id, file.messageId);
       // Edits reuse the same stored ID. Only show its last chip on the branch on screen.
       if (newer && newer !== file.messageId) {
-        node.dataset.earendelRevised = "1";
+        node.dataset.earendelRevised = next.dataset.earendelRevised = "1";
         node.style.display = next.style.display = "none";
-      } else if (node.dataset.earendelRevised) {
+      } else if (node.dataset.earendelRevised || next.dataset.earendelRevised) {
+        delete next.dataset.earendelRevised;
         delete node.dataset.earendelRevised;
         node.style.display = "";
         next.style.display = "inline-flex";
@@ -272,20 +285,35 @@
 
   function attach(files) {
     placePlayers(files);
-    if (!files.length) return;
     var cards = files.filter(function (file) { return file.type === "file"; });
     var nodes = document.querySelectorAll("button, a[href='#']");
     var latest = new Map();
     Array.from(nodes).reverse().forEach(function (node) {
+      var rendered = renderedFile(node);
+      if (rendered) return place(node, rendered, latest);
       cards.forEach(function (file) {
         place(node, file, latest);
       });
     });
   }
 
+  // A Svelte update can replace both responses in one render. Wait until their nodes
+  // are mounted, then bind the visible branch in document order without fetching the chat.
+  var renderPending = false;
+  function filesRendered() {
+    if (renderPending) return;
+    renderPending = true;
+    Promise.resolve().then(function () {
+      renderPending = false;
+      attach(cache.id === chatId() ? cache.files : []);
+    });
+  }
+  if (typeof window !== "undefined") window.__earendelFileRendered = filesRendered;
+
   var timer = 0;
   function start() {
     if (!document.body) return;
+    filesRendered();
     refresh();
     timer = setInterval(refresh, 5000);
     document.addEventListener("click", openInstead, true);

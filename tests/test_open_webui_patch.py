@@ -200,7 +200,7 @@ class OpenWebUIPatch(unittest.TestCase):
         chunk = site / pw.FRONTEND / 'chunks' / 'Ab12Cd.js'
         chunk.parent.mkdir(parents=True, exist_ok=True)
         chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}' + pw.QUEUE_OLD + 'x){}', encoding='utf-8')
-        (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;', encoding='utf-8')
+        (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;' + pw.CHIP_OLD, encoding='utf-8')
         markdown = site / pw.FRONTEND / 'chunks' / 'Md34Ef.js'
         markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};' + pw.GROUP_NAME_OLD + pw.DISPLAY_OLD + pw.TITLE_OLD, encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
@@ -215,6 +215,19 @@ class OpenWebUIPatch(unittest.TestCase):
         self.assertNotEqual(pw.apply(site), [], 'applied twice: the anchors are gone, the build stops')
         self.assertIn('patch_open_webui.py', (ROOT / 'scripts/bundle-open-webui.sh').read_text(encoding='utf-8'))
 
+
+    def test_reused_file_chip_bundle_is_idempotent(self):
+        import subprocess
+        site = Path(self.dir.name) / 'cached'
+        chunk = site / pw.FRONTEND / 'chunks' / 'CZdNvlo5.js'
+        chunk.parent.mkdir(parents=True)
+        chunk.write_text(pw.CHIP_OLD, encoding='utf-8')
+        command = [sys.executable, pw.__file__, '--file-chip', str(site)]
+        subprocess.run(command, check=True)
+        self.assertEqual(chunk.read_text(), pw.CHIP_NEW)
+        first = chunk.stat().st_mtime_ns
+        subprocess.run(command, check=True)
+        self.assertEqual(chunk.stat().st_mtime_ns, first)
 
     def test_explored_displays_the_decoded_name_once(self):
         import subprocess

@@ -181,13 +181,20 @@ DISPLAY_OLD = 'function F(n=[]){const t=[],e=[],s={},a={};'
 DISPLAY_NEW = (Path(__file__).with_name('chat_reasoning.js').read_text(encoding='utf-8')
                + '\nfunction F(n=[]){return earendelChatDisplay(earendelDisplayItems(n))}'
                + DISPLAY_OLD.replace('function F(', 'function earendelDisplayItems('))
+# FileItem.svelte has the actual stored file even before the saved chat's history catches up.
+# Bind its reactive item to the rendered button for the loader's download and preview.
+CHIP_OLD = 'n(R),z(()=>ee(R,1,`relative group ${u()??""} flex items-center'
+CHIP_NEW = ('n(R),z(()=>{const item=ht();R.__earendelFile=item?.type==="file"&&item.id&&item.name?'
+            '{type:"file",id:item.id,name:item.name,content_type:item.content_type}:null;'
+            'window.__earendelFileRendered?.()}),z(()=>ee(R,1,`relative group ${u()??""} flex items-center')
+FILE_CHIP = ('file chip identity', CHIP_OLD, CHIP_NEW)
 FRONTEND_PATCHES = [('stopResponse condition', STOP_OLD, STOP_NEW), ('message queue condition', QUEUE_OLD, QUEUE_NEW),
                     ('single-tilde text', TILDE_OLD, TILDE_NEW), ('grouped tool name', GROUP_NAME_OLD, GROUP_NAME_NEW),
-                    ('chat reasoning disclosure', DISPLAY_OLD, DISPLAY_NEW), ('first chat title', TITLE_OLD, TITLE_NEW)]
+                    ('chat reasoning disclosure', DISPLAY_OLD, DISPLAY_NEW), ('first chat title', TITLE_OLD, TITLE_NEW), FILE_CHIP]
 FRONTEND_TEXTS = {}
 
 
-def frontend_problems(site):
+def frontend_problems(site, patches=FRONTEND_PATCHES):
     """Finds the one compiled file with each condition (stopResponse, the message queue, the
     single-tilde tokenizer) and prepares its change."""
     FRONTEND_TEXTS.clear()
@@ -196,8 +203,10 @@ def frontend_problems(site):
         return [f'{FRONTEND}: not found']
     texts = {path: path.read_text(encoding='utf-8', errors='replace') for path in sorted(folder.rglob('*.js'))}
     problems = []
-    for name, old, new in FRONTEND_PATCHES:
+    for name, old, new in patches:
         found = [(path, text.count(old)) for path, text in texts.items() if old in text]
+        if (name, old, new) == FILE_CHIP and not found and sum(text.count(new) for text in texts.values()) == 1:
+            continue
         if len(found) != 1 or found[0][1] != 1:
             problems.append(f'{FRONTEND}: expected one {name}, found {sum(c for _, c in found)} in {len(found)} files')
             continue
@@ -210,7 +219,14 @@ def frontend_problems(site):
 
 
 if __name__ == '__main__':
-    trouble = apply(sys.argv[1])
+    if sys.argv[1:2] == ['--file-chip']:
+        # A local build may reuse a previously patched Open WebUI bundle.
+        trouble = frontend_problems(sys.argv[2], [FILE_CHIP])
+        if not trouble:
+            for path, text in FRONTEND_TEXTS.items():
+                path.write_text(text, encoding='utf-8')
+    else:
+        trouble = apply(sys.argv[1])
     for line in trouble:
         print(f'patch_open_webui: {line}', file=sys.stderr)
     sys.exit(1 if trouble else 0)

@@ -176,5 +176,39 @@ vm.runInNewContext(src, context);
   context.window.__earendelCloseAttachment();
   assert.ok(!elements.has('earendel-file'), "reopening the native panel removes the attachment");
   assert.equal(opened.length, 1, "switching files within the same preview keeps the panel closed");
+  // The host can hand over the same file while the saved chat still contains just the
+  // earlier answer. Svelte renders both chips again, without a change of message count.
+  const realFile = {id:'same-stored-file', name:'letture.html', type:'file', size:6345};
+  const originalCount = chatReads;
+  const old = button('first'), recent = button('repeated');
+  for (const [chip, id] of [[old, 'first'], [recent, 'repeated']]) {
+    const closest = chip.closest;
+    const message = {id:'message-'+id, querySelector: key => key === '#response-content-container' ? {} : null};
+    chip.closest = key => key.startsWith('[id^=') ? message : closest(key);
+    chip.textContent = 'letture.html 6.2 KB';
+    chip.__earendelFile = realFile;
+  }
+  nodes.splice(0, nodes.length, old, recent);
+  context.window.__earendelFileRendered?.();
+  await new Promise(setImmediate);
+  assert.equal(recent.parentElement.nextElementSibling?.href, '/api/v1/files/same-stored-file/content?attachment=true',
+    'the new response has its download without waiting for a chat refresh');
+  assert.equal(old.style.display,'none');
+  assert.notEqual(recent.style.display,'none');
+  assert.equal(chatReads,originalCount);
+  let controlled = false;
+  context.fetch = async () => response('<title>Letture Segnate</title>');
+  listeners.get('click')({target:recent,preventDefault(){controlled=true;},stopPropagation(){}});
+  await new Promise(setImmediate);
+  assert.equal(controlled,true, 'the WebUI file dialog never receives this chip click');
+  assert.equal(opened.length,2, 'opening the new HTML tells the native panel to close');
+  assert.equal(elements.get('earendel-file-body').textContent,'<title>Letture Segnate</title>');
+  // Svelte replaces the button while its old sibling link survives the branch switch.
+  nodes.splice(0, nodes.length, old);
+  old.style = {};
+  delete old.dataset.earendelRevised;
+  context.window.__earendelFileRendered();
+  await new Promise(setImmediate);
+  assert.notEqual(old.parentElement.nextElementSibling.style.display, 'none', 'the surviving link is visible again');
   console.log('PASS: same-name turns, hidden branch exclusion, repeated refresh');
 })();
