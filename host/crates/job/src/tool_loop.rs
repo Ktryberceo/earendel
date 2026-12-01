@@ -1221,7 +1221,7 @@ fn not_executed(cfg: &ToolsConfig) -> Value {
     dict(vec![
         ("ok", json!(false)),
         ("reason", Reason::NotExecuted.value()),
-        ("detail", s(&format!(
+        ("detail", Value::String(format!(
             "Not run: a turn runs at most {} calls that change or run something and {} reads, and none after finish. Send it again in your next turn if you still need it.",
             cfg.max_calls_per_turn,
             dt::MAX_READS_PER_TURN
@@ -2294,7 +2294,7 @@ impl Job {
         if let Some((key, _)) = py::plain_dict(&arguments).expect("dict").iter().find(|(k, v)| !structured(k) && !py::is_str(v)) {
             return Err(JobError::value(Reason::ArgumentsMustBeStrings.as_str()).with(
                 "detail",
-                s(&format!("The argument `{key}` must be one text value (not an object, a list or null). Send the same call with `{key}` as a string, or leave it out when it is optional.")),
+                Value::String(format!("The argument `{key}` must be one text value (not an object, a list or null). Send the same call with `{key}` as a string, or leave it out when it is optional.")),
             ));
         }
         // «./src/main.py» names the same file as «src/main.py»: the leading ./ is dropped, not refused
@@ -2714,7 +2714,7 @@ impl Job {
         }
         let shown = match &outcome {
             Ok((result, _)) => result.clone(),
-            Err(error) => dict(vec![("ok", json!(false)), ("reason", s(&format!("error:{}", error.type_name())))]),
+            Err(error) => dict(vec![("ok", json!(false)), ("reason", Value::String(format!("error:{}", error.type_name())))]),
         };
         // Files change while a background command runs (audit 2026-11-29): a write's changes are its
         // own path's, never a file that program changed during the call.
@@ -2815,7 +2815,7 @@ impl Job {
                         return Ok((dict(vec![
                             ("ok", json!(true)),
                             ("unchanged", json!(true)),
-                            ("detail", s(&format!("The plan is already this since turn {seen_turn}. Do the step marked doing now with its own tool; update the plan only when a step's status changes."))),
+                            ("detail", Value::String(format!("The plan is already this since turn {seen_turn}. Do the step marked doing now with its own tool; update the plan only when a step's status changes."))),
                         ]), None));
                     }
                     // An edit or a write that succeeded and is sent again (i4 on 83bc1000: the same
@@ -2826,7 +2826,7 @@ impl Job {
                         return Ok((dict(vec![
                             ("ok", json!(false)),
                             ("reason", Reason::RepeatedCall.value()),
-                            ("detail", s(&format!("Already done in turn {seen_turn}: {path} contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."))),
+                            ("detail", Value::String(format!("Already done in turn {seen_turn}: {path} contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."))),
                         ]), None));
                     }
                     // A read sent again (audit 2026-11-29): the view shortens earlier results and the
@@ -2838,7 +2838,7 @@ impl Job {
                         if let (Some(mut again), _) = self.call_tool(h, name, arguments, turn).await? {
                             if py::truthy(get(&again, "ok")) {
                                 py::set(&mut again, "unchanged", json!(true));
-                                py::set(&mut again, "detail", s(&format!("Same as your call in turn {seen_turn}: nothing changed since. Here it is again; go on with the next step.")));
+                                py::set(&mut again, "detail", Value::String(format!("Same as your call in turn {seen_turn}: nothing changed since. Here it is again; go on with the next step.")));
                                 return Ok((again, None));
                             }
                         }
@@ -2851,7 +2851,7 @@ impl Job {
                     let mut refusal = dict(vec![
                         ("ok", json!(false)),
                         ("reason", Reason::RepeatedCall.value()),
-                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and nothing changed since (no file, no command that succeeded): it would give the same result ({short}){where_}. Change the code or do something different."))),
+                        ("detail", Value::String(format!("Identical to your call in turn {seen_turn}, and nothing changed since (no file, no command that succeeded): it would give the same result ({short}){where_}. Change the code or do something different."))),
                     ]);
                     if let (Some(earlier), true) = (earlier, shown) {
                         refusal["earlier"] = earlier;
@@ -2960,7 +2960,7 @@ impl Job {
                 if failing % 3 == 0 {
                     result = py::merge(&result, &dict(vec![(
                         "reflect",
-                        s(&format!("Checks have now failed {failing} times in a row. Stop editing for one turn: list 3 to 5 different possible causes of this failure, check the likeliest by reading the code or running the program on a small input, then change one thing. If a test itself may be wrong, compare it with the request, not with your code.")),
+                        Value::String(format!("Checks have now failed {failing} times in a row. Stop editing for one turn: list 3 to 5 different possible causes of this failure, check the likeliest by reading the code or running the program on a small input, then change one thing. If a test itself may be wrong, compare it with the request, not with your code.")),
                     )]));
                 }
             }
@@ -2980,7 +2980,7 @@ impl Job {
             if let Some(earlier) = earlier.filter(|e| *e < turn) {
                 result = py::merge(&result, &dict(vec![(
                     "note",
-                    s(&format!("The project files are now exactly as they were in turn {earlier}: this change undoes your later changes. Decide what the real cause of the failure is before editing again.")),
+                    Value::String(format!("The project files are now exactly as they were in turn {earlier}: this change undoes your later changes. Decide what the real cause of the failure is before editing again.")),
                 )]));
             }
             self.tl(|t| {
@@ -3196,7 +3196,7 @@ impl Job {
                             t.edit_refusals.insert(shown.clone(), LONG_REWRITE_REFUSALS);
                         });
                         if misses >= 2 {
-                            failure = py::merge(&failure, &dict(vec![("way_out", s(&format!(
+                            failure = py::merge(&failure, &dict(vec![("way_out", Value::String(format!(
                                 "{misses} edits of {shown} did not match its text. Do not send the same edit again. Either quote a short old, one to three lines copied exactly from did_you_mean or from read_file, or write the whole corrected file with write_file: it is accepted now."
                             )))]));
                         }
@@ -3223,7 +3223,7 @@ impl Job {
                     ("ok", json!(false)),
                     ("reason", Reason::BackgroundRunning.value()),
                     ("id", json!(id)),
-                    ("detail", s(&format!("Background command {id} is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\".{web}"))),
+                    ("detail", Value::String(format!("Background command {id} is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\".{web}"))),
                 ])), None))
             }
             dt::COMMAND_STATUS => {
@@ -3418,7 +3418,7 @@ impl Job {
                     return Ok((Some(dict(vec![
                         ("ok", json!(false)),
                         ("reason", Reason::PersonWrote.value()),
-                        ("detail", s(&format!("Not delivered yet. While you were working the person wrote in the chat: «{said}». These are the person's own words: apply them to the files now (where they differ from the request, they win), then call finish again."))),
+                        ("detail", Value::String(format!("Not delivered yet. While you were working the person wrote in the chat: «{said}». These are the person's own words: apply them to the files now (where they differ from the request, they win), then call finish again."))),
                     ])), None));
                 }
                 // The final checks need the sandbox: a command still running in the background stops.
@@ -3854,7 +3854,7 @@ impl Job {
             if first {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value())]));
                 return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value()), ("path", path.clone()),
-                    ("detail", s(&format!("The person will be shown your run `{command}` as the example to repeat, and it needs {wanted}. Keep the file, or run the program on a file that stays. To delete it anyway, call delete_file again.")))]));
+                    ("detail", Value::String(format!("The person will be shown your run `{command}` as the example to repeat, and it needs {wanted}. Keep the file, or run the program on a file that stays. To delete it anyway, call delete_file again.")))]));
             }
         }
         let outcome = if h.workspace.has("delete_file") { h.workspace.delete_file(path).map(|_| ()) } else { Err(JobError::value("delete_unavailable")) };
@@ -4162,7 +4162,7 @@ impl Job {
                 }
                 shown_captures.push(dict(vec![
                     ("t", py::float(dt::round1(t))),
-                    ("size", s(&format!("{}x{}", py::fstr(get(c, "width")), py::fstr(get(c, "height"))))),
+                    ("size", Value::String(format!("{}x{}", py::fstr(get(c, "width")), py::fstr(get(c, "height"))))),
                     ("colors", s(&colors.join(", "))),
                 ]));
             }
@@ -4231,7 +4231,7 @@ impl Job {
             self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
             let row = self.run_one_check(h, &check, turn, "actor").await?;
             let mut feedback = self.check_feedback(h, &check, &row)?;
-            py::set(&mut feedback, "host_note", s(&format!("The host ran `{}` as run_check {profile} (offline, crates from the mirror).", command.trim())));
+            py::set(&mut feedback, "host_note", Value::String(format!("The host ran `{}` as run_check {profile} (offline, crates from the mirror).", command.trim())));
             if verb == "run" && py::truthy(get(&row, "ok")) {
                 let ran = self.run_command_with(h, &format!("./build/app {rest}").trim().to_string(), turn, stdin, true, own).await?;
                 py::set(&mut feedback, "run", ran);
@@ -4699,7 +4699,7 @@ impl Job {
         // command in the open terminal; a no leaves it where the protected terminal left it.
         let mut opened = level == "open";
         let mut ran: Option<std::sync::Arc<dyn crate::jobs_host::Background>> = None;
-        let denied = |why: &str| dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(&format!("The person did not allow this command outside the project ({why}). Do the work inside the project folder, without the network, or explain in your answer why it is needed.")))]);
+        let denied = |why: &str| dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", Value::String(format!("The person did not allow this command outside the project ({why}). Do the work inside the project folder, without the network, or explain in your answer why it is needed.")))]);
         let result = if level == "ask" {
             let root = self.root_prefix(h)?;
             match goes_outside(command, &root) {
@@ -4880,7 +4880,7 @@ impl Job {
             return Ok(dict(vec![
                 ("ok", json!(false)),
                 ("reason", Reason::InputNotInCommand.value()),
-                ("detail", s(&format!("{path_text} must appear as its own argument of command, or pass how=stdin."))),
+                ("detail", Value::String(format!("{path_text} must appear as its own argument of command, or pass how=stdin."))),
             ]));
         }
         let read = if in_files { h.workspace.read_file(path).map(|t| Some(py::str_of(&t))) } else { self.build_text(h, path) };
@@ -4988,14 +4988,14 @@ impl Job {
         }
         let mut feedback = dict(vec![
             ("ok", json!(bad.is_empty() && unrun.is_empty())),
-            ("variants", s(&format!("variant | output | what\n{}", rows_out.join("\n")))),
+            ("variants", Value::String(format!("variant | output | what\n{}", rows_out.join("\n")))),
         ]);
         if !differences.is_empty() {
             feedback["differences"] = Value::Array(differences);
             feedback["note"] = Value::String(format!("{} Each variant stays in {folder}/<variant>/ for run_command.", dt::VARIANTS_NOTE));
         }
         if !skipped.is_empty() {
-            feedback["not_applicable"] = Value::Array(grouped.iter().map(|(why, names)| s(&format!("{}: {}", names.join(", "), why))).collect());
+            feedback["not_applicable"] = Value::Array(grouped.iter().map(|(why, names)| Value::String(format!("{}: {}", names.join(", "), why))).collect());
         }
         if !unrun.is_empty() {
             feedback["not_run"] = Value::Array(unrun);
@@ -5109,7 +5109,7 @@ impl Job {
             return Ok((Some(dict(vec![
                 ("ok", json!(false)),
                 ("reason", Reason::SourceCreationRequired.value()),
-                ("detail", s(&format!("No project file has any content yet, so there is nothing to deliver. Write the program's files with write_file first, then call finish. After {} such finish calls the job ends without a delivery.", SOURCE_REFUSALS))),
+                ("detail", Value::String(format!("No project file has any content yet, so there is nothing to deliver. Write the program's files with write_file first, then call finish. After {} such finish calls the job ends without a delivery.", SOURCE_REFUSALS))),
             ])), None));
         }
         // A picture, a sound or a video is the delivery (live test 2026-11-30, item 8 «redo»): finish
@@ -5143,7 +5143,7 @@ impl Job {
                 return Ok((Some(dict(vec![
                     ("ok", json!(false)),
                     ("reason", Reason::MediaUnchanged.value()),
-                    ("detail", s(&format!("{} byte for byte the same as delivered before this job. If the change asks for it to change, run the script again so it writes it; then call finish. If it stays as it is, the delivery says so.",
+                    ("detail", Value::String(format!("{} byte for byte the same as delivered before this job. If the change asks for it to change, run the script again so it writes it; then call finish. If it stays as it is, the delivery says so.",
                         unchanged.iter().map(|p| format!("{p} is")).collect::<Vec<_>>().join(", ")))),
                 ])), None));
             }
@@ -5786,16 +5786,16 @@ impl Job {
             if let Some((full, elided)) = last.last_mut() {
                 if get(full, "role").as_str() == Some("tool") {
                     let content = py::str_of(get(full, "content"));
-                    full["content"] = s(&format!("{content}\n[host] {t}"));
+                    full["content"] = Value::String(format!("{content}\n[host] {t}"));
                     if let Some(elided) = elided {
                         let content = py::str_of(get(elided, "content"));
-                        elided["content"] = s(&format!("{content}\n[host] {t}"));
+                        elided["content"] = Value::String(format!("{content}\n[host] {t}"));
                     }
                     return;
                 }
             }
         }
-        let message = dict(vec![("role", s("user")), ("content", s(&format!("[host] {t}")))]);
+        let message = dict(vec![("role", s("user")), ("content", Value::String(format!("[host] {t}")))]);
         st.tl.exchanges.push(vec![(message, None)]);
     }
 
@@ -5968,7 +5968,7 @@ impl Job {
             ("ok", json!(false)),
             ("reason", Reason::EditRequired.value()),
             ("path", s(path)),
-            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. {after}"))),
+            ("detail", Value::String(format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. {after}"))),
         ]))
     }
 
@@ -6131,7 +6131,7 @@ impl Job {
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", Reason::SecondImplementation.value()),
-            ("detail", s(&format!("The person opens {entry}: the request is delivered there, as one page. Do not write a second version of it in another language; make the change in {entry} (apply_edit). If this file is really a separate part the request asks for, call write_file again."))),
+            ("detail", Value::String(format!("The person opens {entry}: the request is delivered there, as one page. Do not write a second version of it in another language; make the change in {entry} (apply_edit). If this file is really a separate part the request asks for, call write_file again."))),
         ]))
     }
 
@@ -6296,7 +6296,7 @@ impl Job {
                     self.history_push(dict(vec![
                         ("phase", s("internal_error")),
                         ("type", s(&error.type_name())),
-                        ("where", s(&format!("{}: {}", error.type_name(), error.message()))),
+                        ("where", Value::String(format!("{}: {}", error.type_name(), error.message()))),
                     ]));
                     JobError::value("internal_error")
                 } else {
@@ -6880,7 +6880,7 @@ impl Job {
                 let short = py::dumps_utf8(&Value::Object(short))?;
                 pairs.push((
                     dict(vec![("role", s("tool")), ("tool_name", s(&name)), ("content", s(&text_value))]),
-                    Some(dict(vec![("role", s("tool")), ("tool_name", s(&name)), ("content", s(&format!("{short} [earlier result shortened]")))])),
+                    Some(dict(vec![("role", s("tool")), ("tool_name", s(&name)), ("content", Value::String(format!("{short} [earlier result shortened]")))])),
                 ));
             }
             self.add_exchange(pairs);

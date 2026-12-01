@@ -231,7 +231,7 @@ impl<'e> Rt<'e> {
     fn concat_cancelled(&self, lp: &Value, notice: &str) -> R<Value> {
         let cancelled = self.attr(lp, "CANCELLED")?;
         match cancelled.as_str() {
-            Some(text) => Ok(s(&format!("{text}{notice}"))),
+            Some(text) => Ok(Value::String(format!("{text}{notice}"))),
             None => Err(RtErr::raise("TypeError", format!("unsupported operand type(s) for +: '{}' and 'str'", py::type_name(&cancelled)))),
         }
     }
@@ -273,7 +273,7 @@ impl<'e> Rt<'e> {
                 self.record_failure(record, &receipt)?;
                 let text = self.concat_cancelled(lp, &self.migration_notice(turn)?)?;
                 let text = match self.facts_at_stop(&job) {
-                    Some(facts) => s(&format!("{}\n\n{facts}", py::str_of(&text))),
+                    Some(facts) => Value::String(format!("{}\n\n{facts}", py::str_of(&text))),
                     None => text,
                 };
                 self.terminal_message(lp, turn, &text)?;
@@ -284,7 +284,7 @@ impl<'e> Rt<'e> {
             Err(error @ RtErr::Exc(_)) => (|| {
                 self.set(turn, "developer_published", json!(false))?;
                 if !error.caught() {
-                    self.set(turn, "developer_failure_reason", s(&format!("internal_error:{}", error.type_name())))?;
+                    self.set(turn, "developer_failure_reason", Value::String(format!("internal_error:{}", error.type_name())))?;
                 }
                 let reason = self.dict_get_default(turn, "developer_failure_reason", s("job_or_publication_failed"))?;
                 let receipt = self.job_receipt(turn, identity, "failed", vec![("reason", reason)])?;
@@ -1249,7 +1249,7 @@ impl<'e> Rt<'e> {
             slug = self.get(contract, "project_slug")?;
         }
         if !py::truthy(&slug) {
-            slug = s(&format!("progetto-{}", &py::sha_text(message_id)?[..12]));
+            slug = Value::String(format!("progetto-{}", &py::sha_text(message_id)?[..12]));
         }
         self.set(turn, "chat_id", chat_id.clone())?;
         let receipt_binding = json!({"workspace_slug": slug, "user_message_id": py::ditem(&user, "id")?, "assistant_message_id": message_id,
