@@ -196,12 +196,19 @@ if [ -z "$HOST_BIN_DIR" ]; then
   if [ -z "$encoded" ] && [ -n "${RUSTFLAGS:-}" ]; then
     encoded="$(printf '%s' "$RUSTFLAGS" | tr -s '[:space:]' '\037')"
   fi
+  c_path_flags=""
   for mapping in "$HOME=/home/build" "${CARGO_HOME:-$HOME/.cargo}=/cargo" \
       "${RUSTUP_HOME:-$HOME/.rustup}=/rustup" "$(rustc --print sysroot)=/rust" \
       "$(pwd -P)=/sources/earendel" "$HOST_TARGET=/build"; do
     encoded="${encoded:+$encoded$'\x1f'}--remap-path-prefix=$mapping"
+    printf -v escaped '%q' "-ffile-prefix-map=$mapping"
+    c_path_flags="${c_path_flags:+$c_path_flags }$escaped"
   done
-  (cd host && CARGO_ENCODED_RUSTFLAGS="$encoded" CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
+  # C and C++ in crates such as DuckDB also compile __FILE__ and choose system APIs by deployment target.
+  mac_min="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' packaging/Info.plist)"
+  (cd host && MACOSX_DEPLOYMENT_TARGET="$mac_min" CC_SHELL_ESCAPED_FLAGS=1 \
+    CFLAGS="${CFLAGS:+$CFLAGS }$c_path_flags" CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$c_path_flags" \
+    CARGO_ENCODED_RUSTFLAGS="$encoded" CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
     -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate \
     -p earendel-engine --bin earendel-engine --bin earendel-tts -p earendel-setup --bin earendel-setup \
     -p earendel-documents --bin earendel-documents)
