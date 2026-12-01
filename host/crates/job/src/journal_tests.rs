@@ -219,6 +219,11 @@ fn a_background_command_gets_its_own_stream_under_the_call_that_started_it() {
     let other = opened.intent(3, "run_command", &json!({"command": "echo beside"}));
     crate::bridge::block_on(journaled.run_shell(json!("echo beside"), Value::Null, json!(30), Value::Null)).unwrap();
     opened.result(&other, &json!({"ok": true}), None, None);
+    // The foreground command can finish before the background shell has even printed.
+    let ready = std::time::Instant::now();
+    while !run.output_since(0).0.contains("from-background") && ready.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     run.stop();
     let started = std::time::Instant::now();
     while run.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(10) {
