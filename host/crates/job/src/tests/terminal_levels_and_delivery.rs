@@ -1,0 +1,776 @@
+/// Everything a job is told and offered at `level`, for the board-games request with a mirror that
+/// holds express and jest: the system text, the first user message, the offered tool table, and each
+/// guide the opening lists, as read_skill serves it.
+fn what_the_model_reads(level: &str) -> (String, String, Value, Vec<(String, String)>) {
+    what_the_model_reads_for(level, "node", BOARD_GAMES_REQUEST)
+}
+
+fn what_the_model_reads_for(level: &str, runtime: &str, request: &str) -> (String, String, Value, Vec<(String, String)>) {
+    let mut job_contract = contract(runtime);
+    job_contract["request"] = s(request);
+    what_the_model_reads_with_contract(level, job_contract)
+}
+
+fn what_the_model_reads_with_contract(level: &str, job_contract: Value) -> (String, String, Value, Vec<(String, String)>) {
+    // One folder per call: two tests reading the same level at once removed each other's manifest
+    // (the strict pin then lacked its <packages> line, now and then).
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("earendel-reads-{level}-{}-{call}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("manifest.json");
+    std::fs::write(&manifest, json!({"npm": [{"name": "express", "version": "5.3.0", "ok": true}, {"name": "jest", "version": "30.5.2", "ok": true}]}).to_string()).unwrap();
+    let ws = MemWs::with(&[]);
+    *ws.level.lock().unwrap() = level.to_string();
+    *ws.web.lock().unwrap() = Some(json!({"ok":true}));
+    *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true, "python3": true, "cargo": true, "ffmpeg": false},
+        "versions": {"node": "v26.13.1", "npm": "11.20.0", "python3": "Python 3.12.12", "cargo": "cargo 1.95.0"},
+        "mirror_manifest": manifest.to_string_lossy()}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(job_contract);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let opening = job.opening(&h).unwrap();
+    let system = opening[0]["content"].as_str().unwrap().to_string();
+    let user = opening[1]["content"].as_str().unwrap().to_string();
+    let tools = crate::tool_loop::offered_tools(&job, &h);
+    let listed: Vec<String> = user
+        .split("<skills>\n").nth(1).map(|rest| rest.split("\n</skills>").next().unwrap_or("").lines().filter_map(|l| l.strip_prefix("- ")?.split(':').next().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let guides = listed.into_iter().map(|name| {
+        let read = guarded(&job, &h, "read_skill", json!({"name": name}), 1);
+        (name, read["content"].as_str().unwrap_or("").to_string())
+    }).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    (system, user, tools, guides)
+}
+
+/// Rule 3 of the 2026-11-30 change: the fenced levels keep what they were told. Pinned byte for byte
+/// on 2026-11-30, before the open level was cleaned (EARENDEL_PIN_WRITE=1 writes the pins again).
+#[test]
+fn the_fenced_levels_read_what_they_read_before() {
+    let pins = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fixtures/fenced");
+    let write = std::env::var_os("EARENDEL_PIN_WRITE").is_some();
+    std::fs::create_dir_all(&pins).unwrap();
+    for level in ["protected", "ask", "strict"] {
+        let (system, user, tools, guides) = what_the_model_reads(level);
+        let mut texts = vec![
+            ("system".to_string(), system),
+            ("system-web".to_string(), crate::developer_tools::instruction_with(crate::developer_tools::TOOL_INSTRUCTION, level, true)),
+            ("user".to_string(), user),
+            ("tools".to_string(), serde_json::to_string_pretty(&tools).unwrap()),
+        ];
+        texts.extend(guides.into_iter().map(|(name, body)| (format!("guide-{name}"), body)));
+        for (what, text) in texts {
+            let pin = pins.join(format!("{level}-{what}.txt"));
+            if write {
+                std::fs::write(&pin, &text).unwrap();
+            }
+            let pinned = std::fs::read_to_string(&pin).unwrap_or_else(|_| panic!("no pin {}", pin.display()));
+            assert!(pinned == text, "{level} {what} changed:\n{text}");
+        }
+    }
+}
+
+/// What only the fence has (founder, 2026-11-30): the local package copy, install_package, the
+/// host-made venv, leased ports, `--prefix build`, restricted paths, «offline», the proxy.
+pub(crate) const FENCE_TERMS: &[&str] = &[
+    "offline", "mirror", "install_package", "build/venv", "build/node_modules", "--prefix build", "EARENDEL_OFFLINE_PACKAGES",
+    "EARENDEL_TEST_PORTS", "leased", "proxy", "sandbox", "read-only for commands", "outside the project it reaches only", "is closed",
+    "offline-packages", "sandbox-rules",
+];
+
+/// The founder's question of 2026-11-30: at the open level, why is installing a package more than
+/// `npm install express`? The open level's opening, tool table and guides mention nothing of the
+/// fence, name the ordinary commands, and are shorter than they were (system 7,440 bytes and user
+/// 3,849 bytes on 2026-11-30, before this change).
+#[test]
+fn the_open_terminal_is_told_only_the_ordinary_commands() {
+    let (system, user, tools, guides) = what_the_model_reads("open");
+    let table = serde_json::to_string(&tools).unwrap();
+    let mut texts = vec![("system".to_string(), system.clone()), ("user".to_string(), user.clone()), ("tools".to_string(), table.clone())];
+    texts.extend(guides.iter().map(|(name, body)| (name.clone(), body.clone())));
+    for (fenced, _) in crate::developer_brief::OPEN_BRIEF_PASSAGES {
+        assert!(crate::developer_brief::BRIEF_INSTRUCTION.contains(fenced), "the brief's passage is gone: {fenced}");
+    }
+    // What the brief (a model call before the job) reads at the open level.
+    for runtime in ["node", "python", "rust", "shell"] {
+        let brief = crate::developer_brief::brief_messages_for(&json!("Write the program the person asked for."), &json!(runtime), &Value::Null, None, true).unwrap();
+        texts.push((format!("{runtime} brief"), brief.to_string()));
+    }
+    // The other runtimes' openings too (their checks, Rust's and Python's passages, the shell rules).
+    for (runtime, request) in [("python", "Read sales.csv with pandas and print the total per month, with tests."), ("rust", "A Rust CLI with clap that counts words, with tests."), ("shell", "A shell script that renames photos by date.")] {
+        let (system, user, tools, _) = what_the_model_reads_for("open", runtime, request);
+        texts.push((format!("{runtime} system"), system));
+        texts.push((format!("{runtime} user"), user));
+        texts.push((format!("{runtime} tools"), serde_json::to_string(&tools).unwrap()));
+    }
+    let mut found = Vec::new();
+    for (what, text) in &texts {
+        for term in FENCE_TERMS {
+            for line in text.lines().filter(|l| l.contains(term)) {
+                found.push(format!("{what} «{term}»: {line}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "the open level mentions the fence:\n{}", found.join("\n"));
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-skills");
+    for (skill, fenced, _) in crate::developer_tools::OPEN_SKILL_PASSAGES {
+        let text = std::fs::read_to_string(skills.join(format!("{skill}.md"))).unwrap();
+        assert!(text.contains(fenced), "{skill}: the passage the open level swaps is no longer there: {fenced}");
+    }
+    assert!(!py::list(&tools).iter().any(|t| t["function"]["name"] == "install_package"), "install_package is not offered");
+    for command in ["npm install", "npm test", "pip install", "cargo add", "cargo test"] {
+        assert!(system.contains(command), "the opening names `{command}`: {system}");
+    }
+    assert!(user.contains("node v26.13.1") && user.contains("npm 11.20.0"), "the tools with their versions: {user}");
+    assert!(system.len() < 7440 && user.len() < 3849, "shorter than before: system {} user {}", system.len(), user.len());
+}
+
+/// The default level is the open one (founder decision 2026-11-30: the terminal is the Mac's own;
+/// a fenced level is an option the person turns on in Settings), and so is a test workspace that
+/// names no level.
+#[test]
+fn the_default_terminal_is_the_open_one() {
+    assert_eq!(earendel_sandbox::terminal::DEFAULT_LEVEL, "open");
+    assert_eq!(earendel_sandbox::terminal::Terminal::of_setting(""), earendel_sandbox::terminal::Terminal::Open);
+    assert_eq!(MemWs::with(&[]).terminal(), "open");
+    assert_eq!(crate::job_runner::bench_level(None), "open");
+}
+
+/// Live, 2026-11-30: this request was delivered as one loose main.rs with no Cargo.toml, so the person
+/// could not `cargo run` or `cargo test` it.
+const RUST_CLI_REQUEST: &str = "Write a small command-line tool in Rust that counts words in a text file.";
+
+fn checks_named(user: &str) -> &str {
+    user.split("<mandatory_checks>").nth(1).and_then(|rest| rest.split("</mandatory_checks>").next()).unwrap_or("")
+}
+
+/// At the open level a Rust program is a Cargo package, and every part of the opening says so: the
+/// checks, the instruction, the brief's environment and the Rust guides. Node already says package.json
+/// and `npm test` there.
+#[test]
+fn a_rust_program_at_the_open_level_is_a_cargo_project() {
+    let (system, user, _, guides) = what_the_model_reads_for("open", "rust", RUST_CLI_REQUEST);
+    assert_eq!(checks_named(&user), "cargo_build (default), cargo_test (default)", "{user}");
+    assert!(user.contains("cargo_test runs cargo test") && !user.contains("rust_test") && !user.contains("in one main.rs"), "{user}");
+    assert!(system.contains("src/main.rs") && system.contains("cargo run") && !system.contains("the application is main.rs"), "{system}");
+    let guide = |name: &str| guides.iter().find(|(n, _)| n == name).map(|(_, body)| body.clone()).unwrap_or_else(|| panic!("no guide {name}"));
+    let cli = guide("rust-cli");
+    assert!(cli.contains("Cargo package") && cli.contains("cargo run") && !cli.contains("The project is a single `main.rs`"), "{cli}");
+    let tests = guide("rust-tests");
+    assert!(tests.contains("`cargo test` runs them") && !tests.contains("in the same file"), "{tests}");
+    let brief = crate::developer_brief::brief_messages_for(&json!(RUST_CLI_REQUEST), &json!("rust"), &Value::Null, None, true).unwrap();
+    let environment = brief[1]["content"].as_str().unwrap();
+    assert!(environment.contains("Cargo package") && environment.contains("cargo run") && !environment.contains("by default one main.rs"), "{environment}");
+    // Node at the open level: unchanged, it already names package.json and npm test.
+    let node = crate::developer_brief::brief_messages_for(&json!("A Node CLI that counts words."), &json!("node"), &Value::Null, None, true).unwrap();
+    assert!(node[1]["content"].as_str().unwrap().contains("package.json") && system.contains("npm test"), "{node}");
+}
+
+/// The fenced levels keep the single main.rs compiled by rustc, for the same request.
+#[test]
+fn a_rust_program_at_a_fenced_level_stays_one_main_rs() {
+    for level in ["protected", "ask"] {
+        let (system, user, _, _) = what_the_model_reads_for(level, "rust", RUST_CLI_REQUEST);
+        assert_eq!(checks_named(&user), "rust_build main.rs, rust_test main.rs", "{level}: {user}");
+        assert!(system.contains("the application is main.rs") && !system.contains("cargo run"), "{level}: {system}");
+    }
+}
+
+/// A request for one main.rs keeps it at every level: the bench's Rust tasks say so, and their verifiers
+/// compile main.rs with rustc. So does a window app on the host's macOS module.
+#[test]
+fn a_request_for_one_main_rs_keeps_it_at_the_open_level() {
+    use crate::developer_job::rust_single_file;
+    let one = "Write a command-line Rust program (main.rs, no external crates) that counts words in a text file.";
+    for level in ["open", "protected"] {
+        let (_, user, _, _) = what_the_model_reads_for(level, "rust", one);
+        assert_eq!(checks_named(&user), "rust_build main.rs, rust_test main.rs", "{level}: {user}");
+    }
+    assert!(!rust_single_file(RUST_CLI_REQUEST) && !rust_single_file("Put the program in src/main.rs.") && !rust_single_file("Reads the domain.rs file."));
+    for asks in ["Scrivi un singolo file Rust che conta le parole.", "A single-file Rust tool that counts words.", "Write a Rust CLI in a single file that sorts lines.", "Write a single rust file that sums numbers."] {
+        assert!(rust_single_file(asks), "{asks}");
+    }
+    for writes in ["A Rust CLI that merges the logs into a single file.", "Un programma Rust che unisce i log in un solo file.", "Write a Rust tool that saves the report as a single file per day."] {
+        assert!(!rust_single_file(writes), "{writes}");
+    }
+    // Every Rust task of the bench with a verifier, routed as the bench routes it, keeps one main.rs at
+    // the open level: the verifiers compile main.rs with rustc (requests only: never bench/gate/).
+    let tasks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/tasks");
+    let mut kept = Vec::new();
+    for entry in std::fs::read_dir(&tasks).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let (Ok(task), Ok(request)) = (std::fs::read_to_string(entry.path().join("task.json")), std::fs::read_to_string(entry.path().join("request.txt"))) else { continue };
+        let task: Value = serde_json::from_str(&task).unwrap();
+        let verified = task["verifier"].as_str().is_some_and(|v| entry.path().join(v).is_file());
+        if task["language"] != "rust" || !verified {
+            continue;
+        }
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(crate::job_runner::contract_for(&task, &request).unwrap_or_else(|| panic!("{name}: no contract")));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.prepare_support(&h, false).unwrap();
+        let profiles: Vec<String> = job.mandatory_checks(&h).unwrap().iter().map(|c| py::str_of(&c["profile"])).collect();
+        assert_eq!(profiles, ["rust_build", "rust_test"], "{name}");
+        kept.push(name);
+    }
+    for task in ["sys-hexdump-rust", "hw-cobs-rust", "sw-line-diff-rust", "ml-logreg-rust", "ml-kohonen-screen-colors-v2"] {
+        assert!(kept.iter().any(|n| n == task), "{task}: {kept:?}");
+    }
+    // A window app: one main.rs beside the host's module.
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut window = contract("rust");
+    window["request"] = s("A small Rust app with a window that counts the colours on the screen.");
+    window["needs_launch"] = json!(true);
+    let job = tool_job(window);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.prepare_support(&h, false).unwrap();
+    let profiles: Vec<String> = job.mandatory_checks(&h).unwrap().iter().map(|c| py::str_of(&c["profile"])).collect();
+    assert_eq!(profiles, ["rust_build", "rust_test"], "{:?}", ws.files.lock().unwrap().keys());
+}
+
+/// Finish on a Cargo package at the open level runs cargo's build and tests; a loose main.rs written
+/// against an opening that said Cargo is still checked with cargo, so it does not pass as before.
+#[test]
+fn finish_checks_a_new_rust_program_with_cargo() {
+    let finish_with = |files: &[(&str, &str)]| {
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        let job = level_job(&ws, "open", "rust");
+        let h = host(&ws, &cancel, None, None, None);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(12);
+        job.note_start_files(&h).unwrap();
+        for (path, text) in files {
+            ws.files.lock().unwrap().insert(path.to_string(), text.to_string());
+        }
+        let stage = finish_stage(&job, &h, 1);
+        let runs: Vec<String> = ws.runs.lock().unwrap().iter().map(|(profile, _)| profile.clone()).collect();
+        (stage, runs)
+    };
+    let (stage, runs) = finish_with(&[
+        ("Cargo.toml", "[package]\nname = \"wc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("src/main.rs", "fn count(t: &str) -> usize { t.split_whitespace().count() }\nfn main() { println!(\"{}\", count(\"a b\")); }\n#[cfg(test)]\nmod tests { use super::*; #[test] fn two() { assert_eq!(count(\"a b\"), 2); } }\n"),
+    ]);
+    assert_eq!(stage, json!("delivered"), "{runs:?}");
+    assert!(runs.contains(&"cargo_build".to_string()) && runs.contains(&"cargo_test".to_string()) && !runs.iter().any(|r| r.starts_with("rust_")), "{runs:?}");
+    let (_, runs) = finish_with(&[("main.rs", "fn main() {}\n")]);
+    assert!(runs.contains(&"cargo_build".to_string()) && !runs.iter().any(|r| r.starts_with("rust_")), "{runs:?}");
+}
+
+/// At the open level an install that finds no network is told of the local copy, with its real path
+/// (the open terminal has no EARENDEL_* variable) and the flags that read it; nothing else is.
+#[test]
+fn an_install_without_network_is_told_of_the_local_copy() {
+    let dir = std::env::temp_dir().join(format!("earendel-copy-{}", std::process::id()));
+    for sub in ["python/cp312", "npm/cache", "cargo/vendor"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+    let run = |level: &str, stderr: &str, command: &str| {
+        let ws = MemWs::with(&[("main.js", "\n")]);
+        let job = level_job(&ws, level, "node");
+        *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": stderr, "backend": level}));
+        *ws.commands.lock().unwrap() = Some(json!({"commands": {"node": true}, "versions": {"python3": "Python 3.12.12"}, "mirror_manifest": dir.join("manifest.json").to_string_lossy()}));
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(12);
+        block(job.run_command(&h, command, 1, &Value::Null, true)).unwrap()
+    };
+    let offline = "npm ERR! code ENOTFOUND\nnpm ERR! request to https://registry.npmjs.org/express failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org";
+    let told = run("open", offline, "npm install express");
+    let note = told["host_note"].as_str().unwrap_or_else(|| panic!("{told}"));
+    assert!(note.contains(&dir.join("npm/cache").display().to_string()) && note.contains("--offline") && note.contains("--find-links"), "{note}");
+    assert!(!note.contains("EARENDEL_"), "{note}");
+    assert!(run("open", "npm ERR! code E404\nnpm ERR! 404 Not Found - GET https://registry.npmjs.org/expresss", "npm install expresss").get("host_note").is_none(), "online, a wrong name is npm's own answer");
+    assert!(run("open", offline, "node main.js").get("host_note").is_none(), "not an install");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `npm test` at the open level prints its runner's own summary: jest's, vitest's or mocha's is read
+/// as node --test's is, so a passing run passes and a failing one fails.
+#[test]
+fn npm_test_summaries_are_read() {
+    use crate::developer_jobs::test_evidence;
+    assert_eq!(test_evidence("node_test", "PASS tests/a.test.js\nTests:       3 passed, 3 total\nTime: 0.4 s"), Some((3, 0)));
+    assert_eq!(test_evidence("node_test", "Tests:       1 failed, 2 passed, 3 total"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "      Tests  1 failed | 2 passed (3)\n"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "      Tests  4 passed (4)\n"), Some((4, 0)));
+    assert_eq!(test_evidence("node_test", "  2 passing (5ms)\n  1 failing\n"), Some((3, 1)));
+    assert_eq!(test_evidence("node_test", "\u{2139} tests 2\n\u{2139} fail 0\n"), Some((2, 0)));
+    assert_eq!(test_evidence("node_test", "nothing here"), None);
+}
+
+/// Live test 2026-11-30, item 7 (job 20261130T004110500Z-c95a0bd7, «a Python script that renames every
+/// .jpg in a folder to its date taken»): 34 minutes and 26 tool calls for a 9 KB standard-library script.
+/// The program ran right at turn 15 (its sample folder renamed, a second run renamed nothing); turns 16-24
+/// (6.8 min) built new test folders for cases the request never named (same-date collisions,
+/// big-endian EXIF, upper-case, truncated and empty files), ran the same runs again, and ran
+/// `py_compile` right after a python_check that had passed with «output: none». The guide it read
+/// first said «After the examples pass, run at least these» (empty, malformed, missing file, bad option,
+/// 300,000-line input, boundaries), and nothing said that passing runs are enough. What the model reads
+/// now: once the program runs as the person will and its checks pass, finish; nothing that already
+/// passed is run again; a passing check says it passed.
+#[test]
+fn the_model_is_told_that_passing_checks_are_enough_to_finish() {
+    for level in ["open", "protected", "strict"] {
+        let (system, _, _, guides) = what_the_model_reads_for(level, "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+        let finishing = system.split("<finishing>").nth(1).unwrap_or("");
+        assert!(finishing.contains("Passing runs are enough"), "{level}: {finishing}");
+        assert!(finishing.contains("Do not run again what already passed"), "{level}: {finishing}");
+        let verify = &guides.iter().find(|(name, _)| name == "verify-like-the-user").expect("the guide is offered").1;
+        assert!(!verify.contains("run at least these"), "{level}: the guide still asks for every edge case");
+        assert!(verify.contains("call finish"), "{level}: {verify}");
+    }
+    // A check that passed says so in words.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    ws.results.lock().unwrap().insert("python_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_check", "path": ""}), 1);
+    assert!(py::str_of(&check["passed"]).starts_with("yes"), "{check}");
+    ws.results.lock().unwrap().insert("python_check".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "SyntaxError"}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_check", "path": "main.py"}), 2);
+    assert!(check.get("passed").is_none(), "{check}");
+}
+
+/// Live test 2026-11-30, item 8: the job made for «Make a JPEG chart…» is told the file is the delivery:
+/// one short script, run it, finish naming the file, no tests unless asked. Other requests are not.
+#[test]
+fn a_media_request_is_told_the_file_is_the_delivery() {
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.");
+    assert!(user.contains(crate::tool_loop::MEDIA_NOTE), "{user}");
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+    assert!(!user.contains("<deliverable>"), "{user}");
+}
+
+/// Live test 2026-11-30, item 8 «redo»: told to «look at the result», Arc tried view_image on the chart
+/// (refused outside build/), copied it into build/, tried again (no vision model), then checked it with
+/// PIL: 95 s after the chart existed. And each chart made its own .venv and installed matplotlib, after
+/// three turns finding out it was missing. A media request's opening says the host checks the file at
+/// finish (no viewing, no tests, no options or extra copies) and, at the open level, names one Python
+/// environment kept for such files, so the second chart installs nothing.
+#[test]
+fn a_media_request_is_not_sent_to_look_at_the_picture_and_keeps_one_python_environment() {
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.");
+    assert!(!user.contains("look at the result"), "{user}");
+    assert!(user.contains("the host checks the file"), "{user}");
+    let kept = earendel_address::support_dir().join("media/python");
+    assert!(user.contains(&crate::tool_loop::media_env_note(&kept)), "{user}");
+    let kept = kept.to_string_lossy();
+    assert!(user.contains(&format!("\"{kept}/bin/python3\" -m pip install")), "{user}");
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+    assert!(!user.contains("<python_env"), "{user}");
+}
+
+/// Job-speed timelines of 2026-11-30, row 4: picture jobs spent ≈940 s probing which Python and which
+/// packages exist, and two runs failed with exit 127 because the kept environment's path, which has a
+/// space («Application Support»), was typed unquoted (copied from the note's bare `path` attribute). The
+/// note names the environment only in a quoted command that runs as written, and lists the packages
+/// really installed there, read when the note is built, in one line.
+#[test]
+fn the_kept_python_is_named_quoted_with_the_packages_it_really_has() {
+    let base = std::env::temp_dir().join(format!("earendel-kept python {}", std::process::id()));
+    let kept = base.join("media/python");
+    let missing = crate::tool_loop::media_env_note(&kept);
+    assert!(missing.contains(&format!("python3 -m venv \"{}\"", kept.display())), "{missing}");
+    let site = kept.join("lib/python3.15/site-packages");
+    for dir in ["numpy-2.5.5.dist-info", "matplotlib-3.11.2.dist-info", "pip-26.2.2.dist-info", "pillow-13.0.0.dist-info", "numpy"] {
+        std::fs::create_dir_all(site.join(dir)).unwrap();
+    }
+    std::fs::create_dir_all(kept.join("bin")).unwrap();
+    let python = kept.join("bin/python3");
+    std::fs::write(&python, "#!/bin/sh\necho ran \"$@\"\n").unwrap();
+    std::fs::set_permissions(&python, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let note = crate::tool_loop::media_env_note(&kept);
+    assert!(!note.contains('\n') && note.len() < 600, "one short line: {note}");
+    assert!(note.contains("matplotlib, numpy, pillow"), "the installed packages, sorted, pip left out: {note}");
+    assert!(!note.contains("path=") && !note.contains("-m venv"), "no bare path to copy, nothing to create: {note}");
+    // The command as the note writes it runs as written in a shell, the space in the path included.
+    let quoted = format!("\"{}/bin/python3\"", kept.display());
+    assert!(note.contains(&quoted), "{note}");
+    let out = std::process::Command::new("/bin/sh").arg("-c").arg(format!("{quoted} make.py")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ran make.py");
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// Live test 2026-11-30, item 7 (turns T8-T9, 4.7 min): at the open level `write_file build/make_sample.py`
+/// was refused with a sentence naming `.env` and secret-looking names (written freely at that level), and
+/// nothing had said before that write_file never writes in build/. The opening says where test data
+/// goes, and the open level's refusal says in one sentence why and where to put the file instead.
+#[test]
+fn a_write_under_build_is_explained_before_and_after_at_the_open_level() {
+    let (system, _, _, _) = what_the_model_reads_for("open", "python", "Write a Python script that renames every .jpg in a folder to its date taken.");
+    assert!(system.contains("write_file never writes in build/") && system.contains("tests/data/"), "{system}");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let build = guarded(&job, &h, "write_file", json!({"path": "build/make_sample.py", "content": "print(2)\n"}), 1);
+    assert_eq!(build["reason"], json!("restricted_file"), "{build}");
+    let detail = py::str_of(&build["detail"]);
+    assert!(detail.contains("tests/data/") && detail.contains("run_command") && !detail.contains(".env"), "{detail}");
+}
+
+/// Live test 2026-11-30, item 25 (defect 20): «Point it to https://example.org/menu instead.» delivered a new
+/// qr.png and the earlier qr-code.png byte for byte as before, and nothing said so. The host does not judge
+/// the picture; it says the fact: once to the model before it finishes (after the file check had already
+/// used the job's one rework), then in the delivery when it finishes anyway. A first job is told nothing.
+#[test]
+fn a_change_that_leaves_a_delivered_picture_byte_identical_is_told_so() {
+    let asked = "Make a QR code PNG that opens https://example.org.\n\nThe person's next request:\nPoint it to https://example.org/menu instead.";
+    let ws = MemWs::with(&[("make_qr.py", "print(1)\n"), ("qr-code.png", "\u{89}PNG old")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!(asked);
+    c["continues"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    // What run_turns records when the job starts.
+    let rows = ws.list_files().unwrap();
+    job.with_state(|st| st.tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect());
+    let (refused, _) = block(job.finish(&h, &s("Done."), 1)).unwrap();
+    assert_eq!(refused.expect("no new picture yet")["reason"], json!("media_file_required"));
+    ws.files.lock().unwrap().insert("qr.png".into(), "\u{89}PNG new".into());
+    let (told, _) = block(job.finish(&h, &s("Done: qr.png."), 2)).unwrap();
+    let told = told.expect("told once that qr-code.png is as delivered before");
+    assert_eq!(told["reason"], json!("media_unchanged"), "{told}");
+    assert!(py::str_of(&told["detail"]).contains("qr-code.png") && !py::str_of(&told["detail"]).contains("qr.png,"), "{told}");
+    let (again, _) = block(job.finish(&h, &s("Done: qr.png."), 3)).unwrap();
+    assert!(again.as_ref().is_none_or(|r| r["reason"] != json!("media_unchanged")), "once: {again:?}");
+    let notes = earendel_i18n::in_english(|| job.delivered_facts(&h)).unwrap()["notes"].clone();
+    assert!(py::list(&notes).iter().any(|n| py::str_of(n) == "qr-code.png is unchanged since the last delivery (byte-identical)"), "{notes}");
+    // Rewritten with new bytes, it is not named.
+    ws.files.lock().unwrap().insert("qr-code.png".into(), "\u{89}PNG menu".into());
+    let notes = earendel_i18n::in_english(|| job.delivered_facts(&h)).unwrap()["notes"].clone();
+    assert!(!py::list(&notes).iter().any(|n| py::str_of(n).contains("qr-code.png")), "{notes}");
+
+    // A first job over files already there is not a change: nothing is said.
+    let ws = MemWs::with(&[("make_qr.py", "print(1)\n"), ("logo.png", "\u{89}PNG logo")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!("Make a QR code PNG that opens https://example.org.");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    // What run_turns records when the job starts.
+    let rows = ws.list_files().unwrap();
+    job.with_state(|st| st.tl.start_hashes = py::list(&rows).iter().map(|r| (py::str_of(&r["path"]), py::str_of(&r["sha256"]))).collect());
+    ws.files.lock().unwrap().insert("qr.png".into(), "\u{89}PNG new".into());
+    let (first, _) = block(job.finish(&h, &s("Done: qr.png."), 1)).unwrap();
+    assert!(first.as_ref().is_none_or(|r| r["reason"] != json!("media_unchanged")), "{first:?}");
+}
+
+/// Live test 2026-11-30, item 19: a database, an archive or a binary file asked for is the delivery as a
+/// picture is: the opening says so and asks the answer to keep what else the request asks (how to open
+/// it), and finish waits for the file (a .db made during the job counts).
+#[test]
+fn a_database_request_is_told_the_file_is_the_delivery_and_finishes_once_it_exists() {
+    let asked = "Create a SQLite database of a small library: books, members, loans, with some sample rows, and tell me how to open it.";
+    let (_, user, _, _) = what_the_model_reads_for("open", "python", asked);
+    assert!(user.contains(crate::tool_loop::MEDIA_NOTE) && crate::tool_loop::MEDIA_NOTE.contains("how to open"), "{user}");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!(asked);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let (refused, _) = block(job.finish(&h, &s("Done: library.db."), 1)).unwrap();
+    assert_eq!(refused.expect("refused without the file")["reason"], json!("media_file_required"));
+    ws.files.lock().unwrap().insert("library.db".into(), "SQLite format 3\u{0}".into());
+    let (after, _) = block(job.finish(&h, &s("Done: library.db."), 2)).unwrap();
+    assert!(after.as_ref().is_none_or(|r| r["reason"] != json!("media_file_required")), "{after:?}");
+    // The kind asked for counts: a chart request is not done by a database.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!("Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    ws.files.lock().unwrap().insert("data.db".into(), "SQLite format 3\u{0}".into());
+    let (refused, _) = block(job.finish(&h, &s("Done: chart.jpg."), 1)).unwrap();
+    assert_eq!(refused.expect("a .db is not the chart")["reason"], json!("media_file_required"));
+}
+
+/// Live 2026-11-30 (dist-alpha-f711d93c: the Italian change job, the backup script): a run was recorded
+/// cut at 200 characters with its lines joined, so the delivery found no usable run in a long `&&` chain,
+/// and a two-line command read as one with extra arguments. The history keeps each run as typed.
+#[test]
+fn a_run_is_recorded_whole_where_the_delivery_reads_it() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "Righe: 3\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let long = format!("mkdir -p build/samples && printf 'a\\n\\nb\\n' > build/samples/blank_lines.txt && {} && python3 main.py build/samples/blank_lines.txt",
+                       (0..8).map(|i| format!("printf 'x{i}' > build/samples/s{i}.txt")).collect::<Vec<_>>().join(" && "));
+    assert!(long.chars().count() > 200);
+    let two_lines = "python3 main.py a.txt\npython3 main.py b.txt";
+    for command in [long.as_str(), two_lines] {
+        call("run_command", json!({"command": command}));
+    }
+    let recorded: Vec<String> = job.history().iter().filter(|r| r["phase"] == "command").map(|r| py::str_of(&r["command"])).collect();
+    assert_eq!(recorded, vec![long.clone(), two_lines.to_string()]);
+}
+
+/// Live 2026-11-30 (E1, the backup script): the job ended on checks_passed_quiet without calling finish,
+/// so the answer had no «What I did» at all. The host says in one sentence what it knows was made: the
+/// files Arc wrote and the checks that ran, in the job's language.
+#[test]
+fn a_quiet_delivery_says_what_was_made() {
+    for english in [false, true] {
+        let ws = MemWs::with(&[]);
+        ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+        ws.results.lock().unwrap().insert("node_test".into(), jest_passed());
+        let (result, _, history) = earendel_i18n::in_language(english, || board_games_job(&ws, board_games_replay()));
+        assert!(history.iter().any(|r| r["phase"] == "checks_passed_quiet"));
+        let summary = py::str_of(&result["finish_summary"]);
+        let (wrote, passed) = if english { ("I wrote", "Checks that passed") } else { ("Ho scritto", "Controlli passati") };
+        assert!(summary.starts_with(wrote) && summary.contains("main.js") && summary.contains("tests/games.spec.js"), "{summary}");
+        assert!(summary.contains(passed) && summary.contains("node_check") && summary.contains("node_test"), "{summary}");
+        assert_eq!(result["acceptance"]["summary_by_host"], json!(true), "the answer says it as what was made, not as Arc's account");
+    }
+}
+
+/// Live 2026-11-30 (E1, the backup script): the job tried the script only on sample folders it made, as
+/// the open terminal tells it to, but nothing told the person it had not run on the real Documents.
+/// finish takes what Arc did not run and why (at the open level), and the delivery lists it among its
+/// facts; a second finish replaces it.
+#[test]
+fn finish_says_what_was_not_run() {
+    let field = |table: &Value| py::list(table).iter().find(|t| t["function"]["name"] == "finish").map(|t| t["function"]["parameters"]["properties"]["not_run"].is_object());
+    assert_eq!(field(crate::developer_tools::open_tools()), Some(true), "offered at the open level");
+    assert_eq!(field(crate::developer_tools::tools()), Some(false), "the fenced tables stay as pinned");
+    let ws = MemWs::with(&[("main.sh", "zip -r \"$HOME/Desktop/d.zip\" \"$HOME/Documents\"\n")]);
+    *ws.level.lock().unwrap() = "open".into();
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "shell_check", "path": ""}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let job = tool_job(contract("shell"));
+            block(job.init(&h, Value::Null)).unwrap();
+            job.init_tool_loop(8);
+            job.with_state(|st| st.tl.start_state = Some("before".into()));
+            let finish = |not_run: &str| {
+                let arguments = job.tool_arguments("finish", &json!({"summary": "Backs up Documents.", "not_run": not_run})).unwrap();
+                block(job.call_tool(&h, "finish", &arguments, 1)).unwrap()
+            };
+            let _ = finish("an earlier draft");
+            let (_, done) = finish("the real backup of ~/Documents: it would zip 40 GB; I ran it on build/sample only.");
+            let done = done.expect("delivered");
+            let notes: Vec<String> = done["acceptance"]["notes"].as_array().unwrap().iter().map(py::str_of).collect();
+            let head = if english { "What Arc did not run: " } else { "Cosa Arc non ha eseguito: " };
+            assert!(notes.contains(&format!("{head}the real backup of ~/Documents: it would zip 40 GB; I ran it on build/sample only.")), "{notes:?}");
+            assert!(!notes.iter().any(|n| n.contains("an earlier draft")), "replaced: {notes:?}");
+        });
+    }
+}
+
+#[test]
+fn page_facts_are_offered_once_and_only_final_observations_are_delivered() {
+    let request = "Make a single printable HTML page with my CV.";
+    earendel_i18n::in_english(|| for fixed in [true, false] {
+        let ws = MemWs::with(&[("index.html", "<main>CV</main>")]);
+        *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors","flat_colour":true,
+            "drawing":[{"canvas":1,"context":"none"}], "console":[{"kind":"console","text":"fixture error"}],
+            "missing":["/photo.jpg"], "print":{"pages":2,"last_nearly_empty":true}}));
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(20);
+        let (feedback, _) = block(job.finish(&h, &s("CV."), 1)).unwrap();
+        let feedback = feedback.unwrap();
+        assert_eq!(feedback["reason"], "page_facts", "{feedback}");
+        for fact in ["fixture error", "/photo.jpg", "canvas", "2"] {
+            assert!(feedback["observations"].to_string().to_lowercase().contains(fact), "{feedback}");
+        }
+        if fixed {
+            *ws.web.lock().unwrap() = Some(json!({"ok":true,"print":{"pages":1,"last_nearly_empty":false}}));
+        }
+        let (again, delivery) = block(job.finish(&h, &s("CV."), 2)).unwrap();
+        assert_eq!(again.unwrap()["ok"], true);
+        let delivery = delivery.expect("the page is delivered on the next finish");
+        assert_eq!(delivery["ok"], true);
+        let text = crate::developer_checker::facts_text(&delivery["acceptance"]);
+        assert!(text.contains(if fixed {"A4 pages: 1"} else {"A4 pages: 2"}), "{text}");
+        assert_eq!(text.contains("fixture error"), !fixed, "{text}");
+        assert_eq!(text.contains("nearly empty"), !fixed, "{text}");
+    });
+}
+
+#[test]
+fn page_facts_already_observed_with_check_web_are_only_listed_at_delivery() {
+    let ws = MemWs::with(&[("index.html", "<body></body>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":true, "flat_colour":true}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(earendel_core::developer_intent::routed_contract("Make an HTML page.", &json!({"runtime":"node"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let (shown, _) = block(job.call_tool(&h, "check_web", &json!({"path":"", "steps":[]}), 1)).unwrap();
+    let observations = shown.unwrap()["observations"].clone();
+    assert_eq!(observations.as_array().map(Vec::len), Some(1));
+    let (again, delivered) = block(job.finish(&h, &s("Page."), 2)).unwrap();
+    assert_eq!(again.unwrap()["ok"], true);
+    let delivery = delivered.expect("the same observations need no extra finish turn");
+    assert_eq!(delivery["ok"], true);
+    let text = crate::developer_checker::facts_text(&delivery["acceptance"]);
+    assert_eq!(text.matches(observations[0].as_str().unwrap().trim_end_matches('.')).count(), 1, "{text}");
+}
+
+/// Live 2026-11-30 (J7, the Node lending service): the answer said «Done. It is a service in Node.» and
+/// nothing of its routes, which the host never sees. At the open level finish takes how the person uses
+/// what was made beyond the command (a service's routes, a library's import and one call), and the
+/// delivery carries it as a note; a second finish replaces it.
+#[test]
+fn finish_says_how_to_use_it() {
+    let field = |table: &Value| py::list(table).iter().find(|t| t["function"]["name"] == "finish").map(|t| t["function"]["parameters"]["properties"]["how_to_use"].is_object());
+    assert_eq!(field(crate::developer_tools::open_tools()), Some(true), "offered at the open level");
+    assert_eq!(field(crate::developer_tools::tools()), Some(false), "the fenced tables stay as pinned");
+    let ws = MemWs::with(&[("main.js", "require('./src/app').createApp().listen(process.env.PORT || 3000);\n")]);
+    *ws.level.lock().unwrap() = "open".into();
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "node_check", "path": "main.js"}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    for english in [false, true] {
+        earendel_i18n::in_language(english, || {
+            let job = tool_job(contract("node"));
+            block(job.init(&h, Value::Null)).unwrap();
+            job.init_tool_loop(8);
+            job.with_state(|st| st.tl.start_state = Some("before".into()));
+            let finish = |how: &str| {
+                let arguments = job.tool_arguments("finish", &json!({"summary": "A lending service.", "how_to_use": how})).unwrap();
+                block(job.call_tool(&h, "finish", &arguments, 1)).unwrap()
+            };
+            let _ = finish("an earlier draft");
+            let (_, done) = finish("POST /games, POST /games/:id/lend, POST /games/:id/return, GET /games");
+            let notes: Vec<String> = done.expect("delivered")["acceptance"]["notes"].as_array().unwrap().iter().map(py::str_of).collect();
+            let head = if english { "How to use it: " } else { "Come si usa: " };
+            assert!(notes.contains(&format!("{head}POST /games, POST /games/:id/lend, POST /games/:id/return, GET /games")), "{notes:?}");
+            assert!(!notes.iter().any(|n| n.contains("an earlier draft")), "replaced: {notes:?}");
+        });
+    }
+}
+
+#[test]
+fn open_level_leftovers_full_job_texts() {
+    let mut defects = Vec::new();
+    for (kind, runtime, request) in [
+        ("script", "python", "Write a Python script that prints the current date."),
+        ("service", "node", BOARD_GAMES_REQUEST),
+        ("tool", "rust", RUST_CLI_REQUEST),
+        ("page", "python", "Make a single HTML page to display a timetable."),
+        ("window", "shell", "Make a Swift window app with a button."),
+        ("data", "python", "Write a Python script that reads sales.csv and prints monthly totals."),
+    ] {
+        let route = json!({"runtime":runtime, "graphical":kind == "window"});
+        let mut contract = earendel_core::developer_intent::routed_contract(request, &route);
+        if kind == "service" { contract["role"] = s("backend"); }
+        let (system, user, tools, guides) = what_the_model_reads_with_contract("open", contract);
+        let brief = crate::developer_brief::brief_messages_for(&json!(request), &json!(runtime), &Value::Null, None, true).unwrap();
+        if kind == "window" {
+            assert!(user.contains("window app in the requested language") && !user.contains("<shell>"), "{user}");
+            assert!(brief[1]["content"].as_str().unwrap().contains("Swift window app"), "{brief}");
+        }
+        let mut text = format!("{system}\n\n{user}\n\n{}\n\n{}", serde_json::to_string_pretty(&brief).unwrap(), serde_json::to_string_pretty(&tools).unwrap());
+        for (name, body) in guides {
+            text.push_str(&format!("\n\n## {name}\n{body}"));
+        }
+        if let Some(dir) = std::env::var_os("EARENDEL_OPEN_AUDIT_DIR") {
+            std::fs::write(Path::new(&dir).join(format!("{kind}.txt")), &text).unwrap();
+        }
+        for wrong in ["your built program build/app", "stale build/app", "cargo build` also writes", "Tests use node:test in", "Tests are unittest files in tests/",
+                      "files only under build/", "never write to `/tmp`", "in the strictest terminal", "The Mac's usual programs are there",
+                      "For a window app: run the built app (after rust_build)", "with an id and its ports", "on one of its ports"] {
+            if text.contains(wrong) { defects.push(format!("{kind}: {wrong}")); }
+        }
+    }
+    assert!(defects.is_empty(), "{}", defects.join("\n"));
+}
+
+#[test]
+fn open_level_leftovers_reports_actual_server_errors_and_browser_scope() {
+    let ws = MemWs::with(&[("index.html","<title>Clock</title>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"not_a_leased_port"}));
+    ws.results.lock().unwrap().insert("node_test".into(), json!({"ok":false,"exit_code":1,"stderr":"listen EPERM","stdout":""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("node");
+    c["role"] = json!("frontend");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(10);
+    let web = guarded(&job, &h, "check_web", json!({"path":"http://127.0.0.1:3000/","steps":[]}), 1);
+    assert!(web["detail"].as_str().unwrap_or("").contains("curl") && !web.to_string().contains("leased"), "{web}");
+    let result = guarded(&job, &h, "run_check", json!({"profile":"node_test","path":""}), 2);
+    assert!(result["sandbox"].is_null() && result.to_string().contains("EPERM"), "{result}");
+}
+
+#[test]
+fn assistant_notes_stream_only_person_facing_text_between_tool_calls() {
+    let ws = MemWs::with(&[("main.py", "pass")]);
+    let cancel = Flag::default();
+    let plan = crate::developer_tools::open_tools().as_array().unwrap().iter().find(|t| t["function"]["name"] == "update_plan").unwrap();
+    assert_eq!(plan["function"]["parameters"]["properties"]["note"]["type"], "string");
+    let mut reply = turn(vec![
+        call("list_files", json!({})),
+        call("update_plan", json!({"steps":"[{\"step\":\"Private plan step\",\"status\":\"doing\"}]", "note":"The tests are next."})),
+    ]);
+    reply["thinking"] = json!("Private reasoning.");
+    let note = format!("I will read the files.\n{}", "Details. ".repeat(75));
+    reply["content"] = json!(note);
+    let chat = Script::new(vec![reply]);
+    let sink = Replaced { value: Value::Null, seen: Mutex::default() };
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.live_sink = Some(&sink);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let root = std::env::temp_dir().join(format!("earendel-notes-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&root).unwrap();
+    let journal = Arc::new(crate::journal::Journal::start(&root, "notes", json!({}), &Default::default()).unwrap());
+    job.attach_journal(journal.clone());
+    let _ = block(job.run_tool_loop(&h));
+    let records = crate::journal::read(journal.path()).unwrap().records;
+    std::fs::remove_dir_all(root).unwrap();
+    let events = sink.seen.lock().unwrap();
+    let observed: Vec<_> = events.iter().filter_map(|args| match args[0].as_str() {
+        Some("assistant_note") => args[1].as_str(),
+        Some("call") => args[1]["tool"].as_str(),
+        _ => None,
+    }).collect();
+    let recorded: Vec<_> = records.iter().filter(|r| r["kind"] == "assistant_note").map(|r| r["text"].as_str().unwrap()).collect();
+    assert_eq!(recorded, [note.as_str(), "The tests are next."]);
+    assert_eq!(observed, [note.as_str(), "list_files", "The tests are next.", "update_plan"]);
+}

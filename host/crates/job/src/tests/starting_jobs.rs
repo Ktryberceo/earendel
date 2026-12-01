@@ -1,0 +1,621 @@
+#[test]
+fn model_reads_the_exact_file_bytes_and_reuses_the_same_message() {
+    let source = "α = \"c:\\d\"\t# città\r\n\\n\r\n";
+    let root = std::env::temp_dir().join(format!("earendel-raw-text-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("sample.txt"), source).unwrap();
+    let config = earendel_sandbox::HostConfig { python: "python3".into(), support_dir: None };
+    let ws = crate::job_runner::RustWs::open(&root, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("read_file", json!({"path": "sample.txt"}))]),
+        turn(vec![call("search_files", json!({"pattern": "città"}))]),
+        turn(vec![call("run_command", json!({"command": "cat sample.txt; cat sample.txt >&2"}))]),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(6);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = chat.seen.lock().unwrap();
+    let messages = seen[1].as_array().unwrap();
+    let index = messages.iter().position(|m| m["tool_name"] == "read_file").unwrap();
+    let message = messages[index]["content"].as_str().unwrap();
+    assert!(message.as_bytes().windows(source.len()).any(|window| window == source.as_bytes()), "{message:?}");
+    assert_eq!(message_result(message)["content"].as_str().unwrap().as_bytes(), source.as_bytes());
+    assert_eq!(seen[2].as_array().unwrap()[..=index], messages[..=index]);
+    let found = last_result(&seen[2]);
+    assert_eq!(found["matches"], json!(format!("sample.txt:1: {}", source.lines().next().unwrap())));
+    let command = last_result(&seen[3]);
+    assert_eq!(command["exit_code"], json!(0));
+    assert_eq!(command["stdout"].as_str().unwrap().as_bytes(), source.as_bytes());
+    assert_eq!(command["stderr"].as_str().unwrap().as_bytes(), source.as_bytes());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A new standalone page or single source file needs no brief; existing work and inputs do. No acceptance contract is
+/// asked any more (founder decision 2026-11-25).
+#[test]
+fn a_new_explicit_single_file_starts_without_a_brief_or_a_contract() {
+    for (request, files, needs_brief) in [
+        ("Create a small Rust CLI to sort records, with integration tests.", vec![], false),
+        ("Build a small Python CLI to summarize TSV records, with tests.", vec![], false),
+        ("Create a simple Python CLI for the attached sample.", vec![], true),
+        ("Make a JSON file named shifts.json containing the three shifts.", vec![], false),
+        ("Crea un file Markdown chiamato turni.md con i tre turni.", vec![], false),
+        ("Crea un piccolo programma Python da riga di comando per filtrare file CSV, con test.", vec![], false),
+        ("Build a small Python CLI to summarize TSV records.", vec![("leggi_dati.py", "# existing user file")], true),
+        ("Make a simple Python command-line tool that lists labels, with tests.", vec![], false),
+        ("Write a single Python file to rename the photos by date.", vec![], false),
+        ("Scrivimi un piccolo strumento da riga di comando per ordinare record, con test.", vec![], false),
+        ("Build a service that a small CLI can use.", vec![], true),
+        ("Create a small Rust CLI to sort records.", vec![("main.rs", "// existing")], true),
+        ("Scrivi un unico script Bash che organizzi le foto per data.", vec![], false),
+        ("Write a tool that reads a single Python file and reports errors.", vec![], true),
+        ("Build a single file manager to browse the archive.", vec![], true),
+        ("Create one script per input directory.", vec![], true),
+        ("Write a single Python file to adapt this project.", vec![("app.py", "# existing")], true),
+        ("Create a single self-contained HTML page for a chess clock.", vec![], false),
+        ("Crea una singola pagina HTML con un calendario.", vec![], false),
+        ("Update a single HTML page for a chess clock.", vec![("clock.html", "<html></html>")], true),
+        ("Build a Python program that reads a single HTML page as input.", vec![], true),
+    ] {
+        let ws = MemWs::with(&files);
+        let cancel = Flag::default();
+        let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
+        let checker = Script::new(vec![json!({"raise":"developer_deadline"})]);
+        let actor = Script::new(vec![turn(vec![call("list_files", json!({}))])]);
+        let mut h = host(&ws, &cancel, Some(&actor), None, None);
+        h.briefer = Some(&briefer);
+        h.contract_generate = Some(&checker);
+        let progress = Replaced { value: Value::Null, seen: Mutex::default() };
+        h.progress_observer = Some(&progress);
+        let mut c = contract(if request.contains("Python") { "python" } else { "javascript" });
+        c["static_format"] = json!(crate::static_delivery::format(request));
+        c["request"] = json!(request);
+        let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        if request.contains("attached sample") {
+            attach(&job, &h, vec![("sample.tsv", b"label\nred".to_vec())]);
+        }
+        let _result = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
+        assert_eq!(checker.seen.lock().unwrap().len(), 0, "no contract: {request}");
+        assert!(actor.seen.lock().unwrap()[0].to_string().contains(request), "actor lost the request: {request}");
+        if let Some((name, original)) = files.first() {
+            assert_eq!(ws.files.lock().unwrap().get(*name).map(String::as_str), Some(*original), "{request}");
+        }
+        let snapshots = progress.seen.lock().unwrap();
+        assert_eq!(snapshots.iter().any(|args| args[0]["phase"] == "brief"), needs_brief, "{request}");
+        assert!(snapshots.iter().any(|args| args[0]["phase"] == "first_action" && args[0]["round"] == 1), "{request}");
+    }
+}
+
+#[test]
+fn an_actor_with_a_brief_starts_work_without_repeating_the_plan() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    job.with_state(|st| st.tl.brief = three_part_brief());
+    let opening = job.opening(&h).unwrap();
+    assert!(opening[1]["content"].as_str().unwrap().contains("<brief"));
+    let system = opening[0]["content"].as_str().unwrap();
+    assert!(!system.contains("Plan first: call update_plan"));
+    assert!(system.contains("update_plan"));
+}
+
+#[test]
+fn the_brief_checker_reports_its_own_phase_before_the_actor_starts() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![turn(vec![call("list_files", json!({}))])]);
+    let plan = Script::new(vec![
+        json!({"content": three_part_brief().to_string()}),
+        json!({"content": "{\"contradictions\":[]}"}),
+    ]);
+    let progress = Replaced { value: Value::Null, seen: Mutex::default() };
+    let mut h = host(&ws, &cancel, Some(&actor), None, None);
+    h.chat_turn_module = Some(&plan);
+    h.progress_observer = Some(&progress);
+    let attrs = ClassAttrs { brief_first: true, delegate: false, ..ClassAttrs::default() };
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), contract("python"), s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    block(job.run_tool_loop(&h)).unwrap();
+    let snapshots = progress.seen.lock().unwrap();
+    let phase_at = |name: &str| snapshots.iter().position(|args| args[0]["phase"] == name).expect(name);
+    assert!(phase_at("brief") < phase_at("checking_brief"));
+    assert!(phase_at("checking_brief") < phase_at("first_action"));
+}
+
+/// Live test 2026-11-30, item 8 «redo» (journal of progetto-74f39de813c2): «Make a JPEG chart of these
+/// numbers…» spent 132 s on a brief before Arc's first turn, and the brief turned the request into a
+/// command-line program with an optional output path (then run twice, the extra copy removed). A new
+/// request for one picture, sound or video is a single file: no brief. In an existing project a change
+/// still gets one.
+#[test]
+fn a_new_request_for_a_media_file_starts_without_a_brief() {
+    for (request, files, needs_brief) in [
+        ("Make a JPEG chart of these numbers: Jan 12, Feb 18, Mar 9, Apr 22.", vec![], false),
+        ("Fammi un grafico PNG delle vendite: gennaio 3, febbraio 5.", vec![], false),
+        ("Make a WAV sound file of a 440 Hz tone.", vec![], false),
+        ("Make the chart a line chart instead.", vec![("main.py", "# existing")], true),
+    ] {
+        let ws = MemWs::with(&files);
+        let cancel = Flag::default();
+        let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
+        let mut h = host(&ws, &cancel, None, None, None);
+        h.briefer = Some(&briefer);
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _result = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
+    }
+}
+
+/// The brief's model call streams to the live view like Arc's turns (founder, 2026-11-30: 1 min 16 s
+/// of «preparing the tools» showed nothing in the message while the model's reasoning grew to 7 KB in
+/// the engine's counters, because the live sink was turned on only at Arc's first turn).
+struct BriefScope {
+    live: Mutex<Vec<bool>>,
+}
+
+impl Callable for BriefScope {
+    fn identity(&self) -> u64 {
+        self as *const BriefScope as u64
+    }
+    fn call<'a>(&'a self, _args: Vec<Value>, _kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            self.live.lock().unwrap().push(scope.live);
+            Err(JobError::value("brief_failed"))
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+#[test]
+fn the_brief_streams_its_reasoning_to_the_live_view() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let briefer = BriefScope { live: Mutex::default() };
+    let sink = Script::new(vec![]);
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.briefer = Some(&briefer);
+    h.live_sink = Some(&sink);
+    let mut c = contract("python");
+    c["request"] = json!("Write a tool that reads a single Python file and reports errors.");
+    let attrs = ClassAttrs { brief_first: true, ..ClassAttrs::default() };
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    assert_eq!(*briefer.live.lock().unwrap(), vec![true], "the brief's call is live");
+}
+
+/// Live test 2026-11-30, jobs 23c, 25c, 26c and c9c: a change to a project made from a one-file or a
+/// picture request spent 112-297 s on a brief before Arc's first turn (295 s for «Make it a line chart
+/// instead»), and Arc then read the same files itself. A continued request of that kind starts at once;
+/// so does any change to a project of one file (dist-alpha-f711d93c: «Aggiungi anche il conteggio delle
+/// righe vuote.» spent 418 s of its 26 minutes on a brief whose goal restated the first request; the page
+/// changes 15c, 27c and 34c spent 375, 182 and 240 s, and each first turn read index.html again). A
+/// change to a project of several files keeps its brief (no journal measured one).
+#[test]
+fn a_change_to_a_single_file_or_picture_project_starts_without_a_brief() {
+    for (request, files, needs_brief) in [
+        ("Make a PNG chart of monthly sales: Jan 120, Feb 135.\n\nThe person's next request:\nMake it a line chart instead.",
+         vec![("main.py", "# existing"), ("requirements.txt", "matplotlib\n")], false),
+        ("Write a single Python file to rename the photos by date.\n\nThe person's next request:\nPut the time in the names too.",
+         vec![("main.py", "# existing")], false),
+        ("Build a web shop with a server, a database and an admin page.\n\nThe person's next request:\nAdd a login.",
+         vec![("server.py", "# existing"), ("db.py", "# existing"), ("admin.html", "<html></html>")], true),
+        ("Create a single self-contained HTML page for a chess clock.\n\nThe person's next request:\nAdd a pause button.",
+         vec![("clock.html", "<html></html>")], false),
+        ("Scrivimi uno script Python che conta le righe, le parole e i caratteri di un file di testo che gli indico.\n\nThe person's next request:\nAggiungi anche il conteggio delle righe vuote.",
+         vec![("main.py", "# existing")], false),
+    ] {
+        let ws = MemWs::with(&files);
+        let cancel = Flag::default();
+        let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
+        let mut h = host(&ws, &cancel, None, None, None);
+        h.briefer = Some(&briefer);
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        c["continues"] = json!(true);
+        let attrs = ClassAttrs { brief_first: true, ..ClassAttrs::default() };
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _result = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
+    }
+}
+
+#[test]
+fn write_check_finish_reaches_review_and_export() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let source = "fn main() {}\n#[cfg(test)] mod tests { #[test] fn t() {} }";
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": source}))]),
+        turn(vec![call("run_check", json!({"profile": "rust_build", "path": "main.rs"}))]),
+        turn(vec![call("finish", json!({"summary": "Counter with ordered history and tests."}))]),
+    ]);
+    let reviewer = Script::new(vec![verdict(true, "Traced two ordered sequences.")]);
+    // A loose main.rs is the fenced levels' Rust program; the open level's is a Cargo package
+    // (finish_checks_a_new_rust_program_with_cargo).
+    *ws.level.lock().unwrap() = "protected".into();
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(ws.files.lock().unwrap()["main.rs"], source);
+    assert_eq!(*ws.exports.lock().unwrap(), 1);
+    let runs: Vec<String> = ws.runs.lock().unwrap().iter().map(|r| r.0.clone()).collect();
+    assert_eq!(runs, ["rust_build", "rust_build", "rust_test"]);
+    assert_eq!((result["turns"].clone(), result["finish_attempts"].clone()), (json!(3), json!(1)));
+    let seen = chat.seen.lock().unwrap();
+    assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
+}
+
+
+
+
+
+/// The model's calls, with the person's message arriving while the first turn is generating.
+struct CorrectedDuringTurn<'a> {
+    inner: &'a Script,
+    job: &'a Job,
+    text: &'static str,
+}
+
+impl Callable for CorrectedDuringTurn<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().is_empty() {
+            self.job.add_correction(self.text);
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// final2 (2026-11-25): a correction typed in the job's chat while it ran waited until the job ended.
+/// The person's message now enters the model's context at the next turn, as the person's words.
+#[test]
+fn a_message_sent_while_the_job_runs_reaches_the_model_at_the_next_turn() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Le lancette devono essere rosse.";
+    let chat = CorrectedDuringTurn { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = script.seen.lock().unwrap();
+    assert!(seen.len() >= 2, "two turns: {}", seen.len());
+    assert!(!seen[0].to_string().contains(text), "not before it was sent");
+    assert!(seen[1].to_string().contains(text), "the next turn carries it: {}", seen[1]);
+    assert_eq!(seen[1].to_string().matches(text).count(), 1, "once");
+    assert!(job.history().iter().any(|r| r["phase"] == json!("person_message")), "the history records it");
+}
+
+/// The person's message arriving while the second (last) turn is generating.
+struct LateCorrection<'a> {
+    inner: &'a Script,
+    job: &'a Job,
+    text: &'static str,
+}
+
+impl Callable for LateCorrection<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().len() == 1 {
+            self.job.add_correction(self.text);
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// collaudo 6ff8eb92 r4: a page written in one 67 s turn; the person's «Put the yearly overview first»
+/// came at second 25 and the delivery said it had not been applied. A message that arrives while the
+/// turn that calls finish is generating is read and applied before the delivery.
+#[test]
+fn a_message_sent_during_the_turn_that_finishes_is_applied_before_the_delivery() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("apply_edit", json!({"path": "main.rs", "old": "fn main() {}", "new": "fn main() { println!(\"data\"); }"}))]),
+        turn(vec![call("finish", json!({"summary": "Done, with the date."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Aggiungi anche la data.";
+    let chat = LateCorrection { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = script.seen.lock().unwrap();
+    let refused = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("person_wrote"), "{refused}");
+    assert!(py::str_or_empty(&refused["detail"]).contains(text), "{refused}");
+    assert!(ws.files.lock().unwrap()["main.rs"].contains("data"), "applied");
+    assert!(!result["acceptance"]["notes"].to_string().contains("non l"), "nothing left unapplied: {result}");
+}
+
+/// A message that arrives while the model's last turn is generating (it calls finish) and no turn is
+/// left: the delivery names it as not applied, instead of the chat's «lo passo al lavoro» staying unkept.
+#[test]
+fn a_message_sent_during_the_last_turn_is_named_in_the_delivery() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Aggiungi anche la data.";
+    let chat = LateCorrection { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let notes = result["acceptance"]["notes"].to_string();
+    assert!(notes.contains(text) && notes.contains("non l"), "{result}");
+}
+
+/// final2 (2026-11-25): a stopped job was neither built nor checked, so the person did not know what
+/// state the files were in. At a Stop the host's own checks run once on what was written (no rework,
+/// no model), and their facts come back; with nothing written, nothing runs.
+#[test]
+fn a_stopped_job_reports_the_facts_of_the_files_written_so_far() {
+    let ws = MemWs::with(&[("main.rs", "fn main() {}\n")]);
+    let stopped = Flag::default();
+    stopped.set();
+    let fresh = Flag::default();
+    let job = tool_job(contract("rust"));
+    block(job.init(&host(&ws, &stopped, None, None, None), Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let facts = block(job.facts_at_stop(&host(&ws, &fresh, None, None, None))).unwrap();
+    let runs: Vec<String> = ws.runs.lock().unwrap().iter().map(|r| r.0.clone()).collect();
+    assert!(runs.contains(&"rust_build".to_string()), "the build ran on what was written: {runs:?}");
+    assert_eq!(facts["state"], json!("facts"));
+    assert_eq!(facts["stopped"], json!(true));
+    assert!(py::list(&facts["facts"]).iter().any(|f| f["what"].as_str().is_some_and(|w| w.starts_with("rust_build"))), "{facts}");
+    let text = crate::developer_checker::facts_lines(py::list(&facts["facts"])).join("\n");
+    assert!(text.contains("compila"), "{text}");
+    for word in ["verificato", "riserve"] {
+        assert!(!text.contains(word), "facts only: {text}");
+    }
+
+    let empty = MemWs::with(&[]);
+    let job = tool_job(contract("rust"));
+    block(job.init(&host(&empty, &fresh, None, None, None), Value::Null)).unwrap();
+    let facts = block(job.facts_at_stop(&host(&empty, &fresh, None, None, None))).unwrap();
+    assert!(empty.runs.lock().unwrap().is_empty() && py::list(&facts["facts"]).is_empty(), "nothing written, nothing run: {facts}");
+    assert_eq!(facts["written"], json!(false));
+}
+
+/// Live job 2026-11-03 (47 min): six actor turns reasoned past the thinking budget, ≈ 140 s each, and the
+/// history showed none of that time. The lost turn now carries how long it ran.
+#[test]
+fn a_turn_stopped_at_the_thinking_budget_records_its_time() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let mut chat = Script::new(vec![
+        json!({"raise": "thinking_budget"}),
+        turn(vec![call("finish", json!({"summary": "Nothing to change."}))]),
+    ]);
+    chat.delay = Some(0.2);
+    let reviewer = Script::new(vec![verdict(true, "Nothing to trace.")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let _ = block(job.run_tool_loop(&h));
+    let history = job.history();
+    let lost = history.iter().find(|r| r["phase"] == json!("turn") && r["reason"] == json!("thinking_budget")).expect("the lost turn");
+    assert!(lost["elapsed_s"].as_f64().is_some_and(|t| t >= 0.1), "{lost}");
+}
+
+/// Live final27, 2026-11-02: «Esegui i test del progetto e dimmi in una riga se passano» ran the tests,
+/// then finish's checks (ASCII words in the existing main.py) sent the model to edit for 10 minutes.
+/// A run-only job refuses file tools, skips the brief, the acceptance contract, finish's change
+/// checks and the review, and delivers its report with no file changed.
+#[test]
+fn a_run_only_job_changes_no_file_and_delivers_its_report() {
+    let source = "import re\nWORDS = re.compile(r'[a-z]+')\nprint(len(WORDS.findall(open(0).read())))\n";
+    let ws = MemWs::with(&[("main.py", source)]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("run_check", json!({"profile": "python_check", "path": "main.py"}))]),
+        turn(vec![call("apply_edit", json!({"path": "main.py", "old": "[a-z]+", "new": "[^\\W\\d_]+"}))]),
+        turn(vec![call("finish", json!({"summary": "I controlli passano. Proposta non applicata: leggere le parole con [^\\W\\d_]+."}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let mut c = contract("python");
+    c["request"] = json!("Esegui i test del progetto e dimmi in una riga se passano");
+    c["run_only"] = json!(true);
+    let attrs = ClassAttrs { brief_first: true, acceptance_first: true, contract_first: true, ..ClassAttrs::default() };
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(ws.files.lock().unwrap()["main.py"], source);
+    let seen = chat.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "no brief or contract call before the turns");
+    let refused = last_result(&seen[2]);
+    assert_eq!((refused["ok"].clone(), refused["reason"].clone()), (json!(false), json!("run_only")), "{refused}");
+    assert!(reviewer.seen.lock().unwrap().is_empty(), "no review of unchanged code");
+    assert_eq!(result["acceptance"]["state"], json!("run_only"), "{result}");
+    let headline = crate::developer_checker::headline("controlli", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(headline.starts_with("Solo esecuzione") && headline.contains("non ho cambiato nessun file"), "{headline}");
+    assert!(result["finish_summary"].as_str().unwrap().contains("Proposta non applicata"));
+    // The opening tells the model it only runs and reports.
+    let opening = serde_json::to_string(&seen[0]).unwrap();
+    assert!(opening.contains("do not change any file"), "{opening}");
+}
+
+/// Live final27t, 2026-11-03: a job opened, the engine reloaded Heavy for it and answered 503 while the
+/// model waited for memory; the one retry after "the engine answers" failed at once and the job ended
+/// in 1.9 s. A 503 is waited out (polled) within the job's time, not counted as a retry.
+#[test]
+fn a_model_waiting_for_memory_is_waited_for() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let waiting = json!({"raise": "local_model_failed", "metrics": {"upstream_status": 503, "upstream_error": "Arc Heavy aspetta che il Mac liberi memoria"}});
+    let chat = Script::new(vec![waiting.clone(), waiting.clone(), waiting,
+                                turn(vec![call("finish", json!({"summary": "main.py stampa 1 alla riga 1."}))])]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let mut c = contract("python");
+    c["run_only"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.with_state(|st| st.tl.cfg.model_wait_poll_s = 0.01);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let waits = job.with_state(|st| st.history.iter().filter(|r| r["phase"] == "model_wait").count());
+    job.with_state(|st| assert_eq!(waits, 3, "{:?}", st.history));
+}
+
+/// Audit 2026-11-29 (other fixed caps after «no cap cuts a slow model»): a model waiting for memory was
+/// waited for at most 600 s whatever time the job had. The wait follows the job's remaining time (its
+/// time is given back to the job), and the actor's stream and a failed check's output have no cap
+/// below what a turn or the excerpt can hold.
+#[test]
+fn a_waiting_model_is_waited_for_as_long_as_the_job_has() {
+    let cfg = crate::developer_tools::ToolsConfig::default();
+    assert!(cfg.model_wait_limit_s.is_infinite(), "no fixed 600 s");
+    assert!(crate::developer_tools::TURN_STREAM_BYTES >= 4 * crate::developer_tools::ACTOR_OUTPUT_TOKENS as usize, "a whole context of output fits a turn's stream");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let waiting = json!({"raise": "local_model_failed", "metrics": {"upstream_status": 503, "upstream_error": "Arc Heavy aspetta che il Mac liberi memoria"}});
+    let chat = Script::new(vec![waiting; 40]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.with_state(|st| st.tl.cfg.model_wait_poll_s = 1.0);
+    // About two and a half seconds of the job's time are left past the 60 s kept for what follows (and
+    // the 8% reserve of the limit pass): two polls a turn, where 600 s allowed every one of the 40.
+    job.with_state(|st| st.deadline = monotonic() + 68.0);
+    let started = std::time::Instant::now();
+    let _ = block(job.run_tool_loop(&h));
+    let waits = job.with_state(|st| st.history.iter().filter(|r| r["phase"] == "model_wait").count());
+    assert!((2..=12).contains(&waits), "bounded by the job's time, not by 600 s of polls: {waits}");
+    assert!(started.elapsed().as_secs_f64() < 30.0);
+    // A failed check shows the part that names its error, at the excerpt's size.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let mut noise: String = (1..=900).map(|i| format!("collecting fixture {i:04}\n")).collect();
+    noise.push_str("E   AssertionError: expected 42, got 41\n");
+    noise.extend((1..=900).map(|i| format!("teardown {i:04}\n")));
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": noise, "stderr": ""}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 1);
+    assert!(py::str_of(&check["stdout"]).contains("AssertionError: expected 42, got 41"), "{}", py::str_of(&check["stdout"]).len());
+}
+
+/// Audit 2026-11-29 (the contract decided by word lists): a request the word lists read as only running
+/// or checking refused every write, for the whole job, also when the person had asked for a change in
+/// words no list holds. The reading is a hint: the first write is refused with the reason, and the model
+/// that sends it again is believed; the job then works and delivers as a project, and the delivery says
+/// files were changed although the request read as a run.
+#[test]
+fn a_run_only_reading_is_a_hint_the_model_can_overrule() {
+    let source = "import re\nWORDS = re.compile(r\"[a-z]+\")\n";
+    let ws = MemWs::with(&[("main.py", source)]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let edit = json!({"path": "main.py", "old": "[a-z]+", "new": "[^\\W\\d_]+"});
+    let chat = Script::new(vec![
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("apply_edit", edit)]),
+        turn(vec![call("finish", json!({"summary": "Words with accents are read too."}))]),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let mut c = contract("python");
+    c["request"] = json!("Le parole accentate non vengono contate, guarda cosa succede");
+    c["run_only"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let refused = last_result(&seen[1]);
+    assert_eq!(refused["reason"], json!("run_only"), "{refused}");
+    assert!(py::str_of(&refused["detail"]).contains("send the same call again"), "{refused}");
+    assert!(ws.files.lock().unwrap()["main.py"].contains("[^\\W\\d_]+"), "the second try was made");
+    assert_eq!((result["ok"].clone(), result["run_only"].clone()), (json!(true), json!(false)), "{} {:?}", result["reason"], result["history"]);
+    let notes = result["acceptance"]["notes"].to_string();
+    assert!(notes.contains("changed files") || notes.contains("cambiato dei file"), "{notes}");
+}
+
+/// Audit 2026-11-29 (the contract decided by word lists), the static_format half: a request misread as
+/// a page. The model writes the program the person asked for; a second program beside a page is refused
+/// once, the model's second word stands, and the finish delivers what it wrote, not held to an HTML file.
+#[test]
+fn a_misread_page_contract_does_not_hold_the_program_back() {
+    let ws = MemWs::with(&[]);
+    // The host's browser finds no page to open (there is none).
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "no_page"}));
+    let cancel = Flag::default();
+    let script = json!({"path": "report.py", "content": "import csv, sys\nprint(sum(1 for _ in csv.reader(open(sys.argv[1]))))\n"});
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", script.clone())]),
+        turn(vec![call("write_file", script)]),
+        turn(vec![call("finish", json!({"summary": "report.py counts the rows of a CSV file."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let mut c = contract("python");
+    c["request"] = json!("A script that turns a CSV file into an HTML page report");
+    c["static_format"] = json!("html");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert!(ws.files.lock().unwrap().contains_key("report.py"), "the program was written");
+    assert_eq!(result["ok"], json!(true), "delivered: {} {:?}", result["reason"], result["history"]);
+    assert!(result["delivered_files"].to_string().contains("report.py") || result["payload"].is_string() || result["payload"].is_object(), "{result}");
+}
