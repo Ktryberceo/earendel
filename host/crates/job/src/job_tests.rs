@@ -4898,11 +4898,33 @@ fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     let cancel = Flag::default();
     let actor = Script::new(vec![json!({"content":page,"tool_calls":[],"done_reason":"stop"}), turn(vec![])]);
     *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors"}));
-    let h = host(&ws, &cancel, Some(&actor), None, None);
     let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+    // Capture what the chat can poll while each actor turn is still generating.
+    struct Observe<'a> {
+        job: &'a Job,
+        actor: &'a Script,
+        turns: Mutex<Vec<Value>>,
+    }
+    impl Callable for Observe<'_> {
+        fn identity(&self) -> u64 { self.actor.identity() }
+        fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+            self.turns.lock().unwrap().push(self.job.tool_in_flight(monotonic()));
+            self.actor.call(args, kwargs, scope)
+        }
+        fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+            self.actor.call_sync(args, kwargs)
+        }
+    }
+    let observer = Observe { job: &job, actor: &actor, turns: Mutex::default() };
+    let h = host(&ws, &cancel, Some(&observer), None, None);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(2);
     block(job.run_tool_loop(&h)).unwrap();
+    let observed = observer.turns.lock().unwrap();
+    assert_eq!(observed[0]["name"], json!("write_file"));
+    assert_eq!(observed[0]["subject"], json!("clock.html"));
+    assert!(observed[1].is_null(), "the next turn chooses its own tools");
+    assert!(job.tool_in_flight(monotonic()).is_null());
     assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
     assert_eq!(actor.options.lock().unwrap()[0]["think"], json!(false));
     assert_eq!(actor.options.lock().unwrap()[0].get("thinking_budget_tokens"), Some(&json!(0)));
