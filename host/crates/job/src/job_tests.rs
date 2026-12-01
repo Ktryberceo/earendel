@@ -2049,7 +2049,10 @@ fn query_table_gives_a_card_and_exact_totals_of_an_attached_table() {
     assert_eq!(sums["rows"], json!([["Alfa Srl", "1200.55"], ["Beta Snc", "79.50"]]), "{sums}");
     let wrong = call(json!({"path": "build/in/fatture.csv", "sql": "SELECT \"Totale\" FROM t"}));
     assert_eq!((wrong["ok"].clone(), wrong["reason"].clone()), (json!(false), json!("query_failed")), "{wrong}");
-    assert_eq!(call(json!({"path": "main.py"}))["reason"], json!("not_a_table"));
+    assert_eq!(
+        call(json!({"path": "main.py"})).to_string(),
+        r#"{"ok":false,"reason":"not_a_table","path":"main.py","detail":"Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls, .ods, .xml, .json, .jsonl, .parquet or SQLite (.sqlite, .db) file."}"#
+    );
     assert_eq!(call(json!({"path": "../../etc/hosts.csv"}))["reason"], json!("file_missing"));
     assert_eq!(call(json!({"path": "build/in/altro.csv"}))["reason"], json!("file_missing"));
 }
@@ -2122,7 +2125,10 @@ fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
     assert_eq!(read(&job, &h, json!({"path": "build/in/riunione.wav"}))["content"], first["content"]);
     assert_eq!(*asked.lock().unwrap(), vec!["POST /v1/audio/transcriptions HTTP/1.1".to_string()]);
     let missing = read(&job, &h, json!({"path": "build/in/altro.mp3"}));
-    assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
+    assert_eq!(
+        missing.to_string(),
+        r#"{"ok":false,"reason":"file_missing","path":"build/in/altro.mp3","detail":"No such file among the project's files or the person's files in build/in/."}"#
+    );
     std::env::remove_var("EARENDEL_ENGINE_PORT");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3084,7 +3090,10 @@ fn view_image_asks_the_local_vision_model_about_an_image_under_build() {
     assert_eq!(message["images"].as_array().unwrap().len(), 1);
     // Refusals the model can act on; none reaches the vision model.
     assert_eq!(call(json!({"path": "plot.py"}))["reason"], json!("not_an_image"));
-    assert_eq!(call(json!({"path": "assets/logo.png"}))["reason"], json!("image_outside_build"));
+    assert_eq!(
+        call(json!({"path": "assets/logo.png"})).to_string(),
+        r#"{"ok":false,"reason":"image_outside_build","path":"assets/logo.png","detail":"Only images under build/ can be viewed: write or copy the image there first."}"#
+    );
     assert_eq!(call(json!({"path": "build/other.png"}))["reason"], json!("file_missing"));
     assert_eq!(see.calls.lock().unwrap().len(), 1);
     // A vision model that fails is a result, not the job's error.
