@@ -69,6 +69,7 @@ context.fetch = function (input, init) {
   const request = input instanceof Request ? new Request(input, init) : new Request(new URL(input, location.href), init);
   sent.push(request);
   if (request.url.endsWith('/earendel/reasoning')) return Promise.resolve({ok: true, json: () => Promise.resolve(TABLE)});
+  if (request.url.endsWith('turn=cloud-id')) return Promise.resolve({ok: true, json: async () => ({turns: {'cloud-id': {model: 'GPT-6.2-Sol', provider: 'ChatGPT', id: 'cloud/chatgpt/gpt-6.2-sol'}}})});
   if (request.url.includes('/earendel/reasoning/applied?turn=')) {
     return Promise.resolve({ok: true, json: () => Promise.resolve({turns: recorded ? {'a-1': {model: 'Qwen3.6 35B-A3B', slot: 'Arc Heavy', quant: 'Q8_0', level: 'acceso', tokens: null}} : {}})});
   }
@@ -180,5 +181,15 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'effort:x',
   assert.equal(mark.textContent, 'ragionamento: Acceso');
   assert.match(mark.title, /^Qwen3\.6 35B-A3B, ragionamento: Acceso$/);
   assert.deepEqual(JSON.parse(storage['earendel-level:a-1']), {model: 'Qwen3.6 35B-A3B', slot: 'Arc Heavy', quant: 'Q8_0', level: 'acceso'}, 'kept once known');
+  box.id = 'message-cloud-id';
+  context.document.getElementById = (id) => id === box.id ? box : byId(id);
+  heading.textContent = 'Arc Heavy · Inkling 2 Mini Q8';
+  context.window.__earendelThinkingAnswers();
+  await flush();
+  assert.equal(heading.textContent, 'GPT-6.2-Sol · ChatGPT', 'the applied cloud reply replaces the local heading');
+  heading.textContent = 'Arc Heavy · Inkling 2 Mini Q8';
+  context.window.__earendelThinkingAnswers();
+  assert.equal(heading.textContent, 'GPT-6.2-Sol · ChatGPT');
+  assert.equal(name.children.filter((c) => c.className === 'earendel-level').length, 0);
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -1029,8 +1029,15 @@ fn chatgpt_answers_through_the_public_responses_api_with_the_same_egress_record_
     let w = chatgpt_world(&fake);
     connect(&w, &fake);
     assert!(listed(&w, "cloud/chatgpt/gpt-test"));
-    let (status, body) = from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test"));
+    let mut turn = chat("cloud/chatgpt/gpt-test");
+    turn["options"]["earendel_turn"] = json!("cloud-answer");
+    let (status, body) = from_earendel(&w, "/api/chat", turn.clone());
     assert_eq!(status, 200);
+    let applied = || {
+        let (_, bytes) = request(w.port, "GET", "/earendel/reasoning/applied?turn=cloud-answer", None, &[]);
+        serde_json::from_slice::<Value>(&bytes).unwrap()["turns"]["cloud-answer"].clone()
+    };
+    assert_eq!(applied(), json!({"id":"cloud/chatgpt/gpt-test", "model":"GPT Test", "provider":"ChatGPT"}));
     let text = text_of(&lines(&body));
     assert!(text.starts_with("_Risposta da GPT Test (ChatGPT, con il tuo piano)"), "{text}");
     assert!(text.contains("Ciao dal piano!") && !text.contains("Locale"), "{text}");
@@ -1053,7 +1060,8 @@ fn chatgpt_answers_through_the_public_responses_api_with_the_same_egress_record_
     let off = json!({"enabled": false});
     assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(off), &[("X-Earendel-Admin", ADMIN)]).0, 200);
     let before = log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count();
-    let text = text_of(&lines(&from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test")).1));
+    let text = text_of(&lines(&from_earendel(&w, "/api/chat", turn).1));
+    assert!(applied()["slot"].is_string() && applied()["provider"].is_null());
     assert!(text.contains("Locale") && text.contains("spenti"), "{text}");
     assert_eq!(log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), before);
 }

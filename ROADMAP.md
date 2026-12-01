@@ -93,6 +93,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ### First public alpha · 0.3.1-alpha · 2026-12-01
 
+Cloud answer headings have a tested fix on the integration branch. The candidate build and live recheck are pending.
+
 **Next task:** fix the two defects the shipping build `20024a37` still showed at its first start: an answer written by
 Arc Light while Arc Heavy downloads is labelled «Arc Heavy», and the English setup log mixes Italian lines. Then run
 the acceptance runner and a first start from an empty Mac, with preferences cleared, on the build that will ship.

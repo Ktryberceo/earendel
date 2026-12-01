@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cloud replies show their answering model and provider above the message. A local fallback keeps its local model label.
+
 - Asking for a delivered file in the same chat returns its attachment, including in Project mode and after an interrupted edit.
 - Standalone HTML generation shows the output filename while the model writes the page.
 - The Rust job uses one definition for refusals from its image, recording and table readers, and typed reasons for invalid or over-quota questions to the person. Their JSON format is preserved.

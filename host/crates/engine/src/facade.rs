@@ -312,8 +312,7 @@ struct Inner {
     /// When Light, busy or refused when a job opened, is sent away again ([`held_light_leaves`]).
     light_leave_retry: Mutex<Option<Instant>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
-    /// The level each recent chat turn ran at, by the turn id the chat filter puts in the options
-    /// (`earendel_turn`): the page shows it beside the answer's model.
+    /// The answering model and optional reasoning level, keyed by the assistant message ID.
     applied: Mutex<std::collections::VecDeque<(String, Value)>>,
     /// Models that load without `mlock` since a load with it failed.
     mlock_dropped: Mutex<std::collections::HashSet<String>>,
@@ -1914,7 +1913,12 @@ fn metadata(inner: &Inner, r: &Resolved) -> Option<Map<String, Value>> {
     cache.entry(r.model.clone()).or_insert_with(|| crate::gguf::metadata(&r.model).ok()).clone()
 }
 
-/// Keep the level a chat turn ran at (the last 200 turns).
+// Only the answer has this key. Classifiers have a separate wait-turn key.
+fn answer_turn(body: &Value) -> Option<&str> {
+    body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80)
+}
+
+/// Keep the answering model and its applied level when known (the last 200 turns).
 fn remember_applied(inner: &Inner, turn: &str, record: &Value) {
     let mut list = inner.applied.lock().unwrap_or_else(|e| e.into_inner());
     list.retain(|(t, _)| t != turn);
@@ -1924,7 +1928,7 @@ fn remember_applied(inner: &Inner, turn: &str, record: &Value) {
     }
 }
 
-/// `GET /earendel/reasoning/applied?turn=a,b`: the level each of these chat turns ran at.
+/// `GET /earendel/reasoning/applied?turn=a,b`: answering model and available reasoning metadata.
 fn applied_for(inner: &Inner, query: &str) -> Value {
     let wanted: Vec<&str> = query.split('&').filter_map(|kv| kv.strip_prefix("turn=")).flat_map(|v| v.split(',')).filter(|t| !t.is_empty()).take(100).collect();
     let list = inner.applied.lock().unwrap_or_else(|e| e.into_inner());
@@ -2399,7 +2403,12 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         None => Err(tr("i modelli cloud non sono disponibili in questo motore").to_string()),
     };
     match started {
-        Ok(response) => response,
+        Ok((response, identity)) => {
+            if let Some(turn) = answer_turn(&body) {
+                remember_applied(inner, turn, &identity);
+            }
+            response
+        }
         Err(why) => {
             let local = inner.cfg.cloud.as_ref().map(|c| c.fallback_model()).unwrap_or_else(|| crate::cloud::config::DEFAULT_FALLBACK.to_string());
             let role = catalog_now(inner).find(&local).map(|e| e.role.label()).unwrap_or(tr("il modello locale"));
@@ -2863,7 +2872,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         None => r.entry.title(),
     };
     let reasoning = applied.record(&ran);
-    if let Some(turn) = body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80) {
+    if let Some(turn) = answer_turn(&body) {
         let mut record = reasoning.clone();
         record["slot"] = json!(r.entry.role.label());
         record["quant"] = json!(entry_quantization(&r.entry));

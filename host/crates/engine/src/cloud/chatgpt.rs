@@ -772,7 +772,7 @@ impl ChatGpt {
 
     /// Answers `body` (Ollama's chat or generate) with ChatGPT model `name` (`cloud/chatgpt/<slug>`),
     /// or says why it may not: `Err` is the reason the person reads, and the facade answers locally.
-    pub fn start(self: &Arc<Self>, cloud: Arc<super::Cloud>, name: &str, body: &Value, mode: Mode) -> Result<Response, String> {
+    pub fn start(self: &Arc<Self>, cloud: Arc<super::Cloud>, name: &str, body: &Value, mode: Mode) -> Result<(Response, Value), String> {
         let slug = name.strip_prefix(PREFIX).filter(|s| super::config::model_id_ok(s)).ok_or(tr("nome di modello ChatGPT non valido"))?.to_string();
         if !self.usable() {
             let a = self.account();
@@ -822,6 +822,7 @@ impl ChatGpt {
         }
         let mut up = up.ok_or(tr("ChatGPT non ha accettato l'accesso"))?;
         record.request_id = up.header("x-request-id").unwrap_or("").to_string();
+        let identity = json!({"id": name, "model": label, "provider": LABEL});
         let notice = body["format"].is_null().then(|| trf!("_Risposta da {} (ChatGPT, con il tuo piano): la conversazione è uscita dal Mac._\n\n", label));
         let streaming = body["stream"].as_bool().unwrap_or(true);
         let me = self.clone();
@@ -885,10 +886,10 @@ impl ChatGpt {
                 Mode::Chat => answer["message"]["content"] = json!(text),
                 Mode::Generate => answer["response"] = json!(text),
             }
-            return Ok(Response::json(200, &answer));
+            return Ok((Response::json(200, &answer), identity));
         }
         let name = name.to_string();
-        Ok(Response::stream(
+        let response = Response::stream(
             "application/x-ndjson",
             Box::new(move |out| {
                 let _out = guard;
@@ -908,7 +909,8 @@ impl ChatGpt {
                     }
                 }
             }),
-        ))
+        );
+        Ok((response, identity))
     }
 
     /// Why a request failed before any answer, in the person's words (Errors and recovery).

@@ -993,8 +993,8 @@
   if (document.readyState !== "loading") ensure();
   else document.addEventListener("DOMContentLoaded", ensure);
 
-  // Beside each answer's model name, the level it really thought at: the engine keeps it per message
-  // (GET /earendel/reasoning/applied, the chat filter's earendel_turn), as applied, not as asked.
+  // The engine records who answered each earendel_turn, including local fallbacks.
+  // Local replies also report their applied reasoning level.
   // Kept in localStorage once known, since the engine keeps only its last 200 turns.
   var SAID = "earendel-level:";
   var asked = {};
@@ -1009,17 +1009,24 @@
     return fixed[id] || (old && old.name) || id;
   }
   function label(box, record) {
-    // The pinned chat displays the selected model here even when a different local model answered.
+    // The client may still display the model it selected before the host routed the turn.
     var heading = box.querySelector && box.querySelector("#response-message-model-name");
-    if (heading && record.slot && record.model) {
+    var actual = "";
+    if (record.provider && record.model) {
+      actual = record.model + " · " + record.provider;
+    } else if (record.slot && record.model) {
       var quant = String(record.quant || "").replace(/^(Q\d+)_0$/i, "$1");
-      var actual = record.slot + " · " + record.model + (quant ? " " + quant : "");
-      if (heading.textContent !== actual) heading.textContent = actual;
+      actual = record.slot + " · " + record.model + (quant ? " " + quant : "");
     }
+    if (heading && actual && heading.textContent !== actual) heading.textContent = actual;
     var answer = box.getElementsByClassName("chat-assistant")[0];
     var name = answer && answer.previousElementSibling;
     if (!name) return;
     var mark = name.getElementsByClassName("earendel-level")[0];
+    if (!record.level) {
+      if (mark) name.removeChild(mark);
+      return;
+    }
     if (!mark) {
       mark = document.createElement("span");
       mark.className = "earendel-level";
@@ -1038,8 +1045,8 @@
       var id = String(box.id).slice("message-".length);
       var saved = null;
       try { saved = JSON.parse(localStorage.getItem(SAID + id) || "null"); } catch (e) { saved = null; }
-      if (saved && saved.level) return label(box, saved);
-      // An answer the engine never recorded (older, or from the cloud): asked three times, then left.
+      if (saved && (saved.level || saved.provider)) return label(box, saved);
+      // Older answers may have no engine record.
       var seen = asked[id] || { at: 0, times: 0 };
       // A cold model can take longer to load than the initial polls. When the answer first
       // appears, look again even if the empty bubble already used all three attempts.
@@ -1061,8 +1068,9 @@
         .then(function (body) {
           var turns = (body && body.turns) || {};
           Object.keys(turns).forEach(function (id) {
-            if (!turns[id] || !turns[id].level) return;
-            write(SAID + id, { model: turns[id].model || "", slot: turns[id].slot, quant: turns[id].quant, level: turns[id].level });
+            var record = turns[id];
+            if (!record || !(record.level || record.provider)) return;
+            write(SAID + id, { model: record.model || "", slot: record.slot, quant: record.quant, level: record.level, provider: record.provider, id: record.id });
             var box = document.getElementById("message-" + id);
             if (box) label(box, turns[id]);
           });

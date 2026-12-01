@@ -4,6 +4,11 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-01 — Cloud reply headings
+
+- The engine reports the answering provider and model by assistant message ID. The loader uses the record on the live reply and after redraw.
+- Regression tests failed on the candidate and passed with the fix, including a simulated ChatGPT response and local fallback. The central session owns integration and live verification.
+
 ## 2026-12-01 — R1 person-question refusals
 
 - Pinned seven serialized ask_person refusals on `d37570b52`; the same test passed on `6c9994fea`.

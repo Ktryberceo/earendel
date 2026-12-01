@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-01 — Cloud dispatch can change the answering model after Open WebUI creates the local placeholder.** Attach identity to the assistant message ID on the successful provider path. A rejected cloud request can still be answered locally. The cloud engine and composer regression tests cover both outcomes.
+
 - **2026-11-29 — A GGUF companion can advertise the architecture of a complete model.** Measuring the separate Qwen MTP head crashed llama.cpp twice when Settings enumerated installed files. The head contained only the prediction block. Identify companion tensors during discovery and before starting a memory probe. Evidence: `ffea0add` and the two crash reports indexed in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.
 
 - **2026-11-29 — Planning and loading need separate memory margins.** At 43.78 GB free the 43.82 GB planning requirement kept Inkling waiting about ten minutes. Six observed loads supported 2 GB of headroom under stable conditions. The engine keeps 5 GB while swap grows and can reduce context to a smaller measured window. Evidence: `2f5d3207`, `da13bc48` and the startup recheck in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.

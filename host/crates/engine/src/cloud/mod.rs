@@ -547,7 +547,7 @@ impl Cloud {
     /// Answers `body` (Ollama's chat or generate) with cloud model `name`, or says why it may not
     /// or could not: `Err` is the reason the person reads, and the facade then answers locally.
     /// Once the provider has begun to answer, failures end the answer with a note instead.
-    pub fn start(self: &Arc<Self>, name: &str, body: &Value, mode: Mode) -> Result<Response, String> {
+    pub fn start(self: &Arc<Self>, name: &str, body: &Value, mode: Mode) -> Result<(Response, Value), String> {
         let cfg = self.config();
         if name.starts_with(chatgpt::PREFIX) {
             if !cfg.enabled {
@@ -646,6 +646,7 @@ impl Cloud {
         };
         drop(request);
         ended.request_id = up.header("request-id").or_else(|| up.header("x-request-id")).unwrap_or("").to_string();
+        let identity = json!({"id": name, "model": price.label, "provider": provider.label()});
         let notice = body["format"].is_null().then(|| trf!("_Risposta da {} ({}): la conversazione è uscita dal Mac._\n\n", price.label, provider.label()));
         let streaming = body["stream"].as_bool().unwrap_or(true);
         let cloud = self.clone();
@@ -741,10 +742,10 @@ impl Cloud {
                 }
                 Mode::Generate => answer["response"] = json!(text),
             }
-            return Ok(Response::json(200, &answer));
+            return Ok((Response::json(200, &answer), identity));
         }
         let name = name.to_string();
-        Ok(Response::stream(
+        let response = Response::stream(
             "application/x-ndjson",
             Box::new(move |out| {
                 let _out = out_guard;
@@ -766,7 +767,8 @@ impl Cloud {
                     }
                 }
             }),
-        ))
+        );
+        Ok((response, identity))
     }
 }
 

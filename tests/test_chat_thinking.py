@@ -86,6 +86,11 @@ class ChatThinking(unittest.TestCase):
         out = asyncio.run(budget.Filter().inlet(bare, __metadata__={'message_id': 'm-2'}, __message_id__='m-2'))
         self.assertEqual(out['options'].get('earendel_turn'), 'm-2')
 
+    def test_cloud_answer_carries_its_own_message_id(self):
+        bare = {'model': 'cloud/chatgpt/gpt-6.2-sol', 'messages': [{'role': 'user', 'content': 'Ciao'}]}
+        out = asyncio.run(budget.Filter().inlet(bare, __metadata__={'message_id': 'cloud-answer'}))
+        self.assertEqual(out['options']['earendel_turn'], 'cloud-answer')
+
 
 if __name__ == '__main__':
     unittest.main()
