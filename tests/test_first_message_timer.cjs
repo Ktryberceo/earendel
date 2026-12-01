@@ -262,3 +262,27 @@ test('the native status follows admission, tool activity and completion of the s
   p.window.__earendelNativeStack('saved', {active:false});
   assert.deepEqual(events.at(-1), {id:'m1',done:true});
 });
+
+test('a saved first turn keeps its tab identity when another chat is already visible', async () => {
+  let accept;
+  const p = page(() => new Promise(resolve => { accept = resolve; }));
+  const events = [];
+  p.window.webkit = {messageHandlers: {earendelTurn: {postMessage: event => events.push({...event})}}};
+  const answer = p.window.fetch('/api/chat/completions', {body:JSON.stringify({id:'m1', parent_id:null,
+    user_message:{id:'u1', role:'user', content:'Build a timer'}, messages:[{role:'user',content:'Build a timer'}]})});
+  assert.equal(events.at(-1).line, 'Decido come gestire la richiesta…');
+  p.messages['message-m1'] = answerBox().box;
+  p.window.__earendelSavedTurn('m1', 'saved-chat');
+  const waiting = 'Attendo che Arc finisca un passo in un’altra chat…';
+  p.window.__earendelNativeStack('saved-chat', {active:true,message_id:'m1',step:waiting});
+  p.tick();
+  assert.ok(p.line('m1').textContent.startsWith(waiting), 'the visible message follows the queue before the URL changes');
+  assert.equal(p.window.__earendelDraftChat(), 'saved-chat');
+  p.location.pathname = '/c/other-chat';
+  events.length = 0;
+  accept({ok:true, clone:() => ({json:async () => ({chat_id:'saved-chat', task_ids:[]})})});
+  await answer;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(events.some(e => e.id === 'm1' && e.savedChat === 'saved-chat'));
+  assert.equal(p.location.pathname, '/c/other-chat');
+});

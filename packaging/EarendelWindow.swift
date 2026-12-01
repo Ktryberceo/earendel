@@ -938,8 +938,13 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let turns = ChatTurnBridge()
         turns.receive = { [weak self] body in
             guard let self, let id = body["id"] as? String else { return }
-            if body["done"] as? Bool == true { self.statusBar.turn.finish(id: id) }
-            else if let chat = body["chat"] as? String, let line = body["line"] as? String {
+            if let chat = body["savedChat"] as? String, validChatID(chat) {
+                _ = self.tabs.bindDraft(id, to: chat)
+            } else if body["done"] as? Bool == true {
+                self.tabs.endDraft(id)
+                self.statusBar.turn.finish(id: id)
+            } else if let chat = body["chat"] as? String, let line = body["line"] as? String {
+                if body["firstSend"] as? Bool == true { self.tabs.beginDraft(id) }
                 self.statusBar.turn.receive(id: id, chat: chat.isEmpty ? nil : chat, line: line, title: body["title"] as? String ?? "")
             }
             self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
@@ -2365,6 +2370,7 @@ extension ChatWindow: NSMenuItemValidation {
             self.sessionsPending = false
             if code == 200, let list = value?["sessions"] as? [[String: Any]] {
                 let rows = list.compactMap(SessionRow.init)
+                self.bindRoutingDraft(rows)
                 self.arcActivity.sessionsChanged(rows)
                 self.openDeliveredPages(rows)
                 self.chatCards.titles = Dictionary(rows.map { ($0.chatID, $0.title) }, uniquingKeysWith: { a, _ in a })
@@ -2533,13 +2539,32 @@ extension ChatWindow: NSMenuItemValidation {
         }
     }
 
+    private func bindRoutingDraft(_ rows: [SessionRow]) {
+        for row in rows {
+            guard let message = row.routingMessage, validChatID(row.chatID), tabs.bindDraft(message, to: row.chatID) else { continue }
+            let chat = row.chatID
+            let script = "window.__earendelSavedTurn?.(id, chat); return !!document.getElementById('message-' + id)"
+            webView?.callAsyncJavaScript(script, arguments: ["id": message, "chat": chat], in: nil, in: .page) { [weak self] result in
+                // The person may already have returned to the draft after leaving its page.
+                guard let self, case .success(let visible) = result, visible as? Bool == false,
+                      self.tabs.activeChat == chat, self.shownChat == nil, self.webView?.url?.path == "/" else { return }
+                self.switchChat(to: "/c/" + chat)
+            }
+            renderTabs()
+        }
+    }
+
     private func readSessionsForBrowser() {
         guard !browserReading, !client.token.isEmpty else { return }
         browserReading = true
         client.request("GET", "/earendel/sessions") { [weak self] code, value in
             guard let self else { return }
             self.browserReading = false
-            if code == 200, let list = value?["sessions"] as? [[String: Any]] { self.openDeliveredPages(list.compactMap(SessionRow.init)) }
+            if code == 200, let list = value?["sessions"] as? [[String: Any]] {
+                let rows = list.compactMap(SessionRow.init)
+                self.bindRoutingDraft(rows)
+                self.openDeliveredPages(rows)
+            }
         }
     }
 

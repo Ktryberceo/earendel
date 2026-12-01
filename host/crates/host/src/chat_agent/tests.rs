@@ -1469,3 +1469,15 @@ fn compact_primer_and_turn_share_the_prefix_and_request_no_thinking() {
 fn a_single_resident_can_read_the_compact_prefix_using_idle_prewarm() {
     assert!(router_may_prime_at(&fake_engine_protocol("one", 2, true)));
 }
+
+#[test]
+fn compact_classification_bounds_only_the_route_not_command_preparation() {
+    let messages = json!([{"role":"user","content":"Inspect this input"}]);
+    let mut stream = Script::new(vec![
+        text_reply(r#"{"route":"command"}"#),
+        call("run_command", json!({"command":"wc -l in/list.txt","inputs":[{"name":"list.txt","text":"line"}]})),
+    ]);
+    compact_action(&messages, &json!(ROUTER_MODEL), false, 90.0, &mut stream).unwrap();
+    assert_eq!(stream.sent[0]["options"]["num_predict"], 64);
+    assert!(stream.sent[1]["options"]["num_predict"].is_null());
+}

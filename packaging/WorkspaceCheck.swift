@@ -234,6 +234,19 @@ enum WorkspaceCheck {
         for index in 0..<(SessionTabs.limit + 3) { tabs.follow("c\(index)") }
         expect(tabs.chats.count == SessionTabs.limit && tabs.activeChat == "c\(SessionTabs.limit + 2)" && !tabs.chats.contains("c0"),
                "beyond the limit the oldest tab closes: \(tabs.chats)")
+        var sending = SessionTabs()
+        sending.beginDraft("reply")
+        sending.follow("other")
+        expect(sending.chats == [nil, "other"], "leaving a sent draft keeps its tab")
+        expect(sending.bindDraft("reply", to: "saved"), "the matching first send gets the permanent ID")
+        expect(sending.chats == ["saved", "other"] && sending.activeChat == "other", "a background save keeps the selection")
+        sending.select(0)
+        expect(sending.activeChat == "saved", "returning opens the saved chat")
+        sending.openNew()
+        sending.beginDraft("closed")
+        _ = sending.close(sending.active)
+        sending.openNew()
+        expect(!sending.bindDraft("closed", to: "late"), "a closed draft cannot claim a later blank tab")
         // Live 2026-11-30 (dist-alpha-ac85df72): quit and reopen brought back only «New session». The
         // open tabs, a new session's among them, and the shown one are remembered across launches.
         let suite = "earendel-session-tabs-\(getpid())"

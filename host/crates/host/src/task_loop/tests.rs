@@ -2105,16 +2105,21 @@ fn salva_in_memoria_as_a_new_chats_first_message_is_kept_confirmed() {
     std::env::set_var(crate::personal_memory::ENV, &memory);
     let mut services = quiet_services();
     services.route_model = Box::new(Recording(Arc::new(Mutex::new(Vec::new()))));
-    let (host, _calls) = host_with(&dir, services, Box::new(|c| if c.path == "/api/v1/auths/" { ok(200, br#"{"id": "user-1"}"#) } else { ok(404, b"{}") }));
+    let (host, _calls) = host_with(&dir, services, Box::new(|c| match c.path.as_str() {
+        "/api/v1/auths/" => ok(200, br#"{"id":"user-1"}"#),
+        "/api/v1/chats/new" => ok(200, br#"{"id":"memory-chat"}"#),
+        _ => ok(404, b"{}"),
+    }));
     let text = "Salva in memoria che preferisco risposte con elenchi puntati.";
     let raw = super::view::dumps(&json!({"model": "qwen3.6:35b-coding", "parent_id": null, "id": "a1",
         "user_message": {"id": "u1", "parentId": null, "childrenIds": [], "role": "user", "content": text, "timestamp": 1},
         "messages": [{"role": "user", "content": text}]}));
-    run(&host, async { route_entry(&host, &raw, &headers(&[("authorization", "Bearer t")]), None).await.unwrap() });
+    run(&host, async { route_entry(&host, &raw, &headers(&[("authorization", "Bearer t"), ("content-type", "application/json")]), None).await.unwrap() });
     std::env::remove_var(crate::personal_memory::ENV);
     let kept = crate::personal_memory::load(&memory.join(format!("{}.json", crate::personal_memory::key("user-1")))).unwrap();
     let entry = kept.entries.iter().find(|e| e.text.contains("elenchi puntati")).expect("an entry");
     assert!(entry.confirmed && entry.source == "chat", "{entry:?}");
+    assert_eq!(entry.said.as_ref().map(|(chat, _)| chat.as_str()), Some("memory-chat"));
 }
 
 #[test]
@@ -2315,5 +2320,98 @@ fn plain_chat_request_language_reaches_its_own_page_message() {
                 ok(200, b"{}")
             }, None, false, None).await.unwrap();
         }
+    });
+}
+
+#[test]
+fn the_first_request_is_saved_listed_and_readable_again_while_its_route_waits() {
+    struct Waiting(tokio::sync::Notify, Mutex<std::sync::mpsc::Receiver<()>>);
+    impl RouteModel for Arc<Waiting> {
+        fn route_request(&self, _: &Host, _: &mut Value, _: bool, _: Option<&Value>) -> Res<Option<Value>> {
+            self.0.notify_one();
+            let _ = lock(&self.1).recv_timeout(std::time::Duration::from_secs(8));
+            Ok(None)
+        }
+    }
+    let dir = scratch("pending-first");
+    let (release, wait) = std::sync::mpsc::channel();
+    let router = Arc::new(Waiting(tokio::sync::Notify::new(), Mutex::new(wait)));
+    let mut services = quiet_services();
+    services.route_model = Box::new(router.clone());
+    let saved = Arc::new(Mutex::new(Value::Null));
+    let store = saved.clone();
+    let (host, calls) = host_with(&dir, services, Box::new(move |call| match call.path.as_str() {
+        "/api/v1/auths/" => ok(200, br#"{"id":"me"}"#),
+        "/api/v1/chats/new" => {
+            *lock(&store) = body_json(call);
+            ok(200, br#"{"id":"saved-chat"}"#)
+        }
+        "/api/v1/chats/?page=1&include_folders=true" => {
+            let form = lock(&store);
+            let rows = if form.is_null() {json!([])} else {json!([{"id":"saved-chat","title":form["chat"]["title"]}])};
+            ok(200, &super::view::dumps(&rows))
+        }
+        "/api/v1/chats/saved-chat" => ok(200, &super::view::dumps(&lock(&store))),
+        "/api/v1/chats/other-chat" => ok(200, b"{}"),
+        _ => ok(404, b"{}"),
+    }));
+    let auth = headers(&[("authorization","Bearer t"),("content-type","application/json")]);
+    let raw = super::view::dumps(&json!({"model":"qwen3.5:9b","parent_id":null,"id":"reply","session_id":"socket",
+        "user_message":{"role":"user","id":"user","parentId":null,"content":"Please build the app with a timer for my team"},
+        "messages":[{"role":"user","content":"Please build the app with a timer for my team"}]}));
+    host.active_set("other", Turn::new(json!({"chat_id":"other-chat","developer_contract":{"request":"Another job"},
+        "pending_forward":true,"message_id":"other","phase":"progetto","auth":auth}), true));
+    run(&host, async {
+        let inspect = async {
+            router.0.notified().await;
+            let get = |path: &'static str| {
+                let (host, auth, dir) = (host.clone(), auth.clone(), dir.clone());
+                async move {
+                    let writer = Writer::buffer();
+                    super::workspace::handle_in(&host, &dir, "GET", path, &auth, &writer).await.unwrap();
+                    let reply = String::from_utf8(writer.written().await).unwrap();
+                    serde_json::from_str::<Value>(reply.split_once("\r\n\r\n").unwrap().1).unwrap()
+                }
+            };
+            let rows = get("/earendel/sessions").await;
+            let _other = get("/earendel/sessions/other-chat/stack").await;
+            let stack = get("/earendel/sessions/saved-chat/stack").await;
+            let reread = host.exchange("GET", "/api/v1/chats/saved-chat", &auth, None, 1.0).await.unwrap();
+            let chat: Value = serde_json::from_slice(&reread.payload).unwrap();
+            let queue = json!({"waiting":[{"turn":"reply","reason":"job_step","chat":"other-chat"}]});
+            let targets = super::handle::status_targets_reading(&host, monotonic(), &queue);
+            let mut live = super::handle::progress_of(&host.routing_values()[0], monotonic(), None);
+            super::handle::with_queue(&mut live, &queue);
+            assert_eq!(live["queued_job_chat"], "other-chat");
+            release.send(()).unwrap();
+            assert_eq!(rows["sessions"][0]["state"], "working");
+            assert_eq!(rows["sessions"][0]["chat_id"], "saved-chat");
+            assert_eq!(rows["sessions"][0]["routing_message_id"], "reply");
+            assert_eq!(chat["chat"]["history"]["messages"]["user"]["content"], "Please build the app with a timer for my team");
+            assert_eq!(chat["chat"]["history"]["currentId"], "reply");
+            assert_eq!(stack["active"], true);
+            assert_eq!(stack["step"], "Deciding how to handle this…");
+            assert_eq!(stack["message_id"], "reply");
+            assert!(targets.iter().any(|(id, t)| id == "reply" && t.as_ref().is_some_and(|(chat, _, line)| chat == "saved-chat" && line.starts_with("Waiting for Arc to finish a step in another chat…"))));
+        };
+        let (routed, _) = tokio::join!(route_entry(&host, &raw, &auth, None), inspect);
+        assert_eq!(serde_json::from_slice::<Value>(&routed.unwrap()).unwrap()["chat_id"], "saved-chat");
+        // A retried new-chat POST must use the same chat.
+        release.send(()).unwrap();
+        let retry = route_entry(&host, &raw, &auth, None).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&retry).unwrap()["chat_id"], "saved-chat");
+        assert_eq!(lock(&calls).iter().filter(|c| c.path == "/api/v1/chats/new").count(), 1);
+        // Existing chats post just the new nodes. No completed answer is written back.
+        release.send(()).unwrap();
+        let follow = super::view::dumps(&json!({"model":"m","chat_id":"saved-chat","parent_id":"reply","id":"next",
+            "user_message":{"role":"user","id":"user2","parentId":"reply","content":"Add an export"}}));
+        route_entry(&host, &follow, &auth, None).await.unwrap();
+        let sent = lock(&calls);
+        let patch = sent.iter().find(|c| c.path == "/api/v1/chats/saved-chat" && c.method == "POST").unwrap();
+        let history = body_json(patch)["chat"]["history"].clone();
+        assert_eq!(history["currentId"], "next");
+        assert_eq!(history["messages"]["user2"]["parentId"], "reply");
+        assert_eq!(history["messages"]["user2"]["childrenIds"], json!(["next"]));
+        assert_eq!(history["messages"].as_object().unwrap().len(), 2);
     });
 }

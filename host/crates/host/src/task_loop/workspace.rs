@@ -695,7 +695,15 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         })
         .await
         .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
-        return writer.write(&reply(200, json!({"sessions": session_rows_with(&rows, &working, &receipts, &seen, &routine_projects)}))).await;
+        let mut sessions = session_rows_with(&rows, &working, &receipts, &seen, &routine_projects);
+        let routing = host.routing_values();
+        for row in &mut sessions {
+            if let Some(turn) = routing.iter().find(|t| t["chat_id"] == row["chat_id"] &&
+                ["authorization", "cookie"].iter().any(|key| auth.get(*key).is_some_and(|v| t["auth"].get(*key) == Some(v)))) {
+                row["routing_message_id"] = turn["message_id"].clone();
+            }
+        }
+        return writer.write(&reply(200, json!({"sessions": sessions}))).await;
     }
     let rest = route.strip_prefix("/earendel/sessions/").unwrap_or("");
     let (chat_id, action) = rest.split_once('/').unwrap_or((rest, ""));
@@ -725,7 +733,15 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
             let data = lock(&t.data);
             get(&data, "chat_id").as_str() == Some(chat_id) && !truthy(get(&data, "settled"))
         });
-        let Some(turn) = turn else { return writer.write(&reply(200, json!({"active": false}))).await };
+        let Some(turn) = turn else {
+            let routing = host.routing_values().into_iter().find(|t| t["chat_id"] == chat_id);
+            let payload = if let Some(route) = routing {
+                let mut live = progress_of(&route, now, None);
+                super::handle::with_queue(&mut live, &super::handle::engine_reading().await);
+                stack_payload(None, &live)
+            } else { json!({"active": false}) };
+            return writer.write(&reply(200, payload)).await;
+        };
         let job = host.services.runtime.job_view(&turn);
         let live = turn_live(host, &turn, job.as_ref(), now);
         let mut payload = stack_payload(job.as_ref(), &live);

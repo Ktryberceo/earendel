@@ -65,6 +65,7 @@ struct SessionRow: Equatable {
     var project: String?
     var state: String
     var stateText: String
+    var routingMessage: String?
 
     init?(_ value: [String: Any]) {
         guard let id = value["chat_id"] as? String, !id.isEmpty else { return nil }
@@ -76,6 +77,7 @@ struct SessionRow: Equatable {
         project = value["project"] as? String
         state = value["state"] as? String ?? "idle"
         stateText = value["state_text"] as? String ?? ""
+        routingMessage = value["routing_message_id"] as? String
     }
 }
 
@@ -243,6 +245,28 @@ struct SessionTabs: Equatable {
     private(set) var active = 0
 
     var activeChat: String? { chats[active] }
+    private var draftMessage: String?
+
+    mutating func beginDraft(_ message: String) {
+        if activeChat == nil { draftMessage = message }
+    }
+
+    mutating func endDraft(_ message: String) {
+        if draftMessage == message { draftMessage = nil }
+    }
+
+    /// The ID can arrive after a sidebar click. Bind the original draft without selecting it.
+    mutating func bindDraft(_ message: String, to chat: String) -> Bool {
+        guard draftMessage == message, let draft = chats.firstIndex(of: nil) else { return false }
+        draftMessage = nil
+        if let opened = chats.firstIndex(of: chat) {
+            if active == draft { active = opened }
+            _ = close(draft)
+        } else {
+            chats[draft] = chat
+        }
+        return true
+    }
 
     init() {}
 
@@ -277,13 +301,14 @@ struct SessionTabs: Equatable {
             active = index
             return
         }
-        if chats[active] == nil, chat != nil {
+        if chats[active] == nil, chat != nil, draftMessage == nil {
             chats[active] = chat
             return
         }
         chats.insert(chat, at: active + 1)
         active += 1
         while chats.count > Self.limit, let oldest = chats.indices.first(where: { $0 != active }) {
+            if chats[oldest] == nil { draftMessage = nil }
             chats.remove(at: oldest)
             if oldest < active { active -= 1 }
         }
@@ -314,6 +339,7 @@ struct SessionTabs: Equatable {
     @discardableResult
     mutating func close(_ index: Int) -> Bool {
         guard chats.indices.contains(index) else { return false }
+        if chats[index] == nil { draftMessage = nil }
         chats.remove(at: index)
         if chats.isEmpty {
             chats = [nil]

@@ -54,6 +54,13 @@ async fn cloud_choice(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<(Vec<
     let named = crate::cloud_gate::names_cloud(&body);
     let choices = if named { Default::default() } else { cloud_choices(host, headers).await? };
     let chosen = !choices.is_empty() && crate::cloud_gate::choose_model(&mut body, &choices);
+    let chosen = if !named && !chosen && body.get("parent_id").is_some_and(Value::is_null) {
+        // Routing resolved the new-chat selection before its permanent ID existed.
+        if let Some(cloud) = body[crate::cloud_projects::JOB_KEY].as_str().filter(|m| m.starts_with("cloud/")).map(str::to_owned) {
+            body["model"] = json!(cloud);
+            true
+        } else { false }
+    } else { chosen };
     if !named && !chosen {
         return Ok((raw, false));
     }
@@ -361,6 +368,57 @@ pub fn clarification_route(host: &Host, body: &mut Value, receipt: &Value) -> Re
     Ok(route)
 }
 
+/// Persist the native page's message before the routing model can queue behind a job.
+/// Temporary chats and direct API calls without a native history stay on their original path.
+async fn save_routing_turn(host: &Host, body: &Value, message: &str, chat: &str, headers: &Headers) -> Res<String> {
+    let user = &body["user_message"];
+    if super::learn_source::refusal(headers).is_some() || body.get("parent_id").is_none() || user["role"] != "user" || !super::workspace::chat_id_ok(message)
+        || !user["id"].as_str().is_some_and(|id| id != message && super::workspace::chat_id_ok(id))
+    {
+        return Ok(chat.to_string());
+    }
+    if !chat.is_empty() {
+        if super::workspace::chat_id_ok(chat) {
+            let Some(mut history) = super::learn_source::turn_history(body, message) else { return Ok(chat.to_string()) };
+            let _guard = host.admission.lock().await;
+            let path = format!("/api/v1/chats/{chat}");
+            let ex = host.exchange("GET", &path, &auth_from(headers), None, 10.0).await?;
+            let saved = loads_utf8(&ex.payload).unwrap_or(Value::Null);
+            if ex.status != 200 || !saved["chat"].is_object() { return Err(Fail::value("could not read the chat")); }
+            // Open WebUI merges history by message ID and rebuilds parent-child links. Never
+            // replace a completed answer, rewind a replay, or post a stale copy of another turn.
+            let nodes = history["messages"].as_object_mut().expect("turn history is a message map");
+            nodes.retain(|id, _| saved["chat"]["history"]["messages"].get(id).is_none());
+            if !nodes.is_empty() {
+                let mut auth = auth_from(headers);
+                auth.insert("content-type".into(), json!("application/json"));
+                let ex = host.exchange("POST", &path, &auth, Some(&dumps(&json!({"chat":{"history":history}}))), 10.0).await?;
+                if ex.status != 200 { return Err(Fail::value("could not save the chat message")); }
+            }
+        }
+        return Ok(chat.to_string());
+    }
+    let Some(mut form) = super::learn_source::new_chat_form(body, message) else { return Ok(String::new()) };
+    form["chat"]["title"] = json!(crate::chat_commands::titled(&super::learn_source::user_text(body), crate::language::pick("Nuova sessione", "New session")));
+    for (from, to) in [("folder_id", "folder_id"), ("chat_variables", "variables")] {
+        if let Some(value) = body.get(from) { form[to] = value.clone(); }
+    }
+    if let Some(files) = body.get("files") { form["chat"]["files"] = files.clone(); }
+
+    let auth = auth_from(headers);
+    let key = pycompat::text::sha256_hex(&dumps(&json!([auth.get("authorization"), auth.get("cookie"), message])));
+    let content = pycompat::text::sha256_hex(&dumps(&form));
+    let mut recent = host.first_chats.lock().await;
+    if let Some((_, first, id)) = recent.iter().find(|(k, _, _)| k == &key) {
+        return if first == &content { Ok(id.clone()) } else { Err(Fail::value("conflicting first chat message")) };
+    }
+    let id = super::learn_source::create_chat(host, headers, &form).await?;
+    if !super::workspace::chat_id_ok(&id) { return Err(Fail::value("could not save the new chat")); }
+    if recent.len() >= 64 { recent.pop_front(); }
+    recent.push_back((key, content, id.clone()));
+    Ok(id)
+}
+
 /// Let the chosen model take its first action before anything else reads the request.
 ///
 /// The action travels in the body (chat_agent.ROUTE_KEY). A route sent by the client is
@@ -385,6 +443,10 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         || frontend_prototype(&body).is_some_and(|v| truthy(&v))
         || fc::text_export(&body).is_some_and(|v| truthy(&v));
     if !auth_from(headers).is_empty() && !exact {
+        let sent = monotonic();
+        let cloud = cloud_model(host, &body, headers).await?;
+        let chat_id = save_routing_turn(host, &body, &message_id, &chat_id, headers).await?;
+        if !chat_id.is_empty() { body["chat_id"] = json!(chat_id); }
         // "Salva in memoria che …" keeps the rest in this person's Memoria before the chat answers,
         // which reads it: only for a login Open WebUI accepts, into that user's own profile.
         let current = earendel_core::developer_intent::current(&body);
@@ -415,12 +477,12 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         }
         let key = host.routing_key(&message_id);
         // The clock starts when the message arrives, before the route is chosen (live test, final5).
-        let sent = monotonic();
         host.sent_set(&message_id, sent);
         host.routing_set(
             key.clone(),
             json!({"kind": "routing", "phase": "instradamento", "started_at": pycompat::json::float(sent),
                    "limit_s": crate::chat_agent::agent_timeout_s().trunc() as i64, "chat_id": chat_id,
+                   "message_id": message_id, "english": crate::developer_runtime::answer::request_english(&current).unwrap_or_else(crate::language::english),
                    "auth": Value::Object(auth_from(headers))}),
         );
         let mut references: Option<(Value, String)> = None;
@@ -437,7 +499,6 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             if let Some(delivered) = delivered_program(host, &body, headers).await? {
                 body[crate::chat_agent::DELIVERED_KEY] = delivered;
             }
-            let cloud = cloud_model(host, &body, headers).await?;
             // "@path" names files of the project this chat delivered (at_references); a cloud chat's
             // answer gets their text only with the project's cloud consent.
             let current = di::current(&body);

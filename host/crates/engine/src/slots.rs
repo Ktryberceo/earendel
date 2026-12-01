@@ -111,6 +111,7 @@ pub struct Shape {
     /// Messages before the first question (the system's): with the tools, the start every request
     /// of this kind repeats, and where llama-server keeps a checkpoint (the first user message).
     pub stable: usize,
+    classifier: bool,
 }
 
 impl Shape {
@@ -131,6 +132,7 @@ impl Shape {
             topic: topic.unwrap_or_default(),
             roles: messages.iter().map(|m| m["role"].as_str().unwrap_or("?").to_string()).collect(),
             estimate: (json!(messages).to_string().len() / 3) as i64,
+            classifier: request["response_format"]["json_schema"]["name"] == crate::translate::ROUTE_SCHEMA,
             stable: messages.iter().position(|m| m["role"] == "user").unwrap_or(messages.len()),
         }
     }
@@ -807,7 +809,11 @@ impl SlotCache {
             return line;
         }
         let prompt_tokens = usage.prompt;
-        let anchor = prompt_tokens < self.min_tokens && prompt_tokens >= ANCHOR_TOKENS && self.needs_anchor(router_id, &lease.shape);
+        // A deliberately primed classifier has only about 110 tokens. Keep its anchor
+        // through a job taking the only slot, including when a turn reused it first.
+        let classifier = lease.shape.classifier && prompt_tokens > 0;
+        let anchor = prompt_tokens < self.min_tokens && (classifier && lease.warm
+            || (classifier || prompt_tokens >= ANCHOR_TOKENS) && self.needs_anchor(router_id, &lease.shape));
         let mut st = self.state();
         if !self.finished(&mut st, router_id, slot) {
             return line;
