@@ -61,6 +61,7 @@ struct MemWs {
     recipe: Mutex<Option<Value>>,
     /// What check_web answers; None: the workspace has no browser.
     web: Mutex<Option<Value>>,
+    root_unavailable: bool,
     /// Builder copies (open_fresh): this workspace's name and the writes of every copy, in order.
     name: String,
     /// A check passes only when some file holds this text (a builder fixing its part); None: fixed results.
@@ -164,7 +165,7 @@ impl Workspace for MemWs {
             || (name == "commands" && self.commands.lock().unwrap().is_some())
     }
     fn root(&self) -> JR<Option<String>> {
-        Ok(Some("/owned-fixture/project".into()))
+        Ok((!self.root_unavailable).then(|| "/owned-fixture/project".into()))
     }
     fn list_files(&self) -> JR<Value> {
         let files = self.files.lock().unwrap();
@@ -551,6 +552,7 @@ fn tool_results(messages: &Value) -> Vec<Value> {
 }
 
 // Keep the job_tests:: test names and their shared in-memory host fixtures.
+include!("tests/refusal_boundaries.rs");
 include!("tests/finish_and_web_refusals.rs");
 include!("tests/file_and_helper_refusals.rs");
 include!("tests/starting_jobs.rs");
