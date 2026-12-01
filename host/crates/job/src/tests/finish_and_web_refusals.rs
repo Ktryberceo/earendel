@@ -72,3 +72,46 @@ fn r1_finish_web_two_pending_messages_defer_finish_and_the_third_stays_pending()
     let stop = history.iter().find(|row| row["phase"] == "source").unwrap();
     assert_eq!(stop.to_string(), r#"{"step":5,"phase":"source","ok":false,"reason":"source_creation_required"}"#);
 }
+
+#[test]
+fn r1_finish_web_host_prerequisite_returns_the_reason_and_final_history() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let mut h = host(&ws, &cancel, None, None, None);
+    let mandatory = Fixed { value: json!([{"profile":"python_check","path":""}]) };
+    let failed = Fixed { value: json!({"ok":false,"reason":"missing_python"}) };
+    h.overrides.insert("mandatory_checks".into(), &mandatory);
+    h.overrides.insert("check".into(), &failed);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let (retry, result) = block(job.finish(&h, &s("Ready."), 1)).unwrap();
+    assert!(retry.is_none());
+    let history = job.history();
+    assert_eq!(history.last().unwrap().to_string(), r#"{"step":1,"phase":"failure","ok":false,"reason":"host_prerequisite","detail":"missing_python"}"#);
+    let expected = format!(r#"{{"ok":false,"reason":"host_prerequisite","detail":"missing_python","history":{},"review_status":"not_started","model_review":null}}"#, json!(history));
+    assert_eq!(result.unwrap().to_string(), expected);
+}
+
+#[test]
+fn r1_finish_web_previous_snapshot_logs_restore_error_and_propagates_it() {
+    let ws = MemWs::with(&[("data.txt", "old")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let absent = block(job.on_previous(&h, 1, || async { panic!("no snapshot") }, Ok)).unwrap();
+    assert_eq!(absent.to_string(), r#"{"ok":false,"reason":"no_previous_source","detail":"No earlier version yet: on=previous needs a change made with write_file, apply_edit or delete_file in this job."}"#);
+    let edit = guarded(&job, &h, "apply_edit", json!({"path":"data.txt","old":"old","new":"new"}), 2);
+    assert_eq!(edit["ok"], true);
+    let error = block(job.on_previous(&h, 3, || async {
+        assert_eq!(ws.read_file(&s("data.txt")).unwrap(), "old");
+        *ws.unreadable_source.lock().unwrap() = Some("data.txt".into());
+        Ok(json!({"ok":true}))
+    }, Ok)).unwrap_err();
+    assert_eq!(error.message(), "source unavailable");
+    let rows = job.history().into_iter().filter(|row| row["phase"] == "previous_source").map(|row| row.to_string()).collect::<Vec<_>>();
+    assert_eq!(rows, [r#"{"step":3,"phase":"previous_source","files":["data.txt"]}"#,
+                     r#"{"step":3,"phase":"previous_source","ok":false,"reason":"restore_failed"}"#]);
+}
