@@ -1025,7 +1025,7 @@ async fn store_file(host: &Host, headers: &Headers, name: &str, content_type: &s
 /// «Dammi il file da scaricare» in a chat whose project was delivered (live 2026-12-01: a 42 s route
 /// and an 8-minute job for a file that was there): the host attaches the delivered file, or the
 /// project's ZIP, to the answer with one sentence in the message's language. No model, no job; the
-/// project folder is only read. False when the answer could not be saved: the chat answers then.
+/// project folder is only read. False when the answer could not be saved.
 async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &Headers, trace: &TraceRef, route: &Value) -> Res<bool> {
     let (message_id, chat_id, _) = ids_of(&dumps(body));
     let Some(root) = get(get(body, crate::chat_agent::DELIVERED_KEY), "root").as_str().map(std::path::PathBuf::from) else { return Ok(false) };
@@ -1118,10 +1118,17 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
         host.services.commands.dispatch(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await?;
         return Ok(());
     }
-    if is_dict(&route) && get(&route, "rescued").as_str() == Some("hand_over")
-        && hand_over(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await?
-    {
-        return Ok(()); // the delivered file, handed over by the host: no model, no job
+    if is_dict(&route) && get(&route, "rescued").as_str() == Some("hand_over") {
+        if hand_over(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await? {
+            return Ok(());
+        }
+        trace.finish("failed");
+        let text = if get(get(&route, "hand_over"), "english").as_bool().unwrap_or_else(crate::language::english) {
+            "The chat could not save the file attachment. Please try again."
+        } else {
+            "La chat non è riuscita a salvare l’allegato. Riprova."
+        };
+        return refuse(writer, 502, text).await;
     }
     if let Some(initial) = &initial {
         if host.services.runtime.dispatch(host, writer, initial, headers, trace).await? {
