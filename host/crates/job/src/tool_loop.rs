@@ -1299,21 +1299,22 @@ impl Job {
             no_tool_streak = 0;
             self.tl(|t| t.last_prose = None);
             self.assistant_note(h, turn, get(&reply, "content"));
-            let assistant = Value::from_iter([("role", s("assistant")), ("content", s(&content)), ("tool_calls", Value::Array(calls.clone()))]);
-            // Ollama's Qwen renderers read earlier reasoning only from this field: without it the
-            // model sees itself acting without thinking (Qwen3.8 preserves thinking by default).
+            let elided_calls = calls.iter().map(dt::elided_call).collect::<JR<Vec<_>>>()?;
+            let elided = Value::from_iter([
+                ("role", Value::from("assistant")),
+                ("content", Value::from(text::head(&content, 160))),
+                ("tool_calls", Value::Array(elided_calls)),
+            ]);
+            let mut full = Value::from_iter([
+                ("role", Value::from("assistant")),
+                ("content", Value::String(content)),
+                ("tool_calls", Value::Array(calls.clone())),
+            ]);
+            // Ollama's Qwen renderers read earlier reasoning only from this field.
             let thought = get(&reply, "thinking");
-            let mut full = assistant.clone();
             if py::truthy(thought) {
-                py::set(&mut full, "thinking", thought.clone());
+                full["thinking"] = thought.clone();
             }
-            let mut elided_calls = Vec::new();
-            for c in &calls {
-                elided_calls.push(dt::elided_call(c)?);
-            }
-            let mut elided = assistant.clone();
-            py::set(&mut elided, "content", s(text::head(&content, 160)));
-            py::set(&mut elided, "tool_calls", Value::Array(elided_calls));
             let mut pairs = vec![(full, Some(elided))];
             let mut final_: Option<Value> = None;
             let cfg = self.tcfg();
