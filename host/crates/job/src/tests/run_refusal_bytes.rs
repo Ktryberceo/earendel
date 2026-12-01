@@ -213,3 +213,30 @@ fn pip_install_guard_reflects_the_terminal_level() {
     assert_eq!(run(plain)["ok"], true);
     assert_eq!(ws.shells.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn variant_io_refusals_recover_after_the_workspace_is_available() {
+    let ws = MemWs::with(&[("a.csv", "name,score\nA,1\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok":true,"stdout":"constant\n"}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = initialized(&h, contract("python"), ClassAttrs::default());
+    let run = || reply(&job, &h, "try_input_variants", json!({"command":"cat a.csv","input":"a.csv","how":"file"}));
+
+    *ws.unreadable_source.lock().unwrap() = Some("a.csv".into());
+    assert_eq!(run().to_string(), r#"{"ok":false,"reason":"unreadable_input"}"#);
+    assert!(ws.shells.lock().unwrap().is_empty());
+    *ws.unreadable_source.lock().unwrap() = None;
+
+    // The original loop exposes the first 200 characters of the filesystem error.
+    let prefix = "à".repeat(200);
+    *ws.output_write_error.lock().unwrap() = Some(format!("{prefix}more"));
+    let expected = format!(r#"{{"ok":false,"reason":"variants_not_written","detail":"{prefix}"}}"#);
+    assert_eq!(run().to_string(), expected);
+    assert_eq!(ws.shells.lock().unwrap().len(), 1);
+    *ws.output_write_error.lock().unwrap() = None;
+
+    let recovered = run();
+    assert_eq!(recovered["ok"], true, "{recovered}");
+    assert!(recovered["variants"].as_str().unwrap().contains(" | same | "));
+}

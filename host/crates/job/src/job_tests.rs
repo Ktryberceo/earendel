@@ -70,6 +70,9 @@ struct MemWs {
     log: Arc<Mutex<Vec<String>>>,
     /// Files under build/ as read_output_bytes reads them (view_image).
     outputs: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Inject an I/O failure for a listed source or for writing a generated output.
+    unreadable_source: Mutex<Option<String>>,
+    output_write_error: Mutex<Option<String>>,
     /// What start_shell hands out (None: background unavailable), and the lines it was given.
     background: Mutex<Option<Arc<FakeRun>>>,
     /// What run_shell returns (None: not here), and the lines it ran.
@@ -173,6 +176,9 @@ impl Workspace for MemWs {
         ))
     }
     fn read_file(&self, path: &Value) -> JR<Value> {
+        if self.unreadable_source.lock().unwrap().as_deref().is_some_and(|p| path.as_str() == Some(p)) {
+            return Err(JobError::raise("OSError", "source unavailable"));
+        }
         let files = self.files.lock().unwrap();
         files.get(&py::str_of(path)).map(|t| s(t)).ok_or_else(|| JobError::raise("KeyError", py::repr(path)))
     }
@@ -285,6 +291,9 @@ impl Workspace for MemWs {
         Ok(())
     }
     fn write_output(&self, _path: &str, _data: &Value) -> JR<()> {
+        if let Some(message) = self.output_write_error.lock().unwrap().as_ref() {
+            return Err(JobError::value(message));
+        }
         Ok(())
     }
     fn remove_stray_outputs(&self) -> JR<Value> {
