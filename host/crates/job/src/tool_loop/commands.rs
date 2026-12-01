@@ -1,4 +1,38 @@
 use super::*;
+use std::borrow::Cow;
+
+/// The sandbox returns a JSON object with boolean flags and text streams. Older
+/// workspace adapters can return Python-tagged values for individual fields.
+pub(super) struct WorkspaceReply<'a>(Option<&'a Map<String, Value>>);
+
+impl<'a> WorkspaceReply<'a> {
+    pub(super) fn read(value: &'a Value) -> Self {
+        Self(py::plain_dict(value))
+    }
+
+    pub(super) fn field(&self, key: &str) -> &'a Value {
+        self.0.and_then(|m| m.get(key)).unwrap_or(&Value::Null)
+    }
+
+    pub(super) fn flag(&self, key: &str) -> bool {
+        match self.field(key) {
+            Value::Bool(flag) => *flag,
+            Value::Null => false,
+            Value::String(text) => !text.is_empty(),
+            Value::Array(items) => !items.is_empty(),
+            legacy => py::truthy(legacy),
+        }
+    }
+
+    pub(super) fn text(&self, key: &str) -> Cow<'a, str> {
+        match self.field(key) {
+            Value::String(text) => Cow::Borrowed(text),
+            Value::Null => Cow::Borrowed(""),
+            legacy => Cow::Owned(py::str_or_empty(legacy)),
+        }
+    }
+}
+
 
 impl Job {
     /// A recorded run: ['/bin/sh', '-c', line] goes through the shell, anything else is one
@@ -43,10 +77,10 @@ impl Job {
             self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
             let row = self.run_one_check(h, &check, turn, "actor").await?;
             let mut feedback = self.check_feedback(h, &check, &row)?;
-            py::set(&mut feedback, "host_note", Value::String(format!("The host ran `{}` as run_check {profile} (offline, crates from the mirror).", command.trim())));
+            feedback["host_note"] = Value::String(format!("The host ran `{}` as run_check {profile} (offline, crates from the mirror).", command.trim()));
             if verb == "run" && py::truthy(get(&row, "ok")) {
                 let ran = self.run_command_with(h, &format!("./build/app {rest}").trim().to_string(), turn, stdin, true, own).await?;
-                py::set(&mut feedback, "run", ran);
+                feedback["run"] = ran;
             }
             return Ok(feedback);
         }
@@ -443,13 +477,13 @@ impl Job {
             if minutes >= 1 { format!("{minutes} minutes,") } else { format!("{} s,", wait.round() as i64) },
             earendel_sandbox::runs::IDLE_STOP_S.round() as i64
         );
-        if py::truthy(get(&out, "more")) {
+        if out["more"] == true {
             detail.push_str(" More of what it printed so far follows: command_status reads it in order.");
         }
-        py::set(&mut out, "moved_to_background", json!(true));
-        py::set(&mut out, "detail", s(&detail));
+        out["moved_to_background"] = json!(true);
+        out["detail"] = s(&detail);
         if !ports.is_empty() {
-            py::set(&mut out, "ports", json!(ports));
+            out["ports"] = json!(ports);
         }
         Ok(Ran::Moved(out))
     }
@@ -544,14 +578,15 @@ impl Job {
                 Ran::Moved(out) => return Ok(out),
             }
         };
-        if opened && get(&result, "backend").as_str() == Some("open") {
+        let report = WorkspaceReply::read(&result);
+        if opened && report.field("backend").as_str() == Some("open") {
             self.delivery_note(tr(crate::developer_checker::OPEN_TERMINAL_NOTE).to_string());
         }
         let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
         let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };
         let root = self.root_prefix(h)?;
         let mut row = Value::from_iter([("step", json!(turn)), ("phase", s("command")), ("program", program)]);
-        if let Some(m) = py::plain_dict(&result) {
+        if let Some(m) = report.0 {
             for (k, v) in m {
                 if !["artifacts", "stdout", "stderr"].contains(&k.as_str()) {
                     row[k] = v.clone();
@@ -561,83 +596,83 @@ impl Job {
         // The run as typed, whole (its lines and its length: live 2026-11-30, a long `&&` chain cut at 200
         // characters left the delivery no run to show), and the head of what it printed: the delivery
         // quotes a real run (S4, 2026-10-28); the display shortens it.
-        let stdout = if py::truthy(get(&result, "stdout")) { py::str_of(get(&result, "stdout")) } else { String::new() };
+        let stdout = report.text("stdout");
         row["command"] = s(command.trim());
         row["with_stdin"] = json!(!stdin.is_null());
         row["stdout_head"] = s(text::head(&stdout.replace(&root, ""), 200));
         self.history_push(row);
-        if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+        if h.cancel.is_set() || report.flag("cancelled") {
             return Err(JobError::cancelled());
         }
         let blocked = ["command_not_allowed", "invalid_command", "command_too_long", "missing_built_program", "command_path_outside_project", "workspace_busy"];
-        if !argv.is_empty() && !get(&result, "reason").as_str().is_some_and(|r| blocked.contains(&r)) {
+        if !argv.is_empty() && !report.field("reason").as_str().is_some_and(|r| blocked.contains(&r)) {
             self.note_input_run(h, &argv, stdin)?;
             if argv.len() > 1 && argv[0].as_str().is_some_and(|p| ["python3", "python", "node"].contains(&p)) {
                 let snapshot = self.source_snapshot(h)?;
-                if snapshot.contains_key(&py::str_of(&argv[1])) {
+                if argv[1].as_str().is_some_and(|path| snapshot.contains_key(path)) {
                     let run = Value::from_iter([("argv", Value::Array(argv.clone())), ("stdin", stdin.clone())]);
                     self.tl(|t| t.program_run = Some(run));
                 }
             }
         }
         let root = self.root_prefix(h)?;
+        let ok = report.flag("ok");
         let mut feedback = Value::from_iter([
-            ("ok", json!(py::truthy(get(&result, "ok")))),
-            ("exit_code", get(&result, "exit_code").clone()),
-            ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
+            ("ok", json!(ok)),
+            ("exit_code", report.field("exit_code").clone()),
+            ("timed_out", json!(report.flag("timed_out"))),
         ]);
         if let Some(rebuilt) = &rebuilt {
             feedback["rebuilt_first"] = s(rebuilt);
         }
-        let wall = if level == "strict" || opened || py::truthy(get(&result, "ok")) {
+        let stderr = report.text("stderr");
+        let output = format!("{stdout}\n{stderr}");
+        let wall = if level == "strict" || opened || ok {
             None
         } else {
-            wall_sign_in(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))), &self.root_prefix(h)?)
+            wall_sign_in(&output, &self.root_prefix(h)?)
         };
-        let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
         if let Some(note) = self.stray_note(h)? {
             feedback["host_note"] = s(&note);
-        } else if let Some(note) = (opened && !py::truthy(get(&result, "ok"))).then(|| self.offline_copy_note(h, command, &output)).flatten() {
+        } else if let Some(note) = (opened && !ok).then(|| self.offline_copy_note(h, command, &output)).flatten() {
             feedback["host_note"] = s(&note);
-        } else if let Some(note) = (!opened && !py::truthy(get(&result, "ok"))).then(|| self.served_port_note(&output)).flatten() {
+        } else if let Some(note) = (!opened && !ok).then(|| self.served_port_note(&output)).flatten() {
             feedback["host_note"] = s(&note);
         } else if let Some(kind) = wall {
-            let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
             feedback["host_note"] = s(&wall_note(kind, &output));
-        } else if let Some(note) = (level != "strict" && !opened && !py::truthy(get(&result, "ok")))
-            .then(|| terminal_limit_note(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")))))
+        } else if let Some(note) = (level != "strict" && !opened && !ok)
+            .then(|| terminal_limit_note(&output))
             .flatten()
         {
             feedback["host_note"] = s(note);
         } else if level == "strict"
-            && get(&result, "reason").as_str() != Some("command_not_allowed")
-            && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
-            && listen_note(&py::str_or_empty(get(&result, "stderr"))).is_none()
+            && report.field("reason").as_str() != Some("command_not_allowed")
+            && stderr.to_lowercase().contains("operation not permitted")
+            && listen_note(&stderr).is_none()
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
             // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.
             feedback["host_note"] = s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is. A program that keeps its own data file (a list, a saved state) keeps it where the person runs it, never under build/: to try it here, run it from a folder under build/, for example mkdir -p build/try && cd build/try && python3 ../../main.py.");
         }
         for key in ["reason", "commands"] {
-            if py::truthy(get(&result, key)) {
-                feedback[key] = get(&result, key).clone();
+            if report.flag(key) {
+                feedback[key] = report.field(key).clone();
             }
         }
-        if get(&result, "reason").as_str() == Some("command_too_long") {
+        if report.field("reason").as_str() == Some("command_too_long") {
             feedback["detail"] = Value::String(format!(
                 "A command line holds at most {} characters. Write a long file with write_file (in parts with apply_edit if it is very long), or pass long input with stdin, then run a short command.",
                 earendel_sandbox::workspace::MAX_SHELL_CHARS
             ));
         }
         let cap = self.tcfg().output_excerpt_bytes;
-        let failed = !py::truthy(get(&result, "ok"));
         let mut cut = false;
-        for stream in ["stdout", "stderr"] {
-            if py::truthy(get(&result, stream)) {
-                let text = without_root(get(&result, stream), &root);
+        for (stream, contents) in [("stdout", stdout), ("stderr", stderr)] {
+            if report.flag(stream) {
+                let text = contents.replace(&root, "");
                 cut |= text.len() > cap;
                 // A failed run shows the part that names its error (audit 2026-11-29).
-                let shown = if failed { dt::error_excerpt(&text, cap) } else { dt::excerpt(&text, cap) };
+                let shown = if !ok { dt::error_excerpt(&text, cap) } else { dt::excerpt(&text, cap) };
                 feedback[stream] = s(&shown);
             }
         }
@@ -664,7 +699,7 @@ impl Job {
             return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::InvalidHow.value()), ("allowed", json!(["file", "stdin"]))]));
         }
         let rows = h.workspace.list_files()?;
-        let mut files: Vec<String> = py::list(&rows).iter().map(|r| py::str_of(get(r, "path"))).collect();
+        let mut files: Vec<String> = rows.as_array().into_iter().flatten().map(|r| py::str_of(get(r, "path"))).collect();
         files.sort();
         files.dedup();
         let path_text = py::str_of(path);
@@ -714,18 +749,19 @@ impl Job {
             }
         };
         let original = run(path_text.clone(), content.clone().into_bytes()).await?;
-        let original_stdout = py::str_or_empty(get(&original, "stdout"));
-        if !py::truthy(get(&original, "ok")) || variants::lines(&original_stdout).is_empty() {
+        let original = WorkspaceReply::read(&original);
+        let original_stdout = original.text("stdout");
+        if !original.flag("ok") || variants::lines(&original_stdout).is_empty() {
             let mut out = Value::from_iter([
                 ("ok", json!(false)),
-                ("reason", if !py::truthy(get(&original, "ok")) { Reason::OriginalInputFailed } else { Reason::NoOutput }.value()),
-                ("exit_code", get(&original, "exit_code").clone()),
-                ("timed_out", json!(py::truthy(get(&original, "timed_out")))),
+                ("reason", if !original.flag("ok") { Reason::OriginalInputFailed } else { Reason::NoOutput }.value()),
+                ("exit_code", original.field("exit_code").clone()),
+                ("timed_out", json!(original.flag("timed_out"))),
             ]);
-            if py::truthy(get(&original, "reason")) {
-                out["run_reason"] = get(&original, "reason").clone();
+            if original.flag("reason") {
+                out["run_reason"] = original.field("reason").clone();
             }
-            out["stderr"] = s(&dt::excerpt(&py::str_or_empty(get(&original, "stderr")), 1024));
+            out["stderr"] = s(&dt::excerpt(&original.text("stderr"), 1024));
             out["detail"] = s("The program must first work on this input and print its result: this tool compares what it prints on the original input with what it prints on each variant.");
             return Ok(out);
         }
@@ -742,29 +778,31 @@ impl Job {
                     unrun.push(variant["name"].clone());
                     continue;
                 }
-                let target = format!("{folder}/{}/{base_name}", py::str_of(&variant["name"]));
-                let vtext = py::str_of(&variant["text"]);
+                let name = variant["name"].as_str().expect("variant name");
+                let target = format!("{folder}/{name}/{base_name}");
+                let vtext = variant["text"].as_str().expect("variant text");
                 h.workspace.write_output(&target, &py::bytes_value(vtext.as_bytes()))?;
-                let result = run(target.clone(), vtext.clone().into_bytes()).await?;
-                let output = py::str_or_empty(get(&result, "stdout")).replace(&target, &path_text);
+                let result = run(target.clone(), vtext.as_bytes().to_vec()).await?;
+                let result = WorkspaceReply::read(&result);
+                let output = result.text("stdout").replace(&target, &path_text);
                 let subs = variant["subs"].as_object().cloned().unwrap_or_default();
-                let status = if py::truthy(get(&result, "timed_out")) {
+                let status = if result.flag("timed_out") {
                     "timed out".to_string()
-                } else if !py::truthy(get(&result, "ok")) {
-                    format!("failed (exit {})", py::fstr(get(&result, "exit_code")))
+                } else if !result.flag("ok") {
+                    format!("failed (exit {})", py::fstr(result.field("exit_code")))
                 } else if variants::same_output(&original_stdout, &output, &subs) {
                     "same".to_string()
                 } else {
                     "changed".to_string()
                 };
-                rows_out.push(format!("{} | {} | {}", py::str_of(&variant["name"]), status, py::str_of(&variant["what"])));
+                rows_out.push(format!("{name} | {status} | {}", variant["what"].as_str().expect("variant description")));
                 if status != "same" && differences.len() < 3 {
                     let shown: String = py::splitlines_keepends(vtext.trim_start_matches('\u{feff}')).into_iter().take(3).collect();
                     let mut diff = Value::from_iter([("variant", variant["name"].clone()), ("input_starts", s(text::head(&shown, 300)))]);
                     if status == "changed" {
                         diff["output_diff"] = json!(variants::diff(&original_stdout, &output, 12));
                     } else {
-                        diff["stderr"] = s(&tail(&dt::failure_focus(&py::str_or_empty(get(&result, "stderr"))), 800));
+                        diff["stderr"] = s(&tail(&dt::failure_focus(&result.text("stderr")), 800));
                     }
                     differences.push(diff);
                 }
@@ -783,8 +821,8 @@ impl Job {
         self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("input_variants")), ("run", json!(rows_out.len())), ("not_same", json!(bad))]));
         let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
         for item in &skipped {
-            let why = py::str_of(&item["why"]);
-            let name = py::str_of(&item["name"]);
+            let why = item["why"].as_str().expect("skipped variant reason").to_owned();
+            let name = item["name"].as_str().expect("skipped variant name").to_owned();
             match grouped.iter_mut().find(|(w, _)| *w == why) {
                 Some(slot) => slot.1.push(name),
                 None => grouped.push((why, vec![name])),
@@ -805,5 +843,40 @@ impl Job {
             feedback["not_run"] = Value::Array(unrun);
         }
         Ok(feedback)
+    }
+}
+
+#[cfg(test)]
+mod workspace_reply_tests {
+    use super::*;
+    use earendel_core::developer_context::pyobj::PY;
+
+    #[test]
+    fn native_output_borrows_strings_and_preserves_legacy_wire_fields() {
+        let native = json!({"stdout": "à\r\n", "ok": true});
+        let report = WorkspaceReply::read(&native);
+        assert!(matches!(report.text("stdout"), Cow::Borrowed("à\r\n")));
+        assert!(report.flag("ok"));
+        assert!(!report.flag("timed_out"));
+        assert_eq!(report.text("stderr"), "");
+
+        for (field, flag, text) in [
+            (Value::Null, false, ""),
+            (json!(false), false, ""),
+            (json!(1), true, "1"),
+            (json!([]), false, ""),
+            (json!(["a"]), true, "['a']"),
+            (json!({(PY):"str","units":[65, 55296]}), true, "A�"),
+            (json!({(PY):"tuple","items":[]}), false, ""),
+        ] {
+            let raw = json!({"field":field});
+            let report = WorkspaceReply::read(&raw);
+            assert_eq!(report.flag("field"), flag, "{raw}");
+            assert_eq!(report.text("field"), text, "{raw}");
+        }
+        let tagged = json!({(PY):"dict","items":[],"ok":true,"stdout":"hidden"});
+        let report = WorkspaceReply::read(&tagged);
+        assert!(!report.flag("ok"));
+        assert_eq!(report.text("stdout"), "");
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use super::commands::WorkspaceReply;
 
 impl Job {
     /// A job with a page to open: the request is a frontend, the acceptance contract expects a page,
@@ -20,7 +21,7 @@ impl Job {
 
     /// The names of the tools offered this turn, for a refusal that lists what can be called.
     pub fn offered_tool_names(&self, h: &Host<'_>) -> Value {
-        Value::Array(py::list(&offered_tools(self, h)).iter().map(|tool| tool["function"]["name"].clone()).collect())
+        Value::Array(offered_tools(self, h).as_array().into_iter().flatten().map(|tool| tool["function"]["name"].clone()).collect())
     }
 
     /// `check_web`: the host serves the project's page and drives it in its browser; Arc reads what
@@ -51,52 +52,58 @@ impl Job {
             result["detail"] = json!("Give check_web the project-relative HTML path. To test a running service, use run_command with curl at the address it prints.");
         }
         self.spent("web", started);
+        let report = WorkspaceReply::read(&result);
         self.history_push(Value::from_iter([
             ("phase", s("web")),
-            ("ok", get(&result, "ok").clone()),
-            ("reason", get(&result, "reason").clone()),
-            ("console", json!(py::list(get(&result, "console")).len())),
+            ("ok", report.field("ok").clone()),
+            ("reason", report.field("reason").clone()),
+            ("console", json!(report.field("console").as_array().map_or(0, Vec::len))),
         ]));
-        let mut feedback = Value::from_iter([("ok", json!(py::truthy(get(&result, "ok"))))]);
+        let mut feedback = Value::from_iter([("ok", json!(report.flag("ok")))]);
         feedback["path"] = path;
         feedback["observations"] = json!(crate::static_delivery::page_facts(&result));
         for key in ["reason", "detail", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
-            let v = get(&result, key);
+            let v = report.field(key);
             if !(v.is_null() || py::eq(v, &json!(false)) || v.as_array().is_some_and(Vec::is_empty)) {
                 feedback[key] = v.clone();
             }
         }
-        let failed: Vec<Value> = py::list(get(&result, "steps")).iter().filter(|r| !py::truthy(get(r, "ok"))).cloned().collect();
-        if !failed.is_empty() {
-            feedback["failed_step"] = failed[0].clone();
+        let steps = report.field("steps").as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut steps_done = 0;
+        for step in steps {
+            if WorkspaceReply::read(step).flag("ok") {
+                steps_done += 1;
+            } else if feedback.get("failed_step").is_none() {
+                feedback["failed_step"] = step.clone();
+            }
         }
-        feedback["steps_done"] = json!(py::list(get(&result, "steps")).iter().filter(|r| py::truthy(get(r, "ok"))).count());
-        feedback["text"] = s(text::head(&py::str_or_empty(get(&result, "text")), 1500));
+        feedback["steps_done"] = json!(steps_done);
+        feedback["text"] = s(text::head(&report.text("text"), 1500));
         // What the page draws, in words: with one model loaded there is no vision model to look at
         // the screenshot (collaudo-unica 2026-11-25: a quarter of the pitch, unnoticed).
-        let seen = get(&result, "seen");
+        let seen = report.field("seen");
         if seen.as_array().is_some_and(|rows| !rows.is_empty()) {
             feedback["drawing"] = seen.clone();
         }
         // What each step did, as the page showed it: one call tells the model what the page answers to
         // each action (collaudo-app, build 20: six check_web calls typing different values, after the
         // first had passed, because only the final page came back).
-        let done = py::list(get(&result, "steps"));
-        if !done.is_empty() {
-            feedback["page_before"] = s(text::head(&py::str_or_empty(get(&result, "text_before")), 300));
-            let after: Vec<Value> = done.iter().map(|r| json!({
+        if !steps.is_empty() {
+            feedback["page_before"] = s(text::head(&report.text("text_before"), 300));
+            let after: Vec<Value> = steps.iter().map(|r| json!({
                 "step": get(r, "step"), "action": get(r, "action"), "target": get(r, "target"), "text": get(r, "text"),
-                "ok": get(r, "ok"), "page_after": text::head(&py::str_or_empty(get(r, "page_text")), 300)})).collect();
+                "ok": get(r, "ok"), "page_after": text::head(&WorkspaceReply::read(r).text("page_text"), 300)})).collect();
             feedback["after_each_step"] = Value::Array(after);
             // What changed on its own and what did not: the numbers on the page before and after each
             // step (football on build 23: a score rising with no input, a frozen timer).
-            let mut before = py::str_or_empty(get(&result, "text_before"));
+            let mut before = report.text("text_before");
             let mut changes = Vec::new();
-            for r in done.iter() {
-                let after = py::str_or_empty(get(r, "page_text"));
+            for r in steps {
+                let step = WorkspaceReply::read(r);
+                let after = step.text("page_text");
                 let line = number_changes(&before, &after);
-                if let Some(line) = line.filter(|_| py::truthy(get(r, "ok"))) {
-                    let action = py::str_or_empty(get(r, "action"));
+                if let Some(line) = line.filter(|_| step.flag("ok")) {
+                    let action = step.text("action");
                     let how = if action == "wait" { format!("in {} s without input", get(r, "seconds").as_f64().unwrap_or(1.0)) } else { format!("after {action}") };
                     changes.push(json!(format!("step {}: {line} {how}", py::str_of(get(r, "step")))));
                 }
@@ -106,7 +113,7 @@ impl Job {
                 feedback["changes"] = Value::Array(changes);
             }
         }
-        if get(&result, "reason").as_str() == Some("invalid_steps") {
+        if report.field("reason").as_str() == Some("invalid_steps") {
             feedback["accepted"] = s(WEB_STEPS_HELP);
         }
         Ok(feedback)
@@ -140,60 +147,56 @@ impl Job {
             .observe_app(seconds, s(&py::str_of(keys).replace(' ', "")), h.cancel.as_value(), clean(screen), clean(screen_after))
             .await?;
         self.spent("observe", observing);
-        let frames = if py::truthy(get(&result, "frames")) { py::list(get(&result, "frames")).to_vec() } else { Vec::new() };
+        let report = WorkspaceReply::read(&result);
+        let frames = report.field("frames").as_array().map(Vec::as_slice).unwrap_or_default();
         self.history_push(Value::from_iter([
             ("phase", s("observe")),
-            ("ok", get(&result, "ok").clone()),
+            ("ok", report.field("ok").clone()),
             ("frames", json!(frames.len())),
-            ("reason", get(&result, "reason").clone()),
+            ("reason", report.field("reason").clone()),
         ]));
-        let written = get(&result, "working_directory_writes").clone();
+        let written = report.field("working_directory_writes").clone();
         self.tl(|t| t.working_directory_writes = py::truthy(&written).then(|| (state.clone(), written.clone())));
-        if py::truthy(get(&result, "ok")) && !frames.is_empty() {
+        if report.flag("ok") && !frames.is_empty() {
             self.tl(|t| t.observed_state = Some(state));
         }
-        let mut feedback = Value::from_iter([("ok", json!(py::truthy(get(&result, "ok")))), ("frames_recorded", json!(frames.len()))]);
+        let mut feedback = Value::from_iter([("ok", json!(report.flag("ok"))), ("frames_recorded", json!(frames.len()))]);
         if py::truthy(&written) {
             feedback["working_directory_writes"] = written.clone();
             feedback["detail"] = s(dt::WORKING_DIRECTORY_NOTE);
         }
         for key in ["reason", "exit_code", "timed_out"] {
-            let v = get(&result, key);
+            let v = report.field(key);
             if !(v.is_null() || py::eq(v, &json!(false))) {
                 feedback[key] = v.clone();
             }
         }
         let noise = ["Connection invalid", "NSXPCSharedListener", "hiservices-xpcservice", "sandbox_extension_issue"];
-        let stderr_text = py::str_or_empty(get(&result, "stderr"));
+        let stderr_text = report.text("stderr");
         let stderr: Vec<&str> = py::splitlines(&stderr_text).into_iter().filter(|line| !noise.iter().any(|w| line.contains(w))).collect();
         let stderr = stderr.join("\n");
         if let Some(rebuilt) = &rebuilt {
             feedback["rebuilt_first"] = s(rebuilt);
         }
-        feedback["timeline"] = Value::Array(dt::frame_timeline(&frames, 8)?);
+        feedback["timeline"] = Value::Array(dt::frame_timeline(frames, 8)?);
         let sizes: Vec<(Value, Value)> = frames
             .iter()
-            .filter(|f| py::is_dict(f) && (get(f, "width").is_number() || get(f, "width").is_boolean()))
+            .filter(|f| get(f, "width").is_number() || get(f, "width").is_boolean())
             .map(|f| (get(f, "width").clone(), get(f, "height").clone()))
             .collect();
         if let Some((width, height)) = sizes.last() {
             feedback["window"] = Value::from_iter([("width", dt::py_round(width)?), ("height", dt::py_round(height)?)]);
         }
-        let captures: Vec<Value> = match get(&result, "captures") {
-            v if py::truthy(v) => py::list(v).iter().filter(|c| py::is_dict(c) && get(c, "colors").is_array()).cloned().collect(),
-            _ => Vec::new(),
-        };
-        if !captures.is_empty() {
-            // What the app's own capture_screen received (run 2: the agent had to infer its window was in it).
-            let mut picked: Vec<&Value> = vec![&captures[0]];
-            let rest = &captures[1..];
-            picked.extend(rest[rest.len().saturating_sub(2)..].iter());
+        let captures: Vec<&Value> = report.field("captures").as_array().into_iter().flatten().filter(|c| get(c, "colors").is_array()).collect();
+        if let Some((first, rest)) = captures.split_first() {
+            // Keep the first capture and at most the last two after it.
+            let picked = std::iter::once(first).chain(rest[rest.len().saturating_sub(2)..].iter()).copied();
             let mut shown_captures = Vec::new();
             for c in picked {
-                let t = if py::has(c, "t") { get(c, "t").clone() } else { json!(0) };
+                let t = c.get("t").cloned().unwrap_or(json!(0));
                 let t = dt::py_float(&t)?;
                 let mut colors = Vec::new();
-                for pair in py::list(get(c, "colors")).iter().take(8) {
+                for pair in c["colors"].as_array().into_iter().flatten().take(8) {
                     let items = crate::pyshared::pyv::iter(pair).map_err(JobError::from)?;
                     if items.len() != 2 {
                         let n = items.len();
@@ -211,7 +214,7 @@ impl Job {
         }
         let screen_text = py::str_of(screen).replace([' ', '#'], "");
         let shown: Vec<&str> = screen_text.split(',').filter(|c| !c.is_empty()).collect();
-        if !shown.is_empty() && py::truthy(get(&result, "ok")) {
+        if !shown.is_empty() && report.flag("ok") {
             let mut phases = vec![format!("from the start: exactly {} flat colors #{}", shown.len(), shown.join(", #"))];
             if py::truthy(screen_after) {
                 let after_text = py::str_of(screen_after).replace([' ', '#'], "");

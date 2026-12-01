@@ -31,7 +31,7 @@ impl Job {
         let ocr = tokio::task::spawn_blocking(move || earendel_media::ocr_image_bytes(&bytes)).await.ok().and_then(Result::ok).filter(|t| !t.trim().is_empty());
         let with_ocr = |mut out: Value| {
             if let Some(text) = &ocr {
-                py::set(&mut out, "text", s(text::head(text, 6_000)));
+                out["text"] = s(text::head(text, 6_000));
             }
             out
         };
@@ -86,7 +86,7 @@ impl Job {
     /// A recording's transcript as read_media keeps it after a first read (tests: no speech model).
     #[cfg(test)]
     pub(crate) fn cache_media_text(&self, h: &Host<'_>, path: &str, transcript: &str) {
-        let listed = h.workspace.list_files().ok().is_some_and(|rows| py::list(&rows).iter().any(|r| r["path"].as_str() == Some(path)));
+        let listed = h.workspace.list_files().ok().is_some_and(|rows| rows.as_array().into_iter().flatten().any(|r| r["path"].as_str() == Some(path)));
         let file = self.input_file(h, path, listed, earendel_media::cache_dir().join("inputs")).ok().flatten().expect("an attached file");
         let key = format!("media:{}:{}", file.display(), std::fs::metadata(&file).map_or(0, |m| m.len()));
         let doc = earendel_documents::Document::from_text(earendel_documents::Kind::Recording, transcript);
@@ -118,7 +118,7 @@ impl Job {
         })
         .await
         .map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
-        py::set(&mut out, "path", s(path));
+        out["path"] = s(path);
         Ok(out)
     }
 

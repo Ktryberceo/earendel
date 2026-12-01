@@ -6,7 +6,7 @@ impl Job {
     pub fn delete_file(&self, h: &Host<'_>, path: &Value, turn: i64) -> JR<Value> {
         let rows = h.workspace.list_files()?;
         let mut paths: Vec<String> = Vec::new();
-        for row in py::list(&rows) {
+        for row in rows.as_array().into_iter().flatten() {
             paths.push(py::str_of(py::idx(row, "path")?));
         }
         paths.sort();
@@ -15,17 +15,16 @@ impl Job {
         if py::truthy(&support) && py::eq(path, py::idx(&support, "path")?) {
             return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::ReadOnlyHostSupport.value()), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
         }
-        if !path.as_str().is_some_and(|p| paths.iter().any(|q| q == p)) {
+        let Some(wanted) = path.as_str().filter(|p| paths.iter().any(|q| q == *p)) else {
             return Ok(json!({"ok": false, "reason": Reason::FileMissing.as_str(), "files": paths}));
-        }
+        };
         // The file of the run the person will be shown (the last clean run of the program): said
         // once before it goes, because the delivery repeats that command and it would fail for them
         // (collaudo-unica 2026-11-25: sample.txt deleted, «./build/app --top 3 sample.txt» delivered).
-        let wanted = py::str_of(path);
         let history = Value::Array(self.with_state(|st| st.history.clone()));
         let shown = dt::example_from(&history).and_then(|e| e["command"].as_str().map(str::to_string));
         if let Some(command) = shown.filter(|c| dt::file_arguments(c).iter().any(|f| *f == wanted)) {
-            let first = self.tl(|t| t.kept_examples.insert(wanted.clone()));
+            let first = self.tl(|t| t.kept_examples.insert(wanted.to_owned()));
             if first {
                 self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value())]));
                 return Ok(Value::from_iter([("ok", json!(false)), ("reason", Reason::FileOfTheShownRun.value()), ("path", path.clone()),
@@ -75,8 +74,13 @@ impl Job {
             self.history_push(json!({"step": turn, "phase": "previous_source", "ok": false, "reason": Reason::RestoreFailed.as_str()}));
         }
         restored?;
-        let result = shown(ran?)?;
-        Ok(py::merge(&result, &Value::from_iter([("on", s("previous")), ("note", s(dt::PREVIOUS_NOTE))])))
+        let mut result = shown(ran?)?;
+        if py::plain_dict(&result).is_none() {
+            result = Value::Object(Map::new());
+        }
+        result["on"] = s("previous");
+        result["note"] = s(dt::PREVIOUS_NOTE);
+        Ok(result)
     }
 
     fn replace_sources(&self, h: &Host<'_>, files: &Map<String, Value>) -> JR<()> {
@@ -112,8 +116,9 @@ impl Job {
         let check = Value::from_iter([("profile", json!(if cargo { CheckProfile::CargoBuild } else { CheckProfile::RustBuild })), ("path", s(""))]);
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
         if !py::truthy(get(&row, "ok")) {
-            let feedback = self.check_feedback(h, &check, &row)?;
-            return Ok((None, Some(py::merge(&feedback, &json!({"note": "build/app was older than the source, and rebuilding it failed: fix the build."})))));
+            let mut feedback = self.check_feedback(h, &check, &row)?;
+            feedback["note"] = s("build/app was older than the source, and rebuilding it failed: fix the build.");
+            return Ok((None, Some(feedback)));
         }
         Ok((Some("build/app was older than the source: the host ran rust_build first.".to_string()), None))
     }
