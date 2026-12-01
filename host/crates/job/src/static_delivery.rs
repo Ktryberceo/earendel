@@ -81,8 +81,7 @@ pub(crate) fn print_requested(request: &str) -> bool {
     pyre!(r"\b(?:print(?:able|ing|ed)?|stamp(?:a|are|abile|abili|ato|ata)|a4)\b", I).is_search(request)
 }
 
-/// Observations from the final pixels, the browser and its A4 print operation.
-pub(crate) fn page_facts(page: &Value) -> Vec<String> {
+fn screen_facts(page: &Value) -> Vec<String> {
     use earendel_i18n::{tr, trf};
     let mut facts = Vec::new();
     let observed = page["reason"] != "no_frames" && page["frames"] != 0;
@@ -114,6 +113,13 @@ pub(crate) fn page_facts(page: &Value) -> Vec<String> {
     for path in crate::jobs_py::list(&page["blocked"]).iter().filter_map(Value::as_str) {
         facts.push(trf!("Richiesta bloccata: {}", path));
     }
+    facts
+}
+
+/// Observations from the final pixels, the browser and its A4 print operation.
+pub(crate) fn page_facts(page: &Value) -> Vec<String> {
+    use earendel_i18n::{tr, trf};
+    let mut facts = screen_facts(page);
     if let Some(count) = page["print"]["pages"].as_u64() {
         facts.push(trf!("Pagine A4: {}.", count));
         if page["print"]["last_nearly_empty"] == true {
@@ -135,8 +141,16 @@ impl crate::developer_job::Job {
         if state.tl.page_facts_told || state.tl.limit_reached.is_some() {
             return None;
         }
+        let print_wanted = print_requested(state.contract["request"].as_str().unwrap_or(""));
         let mut observations = Vec::new();
         for row in checks.iter().filter(|row| row["profile"] == "check_web") {
+            // Print CSS alone triggers the browser's A4 measurement. Normal pagination still
+            // belongs in the receipt, but it does not call the model back to an otherwise clean page.
+            if !print_wanted && row["ok"] == true && row["print"]["pages"].as_u64().is_some_and(|n| n > 0)
+                && row["print"]["last_nearly_empty"] == false && screen_facts(row).is_empty()
+            {
+                continue;
+            }
             let facts = crate::jobs_py::list(&row["observations"]);
             let what = format!("check_web {}", row["path"].as_str().unwrap_or(""));
             if !state.tl.ran.iter().any(|run| run["what"] == what && run["observations"] == row["observations"]) {
