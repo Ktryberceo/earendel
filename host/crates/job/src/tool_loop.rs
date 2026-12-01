@@ -2781,12 +2781,12 @@ impl Job {
             } else {
                 self.tl(|t| t.run_only_refused = true);
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
-                return Ok((dict(vec![("ok", json!(false)), ("reason", Reason::RunOnly.value()), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
+                return Ok((Reason::RunOnly.with_detail(dt::RUN_ONLY_REFUSAL), None));
             }
         }
         if self.st().source_readonly && (crate::journal::effect(name) == "files" || name == "delegate") {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source_readonly")), ("tool", s(name)), ("ok", json!(false))]));
-            return Ok((dict(vec![("ok", json!(false)), ("reason", Reason::SourcePreservationRequired.value()), ("detail", s(SOURCE_READONLY_REFUSAL))]), None));
+            return Ok((Reason::SourcePreservationRequired.with_detail(SOURCE_READONLY_REFUSAL), None));
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
@@ -3235,7 +3235,7 @@ impl Job {
                 let path = arg("path");
                 let shown = py::str_of(&path);
                 if !shown.to_lowercase().ends_with(".ipynb") {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::NotANotebook.value()), ("detail", s("notebook_edit changes .ipynb files; use apply_edit for other files."))])), None));
+                    return Ok((Some(Reason::NotANotebook.with_detail("notebook_edit changes .ipynb files; use apply_edit for other files.")), None));
                 }
                 if find(&shown).is_none() {
                     return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::EditFileMissing.value()), ("files", sorted_paths())])), None));
@@ -3312,11 +3312,7 @@ impl Job {
                 if on == "previous" {
                     if dt::runs_app(&command) {
                         return Ok((
-                            Some(dict(vec![
-                                ("ok", json!(false)),
-                                ("reason", Reason::PreviousOnlyForTestsAndCommands.value()),
-                                ("detail", s("build/app is built from the current files; use run_check rust_test with on=previous to run tests on the old code.")),
-                            ])),
+                            Some(Reason::PreviousOnlyForTestsAndCommands.with_detail("build/app is built from the current files; use run_check rust_test with on=previous to run tests on the old code.")),
                             None,
                         ));
                     }
@@ -3354,7 +3350,7 @@ impl Job {
             "update_plan" => {
                 let (plan, note) = match checked_plan(&arg("steps")) {
                     Ok(checked) => checked,
-                    Err(detail) => return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidPlan.value()), ("detail", s(detail))])), None)),
+                    Err(detail) => return Ok((Some(Reason::InvalidPlan.with_detail(detail)), None)),
                 };
                 // The exchange this turn adds holds the plan (add_exchange runs after the calls).
                 let revision = self.tl(|t| {
@@ -3670,11 +3666,7 @@ impl Job {
             return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", self.offered_tool_names(h))]));
         };
         if !self.st().tl.connector_calls.is_empty() {
-            return Ok(dict(vec![
-                ("ok", json!(false)),
-                ("reason", Reason::WebAfterConnector.value()),
-                ("detail", s("This job read from a connected service, so it no longer uses the web.")),
-            ]));
+            return Ok(Reason::WebAfterConnector.with_detail("This job read from a connected service, so it no longer uses the web."));
         }
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (query, url, from) = (arg("query"), arg("url"), arg("from").trim().parse::<usize>().unwrap_or(0));
@@ -3770,7 +3762,7 @@ impl Job {
             t.connector_writes - 1
         });
         if written >= crate::connector_tool::WRITES_PER_JOB {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::TooManyWrites.value()), ("detail", s("This job already asked for the most writes a job may: finish, and name what is left in the summary."))]));
+            return Ok(Reason::TooManyWrites.with_detail("This job already asked for the most writes a job may: finish, and name what is left in the summary."));
         }
         let chat = self.st().tl.chat_id.clone();
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("connector_write")), ("connector", s(&connector)), ("tool", s(&tool))]));
@@ -3797,7 +3789,7 @@ impl Job {
             result = if answer {
                 attempt(connector.clone(), tool.clone(), parsed, chat).await.map_err(|e| JobError::raise("RuntimeError", e.to_string()))?
             } else {
-                dict(vec![("ok", json!(false)), ("reason", Reason::WriteDenied.value()), ("detail", s("The person did not allow this change (or did not answer in time). Do not ask again for the same change; say in the summary what was not done."))])
+                Reason::WriteDenied.with_detail("The person did not allow this change (or did not answer in time). Do not ask again for the same change; say in the summary what was not done.")
             };
         }
         let state = if py::truthy(get(&result, "ok")) { "ok" } else { "failed" };
@@ -3885,11 +3877,7 @@ impl Job {
     {
         let previous = self.st().tl.previous_sources.clone();
         let Some(previous) = previous.filter(|p| !p.is_empty()) else {
-            return Ok(dict(vec![
-                ("ok", json!(false)),
-                ("reason", Reason::NoPreviousSource.value()),
-                ("detail", s("No earlier version yet: on=previous needs a change made with write_file, apply_edit or delete_file in this job.")),
-            ]));
+            return Ok(Reason::NoPreviousSource.with_detail("No earlier version yet: on=previous needs a change made with write_file, apply_edit or delete_file in this job."));
         };
         let current = self.source_snapshot(h)?;
         let mut files: Vec<&String> = previous.keys().collect();
@@ -3986,7 +3974,7 @@ impl Job {
     /// a person would have seen (text, controls, console errors, missing files).
     pub async fn check_web(&self, h: &Host<'_>, steps: &Value, path: &Value) -> JR<Value> {
         if !self.web_job(h) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::NotAWebPage.value()), ("detail", s("check_web is offered when the request is a page or the project had an HTML page when the job started, and this job had neither: run the program with run_command or its checks with run_check. A page written in this job can be opened with check_web from the next request on."))]));
+            return Ok(Reason::NotAWebPage.with_detail("check_web is offered when the request is a page or the project had an HTML page when the job started, and this job had neither: run the program with run_command or its checks with run_check. A page written in this job can be opened with check_web from the next request on."));
         }
         // A model may send the list as JSON text.
         let steps = match steps.as_str() {
@@ -4074,9 +4062,9 @@ impl Job {
     pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
         if !py::truthy(&self.contract_get("needs_launch")) || !h.workspace.has("observe_app") {
             if h.workspace.terminal() == "open" && self.contract_get("window_app") == true {
-                return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::ObservationUnavailable.value()), ("detail", s("observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."))]));
+                return Ok(Reason::ObservationUnavailable.with_detail("observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."));
             }
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::NotAWindowApp.value()), ("detail", s("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."))]));
+            return Ok(Reason::NotAWindowApp.with_detail("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."));
         }
         let raw = py::str_of(seconds);
         let seconds = if text::strip(&raw).is_empty() {
@@ -4084,7 +4072,7 @@ impl Job {
         } else {
             match parse_float(&raw) {
                 Some(x) => py::float(x),
-                None => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidSeconds.value()), ("detail", s("seconds is a number, such as \"6\"."))])),
+                None => return Ok(Reason::InvalidSeconds.with_detail("seconds is a number, such as \"6\".")),
             }
         };
         let (rebuilt, failure) = self.rebuild_if_stale(h, turn).await?;
@@ -4350,14 +4338,14 @@ impl Job {
             return Ok(Reason::BackgroundRunning.with_detail(&format!("Background command {id} is still running: read it with command_status, or stop it first.")));
         }
         if text::strip(command).is_empty() || command.contains('\0') {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
+            return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."));
         }
         if !stdin.is_null() && !py::is_str(stdin) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommandInput.value()), ("detail", s("stdin is the text the program reads, as one string."))]));
+            return Ok(Reason::InvalidCommandInput.with_detail("stdin is the text the program reads, as one string."));
         }
         let argv = match self.command_argv(command) {
             Ok(argv) => argv,
-            Err(e) if e.is_exception() => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
+            Err(e) if e.is_exception() => return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\".")),
             Err(e) => return Err(e),
         };
         if let Some(denied) = self.approve(h, &argv, command, turn).await? {
@@ -4647,11 +4635,11 @@ impl Job {
     pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool, handover: bool) -> JR<Value> {
         let argv = match self.command_argv(command) {
             Ok(argv) => argv,
-            Err(e) if e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
+            Err(e) if e.is("ValueError") => return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\".")),
             Err(e) => return Err(e),
         };
         if !stdin.is_null() && !py::is_str(stdin) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommandInput.value()), ("detail", s("stdin is the text the program reads, as one string."))]));
+            return Ok(Reason::InvalidCommandInput.with_detail("stdin is the text the program reads, as one string."));
         }
         // A library is installed with install_package: it prepares build/venv with its own Python,
         // the one the delivery tells the person to use. `pip install --target` (i2) left the person's
@@ -4662,19 +4650,11 @@ impl Job {
         // (--target, --user) would leave python3 and the person without the library.
         if matches!(level.as_str(), "protected" | "ask") && pip_install(command) && pip_elsewhere(command) {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("pip_install_elsewhere")), ("command", s(text::head(command, 200)))]));
-            return Ok(dict(vec![
-                ("ok", json!(false)),
-                ("reason", Reason::PipInstallElsewhere.value()),
-                ("detail", s("Install with a plain `pip install NAME` (no --target, --user or --prefix): it goes into the project's own Python, build/venv, which is the python3 of this terminal and the one the person is told to use.")),
-            ]));
+            return Ok(Reason::PipInstallElsewhere.with_detail("Install with a plain `pip install NAME` (no --target, --user or --prefix): it goes into the project's own Python, build/venv, which is the python3 of this terminal and the one the person is told to use."));
         }
         if level == "strict" && pip_install(command) {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("use_install_package")), ("command", s(text::head(command, 200)))]));
-            return Ok(dict(vec![
-                ("ok", json!(false)),
-                ("reason", Reason::UseInstallPackage.value()),
-                ("detail", s("Install libraries with the install_package tool (ecosystem \"pip\", one name per call), not with pip in a command: it prepares build/venv with its own Python, and the person is told to run the program with build/venv/bin/python3. Then run your program with build/venv/bin/python3 too.")),
-            ]));
+            return Ok(Reason::UseInstallPackage.with_detail("Install libraries with the install_package tool (ecosystem \"pip\", one name per call), not with pip in a command: it prepares build/venv with its own Python, and the person is told to run the program with build/venv/bin/python3. Then run your program with build/venv/bin/python3 too."));
         }
         let mut rebuilt = None;
         if rebuild && dt::runs_app(command) {
@@ -4874,7 +4854,7 @@ impl Job {
             ]));
         }
         let Ok(argv) = pycompat::shlex::split(command, false) else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
+            return Ok(Reason::InvalidCommand.with_detail("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."));
         };
         if how == "file" && !argv.contains(&path_text) {
             return Ok(dict(vec![
@@ -5129,11 +5109,7 @@ impl Job {
                     && before.get(&path) != Some(&py::str_of(get(row, "sha256")))
             });
             if !made && self.rework_allowed(turn, "media_file", "", true) {
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("reason", Reason::MediaFileRequired.value()),
-                    ("detail", s("The file the person asked for (a picture, a sound, a video, a database, an archive…) was not made in the project folder during this job. Run the script with run_command so it writes the file, then call finish naming it.")),
-                ])), None));
+                return Ok((Some(Reason::MediaFileRequired.with_detail("The file the person asked for (a picture, a sound, a video, a database, an archive…) was not made in the project folder during this job. Run the script with run_command so it writes the file, then call finish naming it.")), None));
             }
             // A fact, said once (live test 2026-11-30, item 25: the changed QR code was delivered as before).
             let unchanged = self.unchanged_media(h)?;
@@ -6835,11 +6811,7 @@ impl Job {
                     let raw_arguments = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
                     match self.tool_arguments(&name, &raw_arguments) {
                         // The call the turn's end cut in the middle (audit 2026-11-29).
-                        Err(error) if error.is("ValueError") && truncated && index + 1 == calls.len() => dict(vec![
-                            ("ok", json!(false)),
-                            ("reason", Reason::CutOff.value()),
-                            ("detail", s("This call was cut off by the end of your turn, so it did not run. Send it again, smaller: apply_edit for a change, or a long file in parts.")),
-                        ]),
+                        Err(error) if error.is("ValueError") && truncated && index + 1 == calls.len() => Reason::CutOff.with_detail("This call was cut off by the end of your turn, so it did not run. Send it again, smaller: apply_edit for a change, or a long file in parts."),
                         Err(error) if error.is("ValueError") => {
                             // The tools offered this turn (check_web only where offered, view_image only with vision).
                             let mut result = self.argument_refusal(&name, &error);
