@@ -3516,25 +3516,24 @@ impl Job {
     /// `view_image`: an image under build/ through the checker's vision path (the host's vision
     /// model, qwen3-vl). A vision failure is a result the model reads, never the job's error.
     async fn view_image(&self, h: &Host<'_>, path: &str, question: &str) -> JR<Value> {
-        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("path", s(path)), ("detail", s(detail))]);
         let lower = path.to_lowercase();
         if !crate::developer_checker::IMAGE_SUFFIXES.iter().any(|x| lower.ends_with(x)) {
-            return Ok(refused("not_an_image", "Give a .png, .jpg, .jpeg, .gif, .webp, .bmp or .tif file."));
+            return Ok(Reason::NotAnImage.at_path(path, "Give a .png, .jpg, .jpeg, .gif, .webp, .bmp or .tif file."));
         }
         if !path.starts_with("build/") {
-            return Ok(refused("image_outside_build", "Only images under build/ can be viewed: write or copy the image there first."));
+            return Ok(Reason::ImageOutsideBuild.at_path(path, "Only images under build/ can be viewed: write or copy the image there first."));
         }
         let Some(image) = h.workspace.read_output_bytes(path, dt::VIEW_IMAGE_BYTES + 1).ok().flatten() else {
-            return Ok(refused("file_missing", "No such image under build/."));
+            return Ok(Reason::FileMissing.at_path(path, "No such image under build/."));
         };
         if image.len() > dt::VIEW_IMAGE_BYTES {
-            return Ok(refused("image_too_large", "The image is over 10 MB: save a smaller copy and view that."));
+            return Ok(Reason::ImageTooLarge.at_path(path, "The image is over 10 MB: save a smaller copy and view that."));
         }
         if !self.a().vision {
-            return Ok(refused("vision_unavailable", VISION_INSTEAD));
+            return Ok(Reason::VisionUnavailable.at_path(path, VISION_INSTEAD));
         }
         if self.st().tl.vision_down {
-            return Ok(refused("vision_unavailable", VISION_INSTEAD));
+            return Ok(Reason::VisionUnavailable.at_path(path, VISION_INSTEAD));
         }
         let asked = if question.trim().is_empty() { dt::VIEW_IMAGE_DEFAULT_QUESTION } else { question.trim() };
         let prompt = dt::VIEW_IMAGE_PROMPT.replace("{question}", text::head(asked, 500));
@@ -3552,7 +3551,7 @@ impl Job {
             Ok(seen) => Ok(with_ocr(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())]))),
             Err(error) if error.is_exception() && !h.cancel.is_set() => {
                 self.tl(|t| t.vision_down = true);
-                Ok(with_ocr(refused("vision_unavailable", VISION_INSTEAD)))
+                Ok(with_ocr(Reason::VisionUnavailable.at_path(path, VISION_INSTEAD)))
             }
             Err(error) => Err(error),
         }
@@ -3562,11 +3561,10 @@ impl Job {
     /// (and a video's keyframes described), made once on this Mac by earendel-media off the job's
     /// loop, then read by page like a document.
     async fn read_media(&self, h: &Host<'_>, path: &str, kind: earendel_media::Kind, page: &Value, listed: bool) -> JR<Value> {
-        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("path", s(path)), ("detail", s(detail))]);
         let start = if page.is_null() { Some(1) } else { text::strip(&py::str_of(page)).parse::<usize>().ok() };
-        let Some(start) = start else { return Ok(refused("invalid_page", "page is a page number, such as \"2\".")) };
+        let Some(start) = start else { return Ok(Reason::InvalidPage.at_path(path, "page is a page number, such as \"2\".")) };
         let Some(file) = self.input_file(h, path, listed, earendel_media::cache_dir().join("inputs"))? else {
-            return Ok(refused("file_missing", "No such file among the project's files or the person's files in build/in/."));
+            return Ok(Reason::FileMissing.at_path(path, "No such file among the project's files or the person's files in build/in/."));
         };
         let key = format!("media:{}:{}", file.display(), std::fs::metadata(&file).map_or(0, |m| m.len()));
         let cached = self.st().tl.documents.get(&key).cloned();
@@ -3590,7 +3588,7 @@ impl Job {
                         });
                         doc
                     }
-                    Err(reason) => return Ok(refused("media_unreadable", &reason)),
+                    Err(reason) => return Ok(Reason::MediaUnreadable.at_path(path, &reason)),
                 }
             }
         };
@@ -3612,12 +3610,11 @@ impl Job {
     /// `query_table` (docs/design/big-tables.md): the card of a table the job can read, or one SQL
     /// query over it, by the host's DuckDB off the job's loop. The file is never read whole.
     async fn query_table(&self, h: &Host<'_>, path: &str, sql: &str, limit: &str, listed: bool) -> JR<Value> {
-        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("path", s(path)), ("detail", s(detail))]);
         if !earendel_tables::is_table(path) {
-            return Ok(refused("not_a_table", "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls, .ods, .xml, .json, .jsonl, .parquet or SQLite (.sqlite, .db) file."));
+            return Ok(Reason::NotATable.at_path(path, "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls, .ods, .xml, .json, .jsonl, .parquet or SQLite (.sqlite, .db) file."));
         }
         let Some(file) = self.table_file(h, path, listed)? else {
-            return Ok(refused("file_missing", "No such table among the project's files or the person's files in build/in/."));
+            return Ok(Reason::FileMissing.at_path(path, "No such table among the project's files or the person's files in build/in/."));
         };
         let (sql, limit) = (sql.trim().to_string(), limit.trim().parse::<usize>().ok());
         let mut out = tokio::task::spawn_blocking(move || {
