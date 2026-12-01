@@ -2808,6 +2808,11 @@ fn connector_write_waits_for_the_persons_yes_and_reports_a_no() {
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(80);
         job.st().tl.chat_id = "chat-9".into();
+        for name in ["connector_read", "connector_write"] {
+            let invalid = json!({"connector":"linear","tool":"test","arguments":"[]"});
+            let failure = block(job.call_tool(&h, name, &invalid, 1)).unwrap().0.unwrap();
+            assert_eq!(failure.to_string(), r#"{"ok":false,"reason":"arguments_not_an_object"}"#);
+        }
         let arguments = job.tool_arguments("connector_write", &json!({"connector": "linear", "tool": "create_issue", "arguments": "{\"title\": \"Bug\"}"})).unwrap();
         let result = block(job.call_tool(&h, "connector_write", &arguments, 1)).unwrap().0.unwrap();
         let calls = service.calls.lock().unwrap().clone();
@@ -2815,14 +2820,15 @@ fn connector_write_waits_for_the_persons_yes_and_reports_a_no() {
             assert_eq!((result["ok"].clone(), calls.len()), (json!(true), 2), "{result}");
             assert_eq!(calls[1], "create_issue {\"title\":\"Bug\"} chat-9", "the same call after the yes, for the job's chat");
         } else {
-            assert_eq!((result["reason"].clone(), calls.len()), (json!("write_denied"), 1), "{result}");
+            assert_eq!(calls.len(), 1);
+            assert_eq!(result.to_string(), r#"{"ok":false,"reason":"write_denied","detail":"The person did not allow this change (or did not answer in time). Do not ask again for the same change; say in the summary what was not done."}"#);
         }
         assert!(job.st().tl.connector_calls.iter().all(|c| c["write"] == json!(true)));
         // The cap counts every write asked for, whatever the trimmed call history still holds.
         job.st().tl.connector_writes = crate::connector_tool::WRITES_PER_JOB;
         job.st().tl.connector_calls.clear();
         let capped = block(job.call_tool(&h, "connector_write", &arguments, 2)).unwrap().0.unwrap();
-        assert_eq!(capped["reason"], json!("too_many_writes"), "{capped}");
+        assert_eq!(capped.to_string(), r#"{"ok":false,"reason":"too_many_writes","detail":"This job already asked for the most writes a job may: finish, and name what is left in the summary."}"#);
     }
     let mut tools = json!([]);
     crate::connector_tool::extend(&mut tools, Some(&WriteService { calls: Mutex::new(vec![]), allow: true }));
