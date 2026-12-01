@@ -15,6 +15,31 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[test]
+fn nested_job_state_access_reports_both_sites_and_recovers() {
+    use std::{panic::AssertUnwindSafe, sync::mpsc, time::Duration};
+
+    // A broken guard must fail the test, even when it would wait on the mutex forever.
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let job = tool_job(contract("python"));
+        let other = tool_job(contract("rust"));
+        let first = line!() + 2;
+        let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            job.with_state(|_| other.with_state(|_| {
+                job.with_state(|_| ());
+            }));
+        })).unwrap_err();
+        let message = panic.downcast_ref::<String>().unwrap();
+        for line in [first, first + 1] {
+            assert!(message.contains(&format!("{}:{line}:", file!())), "{message}");
+        }
+        job.with_state(|_| ());
+        send.send(()).unwrap();
+    });
+    receive.recv_timeout(Duration::from_secs(5)).expect("nested job state access hung or failed");
+}
+
 const PASSING: &str = "running 1 test\ntest t ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored";
 
 #[derive(Default)]

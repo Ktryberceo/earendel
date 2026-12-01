@@ -227,12 +227,26 @@ pub struct State {
     pub board: std::sync::Arc<crate::agent_board::Board>,
 }
 
+// One thread may enter several different jobs. Detect re-entry before trying to lock,
+// including A → B → A. Pop the location on unwind as well as on success.
+thread_local! {
+    static HELD_STATES: std::cell::RefCell<Vec<(usize, &'static std::panic::Location<'static>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct StateAccess;
+impl Drop for StateAccess {
+    fn drop(&mut self) {
+        HELD_STATES.with_borrow_mut(|held| { held.pop(); });
+    }
+}
+
 pub struct Job {
     pub kind: Kind,
     /// Class attributes, refreshed by each bridge call (an instance may set one).
     pub attrs: Mutex<ClassAttrs>,
     pub cfg: Mutex<JobsConfig>,
-    pub state: Mutex<State>,
+    state: Mutex<State>,
 }
 
 /// `min(a, b)` as Python returns it (the first minimal argument keeps its type).
@@ -265,6 +279,23 @@ pub fn py_max(a: Value, b: Value) -> Value {
 impl Job {
     pub fn st(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Run one synchronous operation on this job's state. References to its fields stay
+    /// inside the closure; compute values needed by another job operation before entering it.
+    #[track_caller]
+    pub fn with_state<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
+        let key = std::ptr::from_ref(self).addr();
+        let caller = std::panic::Location::caller();
+        HELD_STATES.with_borrow_mut(|held| {
+            if let Some((_, first)) = held.iter().find(|(job, _)| *job == key) {
+                panic!("nested job state access at {caller}; already held at {first}");
+            }
+            held.push((key, caller));
+        });
+        let _access = StateAccess;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut state)
     }
 
     /// The class attributes (`self.shell`, `self.INPUT_DIR`, ...).
