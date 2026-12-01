@@ -1026,7 +1026,7 @@ pub(crate) fn hand_over_payload(root: &std::path::Path, file: Option<&str>) -> O
     let page = |relative: &str| matches!(relative.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref(), Some("html" | "htm"));
     if let Some(relative) = file {
         let name = relative.rsplit('/').next().unwrap_or(relative).to_string();
-        let data = read(relative)?;
+        let data = super::artifacts::project_attachment(root, relative, MAX_BYTES)?;
         return Some((name.clone(), crate::developer_runtime::answer::document_type(&name), data, 1, page(relative).then(|| relative.to_string())));
     }
     let sources = crate::chat_commands::delivered_sources(root);

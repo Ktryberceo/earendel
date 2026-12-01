@@ -2584,9 +2584,7 @@ impl<'e> Rt<'e> {
         let mut made = Vec::new();
         let mut facts = Vec::new();
         for relative in paths {
-            let path = root.join(relative);
-            let small = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= MEDIA_BYTES);
-            let Some(data) = small.then(|| std::fs::read(&path).ok()).flatten() else { continue };
+            let Some(data) = crate::task_loop::artifacts::project_attachment(root, relative, MEDIA_BYTES) else { continue };
             let name = relative.rsplit('/').next().unwrap_or(relative).to_string();
             let remaining = self.publication_remaining(turn)?;
             if let Ok(card) = self.with_timeout(remaining, || self.upload_bytes(lp, turn, &name, answer::document_type(&name), &data)) {

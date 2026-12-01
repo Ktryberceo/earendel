@@ -407,9 +407,19 @@ fn locate(account: &Path, row: &Value) -> Option<(OwnedFd, String)> {
 
 /// Read through the no-follow descriptor first. The HTML preview, saved copy and live server
 /// then deliver the same standalone bytes without changing a past job's recorded source.
-fn delivery_bytes(file: std::fs::File, name: &str, limit: u64) -> Result<Vec<u8>, &'static str> {
+fn delivery_bytes(file: std::fs::File, relative: &str, limit: u64) -> Result<Vec<u8>, &'static str> {
     let source = read_limited(file, limit).ok_or("too_large")?;
-    earendel_sandbox::offline_html::package(name, source, limit as usize).map_err(|_| "too_large")
+    earendel_sandbox::offline_html::package(relative, source, limit as usize).map_err(|_| "too_large")
+}
+
+/// Bytes for a standalone chat attachment; the workspace stays editable in its authored form.
+pub(crate) fn project_attachment(root: &Path, relative: &str, limit: u64) -> Option<Vec<u8>> {
+    if Path::new(relative).is_absolute() { return None; }
+    let root = rustix::fs::open(root, DIR_FLAGS, Mode::empty()).ok()?;
+    let (parent, name) = relative.rsplit_once('/').unwrap_or(("", relative));
+    let (file, info) = open_file(&subdir(&root, parent)?, name)?;
+    if info.st_size <= 0 || info.st_size as u64 > limit { return None; }
+    delivery_bytes(file, relative, limit).ok()
 }
 
 /// The bytes the preview shows, with their content type.
@@ -420,7 +430,7 @@ pub fn content(account: &Path, id: &str) -> Result<(Vec<u8>, &'static str), &'st
     }
     let (folder, name) = locate(account, &row).ok_or("not_found")?;
     let (file, _) = open_file(&folder, &name).ok_or("not_found")?;
-    let bytes = delivery_bytes(file, &name, CONTENT_BYTES)?;
+    let bytes = delivery_bytes(file, row["relative"].as_str().ok_or("not_found")?, CONTENT_BYTES)?;
     Ok((bytes, content_type(&name)))
 }
 
@@ -438,11 +448,10 @@ pub fn live_files(account: &Path, id: &str) -> Result<(String, std::collections:
     for row in rows.iter().filter(|row| row["project"] == page["project"] && !row["relative"].as_str().unwrap_or("").ends_with(".app")) {
         let Some((folder, name)) = locate(account, row) else { continue };
         let Some((file, _)) = open_file(&folder, &name) else { continue };
-        let bytes = delivery_bytes(file, &name, CONTENT_BYTES.min(LIVE_BYTES - total))?;
+        let Some(relative) = row["relative"].as_str() else { continue };
+        let bytes = delivery_bytes(file, relative, CONTENT_BYTES.min(LIVE_BYTES - total))?;
         total += bytes.len() as u64;
-        if let Some(relative) = row["relative"].as_str() {
-            files.insert(relative.to_string(), bytes);
-        }
+        files.insert(relative.to_string(), bytes);
     }
     let relative = page["relative"].as_str().ok_or("not_found")?.to_string();
     if !files.contains_key(&relative) {
@@ -548,7 +557,7 @@ pub fn copy_to_desktop(account: &Path, id: &str, desktop: &Path) -> Result<PathB
         }
     } else {
         let (file, info) = open_file(&folder, &name).ok_or("not_found")?;
-        let bytes = delivery_bytes(file, &name, COPY_BYTES)?;
+        let bytes = delivery_bytes(file, row["relative"].as_str().ok_or("not_found")?, COPY_BYTES)?;
         create(&target, &free, &bytes, file_mode(&info))?;
     }
     Ok(desktop.join(free))

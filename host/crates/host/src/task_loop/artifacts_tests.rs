@@ -393,3 +393,24 @@ fn an_existing_html_artifact_is_self_contained_in_preview_download_and_desktop_c
     assert_eq!(std::fs::read(page).unwrap(), raw);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_nested_html_artifact_resolves_the_pinned_library_relative_to_its_project_path() {
+    let dir = scratch("nested-three-artifact").canonicalize().unwrap();
+    let account = account(&dir);
+    let relative = "pages/scene.html";
+    receipt(&account, "run", json!({"chat_id": "c1", "state": "verified_build", "workspace_slug": "progetto-aaa",
+                                    "delivered": {"files":[relative]}}));
+    let path = account.join("progetto-aaa").join(relative);
+    let raw = b"<script src='../vendor/three-r128/three.min.js'></script>";
+    write(&path, raw);
+    let id = artifact_id("progetto-aaa", relative);
+    let (bytes, _) = content(&account, &id).unwrap();
+    assert!(std::str::from_utf8(&bytes).unwrap().contains("data:text/javascript;base64,"));
+    assert_eq!(live_files(&account, &id).unwrap().1[relative], bytes);
+    let desktop = dir.join("Desktop");
+    std::fs::create_dir(&desktop).unwrap();
+    assert_eq!(std::fs::read(copy_to_desktop(&account, &id, &desktop).unwrap()).unwrap(), bytes);
+    assert_eq!(std::fs::read(path).unwrap(), raw);
+    std::fs::remove_dir_all(dir).unwrap();
+}

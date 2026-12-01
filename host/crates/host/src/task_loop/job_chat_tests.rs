@@ -449,7 +449,7 @@ fn check_file_hand_over(unavailable: bool, archived: bool) {
     let dir = scratch(if unavailable { "hand-over-unavailable" } else { "hand-over-file" });
     let root = dir.join("progetto-c5ff3da406df");
     std::fs::create_dir_all(root.join(".earendel/journal")).unwrap();
-    std::fs::write(root.join("index.html"), b"<!doctype html><title>Space</title><canvas></canvas>").unwrap();
+    std::fs::write(root.join("index.html"), b"<!doctype html><title>Space</title><script src='vendor/three-r128/three.min.js'></script><canvas></canvas>").unwrap();
     std::fs::write(root.join(".earendel/ARC.md"), b"notes").unwrap();
     let before = folder_state(&root);
     let asked = Arc::new(Mutex::new(0));
@@ -508,7 +508,8 @@ fn check_file_hand_over(unavailable: bool, archived: bool) {
         assert!(saved.contains("archived-1") && saved.contains("report.pdf"), "{saved}");
         assert!(!calls.lock().unwrap().iter().any(|c| c.method == "POST" && c.path.starts_with("/api/v1/files/")), "reuse the existing file ID");
     } else {
-        assert_eq!(*stored.lock().unwrap(), std::fs::read(root.join("index.html")).unwrap());
+        let bytes = stored.lock().unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains("data:text/javascript;base64,"), "download needs a sibling script");
         assert!(saved.contains("\"name\": \"index.html\"") && saved.contains("file-1"), "the file is attached: {saved}");
         assert!(saved.contains("Ecco `index.html`") && saved.contains("nel browser"), "one Italian sentence: {saved}");
     }

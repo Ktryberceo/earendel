@@ -358,3 +358,25 @@ fn media_delivery_attaches_both_named_outputs_before_any_intermediate_clips() {
     assert!(!hands_over("video/mp4", "Build an app that converts MP4 to WAV"));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn the_downloadable_html_chip_carries_its_offline_dependency() {
+    let root = project("offline-page");
+    std::fs::create_dir(root.join("pages")).unwrap();
+    let relative = "pages/scene.html";
+    let source = b"<!doctype html><script src='../vendor/three-r128/three.min.js'></script><script>document.title=new THREE.Scene().type;</script>";
+    std::fs::write(root.join(relative), source).unwrap();
+    let env = FakeChat { stored: RefCell::new(Vec::new()), refuse: None };
+    let rt = Rt::new(&env);
+    let turn = json!({"auth": {}, "deadline": monotonic() + 60.0});
+    let (cards, facts) = rt.hand_over_named(&Value::Null, &turn, &root, &[relative.to_string()]).unwrap();
+    let saved = env.stored.borrow();
+    let [(id, name, _, bytes)] = saved.as_slice() else { panic!("expected one attachment") };
+    assert!(std::str::from_utf8(bytes).unwrap().contains("data:text/javascript;base64,"), "download still needs the project's library");
+    assert_eq!(cards[0]["id"], json!(id));
+    assert_eq!(name, "scene.html");
+    assert_eq!(cards[0]["size"], json!(bytes.len()));
+    assert_eq!(facts, vec![answer::document_fact(name, bytes)]);
+    assert_eq!(std::fs::read(root.join(relative)).unwrap(), source);
+    std::fs::remove_dir_all(root).unwrap();
+}
