@@ -390,7 +390,7 @@ class Tools:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
         :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py; per cambiare un file già creato in questa chat usa lo stesso nome: lo sostituisce
-        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx, pptx ed epub scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga --- per una linea, una riga [pagebreak] per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per le note di una diapositiva aggiungi «Note:» dopo il testo. In epub ogni titolo ## è un capitolo. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
+        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx, pptx ed epub scrivi il testo in Markdown (# titoli, **grassetto**, *corsivo*, - elenchi e 1. elenchi numerati, tabelle | a | b |, [testo](link), ``` per il codice, una riga --- per una linea, una riga [pagebreak] per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per le note di una diapositiva aggiungi «Note:» dopo il testo. In epub ogni titolo ## è un capitolo. In pptx ogni titolo ## è una diapositiva, ### un sottotitolo su di essa. Per xlsx e csv righe CSV o una tabella Markdown; in xlsx numeri, importi, percentuali e date restano numeri, una cella che inizia con = è una formula (per esempio =SUM(B2:B6) per un totale) e ogni tabella sotto un proprio titolo # diventa un foglio con quel nome.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         supplied = metadata.get('earendel_file_contract')
@@ -1966,6 +1966,10 @@ def pptx_bytes(text: str, picture=None) -> bytes:
     sections, current = [], None
     in_notes = False
     blocks = [(kind, value) for kind, value in md_blocks(text) if kind in ('break', 'rule') or value]
+    # Slides are the highest heading level the deck repeats (a lone # above them is its title slide); a
+    # deeper heading is a bold line on its slide (acceptance 2026-11-30: each # and ## became a slide).
+    levels = [int(kind[1]) for kind, _ in blocks if kind in ('h1', 'h2', 'h3')]
+    slide_level = min([level for level in levels if levels.count(level) > 1] or levels or [1])
     for block_index, (kind, value) in enumerate(blocks):
         if kind == 'rule':  # a rule on a slide is nothing, never a new slide
             continue
@@ -1976,9 +1980,9 @@ def pptx_bytes(text: str, picture=None) -> bytes:
         if (kind == 'h2' and block_index == 1 and blocks[0][0] == 'h1' and
                 (len(blocks) == 2 or blocks[2][0] in ('break', 'rule'))):
             # A subtitle before the first slide break or rule belongs on the cover.
-            current[1].append((value, False))
+            current[1].append((value, False, False))
             continue
-        if kind in ('h1', 'h2'):
+        if kind in ('h1', 'h2', 'h3') and int(kind[1]) <= slide_level:
             current = [value, [], []]
             sections.append(current)
             in_notes = False
@@ -1988,6 +1992,10 @@ def pptx_bytes(text: str, picture=None) -> bytes:
         if current is None:
             current = ['', [], []]
             sections.append(current)
+        if kind in ('h2', 'h3'):
+            current[1].append((value, False, True))
+            in_notes = False
+            continue
         line = '   '.join(value) if kind == 'row' else value.removeprefix('• ')
         note = re.match(r'^(?:speaker notes?|notes?|note del relatore|note oratore)\s*:\s*(.*)$', line, re.I)
         if note:
@@ -1996,7 +2004,7 @@ def pptx_bytes(text: str, picture=None) -> bytes:
         if in_notes:
             current[2].append(line)
         else:
-            current[1].append((line, kind == 'item'))
+            current[1].append((line, kind == 'item', False))
 
     fonts, wrapped = {}, {}
     def measured(text, size, width, bold=False):
@@ -2075,8 +2083,8 @@ def pptx_bytes(text: str, picture=None) -> bytes:
         # A slide's content fits its slide: a smaller readable size, then two columns; only what
         # cannot fit at the minimum size continues on a slide titled «Title (2)».
         def used(entries, size, width):
-            return sum(len(measured(line, size, width - (30 if bullet else 4))) * (size + 7) + 9
-                       for line, bullet in entries)
+            return sum(len(measured(line, size, width - (30 if bullet else 4), bold)) * (size + 7) + 9
+                       for line, bullet, bold in entries)
         column = (text_width - 24) / 2
         fit = None
         for columns, candidate in [(1, 22), (1, 20), (1, 18), *((2, size) for size in (22, 20, 18, 16, SLIDE_BODY_MIN)),
@@ -2101,16 +2109,17 @@ def pptx_bytes(text: str, picture=None) -> bytes:
                 place(second, shape.left.pt + column + 24, shape.top.pt, column, shape.height.pt)
                 shape.width = Pt(column)
                 for frame, part in ((body, items[:split]), (second.text_frame, items[split:])):
-                    for n, (line, bullet) in enumerate(part):
+                    for n, (line, bullet, bold) in enumerate(part):
                         p = frame.paragraphs[0] if n == 0 else frame.add_paragraph()
-                        paragraph(p, measured(line, body_size, column - (30 if bullet else 4)), body_size, bullet=bullet)
+                        paragraph(p, measured(line, body_size, column - (30 if bullet else 4), bold), body_size,
+                                  bullet=bullet, heading=bold)
                 continue
         body_size = fit[0] if fit else SLIDE_BODY_MIN
         line_height = body_size + 7
         fresh = True
         more = 1
-        for line, bullet in items:
-            lines = measured(line, body_size, text_width - (30 if bullet else 4))
+        for line, bullet, bold in items:
+            lines = measured(line, body_size, text_width - (30 if bullet else 4), bold)
             while lines:
                 capacity = int((remaining - 9) // line_height)
                 if capacity <= 0:
@@ -2121,7 +2130,7 @@ def pptx_bytes(text: str, picture=None) -> bytes:
                     continue
                 chunk, lines = lines[:capacity], lines[capacity:]
                 p = body.paragraphs[0] if fresh else body.add_paragraph()
-                paragraph(p, chunk, body_size, bullet=bullet)
+                paragraph(p, chunk, body_size, bullet=bullet, heading=bold)
                 remaining -= len(chunk) * line_height + 9
                 fresh = False
                 bullet = False
@@ -2254,7 +2263,7 @@ TOOL_DOCS_EN = {
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
 :param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py; to change a file already made in this chat use the same name: it replaces it
-:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx, pptx and epub write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a --- line for a rule, a [pagebreak] line for a new page or slide): the tool makes the real file. For speaker notes, add “Notes:” after the slide text. In epub each ## heading is a chapter. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
+:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx, pptx and epub write the text in Markdown (# headings, **bold**, *italic*, - lists and 1. numbered lists, | a | b | tables, [text](link), ``` for code, a --- line for a rule, a [pagebreak] line for a new page or slide): the tool makes the real file. For speaker notes, add “Notes:” after the slide text. In epub each ## heading is a chapter. In pptx each ## heading is a slide; ### is a sub-heading on it. For xlsx and csv, CSV rows or a Markdown table; in xlsx numbers, amounts, percentages and dates stay numbers, a cell starting with = is a formula (for example =SUM(B2:B6) for a total) and each table under its own # heading becomes a sheet with that name.
 """,
 }
 if earendel_english():
