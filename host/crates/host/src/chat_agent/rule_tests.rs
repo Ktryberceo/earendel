@@ -1625,6 +1625,10 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
     }
     for (text, original) in [
         ("Send the ZIP again.", true),
+        ("Send the most recent completed project download again. I stopped the new change.", true),
+        ("Ho annullato la modifica. Rimandami l’ultimo allegato.", true),
+        ("Please send my previous export. I cancelled the edit.", true),
+        ("Download the previous project attachment again.", true),
         ("Please attach the last finished version again so I can download it here.", true),
         ("Rimandami l’ultima versione completata.", true),
         ("Just give me the existing project as a ZIP file.", false),
@@ -1639,6 +1643,16 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
         assert_eq!(route["rescued"], "hand_over", "{text}");
         assert_eq!(asked, 0);
         assert_eq!(route["hand_over"]["original"], original, "{text}");
+    }
+    for text in ["Send the thing we discussed again, if the demo is ready.", "Rimandami quello di cui parlavamo ieri.",
+        "I stopped the edit. Send my previous export if the demo is ready.",
+        "I stopped the edit after changing the theme. Send my previous export.",
+        "I stopped working on demo.html. Send the latest export again."] {
+        let mut body = after_delivery(text, &["demo.html"], true);
+        body[DELIVERED_KEY]["cards"] = json!([{"id":"previous-zip","name":"progetto.zip"}]);
+        let (route, asked) = routed(&mut body, true, &mut Routes::new());
+        assert_eq!(route.unwrap()["hand_over"]["issue"], "receipt_or_change", "{text}");
+        assert_eq!(asked, 0);
     }
     for text in ["Fix the existing demo.html and send it.", "Regenerate demo.html, then let me download it.", "Give me only the new demo.html.", "Continue the project.",
         "Add keyboard controls and give me the existing project as a ZIP file.",

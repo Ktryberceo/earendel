@@ -2,6 +2,7 @@
 //! (`tr("…")`, `trf!("…", …)`, or a `const` handed to `tr`). Grouped by the file that writes it.
 //! Values keep the same `{}` / `{N}` / `{name}` placeholders as their key.
 pub static EN: &[(&str, &str)] = &[
+    ("Vuoi scaricare di nuovo l’ultimo allegato oppure vuoi prima cambiare il progetto?", "Would you like to download the last attachment again or change the project first?"),
     ("Vuoi una copia del file attuale o vuoi modificarlo prima? Per riceverlo subito, scrivi «Allegami» seguito dal percorso.", "Would you like the current file, or should it be edited first? To get it now, type “Attach” followed by its path."),
     ("Quale file del progetto vuoi scaricare? Indicami il nome o il percorso relativo.", "Which project file would you like to download? Give me its name or relative path."),
     ("Più file in questo progetto hanno quel nome. Indicami il percorso relativo del file che vuoi scaricare.", "Several files in this project have that name. Give me the relative path of the file you want to download."),

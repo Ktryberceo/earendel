@@ -6,11 +6,16 @@ use std::path::Path;
 pub(crate) enum RequestedCopy {
     Source(String),
     LastDelivery,
+    ClarifyDelivery,
     Clarify(String),
 }
 
 pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
     if text.contains('§') { return None; }
+    // A filename in the description of yesterday's work cannot select today's
+    // attachment. Isolate that history before resolving *either* kind of target.
+    let (active, history_complete) = active_request(text);
+    let text = active.as_ref();
     let tokens = pycompat::pyre!(r#"`[^`\r\n]+`|"[^"\r\n]+"|«[^»\r\n]+»|\S+"#);
     let mut name = None;
     let mut wording = String::new();
@@ -36,23 +41,103 @@ pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
     } else {
         // A previous delivery refers to a saved message attachment. Rebuilding an archive
         // here could include a subsequent interrupted edit.
-        let previous = pycompat::pyre!(concat!(
-            r"\b(?:(?:last|previous|latest)\s+(?:(?:finished|completed|delivered)\s+)?",
-            r"(?:version|delivery|archive|file|attachment)|(?:ultima|precedente)\s+(?:versione|consegna)(?:\s+(?:completata|conclusa))?)\b",
-        ));
-        let matched = previous.search(&wording)?;
-        let range = matched.start()..matched.end();
-        wording.replace_range(range, "§");
-        RequestedCopy::LastDelivery
+        if let Some(range) = receipt_reference(&wording) {
+            wording.replace_range(range, "§");
+            RequestedCopy::LastDelivery
+        } else {
+            // A repeated transfer may refer to a thing described only in the chat.
+            // Keep recognized one-file/whole-project deliveries on their existing
+            // path. Ask before interpreting an unknown repeat as permission to edit.
+            if !repeats_transfer(&wording) || super::asks_for_the_delivered_file(text, &[]).is_some() {
+                return None;
+            }
+            return matches!(transfer_intent(&wording), Some(TransferIntent::Clarify | TransferIntent::Copy))
+                .then_some(RequestedCopy::ClarifyDelivery);
+        }
     };
     match transfer_intent(&wording)? {
-        TransferIntent::Copy => Some(target),
-        TransferIntent::Clarify => match target {
+        TransferIntent::Copy if history_complete => Some(target),
+        TransferIntent::Copy | TransferIntent::Clarify => match target {
             RequestedCopy::Source(name) => Some(RequestedCopy::Clarify(name)),
+            RequestedCopy::LastDelivery => Some(RequestedCopy::ClarifyDelivery),
             _ => None,
         },
         _ => None,
     }
+}
+
+/// Keep the original spelling of paths. A dot within a filename is not a
+/// sentence boundary. Usually no history is present and the input is borrowed.
+fn active_request(text: &str) -> (std::borrow::Cow<'_, str>, bool) {
+    let mut previous = 0;
+    let mut removed = Vec::new();
+    let mut complete = true;
+    for end in text.char_indices().filter_map(|(i, c)| {
+        let next = i + c.len_utf8();
+        let boundary = matches!(c, '!' | '?' | ';' | '\n') || (c == '.' && text[next..].chars().next().is_none_or(char::is_whitespace));
+        boundary.then_some(next)
+    }).chain(std::iter::once(text.len())) {
+        let clause = text[previous..end].trim().trim_end_matches(['.', '!', '?', ';']).trim();
+        let first = clause.split_whitespace().next().unwrap_or("");
+        if ["i", "we", "io", "ho", "abbiamo"].iter().any(|subject| first.eq_ignore_ascii_case(subject)) {
+            if let Some(known) = historical_stop(&clause.to_lowercase()) {
+                removed.push(previous..end);
+                complete &= known;
+            }
+        }
+        previous = end;
+    }
+    if removed.is_empty() { return (std::borrow::Cow::Borrowed(text), true); }
+    let mut active = String::new();
+    let mut from = 0;
+    for range in removed {
+        active.push_str(&text[from..range.start]);
+        active.push(' ');
+        from = range.end;
+    }
+    active.push_str(&text[from..]);
+    (std::borrow::Cow::Owned(active), complete)
+}
+
+/// A stored attachment is identified by its kind and its position in the chat's
+/// history. The qualifiers can occur before or after the noun in either language.
+fn receipt_reference(words: &str) -> Option<std::ops::Range<usize>> {
+    let word = pycompat::pyre!(r"\b[^\W\d_]+\b");
+    let repeats = repeats_transfer(words);
+    let mut group: Option<std::ops::Range<usize>> = None;
+    let (mut object, mut previous, mut receipt_kind) = (false, false, false);
+    for token in word.finditer(words) {
+        let w = token.as_str();
+        // "Download" can name either the requested action or a stored artifact.
+        // Consume its grammatical role as the action before considering a noun.
+        if w == "download" {
+            let prefix = words[..token.end()].rsplit(['.', '!', '?', ';', '\n']).next().unwrap_or("").trim_start();
+            if transfer_head_end(prefix) == Some(prefix.len()) { continue; }
+        }
+        let attachment = matches!(w, "delivery" | "attachment" | "download" | "export" | "allegato" | "consegna" | "esportazione");
+        let kind = attachment || matches!(w, "version" | "archive" | "file" | "versione" | "archivio");
+        let past = matches!(w, "last" | "previous" | "latest" | "recent" | "finished" | "completed" | "delivered"
+            | "precedente" | "ultima" | "ultimo" | "completato" | "completata" | "concluso" | "conclusa" | "consegnato" | "consegnata");
+        let part = kind || past || matches!(w, "most" | "project" | "progetto");
+        let adjacent = group.as_ref().is_none_or(|r| words[r.end..token.start()].chars().all(char::is_whitespace));
+        if !part || !adjacent {
+            if object && (previous || (repeats && receipt_kind)) { return group; }
+            group = None;
+            (object, previous, receipt_kind) = (false, false, false);
+        }
+        if part {
+            let r = group.get_or_insert(token.start()..token.end());
+            r.end = token.end();
+            object |= kind;
+            receipt_kind |= attachment;
+            previous |= past;
+        }
+    }
+    group.filter(|_| object && (previous || (repeats && receipt_kind)))
+}
+
+fn repeats_transfer(words: &str) -> bool {
+    pycompat::pyre!(r"\b(?:again|once more|resend|di nuovo|ancora|rimandami|reinvia(?:mi)?)\b").search(words).is_some()
 }
 
 impl RequestedCopy {
@@ -66,21 +151,24 @@ impl RequestedCopy {
 
 enum TransferIntent { Copy, Clarify, Other }
 
+fn transfer_head_end(clause: &str) -> Option<usize> {
+    pycompat::pyre!(concat!(
+        r"^(?:(?:please|per\s+favore),?\s+|(?:can|could|would)\s+you\s+|puoi\s+)?",
+        r"(?:attach|send|resend|share|give|pass|download|allega(?:mi)?|invia(?:mi)?|(?:ri)?manda(?:mi)?|dammi|passami)\b"
+    )).search(clause).map(|m| m.end())
+}
+
 /// A source reference names an object. It cannot grant permission to modify it.
 /// Parse the transfer independently of a first-person description of the source.
 /// Unknown qualifiers on an otherwise explicit transfer need a decision before dispatch.
 fn transfer_intent(wording: &str) -> Option<TransferIntent> {
-    let transfer = pycompat::pyre!(concat!(
-        r"^(?:(?:please|per\s+favore),?\s+|(?:can|could|would)\s+you\s+|puoi\s+)?",
-        r"(?:attach|send|resend|share|give|pass|download|allega(?:mi)?|invia(?:mi)?|(?:ri)?manda(?:mi)?|dammi|passami)\b"
-    ));
     let mut found = false;
     let mut understood = true;
     for clause in wording.split(['.', '!', '?', ';', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
         let clause = clause.trim_matches(',').trim();
-        if let Some(head) = transfer.search(clause) {
+        if let Some(end) = transfer_head_end(clause) {
             found = true;
-            let rest = &clause[head.end()..];
+            let rest = &clause[end..];
             understood &= source_description(rest, false);
         } else {
             // A statement about what the speaker wants to inspect can introduce the target.
@@ -101,8 +189,12 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
     // Preserve explicit or compound actions (including "edit, then attach"). Unknown
     // descriptions, conditions or operations may not silently turn a transfer into a job.
     // A requested new output is handled by the project even if a file with that name exists.
-    let new_output = pycompat::pyre!(r"\b(?:new|nuov[oa])\s+(?:(?:source\s+)?file\s+)?§|\bfile\s+nuovo\b");
+    let new_output = pycompat::pyre!(concat!(r"\b(?:new|nuov[oa])\s+(?:(?:source\s+)?file\s+)?§",
+        r"|\b(?:new|another)\s+(?:version|file|archive|attachment|export|project)\b",
+        r"|\b(?:nuov[oa]\s+(?:versione|file|archivio|allegato|progetto)|file\s+nuovo)\b"));
     if new_output.search(wording).is_some() { return Some(TransferIntent::Other); }
+    let dependent_edit = pycompat::pyre!(r"\b(?:after|before)\s+(?:fixing|changing|updating|editing|adjusting|replacing|adding|removing)\b");
+    if dependent_edit.search(wording).is_some() { return Some(TransferIntent::Other); }
     let explicit_action = wording.split(['.', '!', '?', ';', ',', '\n']).any(|clause| {
         let words = super::plain_words(clause);
         if words.iter().any(|w| matches!(w.as_str(), "not" | "don" | "never" | "without" | "senza" | "non")) {
@@ -119,11 +211,24 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
     Some(if explicit_action { TransferIntent::Other } else { TransferIntent::Clarify })
 }
 
+/// Completed first-person actions describe the past. Bound the object so an
+/// unparsed instruction in the same clause leads to clarification before any edit.
+fn historical_stop(clause: &str) -> Option<bool> {
+    let past = pycompat::pyre!(concat!(
+        r"^(?:(?:i|we)\s+(?:(?:have|had|already|just)\s+)*(?:stopped|cancelled|canceled|aborted|interrupted)",
+        r"|(?:io\s+)?(?:ho|abbiamo)\s+(?:(?:già|appena)\s+)?(?:fermato|interrotto|annullato))\b"
+    )).search(clause)?;
+    let object = pycompat::pyre!(concat!(r"(?:(?:the|my|our|that|this|new|latest|last|current|previous|il|la|quel|quella|nuov[oa]|ultim[oa])\s+)*",
+        r"(?:change|changes|edit|edits|job|task|run|work|it|update|modifica|modifiche|lavoro|esecuzione|operazione|aggiornamento)"));
+    let rest = clause[past.end()..].trim();
+    Some(rest.is_empty() || object.fullmatch(rest).is_some())
+}
+
 /// These are independent grammatical roles around a single object, accepted in any
 /// order. The remaining text must be consumed completely by read-only modifiers.
 fn source_description(text: &str, introduction: bool) -> bool {
     let object = pycompat::pyre!(concat!(
-        r"(?:(?:me|only|just|solo|soltanto)\s+)*(?:(?:that|this|the|quel|questo|il|la)\s+|l')?",
+        r"(?:(?:me|only|just|solo|soltanto)\s+)*(?:(?:that|this|the|my|our|quel|questo|il|la)\s+|l')?",
         r"(?:(?:current|existing|singolo)\s+)?(?:(?:source\s+file|file\s+sorgente|file|source)\s+)?",
         r"(?:§|it|source\s+file|file\s+sorgente|file)"
     ));
