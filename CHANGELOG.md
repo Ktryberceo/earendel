@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The chat composer shows the destination before sending. With a cloud model selected, sending a new project authorizes that job. For an existing folder the composer shows the provider and path and asks for confirmation unless the owner already granted project consent.
+
 - Asking for the existing file after a successful delivery reuses the attachment from that chat. When several files match, Arc asks which one to send.
 
 - The Projects window lists empty projects so their owner can grant or withdraw cloud consent before the first file is written. Saved project replies carry the model selected for the job.

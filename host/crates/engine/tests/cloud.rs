@@ -1100,6 +1100,25 @@ fn the_cloud_project_brief_reaches_responses_without_local_fallback() {
 }
 
 #[test]
+fn rejected_cloud_project_turn_exposes_the_reason_without_a_local_generation() {
+    let (fake, upstream) = openai_fake();
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    let model = "cloud/chatgpt/gpt-test";
+    assert!(listed(&w, model));
+    let hold = json!({"model": model, "turns": 2});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/job", Some(hold), &[("X-Earendel-Admin", ADMIN)]).0, 200);
+    *fake.responses.lock().unwrap() = Some(Reply::Status(429, json!({"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"limit"}}), vec![]));
+    let mut turn = chat(model);
+    turn[earendel_job::ollama::JOB_MARK] = json!(true);
+    let (code, response) = from_earendel(&w, "/api/chat", turn);
+    assert_ne!(code, 200, "a local fallback would hide the cloud job failure");
+    assert!(String::from_utf8_lossy(&response).contains("limite di utilizzo"));
+    assert_eq!(upstream.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), 1);
+    assert!(!w.router.lock().unwrap().iter().any(|s| s.path == "/v1/chat/completions"));
+}
+
+#[test]
 fn chatgpt_usage_limit_falls_back_locally_and_points_to_chatgpt_usage_settings() {
     let (fake, _) = openai_fake();
     let w = chatgpt_world(&fake);

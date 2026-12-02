@@ -4,6 +4,10 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — Cloud project consent before sending
+
+- Added a composer preflight and a one-turn grant checked at project admission. Reproduced the 333-byte game request and the provider 429 with isolated fixtures. Integrated app qualification remains with the release coordinator.
+
 ## 2026-12-02 — technology choice in new developer jobs
 
 - Traced the offline music tool from its route receipt through delivery of a Python CLI.

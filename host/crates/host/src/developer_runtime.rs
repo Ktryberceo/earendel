@@ -188,6 +188,7 @@ pub struct Global {
 /// Everything `developer_runtime` reaches outside itself. Host objects are `Value`s: plain JSON
 /// for data, tagged references (`{"\0py": "object", ...}`) for objects the host keeps.
 pub trait Env {
+    fn cloud_project_hold(&self, request: &Value) -> Result<Value, String> { crate::cloud_projects::engine_hold(request) }
     /// `target.method(*args, **kwargs)` (`target(...)` without a method) in `mode`; an awaited
     /// call is bounded by `timeout` seconds when given (expiry: [`RtErr::Expired`]).
     fn call(&self, target: &Value, method: Option<&str>, args: Vec<Value>, kwargs: Map<String, Value>, mode: Mode, timeout: Option<f64>) -> R<Value>;
@@ -2047,6 +2048,12 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
         "missing_static_file" => (
             format!("{} {}", earendel_i18n::pick("il file richiesto non è stato creato:", "the requested file was not created:"),
                     result["declared_output"].as_str().unwrap_or_default()), None),
+        "cloud_project_failed" => (
+            history.iter().rev().filter(|r| r["reason"] == reason)
+                .find_map(|r| r["metrics"]["upstream_error"].as_str()).filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| crate::language::pick("il modello cloud non ha completato la richiesta", "the cloud model could not complete the request")).to_string(),
+            None,
+        ),
         "local_model_timeout" => (tr("la generazione locale non è finita nel tempo disponibile").to_string(), None),
         "developer_deadline" => (tr("è finito il tempo totale del lavoro").to_string(), None),
         "turn_limit" => (tr("ha usato tutti i passi che un lavoro può fare").to_string(), None),
@@ -2450,6 +2457,16 @@ impl<'e> Rt<'e> {
     /// `active_context(loop, body, headers)`: resolve only ancestors of the native current user
     /// turn, not other chats. `None` keeps the body as it is (the very object).
     pub fn active_context(&self, lp: &Value, body: &Value, headers: &Value) -> R<Option<Value>> {
+        // A preflight-approved project receives the current brief. Its authorized workspace
+        // supplies continuation context during admission, after the folder has been checked.
+        if headers.get("x-earendel-project-grant").is_some() {
+            let mut out = body.clone();
+            let current = body["messages"].as_array().and_then(|rows| rows.iter().rev().find(|row| row["role"] == "user"));
+            out["messages"] = json!([current.unwrap_or(&body["user_message"])]);
+            out["earendel_cloud_turn_had_inputs"] = json!(crate::cloud_projects::turn::has_inputs(&out));
+            out["messages"] = json!([body["user_message"].clone()]);
+            return Ok(Some(out));
+        }
         if let Some(f) = self.global("active_context") {
             let value = self.call_global(&f, vec![lp.clone(), body.clone(), headers.clone()], Map::new(), Mode::Await)?;
             return Ok(Some(value));
@@ -2469,7 +2486,11 @@ impl<'e> Rt<'e> {
             return Ok(None);
         }
         let path = format!("/api/v1/chats/{}", py::quote(&chat_id)?);
-        let (status, raw) = self.exchange(lp, "GET", &path, headers, None, Some(3.0))?;
+        let mut lookup_headers = headers.clone();
+        if let Some(fields) = lookup_headers.as_object_mut() {
+            fields.remove("x-earendel-expected-cloud-model");
+        }
+        let (status, raw) = self.exchange(lp, "GET", &path, &lookup_headers, None, Some(3.0))?;
         if !py::eq(&status, &json!(200)) {
             return Err(RtErr::value("developer_parent_unavailable"));
         }
@@ -3046,6 +3067,10 @@ impl<'e> Rt<'e> {
         if let Some(f) = self.global("finish_owned") {
             let args = vec![lp.clone(), turn.clone(), record.clone(), identity.clone(), chat_id.clone(), message_id.clone(), done.clone()];
             return self.call_global(&f, args, Map::new(), Mode::Sync).map(|_| ());
+        }
+        if let Some(id) = self.get(turn, "developer_cloud_hold")?.as_str().filter(|s| !s.is_empty()) {
+            crate::cloud_projects::release_hold(id);
+            self.set(turn, "developer_cloud_hold", Value::Null)?;
         }
         let cancelled = py::truthy(&self.sync(done, Some("cancelled"), vec![])?);
         if cancelled && !py::truthy(&self.get(turn, "developer_started")?) {

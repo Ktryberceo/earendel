@@ -1613,6 +1613,9 @@ impl DeveloperRuntime for NativeRuntime {
 
     fn correct(&self, turn: &TurnRef, text: &str) -> bool {
         let Some(job) = self.env.get().and_then(|env| env.job_of(turn)) else { return false };
+        if job.job.with_state(|st| st.model.as_str().is_some_and(|model| model.starts_with("cloud/"))) {
+            return false;
+        }
         job.job.add_correction(text);
         true
     }
