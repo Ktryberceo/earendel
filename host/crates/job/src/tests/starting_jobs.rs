@@ -732,3 +732,52 @@ fn live_status_reports_a_real_failed_command_and_a_requested_stop() {
     assert!(facts["notes"].to_string().contains("Use the April totals"), "{facts}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn assert_stop_retains_finished_python(late_command_stop: bool) {
+    let dir = std::env::temp_dir().join(format!("earendel-ended-python-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("probe.py"), "raise ValueError('invalid row 7')\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let ws = crate::job_runner::RustWs::open(&dir, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut request = contract("python");
+    request["run_only"] = json!(true);
+    let job = tool_job(request);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let command = "/usr/bin/python3 probe.py";
+    let launched = guarded(&job, &h, "run_command", json!({"command":command,"background":"true"}), 1);
+    assert!(launched["id"].is_number(), "{launched}");
+    let handle = job.with_state(|st| st.tl.background.last().unwrap().handle.clone());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let process = loop {
+        if let Some(result) = handle.finished() {
+            break result;
+        }
+        assert!(std::time::Instant::now() < deadline, "Python failed to exit");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(process["exit_code"], 1);
+    assert_eq!(process["cancelled"], false);
+    assert!(process["stderr"].as_str().unwrap().contains("ValueError: invalid row 7"));
+    if late_command_stop {
+        let report = guarded(&job, &h, "command_status", json!({"id":launched["id"].to_string(),"stop":"true"}), 2);
+        assert_eq!(report["exit_code"], 1, "{report}");
+        assert_eq!(report["cancelled"], false, "{report}");
+    }
+    job.stop_background();
+    let stopped = block(job.facts_at_stop(&h)).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(stopped["facts"].as_array().unwrap().iter().any(|f| f["what"] == command && f["exit_code"] == 1), "{stopped}");
+}
+
+#[test]
+fn stop_keeps_finished_python_after_a_late_stop_request() {
+    assert_stop_retains_finished_python(true);
+}
+
+#[test]
+fn stop_keeps_finished_python_before_first_status_poll() {
+    assert_stop_retains_finished_python(false);
+}
