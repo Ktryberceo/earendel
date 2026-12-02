@@ -6,6 +6,15 @@ The complete check on the frozen production revision exited with status 0. The R
 
 In the extracted application, a request to read the current main.py as a standalone download produced a clarification in about one second. A request to read src/main.rs also received a clarification. Following the suggested “Attach main.py” instruction returned a single 4,575-byte file. The downloaded bytes matched the original. The workspace and job receipts stayed unchanged and the test observed no cloud call for that transfer.
 
+Two new chats received the same Harbor Light Python game request. The chats, reply IDs and project folders were distinct. Both games responded to two right-arrow presses with a successful docking message and restarted on R when played from the downloads. Times start at the stored user message, which has one-second resolution. This single paired trial measures these deliveries on the M2 Max.
+
+| Model | First successful write | Job finished | Saved on disk | First download |
+|---|---:|---:|---:|---|
+| GPT-6.2-Sol through ChatGPT | 82 s | 132 s | 168 s | Project ZIP |
+| Inkling 2 Mini Q8 locally | 291 s | 445 s | 473 s | Python source |
+
+The local and cloud jobs overlapped. Both delivered on the first request. The ZIP for the separate Lua task contained all six project files, despite the request for just triple.lua. Lua was selected correctly, only triple.lua changed, and running the downloaded script with -4, 0, 7 and 7 produced -12, 0, 21 and 21.
+
 ## Signed host on the frozen f8f3f2ab6 candidate
 
 The host returned the original 2,739-byte attachment after Stop in Italian and English on the local and cloud paths. The original attachment ID, workspace and job receipts matched. In the cloud Python project, “Could you put the existing main.py in this chat as a separate download?” still selected the project route. “Attach the existing main.py.” returned only its 4,575 original bytes.
