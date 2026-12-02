@@ -6,7 +6,18 @@ Guida rapida per la candidata Earendel 0.4.0. [Guida estesa in inglese](en.md) �
 
 Il 2 dicembre la prova è partita alle 15:19:42 dall’app estratta dallo ZIP, con Inkling 2 Mini. Il primo ZIP del progetto è arrivato dopo 40 min 56 s. Il gioco compilava e tutti gli otto test passavano, ma all’avvio si interrompeva con il panic Bevy `B0001`.
 
-Dopo un secondo messaggio nella stessa chat, lo ZIP corretto è arrivato in 10 min 52 s. Il collaudatore lo ha scaricato e ha giocato sul Mac. Ha raccolto due batterie, ha raggiunto la vittoria e ha verificato che il reset funzionasse. I collaudi Python e Lua con modello cloud sono in corso.
+Dopo un secondo messaggio nella stessa chat, lo ZIP corretto è arrivato in 10 min 52 s. Il collaudatore lo ha scaricato e ha giocato sul Mac. Ha raccolto due batterie, ha raggiunto la vittoria e ha verificato che il reset funzionasse.
+
+## Signal Memory sulla build firmata
+
+Nella chat con Inkling 2 Mini il primo sorgente Python utile è comparso dopo 509,09 secondi (8 min 29 s). Il primo ZIP è arrivato dopo 644,01 secondi (10 min 44 s). Il collaudatore ha scaricato quello ZIP, lo ha estratto e ha avviato il gioco con `python3 main.py`. Durante il lavoro Inkling ha installato `python-tk@3.15` tramite Homebrew sul Mac di prova. L’avvio su un Mac pulito resta da verificare.
+
+| Lampi osservati | Tasti premuti | Esito | Reset |
+| --- | --- | --- | --- |
+| 1, 1, 3 | 1, 1, 3 | WIN | R riuscito |
+| 3, 2, 1 | 1, 1, 1 | MISS | R riuscito |
+
+Il primo tentativo con un modello cloud selezionato ha usato il fallback. Il secondo invio è stato accodato. In quel momento mancava una misura cloud confrontabile. Questi risultati provvisori riguardano la build firmata. I correttivi successivi ancora da firmare richiedono un collaudo separato.
 
 ## Installazione
 

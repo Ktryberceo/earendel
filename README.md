@@ -17,7 +17,7 @@ projects. Local chat is designed for offline use after the model download. The 0
 
 ## Release status
 
-The notarized 0.4.0 ZIP is available for internal handoff. The Bevy game ran on the Mac after a second delivery. The Python and cloud Lua trials are in progress. [Candidate qualification](docs/releases/0.4.0.md)
+The notarized 0.4.0 ZIP is available for internal handoff. The Bevy game ran on the Mac after a second delivery. The first Signal Memory ZIP passed the win, miss and reset checks on the test Mac. The cloud comparison remains open. [Candidate qualification](docs/releases/0.4.0.md)
 
 The 0.3.1 alpha was tried on one 64 GB MacBook Pro M2 Max. A previous candidate returned an existing file through Download, delivered playable video and audio, and answered with each selected local model. A generated HTML guide opened and worked but missed explicit content requirements. Earlier builds were used for the broader 29-case acceptance run and the clean first-start measurements. [Trial results and known limits](docs/releases/0.3.1-alpha.md)
 
