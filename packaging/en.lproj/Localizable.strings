@@ -2209,6 +2209,7 @@
 "Catalogo" = "Library";
 "Su disco" = "On disk";
 "Libreria dei modelli" = "Model library";
+"Scaricato" = "Downloaded";
 "Gestito da Arc" = "Managed by Arc";
 "Modelli su disco" = "Models on disk";
 "Nessun modello scaricato." = "No downloaded models.";
