@@ -579,42 +579,70 @@ fn transposed_stack(intent: &str) -> Option<&'static str> {
     ["python", "node", "rust", "shell"].into_iter().find(|name| transposed(language, name))
 }
 
-fn requested_cli(intent: &str) -> Option<&'static str> {
+const CLI_ACTION: &str = r"(?:write|create|make|build|generate|i\s+(?:need|want)|scrivi(?:mi)?|crea(?:mi)?|prepara(?:mi)?|realizza(?:mi)?|fammi|mi\s+serve|vorrei)";
+const LANGUAGE_NAME: &str = r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?:\+\+|#)?";
+
+/// Ignore a leading workspace address only when it introduces an instruction. This changes
+/// neither the text given to the actor nor the name used to bind the project.
+fn implementation_clause(intent: &str) -> &str {
+    let location = pyre!(r"^\s*(?:in|inside|within|nel|nello|nella)\s+(?:(?:the|this|my|our|il|la|quest[oa])\s+)?(?:project|folder|directory|workspace|progetto|cartella)\b", I);
+    let Some(prefix) = location.match_(intent) else { return intent };
+    let rest = &intent[prefix.end()..];
+    let action = pyre!(&format!(r"\b(?:(?:please|per favore)\s+)?{CLI_ACTION}\b"), I);
+    let Some(command) = action.search(rest) else { return intent };
+    let address = rest[..command.start()].trim();
+    if address.split_whitespace().count() <= 1 || address.ends_with([',', ';', ':', '.']) {
+        &rest[command.start()..]
+    } else {
+        intent
+    }
+}
+
+/// Only an explicit implementation instruction can override a reopened project's source language.
+pub fn declared_cli_runtime(request: &str) -> Option<&'static str> {
+    let intent = selection_str(after_follow(request));
+    declared_cli(implementation_clause(&intent))
+}
+
+fn declared_cli(intent: &str) -> Option<&'static str> {
     if let Some(language) = transposed_stack(intent) { return Some(language); }
     // Bind the object the person asks to create. An input script, a filename in a quoted
     // example, or the language of a tool invoked by a Python program doesn't change its runtime.
-    let direct = pyre!(concat!(
-        r"^\s*(?:(?:please|per favore)\s+)?(?:write|create|make|build|generate|i\s+(?:need|want)|scrivi(?:mi)?|crea(?:mi)?|prepara(?:mi)?|realizza(?:mi)?|fammi|mi\s+serve|vorrei)\s+",
-        r"(?:(?:me|mi)\s+)?(?:(?:a|an|one|un|una|uno)\s+)?(?:(?:small|simple|tiny|piccol[oa]|semplice)\s+)?",
-        r"(?:(?:(?:command[- ]line|cli)\s+)?(?:script|program|tool|utility|cli|programma)\s+(?:(?P<binding>in|using|con)\s+)?(?P<suffix>[a-z0-9]+)\b|",
-        r"(?P<prefix>[a-z0-9]+)\s+(?:(?:command[- ]line|cli)\s+)?(?:script|program|tool|utility|cli)\b)"
-    ), I).search(intent);
+    let direct = pyre!(&format!(concat!(
+        r"(?:^|[.!?;]\s+)\s*(?:(?:please|per favore)\s+)?{action}\s+",
+        r"(?:(?:me|mi)\s+)?(?:(?:a|an|one|un|una|uno)\s+)?(?:(?:small|simple|tiny|single|standalone|piccol[oa]|semplice|singolo|unico)\s+)*",
+        r"(?:(?:(?:command[- ]line|cli)\s+)?(?:script|program|tool|utility|cli|programma)\s+(?:(?P<binding>in|using|con)\s+)?(?P<suffix>{lang})(?![\w+#-])|",
+        r"(?P<prefix>{lang})\s+(?:(?:command[- ]line|cli)\s+)?(?:script|program|tool|utility|cli)\b)"
+    ), action = CLI_ACTION, lang = LANGUAGE_NAME), I).search(intent);
     let lookup = |language: &str, explicit: bool| {
         let language = language.to_ascii_lowercase();
         if let Some(cli) = interpreted_cli(&language) {
             Some(cli.runtime)
-        } else if explicit && named_runtimes(&format!("{language} script")).is_empty() {
-            Some("generic")
         } else {
-            None
+            match named_runtimes(&format!("{language} script")).as_slice() {
+                &[runtime] => Some(runtime),
+                [] if explicit => Some("generic"),
+                _ => None,
+            }
         }
     };
-    if let Some(runtime) = direct.and_then(|m| {
+    let declared = direct.and_then(|m| {
         let prefix = m.name("prefix");
         // "a drawing tool" names a purpose. A language the host doesn't recognize
         // is explicit when bound by "using/in", or named on a script or CLI.
         let binds_unknown = m.name("binding").is_some_and(|v| v.eq_ignore_ascii_case("in") || v.eq_ignore_ascii_case("using"))
             || (prefix.is_some() && pyre!(r"\b(?:script|cli|command[- ]line)\b", I).is_search(m.as_str()));
         lookup(prefix.or_else(|| m.name("suffix"))?, binds_unknown)
-    }) {
-        return Some(runtime);
-    }
+    });
+    if declared.is_some_and(|r| r != "generic") { return declared; }
     // A standalone implementation directive, independent of how the preceding task is worded.
-    if !named_runtimes(intent).is_empty() {
-        return None;
-    }
-    let directive = pyre!(r"(?:^|[.!?;])\s*(?:use|usa|utilizza)\s+([a-z0-9]+)\s*(?:[.!?]|$)", I).search(intent);
-    directive.and_then(|m| lookup(m.group(1)?, true)).or_else(|| unsupported().is_search(intent).then_some("generic"))
+    let directive = pyre!(&format!(r"(?:^|[.!?;])\s*(?:use|usa|utilizza)\s+({LANGUAGE_NAME})\s*(?:[.!?]|$)"), I).search(intent);
+    directive.and_then(|m| lookup(m.group(1)?, true)).or(declared)
+}
+
+fn requested_cli(intent: &str) -> Option<&'static str> {
+    let intent = implementation_clause(intent);
+    declared_cli(intent).or_else(|| (named_runtimes(intent).is_empty() && unsupported().is_search(intent)).then_some("generic"))
 }
 
 /// The requested interface, independently of the language guessed by the router.
@@ -1168,7 +1196,7 @@ pub fn typed_contract(request: &str) -> Contract {
         "development"
     };
     let explicit_cli = requested_cli(&intent);
-    let runtimes = named_runtimes(&intent);
+    let runtimes = named_runtimes(implementation_clause(&intent));
     let format = static_file_format(request);
     let web_page = format == Some("html");
     let runtime: Option<&str> = if let Some(runtime) = explicit_cli {
@@ -1390,7 +1418,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     // A single named implementation takes precedence over a routing guess.
     let intent = selection_str(request);
     let explicit_cli = requested_cli(&intent);
-    let named = named_runtimes(&intent);
+    let named = named_runtimes(implementation_clause(&intent));
     let runtime = if let Some(explicit) = explicit_cli {
         Some(explicit)
     } else if named.len() == 1 {
@@ -1423,7 +1451,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     let implementation_open = named_nothing && !result.contains_key("static_format")
         && !asks_for_program_made_file(first) && named_text_kind(first).is_none()
         && last_follow(request).is_none()
-        && (!result.get(Field::ProjectSlug.name()).is_some_and(truthy) || asks_for_new_program(request))
+        && (!result.get(Field::ProjectSlug.name()).is_some_and(truthy) || asks_for_new_program(implementation_clause(request)))
         && (inferred || runtime.is_none() || runtime == Some("generic"));
     if implementation_open && visual {
         result.insert("visual_interface".into(), Value::Bool(true));
@@ -1995,12 +2023,39 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_destination_preserves_the_requested_implementation() {
+        let exact = "In project progetto-1aae8d437228. Write a Lua script called initials.lua that takes a name as command-line arguments and prints the initials in uppercase on one line. For example, Mary Jane Carter becomes MJC. I want to download the script and run it from Terminal.";
+        for (request, runtime) in [
+            (exact, "lua"),
+            ("Inside folder notes.v2, create a Ruby CLI that prints a calendar.", "ruby"),
+            ("In project counting write a Lua script called tally.lua.", "lua"),
+            ("Nella cartella di lavoro, scrivi uno script in Ruby che conta le righe.", "ruby"),
+            ("In the directory utilities, create a Raku script for a TSV file.", "generic"),
+            ("Write a Raku script that reads Python files.", "generic"),
+            ("In the directory Python, create a command-line utility to count lines.", "generic"),
+            ("Inside folder utilities, write a C++ CLI to echo its arguments.", "generic"),
+            ("I need some help with reports. Write a Lua script to tally visits.", "lua"),
+            ("In project progetto-1aae8d437228. Create a script that counts sunny days.", "generic"),
+            ("Create a Python program that prints the example: \"Write a Lua script\".", "python"),
+            ("In project progetto-1aae8d437228. Write a Python script that reads a Lua script.", "python"),
+        ] {
+            let contract = routed_contract(request, &json!({"source":"model","runtime":"python"}));
+            assert_eq!(contract["runtime"], runtime, "{request}");
+            assert_eq!(contract["request"], request);
+        }
+        let open = routed_contract("Create a command-line utility to count lines.", &json!({"source":"model","runtime":"python"}));
+        assert_eq!(open["runtime"], "generic");
+    }
+
+    #[test]
     fn interpreted_cli_names_the_requested_program_and_ignores_input_languages() {
         for (request, expected) in [
             ("Write a Lua command-line script for a TSV file.", "lua"),
             ("For my team, I need a command-line utility. Use Lua.", "lua"),
             ("Write a Raku command-line script for a TSV file.", "generic"),
             ("Create a CLI script in Lua to summarize files.", "lua"),
+            ("Write a command-line script. Use Lua.", "lua"),
+            ("Write a single script in Python to read Lua source.", "python"),
             ("Scrivimi un piccolo script Lua che somma i valori.", "lua"),
             ("Mi serve uno script Lua che conta i file.", "lua"),
             ("I need a Ruby CLI that prints a calendar.", "ruby"),

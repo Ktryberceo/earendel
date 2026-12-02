@@ -1363,7 +1363,12 @@ fn interrupted_notes(root: &std::path::Path, chat: &Value, previous: &Value) -> 
 pub fn continued_contract(mut contract: Value, root: &str) -> Value {
     let Some(map) = contract.as_object_mut() else { return contract };
     map.insert(Field::Continues.name().into(), json!(true));
-    if let [runtime] = project_runtimes(root)[..] {
+    let explicit = map.get(Field::Request.name()).and_then(Value::as_str).and_then(di::declared_cli_runtime);
+    let runtime = explicit.or_else(|| match project_runtimes(root).as_slice() {
+        &[runtime] => Some(runtime),
+        _ => None,
+    });
+    if let Some(runtime) = runtime {
         if map.get(Field::Runtime.name()).and_then(Value::as_str) != Some(runtime) {
             let prerequisites = di::prerequisites(Some(runtime));
             map.insert(Field::Runtime.name().into(), json!(runtime));

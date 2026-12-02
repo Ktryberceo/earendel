@@ -1045,6 +1045,7 @@ fn explicit_interpreted_cli_uses_its_source_language_at_finish() {
     for (request, runtime, filename, content) in [
         ("Write a Lua command-line script that reads a tab-separated file with item names and quantities and prints totals by item in alphabetical order. Include how to run it.", "lua", "totals.lua", "print(2+3)"),
         ("Scrivi uno script in Ruby che conta le righe.", "ruby", "count.rb", "puts 2+3"),
+        ("In project progetto-883fbbd1171c. Write a Lua script called ticks.lua that prints a tick count.", "lua", "ticks.lua", "print(2+3)"),
     ] {
         let wire = crate::job_runner::contract_for(&json!({"language":"python"}), request).unwrap();
         assert_eq!(wire["runtime"], runtime, "{request}");
