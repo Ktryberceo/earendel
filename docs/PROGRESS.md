@@ -4,6 +4,11 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — technology choice in new developer jobs
+
+- Traced the offline music tool from its route receipt through delivery of a Python CLI.
+- Replayed the real request and checked open, explicitly constrained and existing projects on a private post-RC branch. [Evidence and qualification limits](research/technology-choice-2026-12-02.md).
+
 
 ## 2026-12-02 — select the job opening's file listing in Rust
 

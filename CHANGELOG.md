@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New developer jobs can choose their implementation when the request leaves it open, including graphical programs. The host selects finish checks from the project the actor wrote.
+
 - Preparing the initial file list for a job uses fewer allocations, including for large projects.
 
 - Command-line projects can use a toolchain outside the built-in profiles. Lua and Ruby projects check their original source, and the delivery records commands run in the project terminal.
