@@ -798,7 +798,7 @@ enum SettingsCheck {
         // «esperti misti». Each model sits under the level the engine's catalog gives it; each level
         // is a block of its own, its heading larger than the models' names, its model in use named
         // in its note and listed first.
-        expect(groups.map(\.title).prefix(8) == ["Download dei modelli", "Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
+        expect(groups.map(\.title).prefix(8) == ["Download dei modelli", "Arc oggi usa", "Questo Mac", "Motore locale", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
                && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Arc Medium") == ["19,0 GB"] && tag("Arc Heavy") == ["18,0–91,9 GB"],
                "groups: \(groups.map(\.title)), \(tag("Arc Medium") ?? [])")
         expect(groups.first { $0.title == "Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-big.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")
