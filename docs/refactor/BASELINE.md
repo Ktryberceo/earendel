@@ -500,3 +500,31 @@ On the combined tree the job crate has zero direct `self.st()` calls. The
 route has 28 branch tokens and admission has 24. The 2,370-line reverse
 engineering job is the only file in the job crate over 1,500 lines and is
 explicitly excluded by the plan.
+
+### Frozen qualification of 6baf97930
+
+On the frozen code revision the default full check passed with one Cargo worker
+and one test thread at low priority. Python reported 908 tests with 30 skipped.
+All 38 Node groups, 14 Rust SDK tests and 2,842 workspace Rust tests passed.
+No Rust test needed a retry. The six release binaries have verified SHA-256
+manifests. The production Swift sources passed a headless type-check. The
+document helper returned the expected contents for real PDF, Word, Excel,
+PowerPoint and notebook fixtures. The five serialized replies match the
+recorded pre-qualification helper results. The signed-app and same-model
+bench gates remain with the coordinator.
+
+| Milestone | What this gate establishes |
+| --- | --- |
+| R0 | Historical cleanup is integrated on main. The complete candidate builds all six shipping Rust tools. |
+| R1 | 101 reasons have fixed ordered examples. Four clock-dependent outcomes have field and transition checks. One defensive fallback has no normal producer. The live comparison and universal per-row retry criterion remain open. |
+| R2 | Implemented and passed the full local gate. A disposable nineteenth variant produced six E0004 diagnostics across the sandbox, job dispatch, evidence and opening tool instructions. The sole production spelling of `"shell_test"` in Rust is its declaration; independent tests still pin the exact spelling. |
+| R3 | Seven immutable flags and the ordered wire representation passed. At least eight literal production reads remain on this candidate. Archived requests were regenerated; the original wire objects were not all preserved. |
+| R4 | Zero direct `self.st()` calls, nested acquisition diagnostics covered and the workspace green. |
+| R5 | Explicit production calls to py/pyv/pyobj/jp across the tool loop, runtime and their children dropped from 1,441 to 1,122 versus `b80ce6b3f`. Unqualified imported helpers and direct pycompat calls are outside that count. Dynamic callbacks and persisted replay receipts remain open. |
+| R6 | Named extractions passed. Router has 28 branch tokens. The excluded 2,370-line reverse engineering module is the only job file above 1,500 lines. Live comparison pending. |
+| R7 | Removed unused reviewer wiring. Archived journals contain 286 actor and zero reviewer calls in five jobs. The Plan review is still used. Same-model live delivery comparisons remain open. |
+| R8 | Conditional facade split remains inactive. Catalog and transport changes passed their integration tests. |
+
+Separate follow-up commits `cc0818648` and `bb330ded3` address two R3
+sites (runner projection and MCP refusal). They have their own 179-case
+comparison. They are outside the source and build qualified above.

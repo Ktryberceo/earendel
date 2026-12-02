@@ -627,6 +627,9 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-12-02 — Test allocation and elapsed time independently on attachment paths.** Borrowing the input pairs reduced cumulative allocation by 2,103,670 bytes in a four-file harness. A workspace that copied every write measured 1,660 → 1,670 µs; the compiled job measured 1,524 → 1,489 µs. The upstream byte encoder removed over one million allocations per MiB. Keep the two workloads and the measurements separate. [Paired measurement conditions](refactor/BASELINE.md).
+
+
 - **2026-12-01 — Bind a refusal fixture to the policy that produced it.** Both network approval and destructive-command approval return `command_denied`. On the original Rust host and on the refactor the network branch gives its own English network-specific explanation. Copying the destructive-command template into that test produced the same failure on both builds. `57edf97ac` pins the network reply at the tool entry point.
 
 - **2026-12-01 — Track the consumers of former parity helpers.** R0 removed six binaries on its original branch. Integration kept the sandbox helper for two Rust integration suites. Current counts and consumers are in the [R1 measurements](refactor/BASELINE.md#reader-refusals--2026-12-01).

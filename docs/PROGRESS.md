@@ -4,6 +4,15 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — qualify the private Rust integration on the alpha base
+
+- Code `6baf97930` contains the refactor, both model and generation labels, the small-context reserve, named handover checks, HTTPS retry and verified Qwen MTP downloads.
+- An attachment workload measured 1,524 → 1,489 µs in the job. The 1 MiB tagged byte encoder used six allocations, down from 1,048,599.
+- R1 has 101 fixed ordered examples, four clock-dependent outcomes and one defensive fallback. The 130 regenerated contracts retained all 81,598 wire bytes.
+- The complete check passed. Python reported 908 tests with 30 skipped. All 38 Node groups, 14 Rust SDK tests and 2,842 workspace Rust tests passed with no Rust retries.
+- Built and checksummed six release binaries, type-checked the Swift release entry point, and confirmed known contents and identical CLI replies on five real documents.
+- Next: central signed-app qualification and affected same-model bench. Two later R3 commits stay on their own branch.
+
 ## 2026-12-01 — Keep literal chat input and in-flight job corrections
 
 - A real chat inlet replay and direct budget checks reproduced six failures on the previous filter. All 53 targeted Python tests passed after the change.
