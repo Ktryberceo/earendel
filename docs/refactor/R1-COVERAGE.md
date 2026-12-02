@@ -2,7 +2,7 @@
 
 The 106 spellings follow the declaration order of `Reason::ALL` in
 `host/crates/job/src/refusals.rs`. This inventory includes the job's Rust tests
-through the builder and history fixtures from `b51a17406`. The table records the assertion in source. Execution on a
+through the terminal result fixtures from `5bac97d45`. The table records the assertion in source. Execution on a
 candidate or on the previous host must be recorded separately.
 
 **JSON** means the test contains a fixed compact serialized reply or ordered
@@ -75,8 +75,8 @@ registry and constructor tests are excluded from these counts.
 | `media_file_required` | Tool | JSON | `a_change_that_leaves_a_delivered_picture_byte_identical_is_told_so` |
 | `media_unchanged` | Tool | JSON | `a_change_that_leaves_a_delivered_picture_byte_identical_is_told_so` |
 | `host_prerequisite` | Job stop | JSON | `r1_finish_web_host_prerequisite_returns_the_reason_and_final_history` |
-| `migration_not_verified` | Job stop | Field | `a_migration_on_the_tool_loop_is_staged_at_finish_and_promoted_on_the_same_sources` |
-| `needs_clarification` | Job stop | Field | `r1_boundaries_clarification_and_empty_turn_limit_are_job_results` |
+| `migration_not_verified` | Job stop | JSON | `an_unverified_migration_cannot_be_exported_or_promoted` |
+| `needs_clarification` | Job stop | Field | `a_new_job_with_the_persons_answer_passes_the_brief` |
 | `turn_timeout` | History / facts | JSON | `timed_out_turn_resumes_and_delivers_the_unchanged_source_facts` |
 | `thinking_budget` | History / facts | Field | `thinking_budget_keeps_the_measured_duration_and_recovers_on_the_next_turn` |
 | `cut_off` | Tool | JSON | `a_cut_turn_runs_its_complete_calls_and_names_the_cause` |
@@ -118,11 +118,11 @@ registry and constructor tests are excluded from these counts.
 | `arguments_must_be_strings` | Tool | JSON | `r1_boundaries_argument_diagnostics_name_the_next_valid_call` |
 | `command_denied` | Tool + history/facts/stop | JSON | `ask_runs_a_command_open_only_after_the_persons_yes` |
 | `rewrite_refused_early` | History / facts | JSON | `rewrite_refused_early_records_the_two_history_rows_before_a_successful_edit` |
-| `correction_limit` | Job stop | Field | `r1_finish_web_two_pending_messages_defer_finish_and_the_third_stays_pending` |
-| `no_tool_calls` | Job stop | Field | `replies_without_tool_calls_deliver_the_files_with_the_facts` |
-| `turn_limit` | Job stop | Field | `r1_boundaries_clarification_and_empty_turn_limit_are_job_results` |
+| `correction_limit` | Job stop | JSON | `finish_stops_after_three_empty_source_attempts` |
+| `no_tool_calls` | Job stop | Field | `three_turns_without_tools_return_the_last_words_and_stop` |
+| `turn_limit` | Job stop | Field | `three_turns_without_tools_return_the_last_words_and_stop` |
 
-Of the 106 rows, 99 have an ordered JSON example, six have a behavior or field example, and one is a defensive fallback.
+Of the 106 rows, 101 have a fixed ordered JSON example, four have a clock-dependent behavior or field example, and one is a defensive fallback.
 
 ## Recovery and limits by family
 
