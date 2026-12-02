@@ -22,8 +22,14 @@ The two Rust regression tests on this audit branch can be run from host/ with:
 
     cargo test --release --locked -p earendel-job --lib stop_keeps_finished_python
 
-They expect the completed run and its true exit code to survive Stop. There is no runtime change on this branch. The native GUI, signed archive and full release suite were not exercised.
+They expect the completed run and its true exit code to survive Stop. Commit `05126902b` contains the failing tests and the original measurements. The native GUI, signed archive and full release suite were not exercised.
 
 [Captured process fields, emitted rows and complete rendered chat messages](results.json). All seven messages retained the unread user correction. The diagnostic path was redacted. A separate display blemish is visible in the ordinary failure excerpt: truncation and redaction leave the closing quotation mark missing.
 
 Two runs of the seven-case probe agreed on exit codes, cancellation flags, live success flags and the retained exit codes. The two dedicated regression tests both failed at the final assertion on the empty Stop facts after checking the real process exit and stderr.
+
+## Follow-up correction
+
+The job records a background process's terminal report before dropping its handle. A late Stop leaves a completed process alone. An actual cancellation still appears as a requested stop in the live row and stays out of the list of natural exits. Recording a result leaves unread output available for paging. Before a new command starts, any earlier completed background result is recorded so a late poll cannot replace the retry's newer result.
+
+The two Python regressions now assert a single matching fact with exit 1, failure status and the original diagnostic. A separate retry regression polls a successful second invocation before the failed first invocation and checks that only the successful result remains.

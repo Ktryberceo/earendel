@@ -984,7 +984,7 @@ fn a_write_beside_a_background_command_is_journaled_as_its_own_file_only() {
     }
     let written = call("write_file", json!({"path": "main.py", "content": "print('changed')\n"}), 2);
     assert_eq!(written["ok"], json!(true), "a write goes through beside the background command: {written}");
-    job.stop_background();
+    job.stop_background(&h);
     journal::finish_job(&opened, &Ok(json!({"ok": true})), &ws);
     let rows = records(&t.0, opened.job_id());
     let write_call = rows.iter().find(|r| r["kind"] == "intent" && r["tool"] == "write_file").expect("write intent")["call_id"].clone();

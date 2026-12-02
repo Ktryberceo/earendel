@@ -59,9 +59,7 @@ pub struct BackgroundRun {
     pub tail_shown: bool,
     /// An ended run kept only so its whole output can be read ([`Job::keep_output`]).
     pub kept: bool,
-    /// Arc's own foreground command moved to the background: when it ends it is a fact of what ran
-    /// (`noted` once it is).
-    pub moved: bool,
+    /// The terminal result has already been processed.
     pub noted: bool,
 }
 
@@ -773,7 +771,7 @@ impl Job {
     async fn run_tool_loop_inner(&self, h: &Host<'_>) -> JR<Value> {
         let mut outcome = self.run_turns(h).await;
         // Nothing the job started outlives it.
-        self.stop_background();
+        self.stop_background(h);
         let reserved = self.with_state(|st| std::mem::take(&mut st.reserve_s));
         if let Err(error) = &outcome {
             let past = self.with_state(|st| st.deadline) - reserved <= monotonic();
@@ -786,7 +784,7 @@ impl Job {
                     Err(later) if later.is_exception() => {}
                     Err(later) => outcome = Err(later),
                 }
-                self.stop_background();
+                self.stop_background(h);
             } else if error.is_exception() && !at_time_limit && !h.cancel.is_set() && !self.run_only() && self.changed_since_start(h).unwrap_or(false) {
                 // Audit 2026-11-29: an error that ended the turns (the engine, the project's size, the
                 // host) ended the job failed with the files in the folder. They go out with the facts
@@ -797,7 +795,7 @@ impl Job {
                 if let Ok(Some(final_)) = self.finish_at_limit(h, turn, "error").await {
                     outcome = Ok(self.with_summary(final_));
                 }
-                self.stop_background();
+                self.stop_background(h);
             }
         }
         match outcome {

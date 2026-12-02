@@ -216,7 +216,7 @@ impl Job {
         self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: true, kept: true, moved: false, noted: false });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: true, kept: true, noted: false });
             // Only kept outputs give way: a background command's unread end stays.
             let kept: Vec<u64> = t.background.iter().filter(|r| r.kept).map(|r| r.id).collect();
             if kept.len() > KEPT_OUTPUTS {
@@ -239,16 +239,59 @@ impl Job {
         self.with_state(|st| st.tl.background.iter().find(|r| r.handle.finished().is_none()).map(|r| r.id))
     }
 
-    /// Stop every background command (finish, the job's end); their results are no longer read.
-    pub fn stop_background(&self) {
-        let runs = self.with_state(|st| std::mem::take(&mut st.tl.background));
-        for run in &runs {
-            run.handle.stop();
+    /// Keep a terminal result once, independently of who asked for Stop or read the output.
+    /// A killed service has a cancellation report, not a natural exit.
+    fn note_background_result(&self, run: &BackgroundRun, result: &Value, root: &str) {
+        let report = WorkspaceReply::read(result);
+        if report.flag("cancelled") {
+            return;
         }
-        // The sandbox is free again only once each run has ended (its process group is killed at once).
+        let ran = dt::without_comments(&run.command);
+        if !ran.is_empty() {
+            let (all, _, _) = run.handle.bytes_since(0);
+            let fact = json!({"ok": report.flag("ok"), "exit_code": report.field("exit_code"),
+                              "stdout": String::from_utf8_lossy(&all).replace(root, "")});
+            self.note_ran(&ran_key(&ran), &ran, &fact);
+        }
+    }
+
+    /// Record earlier exits before a retry can replace the latest fact for the same script.
+    pub(super) fn note_finished_background(&self, h: &Host<'_>) {
+        let ended = self.tl(|t| t.background.iter_mut().filter(|r| !r.kept && !r.noted)
+            .filter_map(|r| {
+                let result = r.handle.finished()?;
+                let run = r.clone();
+                r.noted = true;
+                Some((run, result))
+            }).collect::<Vec<_>>());
+        if !ended.is_empty() {
+            let root = self.root_prefix(h).unwrap_or_default();
+            for (run, result) in ended {
+                self.note_background_result(&run, &result, &root);
+            }
+        }
+    }
+
+    /// Release every process at the end of a job and retain completed, unread results.
+    pub fn stop_background(&self, h: &Host<'_>) {
+        let runs = self.tl(|t| std::mem::take(&mut t.background));
+        if runs.is_empty() {
+            return;
+        }
+        for run in &runs {
+            if run.handle.finished().is_none() {
+                run.handle.stop();
+            }
+        }
         let started = std::time::Instant::now();
         while runs.iter().any(|r| r.handle.finished().is_none()) && started.elapsed() < std::time::Duration::from_secs(10) {
             std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let root = self.root_prefix(h).unwrap_or_default();
+        for run in runs.iter().filter(|r| !r.kept && !r.noted) {
+            if let Some(result) = run.handle.finished() {
+                self.note_background_result(run, &result, &root);
+            }
         }
     }
 
@@ -291,7 +334,7 @@ impl Job {
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, moved: false, noted: false });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, noted: false });
             id
         });
         self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
@@ -316,7 +359,7 @@ impl Job {
             let ids: Vec<u64> = self.with_state(|st| st.tl.background.iter().map(|r| r.id).collect());
             return json!({"ok": false, "reason": Reason::UnknownCommandId.as_str(), "running": ids});
         };
-        if stop {
+        if stop && run.handle.finished().is_none() {
             run.handle.stop();
             // The process group is killed at once; wait briefly for the run to report.
             let started = std::time::Instant::now();
@@ -375,6 +418,25 @@ impl Job {
         if missed > 0 {
             out["missed_bytes"] = json!(missed);
         }
+        if more {
+            out["remaining_bytes"] = json!(raw.len() - shown);
+        }
+        if let Some(result) = &ended {
+            let report = WorkspaceReply::read(result);
+            for key in ["exit_code", "timed_out", "cancelled", "reason"] {
+                if !report.field(key).is_null() {
+                    out[key] = report.field(key).clone();
+                }
+            }
+            // A run moved to the background that the sandbox stopped: why, from all it printed.
+            if report.flag("timed_out") && !report.flag("cancelled") {
+                let (all, _, _) = run.handle.bytes_since(0);
+                if let Some(note) = still_open_note(&String::from_utf8_lossy(&all), true, report.field("reason").as_str()) {
+                    out["still_open"] = s(&note);
+                }
+            }
+            self.note_finished_background(h);
+        }
         self.tl(|t| {
             if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
                 r.read = read;
@@ -384,39 +446,6 @@ impl Job {
                 t.background.retain(|r| r.id != run.id);
             }
         });
-        if more {
-            out["remaining_bytes"] = json!(raw.len() - shown);
-        }
-        if let Some(result) = ended {
-            let report = WorkspaceReply::read(&result);
-            for key in ["exit_code", "timed_out", "cancelled", "reason"] {
-                if !report.field(key).is_null() {
-                    out[key] = report.field(key).clone();
-                }
-            }
-            // A run moved to the background that the sandbox stopped: why, from all it printed.
-            let (all, _, _) = run.handle.bytes_since(0);
-            let printed = String::from_utf8_lossy(&all).into_owned();
-            if let Some(note) = still_open_note(&printed, report.flag("timed_out") && !stop, report.field("reason").as_str()) {
-                out["still_open"] = s(&note);
-            }
-            // Keep the observed end of an explicitly launched command too. Paging an old
-            // foreground result or stopping a service does not add another completed run.
-            let completed_background = !run.kept && !stop && !report.flag("cancelled");
-            if !run.noted && (run.moved || completed_background) {
-                let ran = dt::without_comments(&run.command);
-                if !ran.is_empty() {
-                    let mut fact = Value::from_iter([("ok", json!(report.flag("ok"))), ("exit_code", report.field("exit_code").clone())]);
-                    fact["stdout"] = Value::String(printed.replace(&root, ""));
-                    self.note_ran(&ran_key(&ran), &ran, &fact);
-                }
-                self.tl(|t| {
-                    if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
-                        r.noted = true;
-                    }
-                });
-            }
-        }
         out
     }
 
@@ -537,7 +566,7 @@ impl Job {
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, moved: true, noted: false });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, noted: false });
             id
         });
         self.history_push(Value::from_iter([("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("moved", json!(true)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));

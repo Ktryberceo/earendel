@@ -496,7 +496,7 @@ fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let third = Arc::new(FakeRun::default());
     *ws.background.lock().unwrap() = Some(third.clone());
     call("run_command", json!({"command": "sleep 100", "background": "true"}));
-    job.stop_background();
+    job.stop_background(&h);
     assert!(third.stopped.load(Ordering::SeqCst) && job.background_running().is_none());
 
     // Offered with the shell only; a workspace that cannot run in the background says so.

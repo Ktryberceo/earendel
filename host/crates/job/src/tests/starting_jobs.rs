@@ -729,6 +729,7 @@ fn live_status_reports_a_real_failed_command_and_a_requested_stop() {
     job.add_correction("Use the April totals");
     let facts = block(job.facts_at_stop(&h)).unwrap();
     assert!(facts["facts"].as_array().unwrap().iter().any(|f| f["exit_code"] == 2), "{facts}");
+    assert!(facts["facts"].as_array().unwrap().iter().all(|f| f["what"] != "sleep 30"), "{facts}");
     assert!(facts["notes"].to_string().contains("Use the April totals"), "{facts}");
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -766,10 +767,14 @@ fn assert_stop_retains_finished_python(late_command_stop: bool) {
         assert_eq!(report["exit_code"], 1, "{report}");
         assert_eq!(report["cancelled"], false, "{report}");
     }
-    job.stop_background();
+    job.stop_background(&h);
     let stopped = block(job.facts_at_stop(&h)).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
-    assert!(stopped["facts"].as_array().unwrap().iter().any(|f| f["what"] == command && f["exit_code"] == 1), "{stopped}");
+    let recorded: Vec<_> = stopped["facts"].as_array().unwrap().iter().filter(|f| f["what"] == command).collect();
+    assert_eq!(recorded.len(), 1, "{stopped}");
+    assert_eq!(recorded[0]["exit_code"], 1);
+    assert_eq!(recorded[0]["ok"], false);
+    assert!(recorded[0]["excerpt"].as_str().unwrap().contains("invalid row 7"), "{stopped}");
 }
 
 #[test]
