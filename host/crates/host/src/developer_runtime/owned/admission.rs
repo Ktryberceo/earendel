@@ -212,7 +212,7 @@ impl<'e> Rt<'e> {
             reservation = crate::cloud_projects::CloudHold::new(decision.hold);
             self.set(turn, "developer_job_model", json!(decision.model))?;
             self.set(turn, "developer_cloud_note", json!(decision.note))?;
-            self.set(turn, "developer_routing_note", json!(decision.note))?;
+            self.set(turn, "developer_routing_note", json!(trf!("Modello assegnato nel cloud: {}.", model.rsplit('/').next().unwrap_or(model))))?;
             if fresh {
                 use std::os::unix::fs::DirBuilderExt;
                 if std::fs::DirBuilder::new().mode(0o700).create(root).is_err() {

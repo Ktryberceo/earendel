@@ -1259,6 +1259,7 @@ fn diff_cards_stay_bounded_and_fenced() {
 #[derive(Default)]
 struct ChatFollowupEnv {
     defer_worker: bool,
+    held: RefCell<Option<crate::cloud_projects::CloudHold>>,
     events: RefCell<Vec<Value>>,
     strict_cloud_fixture: bool,
     denied_hold: bool,
@@ -1284,6 +1285,11 @@ impl ChatFollowupEnv {
 }
 
 impl Env for ChatFollowupEnv {
+    fn attach_cloud_hold(&self, _: &Value, hold: crate::cloud_projects::CloudHold) -> R<()> {
+        assert!(self.held.replace(Some(hold)).is_none());
+        Ok(())
+    }
+    fn release_cloud_hold(&self, _: &Value) { self.held.borrow_mut().take(); }
     fn cloud_project_hold(&self, request: &Value) -> Result<Value, String> {
         assert!(self.strict_cloud_fixture);
         self.project_hold_requests.borrow_mut().push(request.clone());
@@ -1581,17 +1587,23 @@ fn a_cloud_chats_project_job_runs_locally_without_consent_and_says_why() {
 }
 
 #[test]
-fn queued_cloud_project_persists_selection_and_explains_the_admitted_fallback() {
+fn queued_cloud_project_persists_selection_during_authorized_admission() {
     for new_chat in [false, true] {
         let dir = std::fs::canonicalize(scratch("queued-cloud-identity")).unwrap().to_string_lossy().into_owned();
-        let env = ChatFollowupEnv { projects: Some(dir.clone()), defer_worker: true, ..Default::default() };
+        let env = ChatFollowupEnv { projects: Some(dir.clone()), defer_worker: true, strict_cloud_fixture: true, ..Default::default() };
         let cloud = "cloud/chatgpt/gpt-6.2-sol";
-        let local = "qwen3.6:35b-coding";
+
         let user = json!({"role":"user","id":"u","parentId":null,"content":"Create a Python app for inventory"});
         if !new_chat { env.chats.replace(json!({"chat":{"models":[cloud],"history":{"messages":{}}}})); }
         let body = json!({"id":"a","chat_id":if new_chat {""} else {"chat"},"model":cloud,crate::cloud_projects::JOB_KEY:cloud,
             crate::chat_agent::ROUTE_KEY:{"route":"develop"},"user_message":user,"messages":[user]});
         let headers = json!({"authorization":"Bearer t","x-earendel-window":WINDOW});
+        let owner = std::path::Path::new(&dir).join(crate::cloud_gate::account_key("fixture-user"));
+        std::fs::create_dir_all(&owner).unwrap();
+        let token = crate::cloud_projects::turn::issue(&crate::cloud_gate::account_key("fixture-user"), "a", &owner.join("progetto-b0123456789a"), cloud, crate::cloud_projects::turn::Scope::New, false, "Create a Python app for inventory").unwrap();
+        let mut headers = headers;
+        headers["x-earendel-project-grant"] = json!(token);
+        headers["x-earendel-expected-cloud-model"] = json!(cloud);
         let rt = Rt::new(&env);
         assert!(rt.dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap());
         let saved: Value = serde_json::from_slice(&serde_json::to_vec(&*env.chats.borrow()).unwrap()).unwrap();
@@ -1599,13 +1611,13 @@ fn queued_cloud_project_persists_selection_and_explains_the_admitted_fallback() 
         let pending = &saved["chat"]["history"]["messages"]["a"];
         assert_eq!(pending["done"], false);
         assert_eq!(pending["model"], cloud);
-        assert_eq!(env.turn.borrow()["developer_job_model"], local);
+        assert_eq!(env.turn.borrow()["developer_job_model"], cloud);
         let status = pending["content"].as_str().unwrap();
-        assert!(status.contains("gpt-6.2-sol") && status.contains("consenso"), "{status}");
+        assert!(status.contains("gpt-6.2-sol"), "{status}");
         let records = std::path::Path::new(&dir).join(&pycompat::text::sha256_hex(b"fixture-user")[..24]).join(".earendel-jobs");
         let file = records.join(format!("{}.json", pycompat::text::sha256_hex(b"a")));
         let receipt: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-        assert_eq!(receipt["answer_model"], local);
+        assert_eq!(receipt["answer_model"], cloud);
         assert_eq!(receipt["requested_model"], cloud);
         assert_eq!(receipt["placeholder"], status);
         rt.post_live(&obj_ref("loop"), &obj_ref("turn"), &json!("In coda: posizione 1")).unwrap();
@@ -1613,7 +1625,7 @@ fn queued_cloud_project_persists_selection_and_explains_the_admitted_fallback() 
         let progress = events.iter().find(|e| e["type"] == "chat:completion").unwrap();
         assert_eq!(progress["data"]["done"], false);
         let shown = progress["data"]["content"].as_str().unwrap();
-        assert!(shown.contains("posizione 1") && shown.contains("gpt-6.2-sol") && shown.contains("consenso"));
+        assert!(shown.contains("posizione 1") && shown.contains("gpt-6.2-sol"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
