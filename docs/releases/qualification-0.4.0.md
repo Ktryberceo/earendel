@@ -1,8 +1,8 @@
 # Earendel 0.4.0 release candidate qualification
 
-## Source transfer on revision e89cb701e
+## Source transfer on the replacement build
 
-The host extracted from the intermediate 2651356b0 app routed a request for the current src/main.rs into project work. An isolated HTTP replay used the original Bevy receipt and chat and branch identifiers. The corrected host returned the 8,585-byte source through the attachment upload and readback path. An explicit request to fix the source before attaching it still routed to the project. A conditional transfer with an unclear requested change produced a clarification. Native trials on the replacement ZIP are pending.
+The host extracted from the intermediate 2651356b0 app routed a request for the current src/main.rs into project work. An isolated HTTP replay used the original Bevy receipt and chat and branch identifiers. The corrected host returned the 8,585-byte source through the attachment upload and readback path. An explicit request to fix the source before attaching it still routed to the project. A conditional transfer with an unclear requested change produced a clarification. Two creation requests subsequently exposed an overly broad clarification in e89cb701e. The 906af0e5e integration distinguishes requests to create a new source from requests to retrieve the current source, even when both use the same filename. Its preview and dispatch check the current project for ambiguous transfers. Native trials on the replacement ZIP are pending.
 
 ## Notarized candidate on production revision ffa1cfc8e
 
