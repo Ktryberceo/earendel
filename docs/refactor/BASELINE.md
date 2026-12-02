@@ -474,3 +474,29 @@ each workspace write measured 1,660 and 1,670 µs respectively. These experiment
 exclude inference and UI latency. The component has direct tests for malformed
 and surplus inputs as well as serialized results. Local measurements, machine
 load, raw pairs and harnesses are in `output/refactor-night-2026-12-02/`.
+
+### Refusal and contract gates on the overnight branch
+
+Five more refusal or history examples have complete deterministic wire fixtures.
+The two builder cases check recovery on the same workspace after a failed check
+or a concurrent edit. The three history cases cover a timeout, an early refusal
+to rewrite and delivery of unchanged sources. The two sets contain 1,593 bytes
+including line feeds. Their pre-refactor and post-refactor builders produced the
+same bytes. The thinking-budget test separately checks the actual monotonic
+duration, the order of the fields and recovery on the following turn.
+[Full reason inventory](R1-COVERAGE.md).
+
+Seven immutable contract flags are decoded at construction. Comparing 130
+regenerated contracts gave 81,598 identical bytes, including member order.
+In ten alternating microbenchmark pairs the median time for four flag reads
+plus the request changed from 583 to 58 ns. Constructing the struct from an
+existing value changed from 578 to 942 ns and its size from 80 to 88 bytes.
+At least eight production sites still read literal field names, including
+the job runner's result projection, MCP admission, delivery metadata and
+project admission. Treating every tagged input as a plain map would change
+existing behavior.
+
+On the combined tree the job crate has zero direct `self.st()` calls. The
+route has 28 branch tokens and admission has 24. The 2,370-line reverse
+engineering job is the only file in the job crate over 1,500 lines and is
+explicitly excluded by the plan.
