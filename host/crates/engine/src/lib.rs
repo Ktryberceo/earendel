@@ -30,6 +30,7 @@ pub mod facade;
 pub mod gguf;
 pub mod http;
 pub mod memory;
+mod local_job_calls;
 pub mod model_search;
 pub mod offer_downloads;
 pub mod mirror;

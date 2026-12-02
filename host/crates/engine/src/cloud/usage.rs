@@ -50,6 +50,8 @@ pub struct Hold {
     /// The host that asked for it: (its owner name, its process id), as it names its open jobs to the
     /// engine (`<pid>-<nonce>` under that owner).
     pub job_of: Option<(String, String)>,
+    /// Per-turn holds expire unless this owner declares their individual ID.
+    turn_owner: Option<String>,
     /// Unix seconds when it was made: a job opens in the engine just after its hold.
     pub made: u64,
 }
@@ -201,7 +203,7 @@ impl Usage {
             return Err(trf!("la stima del lavoro ({}) supera il budget rimasto oggi ({} di {})", dollars(usd), dollars(free.max(0.0)), dollars(budget)));
         }
         let id = format!("hold-{:016x}", rand_u64());
-        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: usd, until: unix_now() + seconds.max(1), job_of: None, made: unix_now() });
+        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: usd, until: unix_now() + seconds.max(1), job_of: None, turn_owner: None, made: unix_now() });
         Ok(id)
     }
 
@@ -210,7 +212,7 @@ impl Usage {
     pub fn hold_without_budget(&self, model: &str, seconds: u64) -> String {
         let mut day = self.current();
         let id = format!("hold-{:016x}", rand_u64());
-        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: 0.0, until: unix_now() + seconds.max(1), job_of: None, made: unix_now() });
+        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: 0.0, until: unix_now() + seconds.max(1), job_of: None, turn_owner: None, made: unix_now() });
         id
     }
 
@@ -220,6 +222,29 @@ impl Usage {
         if let Some(h) = self.current().holds.iter_mut().find(|h| h.id == id) {
             h.job_of = Some((owner.to_string(), host.to_string()));
         }
+    }
+
+    pub fn bind_turn(&self, id: &str, owner: &str, grace_seconds: u64) {
+        if let Some(h) = self.current().holds.iter_mut().find(|h| h.id == id) {
+            h.turn_owner = Some(owner.to_owned());
+            h.until = unix_now() + grace_seconds;
+        }
+    }
+
+    /// The host declares its active reservation IDs every minute. A missing ID
+    /// keeps only its initial grace, so a declaration racing admission is harmless.
+    pub fn declare_turns(&self, owner: &str, ids: &[String], grace_seconds: u64) {
+        let now = unix_now();
+        self.current().holds.retain_mut(|h| {
+            if h.turn_owner.as_deref() != Some(owner) {
+                return true;
+            }
+            if ids.contains(&h.id) {
+                h.until = now + grace_seconds;
+                return true;
+            }
+            now < h.made + grace_seconds
+        });
     }
 
     /// Drops the bound holds whose host no longer has a job open (`open(owner, host)` false), once
@@ -355,6 +380,30 @@ mod tests {
         u.bind(&fresh, "47321", "456");
         u.prune(&|_, _| false, 300);
         assert!(u.holds("m"), "a hold just made waits for its job to open");
+    }
+
+    #[test]
+    fn cloud_turn_heartbeats_refresh_only_named_reservations_for_this_owner() {
+        let u = usage("turn-heartbeat");
+        let make = |model, owner| {
+            let id = u.hold_without_budget(model, 1);
+            u.bind_turn(&id, owner, 300);
+            id
+        };
+        let active = make("active", "a");
+        make("stale", "a");
+        make("other", "b");
+        u.declare_turns("a", &[], 300);
+        assert!(u.holds("stale"), "admission may race its first declaration");
+        for h in &mut u.day.lock().unwrap().holds {
+            h.made = 1;
+        }
+        u.declare_turns("a", &[active], 300);
+        u.prune(&|_, _| false, 300);
+        assert!(u.holds("active") && u.holds("other"));
+        assert!(!u.holds("stale"));
+        u.age_holds_for_tests();
+        assert!(!u.holds("active"), "a silent host can no longer renew its hold");
     }
 
     #[test]

@@ -1675,6 +1675,28 @@ fn an_open_cloud_job_stays_authorised_however_long_it_is_idle() {
     assert_eq!(request(w.port, "POST", "/api/chat", Some(job(5)), &earendel).0, 403);
 }
 
+#[test]
+fn cloud_reservation_declarations_do_not_open_local_jobs() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 1.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let admin = |path, body| request(w.port, "POST", path, Some(body), &[("X-Earendel-Admin", ADMIN)]);
+    let (code, body) = admin("/earendel/cloud/job", json!({"model": SONNET, "turns": 2, "owner": "47321", "host": "777", "declare_hold": true}));
+    assert_eq!(code, 200);
+    let hold = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_owned();
+    for declaration in [json!({"owner":"47321", "ids":[]}), json!({"owner":"47321", "ids":[], "cloud_holds":[hold]})] {
+        let (code, reply) = admin("/earendel/jobs/declare", declaration);
+        assert_eq!(code, 200);
+        assert_eq!(serde_json::from_slice::<Value>(&reply).unwrap()["jobs"], 0);
+        assert!(w.cloud.job_in_force(SONNET));
+    }
+    let good = pass(&w);
+    let headers = [("X-Earendel-Cloud", good.as_str())];
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 0, true)), &headers).0, 200);
+    assert_eq!(admin("/earendel/cloud/job/release", json!({"id":hold})).0, 200);
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 1, true)), &headers).0, 403);
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
 /// Every request the chat makes to the engine carries the pass: Open WebUI sends the connection's key
 /// as `Authorization: Bearer` on all of them (its text completions on /api/generate included), so a
 /// person who picks a cloud model anywhere in the chat gets an answer, never a refusal. Its load and

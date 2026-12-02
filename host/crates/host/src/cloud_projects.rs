@@ -15,8 +15,7 @@
 
 use crate::language::{tr, trf};
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 pub const FILE: &str = ".earendel/cloud.json";
@@ -110,18 +109,38 @@ pub fn decide(project: &Path, cloud: Option<&str>, local: &str, turns: u64, hold
     }
 }
 
-static HOLDS: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
+// Declarations report active reservation IDs without treating cloud jobs as local inference.
+static ACTIVE_HOLDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Remembers the engine's hold for the job on `project` (released by [`release`]).
-pub fn remember(project: &Path, hold: &str) {
-    if !hold.is_empty() {
-        HOLDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(project.to_path_buf(), hold.to_string());
+pub(crate) fn active_holds() -> Vec<String> {
+    ACTIVE_HOLDS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Owned by a single native turn, from admission through cleanup (including queued turns).
+pub struct CloudHold {
+    id: String,
+    release: fn(&str),
+}
+
+impl CloudHold {
+    pub(crate) fn new(id: String) -> Option<Self> {
+        Self::with_release(id, release)
+    }
+
+    fn with_release(id: String, release: fn(&str)) -> Option<Self> {
+        if id.is_empty() {
+            return None;
+        }
+        ACTIVE_HOLDS.lock().unwrap_or_else(|e| e.into_inner()).push(id.clone());
+        Some(Self { id, release })
     }
 }
 
-/// The job on `project` ended: its hold, if any, is taken back (the caller releases it in the engine).
-pub fn take(project: &Path) -> Option<String> {
-    HOLDS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.remove(project))
+impl Drop for CloudHold {
+    fn drop(&mut self) {
+        ACTIVE_HOLDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| id != &self.id);
+        (self.release)(&self.id);
+    }
 }
 
 /// The engine's hold for a job (`POST /earendel/cloud/job` with the admin token).
@@ -129,12 +148,13 @@ pub fn engine_hold(request: &Value) -> Result<Value, String> {
     let dir = crate::cloud_gate::support_dir();
     let port = crate::cloud_gate::engine_port_for_jobs().ok_or(tr("il motore dei modelli non risponde"))?;
     let token = crate::cloud_gate::admin_token_for_jobs(&dir).ok_or(tr("manca il permesso del motore dei modelli"))?;
-    // The hold lasts as long as this host has the job open in the engine (its jobs are `<pid>-<nonce>`
-    // under its owner name), however long the job sits idle; released when the job ends.
+    // Declare the reservation by ID for the whole turn, including time queued.
+    // Older engines accept the owner and process identity.
     let mut request = request.clone();
     if let Some(owner) = crate::task_loop::runtime_env::engine_owner() {
         request["owner"] = json!(owner);
         request["host"] = json!(std::process::id().to_string());
+        request["declare_hold"] = json!(true);
     }
     match crate::cloud_gate::engine_call(port, "POST", "/earendel/cloud/job", Some(&request), Some(&token)) {
         Some((200, v)) => Ok(v),
@@ -143,9 +163,8 @@ pub fn engine_hold(request: &Value) -> Result<Value, String> {
     }
 }
 
-/// Releases the job's hold on `project` in the engine (nothing to do without one).
-pub fn release(project: &Path) {
-    let Some(id) = take(project) else { return };
+/// Releases this reservation in the engine.
+fn release(id: &str) {
     let dir = crate::cloud_gate::support_dir();
     if let (Some(port), Some(token)) = (crate::cloud_gate::engine_port_for_jobs(), crate::cloud_gate::admin_token_for_jobs(&dir)) {
         let _ = crate::cloud_gate::engine_call(port, "POST", "/earendel/cloud/job/release", Some(&json!({"id": id})), Some(&token));
@@ -202,6 +221,7 @@ fn project_ok(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("earendel-cloud-projects-{name}-{}", std::process::id()));
@@ -316,12 +336,22 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_is_remembered_per_project_and_taken_once() {
-        let p = PathBuf::from("/tmp/earendel-hold-test-project");
-        remember(&p, "");
-        assert_eq!(take(&p), None, "no hold for the plan");
-        remember(&p, "hold-9");
-        assert_eq!(take(&p).as_deref(), Some("hold-9"));
-        assert_eq!(take(&p), None);
+    fn simultaneous_turns_release_only_their_own_budget_once() {
+        use crate::task_loop::state::Turn;
+        static RELEASED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let release = |id: &str| RELEASED.lock().unwrap().push(id.into());
+        let a = Turn::new(json!({"root":"/same"}), true);
+        let b = Turn::new(json!({"root":"/same"}), true);
+        assert!(CloudHold::with_release(String::new(), release).is_none());
+        assert!(a.attach_cloud_hold(CloudHold::with_release("hold-test-a".into(), release).unwrap()));
+        assert!(b.attach_cloud_hold(CloudHold::with_release("hold-test-b".into(), release).unwrap()));
+        a.release_cloud_hold();
+        a.release_cloud_hold();
+        assert!(!a.attach_cloud_hold(CloudHold::with_release("late".into(), release).unwrap()));
+        drop(a);
+        assert_eq!(*RELEASED.lock().unwrap(), ["hold-test-a", "late"]);
+        assert!(active_holds().iter().any(|id| id == "hold-test-b"));
+        drop(b);
+        assert_eq!(*RELEASED.lock().unwrap(), ["hold-test-a", "late", "hold-test-b"]);
     }
 }

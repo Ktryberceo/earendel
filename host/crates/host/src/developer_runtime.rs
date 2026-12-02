@@ -188,6 +188,12 @@ pub struct Global {
 /// Everything `developer_runtime` reaches outside itself. Host objects are `Value`s: plain JSON
 /// for data, tagged references (`{"\0py": "object", ...}`) for objects the host keeps.
 pub trait Env {
+    fn attach_cloud_hold(&self, _turn: &Value, _hold: crate::cloud_projects::CloudHold) -> R<()> {
+        Err(RtErr::value("cloud job requires a native turn"))
+    }
+
+    fn release_cloud_hold(&self, _turn: &Value) {}
+
     /// `target.method(*args, **kwargs)` (`target(...)` without a method) in `mode`; an awaited
     /// call is bounded by `timeout` seconds when given (expiry: [`RtErr::Expired`]).
     fn call(&self, target: &Value, method: Option<&str>, args: Vec<Value>, kwargs: Map<String, Value>, mode: Mode, timeout: Option<f64>) -> R<Value>;
@@ -3012,6 +3018,7 @@ impl<'e> Rt<'e> {
     /// starts, then protect this bounded acknowledgement from a second Stop cancelling it
     /// mid-publication.
     pub fn finish_lifecycle(&self, lp: &Value, turn: &Value, clean: bool) -> R<()> {
+        self.env.release_cloud_hold(turn);
         if let Some(f) = self.global("finish_lifecycle") {
             return self.call_global(&f, vec![lp.clone(), turn.clone(), json!(clean)], Map::new(), Mode::Await).map(|_| ());
         }

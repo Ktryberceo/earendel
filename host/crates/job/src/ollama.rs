@@ -439,6 +439,9 @@ async fn bounded<F: Future<Output = Result<(), Stop>>>(timeout: Option<f64>, can
 pub const JOB_MARK: &str = "earendel_job";
 pub const JOB_ANSWER: &str = "earendel_job_answer";
 
+/// A local model call belonging to a plan job, without tool-loop or cloud authorization semantics.
+pub const LOCAL_JOB_CALL_MARK: &str = "earendel_local_job_call";
+
 /// `developer_tools.chat_turn` arguments, with the module constants it reads.
 #[derive(Debug, Clone)]
 pub struct ChatTurn {
@@ -676,6 +679,7 @@ pub async fn generate_plan(
     body.insert("model".into(), Value::String(c.model.clone()));
     body.insert("messages".into(), c.messages.clone());
     body.insert("format".into(), schema.clone());
+    body.insert(LOCAL_JOB_CALL_MARK.into(), json!(true));
     body.insert("stream".into(), json!(true));
     body.insert("think".into(), think);
     body.insert("options".into(), Value::Object(options));
@@ -1397,8 +1401,12 @@ mod tests {
             assert_eq!(e["metrics"]["outputbytes"], 1);
             assert_eq!(e["metrics"]["thinkingbytes"], 1);
             assert!(!e["metrics"]["firstcontent_ms"].is_null());
-            let (_, closed) = tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
+            let (request, closed) = tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
             assert!(closed);
+            let (_, payload) = std::str::from_utf8(&request).unwrap().split_once("\r\n\r\n").unwrap();
+            let body: Value = serde_json::from_str(payload).unwrap();
+            assert_eq!(body[LOCAL_JOB_CALL_MARK], true);
+            assert!(body.get(JOB_MARK).is_none());
         });
     }
 

@@ -186,7 +186,9 @@ impl<'e> Rt<'e> {
         let turns = crate::arc_settings::ArcSettings::current().max_turns.max(1) as u64;
         let project = std::path::Path::new(root);
         let d = crate::cloud_projects::decide(project, cloud.as_str(), &local, turns, &crate::cloud_projects::engine_hold);
-        crate::cloud_projects::remember(project, &d.hold);
+        if let Some(hold) = crate::cloud_projects::CloudHold::new(d.hold) {
+            self.env.attach_cloud_hold(turn, hold)?;
+        }
         self.set(turn, "developer_cloud_note", json!(d.note))?;
         let mut model = d.model;
         // Resolve a download or memory stand-in before constructing the job and its stream reader.
@@ -295,7 +297,6 @@ impl<'e> Rt<'e> {
         self.deadline_of(turn)?;
         let job = std::cell::RefCell::new(Value::Null);
         let cell = self.env.new_dict()?;
-        let key = py::str_of(&self.item(turn, "message_id")?);
         // Every text of this job (its steps, its answer, a stop or a failure) in the request's language.
         let contract = self.get(turn, "developer_contract")?;
         let request = if py::is_dict(&contract) { py::str_of(&py::dget(&contract, Field::Request.name())?) } else { String::new() };
@@ -303,8 +304,13 @@ impl<'e> Rt<'e> {
         if let Some(english) = super::answer::request_english(&request) {
             self.set(turn, "english", json!(english))?;
         }
-        let outcome = self.wait_in_line(lp, turn, &key)
-            .and_then(|_| super::answer::in_request_language(&request, || self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell)));
+        // Keep the reservation through terminal publication and cleanup, including early exits.
+        let mut _lease = None;
+        let outcome = self.wait_in_line(lp, turn).and_then(|lease| {
+            _lease = Some(lease);
+            self.cancelled_check(turn)?;
+            super::answer::in_request_language(&request, || self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell))
+        });
         // The live view refreshes from the job's start; whatever ended the body, it stops before the
         // terminal message so a late refresh never covers it.
         let live = self.get(turn, "developer_live")?;
@@ -372,7 +378,6 @@ impl<'e> Rt<'e> {
             }
             self.finish_lifecycle(lp, turn, clean)
         })();
-        super::queue::leave(&key);
         finally(handled, cleanup)
     }
 
@@ -401,19 +406,27 @@ impl<'e> Rt<'e> {
     /// Waits until this job is first in line (`queue`): its chat says its place whenever it changes,
     /// a Stop ends the wait, and the time waited is added to the turn's deadline, which counts the
     /// job's own work, not the line.
-    fn wait_in_line(&self, lp: &Value, turn: &Value, key: &str) -> R<()> {
+    fn wait_in_line(&self, lp: &Value, turn: &Value) -> R<super::queue::Lease<'static>> {
+        use std::os::unix::fs::MetadataExt;
+        // Only admission sets this actor, after checking project consent and the cloud budget.
+        let actor = self.get(turn, "developer_job_model")?;
+        let local = super::queue::uses_local_inference(&actor);
+        // Follow aliases, including case variants on macOS. Unknown roots reserve exclusively.
+        let root = self.get(turn, "developer_project_root")?;
+        let directory = root.as_str().and_then(|path| std::fs::metadata(path).ok()).filter(|meta| meta.is_dir());
+        let project = directory.map(|meta| format!("{}:{}", meta.dev(), meta.ino()));
         let since = monotonic();
         let stopped = || Ok(py::truthy(&self.get(turn, "cancelled")?));
         let show = |place: usize| self.event(lp, turn, &s(&super::queue::waiting_text(place)));
-        match super::queue::wait(key, stopped, show, || self.sleep(&json!(0.5))) {
-            Ok(true) => {
+        match super::queue::wait_for(local, project.as_deref(), stopped, show, || self.sleep(&json!(0.5))) {
+            Ok((lease, true)) => {
                 let deadline = self.get(turn, "deadline")?;
                 if let Ok(at) = py::number(&deadline) {
                     self.set(turn, "deadline", pycompat::json::float(at + (monotonic() - since)))?;
                 }
-                Ok(())
+                Ok(lease)
             }
-            Ok(false) => Ok(()),
+            Ok((lease, false)) => Ok(lease),
             Err(None) => Err(RtErr::Cancelled),
             Err(Some(e)) => Err(e),
         }

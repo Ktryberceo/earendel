@@ -274,6 +274,18 @@ impl Transport for NativeTransport {
 // ---------------------------------------------------------------------------------------------
 // Preferences file (developer_memory.read_preferences / write_preferences)
 
+// Local and cloud jobs in the host can share the same account preferences file.
+static PREFERENCES: Mutex<()> = Mutex::new(());
+
+/// Keep a job's derived preferences even if persisting them fails.
+pub(crate) fn update_preferences(path: &str, derive: impl FnOnce(&Value) -> Value) -> (Value, JR<()>) {
+    let _guard = PREFERENCES.lock().unwrap_or_else(|e| e.into_inner());
+    let stored = read_preferences(path);
+    let next = derive(&stored);
+    let written = if py::truthy(&next) && !py::eq(&next, &stored) { write_preferences(path, &next) } else { Ok(()) };
+    (next, written)
+}
+
 /// {} when missing, a link, too large or damaged.
 pub fn read_preferences(path: &str) -> Value {
     use std::io::Read;
@@ -337,6 +349,38 @@ pub fn write_preferences(path: &str, value: &Value) -> JR<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn concurrent_preferences_updates_derive_from_the_last_committed_values() {
+        let directory = std::env::temp_dir().join(format!("earendel-preferences-{}-{}", std::process::id(), line!()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("preferences.json");
+        let path = file.to_str().unwrap();
+        std::thread::scope(|threads| {
+            let (loaded, first_loaded) = std::sync::mpsc::channel();
+            let (resume, next_write) = std::sync::mpsc::channel();
+            let first = threads.spawn(move || update_preferences(path, |stored| {
+                assert_eq!(stored, &json!({}));
+                loaded.send(()).unwrap();
+                next_write.recv().unwrap();
+                json!({"language": "English"})
+            }).1.unwrap());
+            first_loaded.recv().unwrap();
+            // The first update has read the file and must still own the transaction until rename.
+            assert!(matches!(PREFERENCES.try_lock(), Err(std::sync::TryLockError::WouldBlock)));
+            let second = threads.spawn(|| update_preferences(path, |stored| {
+                assert_eq!(stored["language"], "English");
+                let mut next = stored.clone();
+                next["dates"] = json!("ISO");
+                next
+            }).1.unwrap());
+            resume.send(()).unwrap();
+            first.join().unwrap();
+            second.join().unwrap();
+        });
+        assert_eq!(read_preferences(path), json!({"language": "English", "dates": "ISO"}));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     /// tests/test_developer_memory.py (same name): a preferences path that is a link is neither
     /// read nor written through (the target stays as it was), and a damaged file reads as {}.
     #[test]
@@ -354,7 +398,9 @@ mod tests {
         std::fs::write(&outside, r#"{"language": "English"}"#).unwrap();
         std::os::unix::fs::symlink(&outside, &path).unwrap();
         assert_eq!(read_preferences(path_text), json!({}));
-        let refused = write_preferences(path_text, &json!({"language": "Italian"}));
+        let derived = json!({"language": "Italian"});
+        let (preferences, refused) = update_preferences(path_text, |_| derived.clone());
+        assert_eq!(preferences, derived);
         assert!(refused.as_ref().is_err_and(|e| e.is("OSError")), "{:?}", refused.map_err(|e| e.kinds()));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), r#"{"language": "English"}"#);
         assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());

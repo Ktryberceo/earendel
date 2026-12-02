@@ -1261,16 +1261,18 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     // A job blocks only its own chat. Any other chat answers: in turn on the engine, or with Light
     // when the job holds Heavy (final25, register 181: a new chat with a CSV was refused because a
     // job of another project was running).
-    let job_chats: Vec<String> = host
-        .active_values()
-        .iter()
-        .filter(|t| turn_busy(Some(t)) && t.truthy("developer_contract"))
-        .map(|t| t.get("chat_id").as_str().unwrap_or("").to_string())
-        .collect();
+    let mut job_chats = Vec::new();
+    let mut local_job = false;
+    for turn in host.active_values() {
+        if turn_busy(Some(&turn)) && turn.truthy("developer_contract") {
+            job_chats.push(turn.get("chat_id").as_str().unwrap_or("").to_string());
+            local_job |= crate::developer_runtime::queue::uses_local_inference(&turn.get("developer_job_model"));
+        }
+    }
     if blocked_by_job(&chat_id, &job_chats) {
         return refuse(writer, 409, tr("Il progetto sta lavorando. Arrestalo o attendi prima di una nuova richiesta.")).await;
     }
-    let raw = if job_chats.is_empty() { raw } else { beside_a_job(&raw) };
+    let raw = if local_job { beside_a_job(&raw) } else { raw };
     let routes = host.routes();
     let initial_contract = fc::requested_file(initial.as_ref().unwrap_or(&json!({})), &routes);
     let skill = initial_contract.as_ref().is_some_and(|c| truthy(get(c, "skill_id")));
