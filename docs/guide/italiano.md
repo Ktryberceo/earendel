@@ -1,12 +1,12 @@
 # Usare Earendel sul Mac
 
-Guida rapida per Earendel 0.3.1-alpha. [Guida estesa in inglese](en.md) · [Note e risultati delle prove](../releases/0.3.1-alpha.md)
+Guida rapida per la candidata Earendel 0.4.0. [Guida estesa in inglese](en.md) · [Stato del collaudo 0.4.0](../releases/0.4.0.md)
 
 ## Installazione
 
-Serve un Mac con Apple Silicon e macOS 14 o successivo. Il collaudo dell’alpha è stato effettuato su macOS 27 con un M2 Max da 64 GB. Su questa configurazione il primo avvio ha scaricato 44,6 GB di modelli. Con l’app servono circa 48 GB liberi. Su altri Mac il totale dipende dai modelli scelti.
+Serve un Mac con Apple Silicon e macOS 14 o successivo. Il collaudo dell’alpha 0.3.1 è stato effettuato su macOS 27 con un M2 Max da 64 GB. Su questa configurazione il primo avvio ha scaricato 44,6 GB di modelli. Con l’app servono circa 48 GB liberi. Su altri Mac il totale dipende dai modelli scelti.
 
-1. Scarica `Earendel-0.3.1-alpha.zip`. Nella cartella del download esegui `shasum -a 256 Earendel-0.3.1-alpha.zip` e confronta il risultato con il checksum fornito per lo stesso archivio.
+1. Quando sarà disponibile l’archivio 0.4.0, confronta il suo SHA-256 con quello nelle [note della versione 0.4.0](../releases/0.4.0.md).
 2. Apri lo ZIP, trascina `Earendel.app` in Applicazioni e aprila. Se macOS segnala un problema, conserva il messaggio esatto.
 3. Al primo avvio collega il Mac a internet. Earendel avvia il motore llama.cpp incluso nell’app e scarica Gemma 4 E4B (circa 8,1 GB). Puoi iniziare a scrivere in chat appena è pronto. Seguono il modello di lavoro e quelli per documenti e immagini. Se interrompi il setup, riapri Earendel per riprendere.
 
@@ -34,11 +34,14 @@ La riga da 64 GB è stata provata sul Mac fisico. Le altre descrivono le scelte 
 
 - Scrivi la richiesta e premi Invio. Per lavorare su un documento trascinalo in chat e specifica il risultato che vuoi ottenere.
 - Per creare un file puoi indicare formato, nome e comportamento atteso. Per un progetto esistente importa la cartella da Impostazioni › Progetti e associala alla chat. Earendel crea una copia di lavoro.
+- Per una pagina autonoma, indica il file da consegnare e il comportamento atteso. Per esempio, «Crea un timer offline. Consegnami la pagina come un solo file chiamato timer.html». Se Arc ha già scritto il file, puoi chiederne il download nella stessa chat indicando il nome esistente.
 - Il terminale dei lavori usa per impostazione predefinita la modalità Open, con file, comandi e rete accessibili al tuo account macOS. In Impostazioni › Sicurezza puoi scegliere Protected oppure Ask.
 - Alla consegna Arc mostra i file prodotti e gli esiti dei comandi eseguiti. Scarica il file dalla chat, aprilo e provalo con un esempio di cui conosci il risultato. Puoi chiedere una modifica nella stessa conversazione.
 - Se vuoi recuperare un file già consegnato, usa il pulsante di download del relativo messaggio.
 
 ## Privacy e diagnosi
+
+Se hai scelto un modello cloud e poi risponde un modello locale, leggi l’avviso. Distingue una richiesta trattenuta prima dell’invio, un invio senza conferma di ricezione e una risposta del provider. Un errore come HTTP 429 conferma che il provider ha già ricevuto la richiesta. Con i modelli cloud disabilitati, l’inferenza rimane sul Mac.
 
 I modelli di chat locali arrivano da Hugging Face, quelli per immagini e documenti dal registro Ollama. L’inferenza locale avviene sul Mac. La ricerca web invia la richiesta al servizio di ricerca. I modelli cloud si abilitano separatamente.
 
