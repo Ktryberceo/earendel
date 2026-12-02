@@ -113,6 +113,8 @@ pub struct Report {
     pub working_directory_writes: Option<Vec<String>>,
     /// Where a command ran when not in the strict sandbox: "protected" or "open".
     pub backend: Option<&'static str>,
+    /// Cargo built this executable locally, but it does not fit in the project download.
+    pub local_executable: Option<String>,
 }
 
 impl Report {
@@ -167,6 +169,9 @@ impl Report {
         }
         if let Some(names) = &self.working_directory_writes {
             map.insert("working_directory_writes".into(), json!(names));
+        }
+        if let Some(path) = &self.local_executable {
+            map.insert("local_executable".into(), json!(path));
         }
         if let Some(backend) = self.backend {
             map.insert("backend".into(), json!(backend));
@@ -1210,9 +1215,29 @@ except (SyntaxError, ValueError) as e:
         if result.ok && profile == CheckProfile::CargoBuild {
             // The program is build/app, as with rustc, so the person runs it the same way.
             if let Some(binary) = self.cargo_binary() {
-                let payload = self.root.bytes(&binary, true, crate::MAX_ARCHIVE_BYTES)?;
-                self.root.atomic("build/app", &payload, true, 0o755)?;
-                self.record_artifact("build/app")?;
+                let export_budget = self.build_export_budget(&self.sources()?);
+                match self.root.bytes(&binary, true, export_budget) {
+                    Ok(payload) => {
+                        self.root.atomic("build/app", &payload, true, 0o755)?;
+                        self.record_artifact("build/app")?;
+                    }
+                    Err(crate::fsops::FsError::Workspace(WorkspaceError::FileTooLarge)) => {
+                        // Cargo succeeded. Its own output stays runnable in the project, even
+                        // when the ZIP can only carry the sources. Retire any previous app seals.
+                        // Drop the reserved copy too: a later shell invocation of build/app
+                        // must never start the old executable. Unlink only this entry, no links
+                        // followed and no directory removed.
+                        self.root.parent("build/app", false, true, |parent, name| {
+                            match rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::empty()) {
+                                Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+                                Err(error) => Err(error.into()),
+                            }
+                        })?;
+                        self.invalidate_artifacts();
+                        result.local_executable = Some(binary);
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             }
         }
         if result.ok {

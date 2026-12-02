@@ -500,6 +500,20 @@ impl Workspace {
         Ok(rows)
     }
 
+    /// Room for build/app after the project's sources and already sealed members. Account for
+    /// both ZIP headers (30 + 46 bytes plus the name twice), the 22-byte end record and deflate's
+    /// worst-case expansion. The exporter still checks the final bytes after any HTML embedding.
+    pub(crate) fn build_export_budget(&self, sources: &[Row]) -> usize {
+        let overhead = |name: &str| 76 + 2 * name.len();
+        let limit = self.limits().2;
+        let mut room = limit.saturating_sub(22 + overhead("build/app"));
+        for row in sources.iter().chain(self.verified.iter().filter(|(p, _)| *p != "build/app").map(|(_, r)| r)) {
+            room = room.saturating_sub(overhead(&row.path));
+            room = room.saturating_sub(crate::ffi::deflate_bound(row.bytes as usize));
+        }
+        room.saturating_sub(crate::ffi::deflate_bound(room) - room)
+    }
+
     /// `export_zip()`: the sources and verified artifacts as a deterministic ZIP.
     pub fn export_zip(&self) -> Result<Vec<u8>> {
         if self.busy() {

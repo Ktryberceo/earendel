@@ -570,6 +570,7 @@ struct ZStream {
 
 #[link(name = "z")]
 extern "C" {
+    fn compressBound(source_len: libc::c_ulong) -> libc::c_ulong;
     fn zlibVersion() -> *const c_char;
     fn deflateInit2_(
         strm: *mut ZStream,
@@ -583,6 +584,12 @@ extern "C" {
     ) -> c_int;
     fn deflate(strm: *mut ZStream, flush: c_int) -> c_int;
     fn deflateEnd(strm: *mut ZStream) -> c_int;
+}
+
+/// Worst-case compressed length at the zlib defaults used for ZIP members below.
+pub fn deflate_bound(bytes: usize) -> usize {
+    // SAFETY: compressBound is a pure calculation on a byte count; it takes no pointers.
+    unsafe { compressBound(bytes as libc::c_ulong) as usize }
 }
 
 const Z_NO_FLUSH: c_int = 0;

@@ -130,6 +130,10 @@ impl Job {
             feedback["note"] = s("build/app was older than the source, and rebuilding it failed: fix the build.");
             return Ok((None, Some(feedback)));
         }
+        if let Some(path) = row["local_executable"].as_str() {
+            return Ok((None, Some(json!({"ok": false, "reason": "missing_built_program", "local_executable": path,
+                "detail": "Cargo built the executable at the local path shown. It exceeds the download budget for build/app. Use the project's own launch command."}))));
+        }
         Ok((Some("build/app was older than the source: the host ran rust_build first.".to_string()), None))
     }
 

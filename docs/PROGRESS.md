@@ -4,6 +4,13 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — Deliver Cargo projects with large local executables
+
+- RC `d04d134f2ead`, Firefly job `20261202T111403779Z-f95c688b`: the first finish hit the archive read limit after compilation. The subsequent clean removed 8.1 GiB. Dependency-local toolchain selection then failed with E0514.
+- The open checks preserve the Rust launchers. Build reports keep their exit code and identify a local executable that exceeds the download budget. The project ZIP excludes that binary.
+- A scripted actor replayed the recovered Rust source and original finish through the real job runner offline. The first finish returned the four original files, all SHA-256 values matched, and all nine tests passed again from the extracted ZIP with a warm target. The local executable was 516,212,136 bytes. [Replay evidence](measurements/2026-12-bevy-cargo-handover.json).
+- Next: integration and an unseen native chat trial on the signed candidate, owned by the coordinator.
+
 ## 2026-12-02 — Verify cloud fallback notices and refresh message headings
 
 - Two isolated replays failed on `869e0982a`: a 429 after receipt claimed nothing left the Mac, and the loader kept an older cloud identity. Both fixes have loopback or simulated-DOM coverage.

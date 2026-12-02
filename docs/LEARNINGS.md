@@ -631,6 +631,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-12-02 — Cargo exit status and executable export have separate limits.** Firefly job `20261202T111403779Z-f95c688b`, journal rows 345–347, recorded a build with no exit code and nine passing tests. The host tried to read the completed debug executable under the 64 MiB archive limit. Stream 36 removed 8,742 files (8.1 GiB). The subsequent cold build exposed a separate launcher issue: invoking the resolved Cargo binary bypassed rustup’s project selection, and dependency-local pins selected rustc 1.83.0 and 1.85.1 in streams 37 and 40. Regressions: `cargo_build_keeps_an_oversized_executable_local_and_exports_the_project` and `open_cargo_checks_keep_the_project_rustup_launchers`.
+
 - **2026-12-02 — Test allocation and elapsed time independently on attachment paths.** Borrowing the input pairs reduced cumulative allocation by 2,103,670 bytes in a four-file harness. A workspace that copied every write measured 1,660 → 1,670 µs; the compiled job measured 1,524 → 1,489 µs. The upstream byte encoder removed over one million allocations per MiB. Keep the two workloads and the measurements separate. [Paired measurement conditions](refactor/BASELINE.md).
 
 

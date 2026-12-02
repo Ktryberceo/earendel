@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cargo checks in the open terminal use the project’s Rust toolchain. When a debug executable exceeds the download budget, the job reports the build result, keeps the executable locally and delivers the Cargo project.
+
 - Cloud fallback messages distinguish requests held on the Mac from attempted sends and HTTP replies. Chat headings refresh when a later tool round uses a different model for the same message.
 
 - Projects select the model the memory policy can admit before opening the job stream. When a smaller model takes the job, the project reports the reason and names the model that did the work.

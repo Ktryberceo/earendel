@@ -314,6 +314,7 @@ impl Workspace for MemWs {
         Ok(json!({"ok": false, "reason": "package_mirror_unavailable"}))
     }
     fn package_app(&self) -> JR<()> {
+        self.log.lock().unwrap().push("package_app".into());
         Ok(())
     }
     fn export_zip(&self) -> JR<Value> {

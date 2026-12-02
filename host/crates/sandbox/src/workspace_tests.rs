@@ -586,6 +586,56 @@ fn cargo_builds_and_tests_a_std_only_package_and_refuses_one_that_runs_other_cod
     }
 }
 
+/// A debug executable can be larger than the project download. The check still reports Cargo's
+/// exit status and the download still contains the sources from which it was built.
+#[test]
+fn cargo_build_keeps_an_oversized_executable_local_and_exports_the_project() {
+    let temp = Temp::new();
+    let project = temp.0.join("project");
+    let mut workspace = open(&project);
+    workspace.set_terminal(crate::terminal::Terminal::Open);
+    workspace.write_file("Cargo.toml", "[package]\nname = \"large-bin\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    workspace.write_file("src/main.rs", "fn main() { println!(\"small\"); }").unwrap();
+    let small = workspace.run("cargo_build", "", None, 120.0).unwrap();
+    assert!(small.ok && workspace.verified_rows().iter().any(|r| r.path == "build/app"), "{small:?}");
+    // Model an external rebuild without a guarded write invalidating the old build/app for us.
+    std::fs::write(project.join("src/main.rs"), "static DATA: [u8; 65 << 20] = [7; 65 << 20]; fn main() { println!(\"{}\", std::hint::black_box(&DATA)[0]); }").unwrap();
+    let built = workspace.run("cargo_build", "", None, 120.0).unwrap();
+    assert!(built.ok && built.exit_code == Some(0), "{built:?}");
+    let binary = "target/debug/large-bin";
+    assert!(project.join(binary).metadata().unwrap().len() > crate::MAX_ARCHIVE_BYTES as u64);
+    assert_eq!(std::process::Command::new(project.join(binary)).output().unwrap().stdout, b"7\n");
+    assert_eq!(built.to_json()["local_executable"], binary);
+    assert!(!project.join("build/app").exists(), "a shell must not run the previous build");
+    let paths: Vec<_> = zip_rows(&workspace.export_zip().unwrap()).into_iter().map(|(p, _, _)| p).collect();
+    assert_eq!(paths, ["Cargo.lock", "Cargo.toml", "src/main.rs"]);
+    assert_eq!(code(workspace.package_app("Large")), "unverified_artifact");
+    let limit = workspace.source_file_limit();
+    assert_eq!(code(workspace.write_file("oversized.rs", &"x".repeat(limit + 1))), "file_too_large");
+    assert!(!project.join("oversized.rs").exists());
+}
+
+#[test]
+fn build_export_budget_reserves_space_for_zip_members_and_headers() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    workspace.write_file("main.rs", "fn main() {}").unwrap();
+    let max_archive = 4096;
+    workspace.hooks.lock().unwrap().limits = Some((MAX_FILES, crate::workspace::MAX_SOURCE_BYTES, max_archive));
+    let sources = workspace.sources().unwrap();
+    let budget = workspace.build_export_budget(&sources);
+    assert!(budget > 0 && budget < max_archive - sources[0].bytes as usize);
+    let mut zip = crate::artifacts::ZipWriter::default();
+    zip.add("main.rs", b"fn main() {}", 0o644).unwrap();
+    let mut random = 1u32;
+    let binary: Vec<u8> = (0..budget).map(|_| {
+        random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+        (random >> 24) as u8
+    }).collect();
+    zip.add("build/app", &binary, 0o755).unwrap();
+    assert!(zip.finish().len() <= max_archive);
+}
+
 /// ambiente-offline, 2026-11-25: dependencies come from the curated mirror only. macroquad and rand
 /// from it build with the network denied; a crate it lacks fails with cargo's own «no matching
 /// package». Skipped where the mirror is not installed.
@@ -2187,6 +2237,29 @@ fn a_page_naming_an_earendel_library_is_delivered_with_the_file_inside() {
     let mut plain = open(&temp.0.join("plain"));
     plain.write_file("index.html", "<!doctype html><p>three little pigs</p>").unwrap();
     assert!(plain.bring_libraries().unwrap().is_empty() && !temp.0.join("plain/vendor").exists());
+}
+
+/// Rustup dispatches by the invoked filename. Its cargo launcher pins the project toolchain for
+/// child compilers, even when dependencies carry a different rust-toolchain.toml.
+#[test]
+fn open_cargo_checks_keep_the_project_rustup_launchers() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    workspace.set_terminal(crate::terminal::Terminal::Open);
+    let bin = temp.0.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // A multicall executable stands in for rustup; selecting a compiler at discovery time
+    // would bypass these front doors or make the tools appear unavailable.
+    std::fs::copy("/usr/bin/true", bin.join("rustup")).unwrap();
+    for tool in ["cargo", "rustc"] {
+        std::os::unix::fs::symlink("rustup", bin.join(tool)).unwrap();
+    }
+    workspace.tools = workspace.open_tools_on(bin.to_str().unwrap());
+    for profile in ["cargo_build", "cargo_test"] {
+        let (commands, _) = workspace.commands_for(profile, "").unwrap();
+        assert_eq!(Path::new(&commands[0][0]), bin.join("cargo"));
+    }
+    assert_eq!(workspace.tools.rustc.as_deref(), bin.join("rustc").to_str());
 }
 
 /// Founder decision 2026-11-29 (open is the default): at the open level python3 is the person's own.

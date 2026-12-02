@@ -654,12 +654,16 @@ pub fn tool(name: &str) -> Option<String> {
     resolve_launcher(name, &found)
 }
 
-/// A tool of the open terminal: the first `name` on `path` (the person's own PATH,
-/// [`crate::terminal::open_path`]), resolved as [`tool`] resolves it; the same program the open
-/// commands start by that name.
+/// A tool on the open terminal's PATH. Keep Rust's launchers by their invoked names: in the
+/// project directory the cargo proxy selects its toolchain and passes RUSTUP_TOOLCHAIN to its
+/// children, including rustc processes whose working directory is a dependency with its own pin.
 pub fn tool_on(name: &str, path: &str) -> Option<String> {
     let found = which_in(name, path)?;
-    resolve_launcher(name, &found)
+    if matches!(name, "rustc" | "cargo") {
+        Some(found)
+    } else {
+        Some(py_realpath(&found))
+    }
 }
 
 /// `found` by its real path; a rustup proxy (rustc, cargo) resolved to the toolchain binary it selects.

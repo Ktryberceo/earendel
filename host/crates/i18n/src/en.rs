@@ -225,6 +225,7 @@ pub static EN: &[(&str, &str)] = &[
     ("sono finiti i tentativi a disposizione", "the attempts available ran out"),
     ("Il lavoro si è fermato prima della consegna: {}.", "The work stopped before delivery: {}."),
     ("\n\nDa guardare quando lo provi:\n{}", "\n\nWorth a look when you try it:\n{}"),
+    ("Lo ZIP contiene il progetto Cargo. L’eseguibile supera lo spazio disponibile nello ZIP e si trova in {} nella cartella locale del progetto.", "The ZIP contains the Cargo project. The executable exceeds the space available in the ZIP and is at {} in the local project folder."),
     ("non ho visto aprirsi la finestra dell\u{2019}app su questo codice", "I did not see the app's window open on this code"),
     ("sul tuo file il risultato è cambiato rispetto a prima del lavoro: alcune righe di prima non ci sono più", "on your file the result changed from before the work: some earlier lines are gone"),
     ("sul tuo file il programma non ha stampato niente", "on your file the program printed nothing"),

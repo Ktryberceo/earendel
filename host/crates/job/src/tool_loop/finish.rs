@@ -395,6 +395,22 @@ impl Job {
         Ok(self.inputs.named_output().map(str::to_owned))
     }
 
+    /// Package a window app when the checked executable fits in the download. Otherwise
+    /// return the local path from this finish's build so the delivery can explain its contents.
+    pub(crate) fn package_for_delivery(&self, h: &Host<'_>) -> JR<Option<String>> {
+        let local = self.with_state(|st| st.feedback.iter().rev()
+            .find(|row| row["profile"] == "cargo_build")
+            .and_then(|row| row["local_executable"].as_str())
+            .map(str::to_owned));
+        if let Some(path) = local {
+            return Ok(Some(trf!("Lo ZIP contiene il progetto Cargo. L’eseguibile supera lo spazio disponibile nello ZIP e si trova in {} nella cartella locale del progetto.", path)));
+        }
+        if self.inputs.runtime() == Some(Runtime::Rust) && self.inputs.needs_launch() {
+            h.workspace.package_app()?;
+        }
+        Ok(None)
+    }
+
     pub async fn deliver(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         self.remaining(h)?;
         // Never delivered as done: sources a read-only request kept are changed, or a migration that
@@ -415,10 +431,7 @@ impl Job {
                 return Ok((None, Some(self.stop_result(Reason::MigrationNotVerified.as_str()))));
             }
         }
-        let contract = &self.inputs;
-        if contract.runtime() == Some(Runtime::Rust) && contract.needs_launch() {
-            h.workspace.package_app()?;
-        }
+        let package_note = self.package_for_delivery(h)?;
         self.progress_event(h, Some("export"), true, vec![]);
         self.phase(h, earendel_i18n::tr("Progetto: verifico gli artefatti.")).await?;
         let target = self.named_file_delivery(h)?;
@@ -462,6 +475,11 @@ impl Job {
         // made files (run_only()).
         final_["run_only"] = json!(self.run_only());
         let mut acceptance = self.delivered_facts(h)?;
+        if let Some(note) = package_note {
+            let mut notes = py::list(&acceptance["notes"]).to_vec();
+            notes.push(s(&note));
+            acceptance["notes"] = Value::Array(notes);
+        }
         self.unread_corrections(&mut acceptance);
         final_["acceptance"] = acceptance;
         self.with_state(|st| {

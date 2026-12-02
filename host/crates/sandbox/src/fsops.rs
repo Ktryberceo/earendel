@@ -190,6 +190,11 @@ impl Root {
             {
                 return Err(Failure::Workspace(WorkspaceError::UnsafePath));
             }
+            // Reject a known oversized regular file before allocating or reading its contents.
+            // Keep the bounded read as well in case the file grows after fstat.
+            if info.st_size > 0 && info.st_size as u64 > limit as u64 {
+                return Err(Failure::Workspace(WorkspaceError::FileTooLarge));
+            }
             // `stream.read(limit + 1)`: read until limit + 1 bytes or end of file.
             let want = limit.saturating_add(1);
             let mut payload = Vec::with_capacity(want.min(1 << 20));

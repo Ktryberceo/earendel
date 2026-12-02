@@ -264,6 +264,30 @@ fn finish_checks_a_new_rust_program_with_cargo() {
     assert!(runs.contains(&"cargo_build".to_string()) && !runs.iter().any(|r| r.starts_with("rust_")), "{runs:?}");
 }
 
+#[test]
+fn finish_delivers_cargo_sources_when_the_executable_only_fits_locally() {
+    let ws = MemWs { zip_exports: true, ..MemWs::default() };
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut inputs = contract("rust");
+    inputs["needs_launch"] = json!(true);
+    let job = tool_job(inputs);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    job.note_start_files(&h).unwrap();
+    ws.write_file(&s("Cargo.toml"), &s("[package]\nname = \"large\"\nversion = \"0.1.0\"\n")).unwrap();
+    ws.write_file(&s("src/main.rs"), &s("fn main() {}")).unwrap();
+    ws.results.lock().unwrap().insert("cargo_build".into(), json!({
+        "ok": true, "exit_code": 0, "local_executable": "target/debug/large"
+    }));
+
+    let (retry, done) = block(job.finish(&h, &s("Ready"), 1)).unwrap();
+    let done = done.unwrap_or_else(|| panic!("expected source delivery at first finish: {retry:?}"));
+    assert_eq!(done["delivered_files"], json!(["Cargo.toml", "src/main.rs"]));
+    assert!(done["acceptance"]["notes"].to_string().contains("target/debug/large"), "{done}");
+    assert!(!ws.log.lock().unwrap().iter().any(|entry| entry == "package_app"));
+}
+
 /// At the open level an install that finds no network is told of the local copy, with its real path
 /// (the open terminal has no EARENDEL_* variable) and the flags that read it; nothing else is.
 #[test]

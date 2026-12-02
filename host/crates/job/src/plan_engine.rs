@@ -4,7 +4,6 @@
 //! review, packaging and export.
 
 use earendel_sandbox::check_profile::CheckProfile;
-use earendel_core::developer_contract::Runtime;
 use crate::developer_job::{CallableGenerator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
 use crate::jobs_host::{monotonic, JobError, JR};
@@ -291,10 +290,8 @@ impl Job {
                     continue;
                 }
                 self.remaining(h)?;
-                let contract = &self.inputs;
-                if contract.runtime() == Some(Runtime::Rust) && contract.needs_launch() {
-                    h.workspace.package_app()?;
-                }
+                let package_facts = self.package_for_delivery(h)?
+                    .map(|note| json!({"state": "facts", "facts": self.facts(), "notes": [note]}));
                 self.progress_event(h, Some("export"), true, vec![]);
                 self.phase(h, earendel_i18n::tr("Progetto: verifico gli artefatti.")).await?;
                 self.remaining(h)?;
@@ -309,7 +306,7 @@ impl Job {
                 let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
                 return self.with_state(|st| {
                     st.migration_ready = !st.migration_binding.is_null();
-                    Ok(dict(vec![
+                    let mut delivery = dict(vec![
                         ("ok", json!(true)),
                         ("payload", payload),
                         ("name", s("progetto.zip")),
@@ -320,7 +317,11 @@ impl Job {
                         ("host_support", st.support.clone()),
                         ("launch_observed", json!(false)),
                         ("desktop_saved", json!(false)),
-                    ]))
+                    ]);
+                    if let Some(facts) = package_facts {
+                        delivery["acceptance"] = facts;
+                    }
+                    Ok(delivery)
                 });
             }
         }

@@ -19,6 +19,10 @@ impl Job {
                 feedback["limit_s"] = json!(had.round() as i64);
             }
         }
+        if let Some(path) = result["local_executable"].as_str() {
+            feedback["local_executable"] = s(path);
+            feedback["detail"] = s("The executable is available at this path in the project. Its size exceeds the download budget. Finish can deliver the Cargo sources.");
+        }
         if py::truthy(get(result, "host_note")) {
             feedback["host_note"] = get(result, "host_note").clone();
         }
@@ -143,8 +147,8 @@ impl Job {
         let row = py::merge(&Value::from_iter([("profile", get(check, "profile").clone()), ("path", get(check, "path").clone())]), &result);
         // cargo_build writes build/app too: a Cargo package is not rebuilt before every run of it.
         if matches!(get(check, "profile").as_str().and_then(CheckProfile::from_name), Some(CheckProfile::RustBuild | CheckProfile::CargoBuild)) && py::truthy(get(&result, "ok")) && origin != "previous" {
-            let state = self.source_state(h)?;
-            self.tl(|t| t.app_state = Some(state));
+            let state = if result["local_executable"].is_string() { None } else { Some(self.source_state(h)?) };
+            self.tl(|t| t.app_state = state);
         }
         let mut history_row = json!({"step": turn, "phase": "check", "origin": origin});
         for (k, v) in py::plain_dict(&row).expect("dict") {

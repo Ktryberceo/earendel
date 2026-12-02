@@ -1,0 +1,104 @@
+{
+  "turns": [
+    "write_file",
+    "run_check",
+    "finish"
+  ],
+  "event": "result",
+  "result": true,
+  "reason": null,
+  "checks": [
+    {
+      "origin": "actor",
+      "profile": "cargo_build",
+      "ok": true,
+      "exit_code": 0,
+      "reason": null,
+      "stdout": "",
+      "stderr": "warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected\n  |\n  = note: `#[warn(linker_messages)]` on by default\n\n",
+      "backend": "open",
+      "local_executable": "target/debug/firefly"
+    },
+    {
+      "origin": "finish",
+      "profile": "cargo_build",
+      "ok": true,
+      "exit_code": 0,
+      "reason": null,
+      "stdout": "",
+      "stderr": "warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected\n  |\n  = note: `#[warn(linker_messages)]` on by default\n\n",
+      "backend": "open",
+      "local_executable": "target/debug/firefly"
+    },
+    {
+      "origin": "finish",
+      "profile": "cargo_test",
+      "ok": true,
+      "exit_code": 0,
+      "reason": null,
+      "stdout": "\nrunning 9 tests\n.........\ntest result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s\n\n",
+      "stderr": "",
+      "backend": "open",
+      "local_executable": null
+    }
+  ],
+  "delivery_note": null,
+  "summary": null,
+  "acceptance": {
+    "state": "facts",
+    "facts": [
+      {
+        "what": "cargo_build",
+        "by": "host",
+        "ok": true,
+        "exit_code": 0,
+        "excerpt": "warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected | = note: `#[warn(linker"
+      },
+      {
+        "what": "cargo_test",
+        "by": "host",
+        "ok": true,
+        "exit_code": 0,
+        "excerpt": "running 9 tests ......... test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s"
+      },
+      {
+        "what": "cargo_build",
+        "by": "model",
+        "ok": true,
+        "exit_code": 0,
+        "excerpt": "warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected | = note: `#[warn(linker",
+        "key": "cargo_build"
+      }
+    ],
+    "notes": [
+      "parte dei comandi \u00e8 girata nel terminale aperto del Mac, senza protezioni: \u00abRivedi o annulla\u00bb copre solo la cartella del progetto",
+      "Come si usa: cargo run  (from the project folder opens the 900x700 \"Firefly\" window). Arrow keys move the firefly; R restarts; touch a star to collect it. Close the window to quit.",
+      "non ho visto aprirsi la finestra dell\u2019app su questo codice",
+      "Lo ZIP contiene il progetto Cargo. L\u2019eseguibile supera lo spazio disponibile nello ZIP e si trova in target/debug/firefly nella cartella locale del progetto."
+    ],
+    "source_state": "bb4797929a78cc6a2b90d0a3cc74fb65081ff5ae1738646cac80befc0bb83941",
+    "limit": null
+  },
+  "zip_bytes": 40409,
+  "archive_sha256": "3296c9d12740d831649dc1e7310c774c1330f91af632efbf3ce3cf0549450610",
+  "files": {
+    ".gitignore": "44c92e3a70ad3307b7056871c2bdb096d8bfa9373f5bf06a79bb6324a20ff2fb",
+    "Cargo.lock": "e13de1f728aa8019281014f890e89c7b7d3e0202321cea18aa7f27335269a227",
+    "Cargo.toml": "e4745453ef44f0aad9126bbcad5f88d0568c9a84e1a093c9049d8c8181fde9a8",
+    "src/main.rs": "fc5d7b7486e678543ef8742c6abafc926ff78559f35b7d22dbc22e4435c6b0f9"
+  },
+  "target_bytes": 7862705958,
+  "recovered_sources_matched": [
+    ".gitignore",
+    "Cargo.lock",
+    "Cargo.toml",
+    "src/main.rs"
+  ],
+  "extracted_cargo_test": {
+    "command": "cargo test --locked --offline",
+    "exit_code": 0,
+    "test_result": "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s"
+  },
+  "local_executable_bytes": 516212136,
+  "zip_crc_verified": true
+}
