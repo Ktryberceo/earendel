@@ -39,7 +39,7 @@ impl Job {
     pub fn web_job(&self, h: &Host<'_>) -> bool {
         h.workspace.has("check_web")
             && (self.inputs.static_format() == Some("html")
-                || self.inputs.field(Field::Role).as_str() == Some("frontend")
+                || (self.inputs.field(Field::Role).as_str() == Some("frontend") && self.inputs.field(Field::Runtime) != "generic")
                 || self.with_state(|st| st.tl.start_files.iter().any(|p| {
                     let p = p.to_ascii_lowercase();
                     p.ends_with(".html") || p.ends_with(".htm")

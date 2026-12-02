@@ -57,11 +57,12 @@ pub fn brief_schema() -> &'static Value {
 }
 
 /// `ENVIRONMENT`: defaults shown to the user must be buildable here.
-pub const ENVIRONMENT: [(&str, &str); 4] = [
+pub const ENVIRONMENT: [(&str, &str); 5] = [
     ("rust", include_str!("../texts/brief_environment_rust.txt")),
     ("python", include_str!("../texts/brief_environment_python.txt")),
     ("node", include_str!("../texts/brief_environment_node.txt")),
     ("shell", include_str!("../texts/brief_environment_shell.txt")),
+    ("generic", "Respect the requested platform, interface and existing project conventions. When implementation is open, choose the language and project structure that fit the task and available tools."),
 ];
 
 /// What the brief reads at the open level for these runtimes (the shell's text is the same at every level).

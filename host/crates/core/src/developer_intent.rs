@@ -490,7 +490,7 @@ pub fn explicit(value: &Value) -> bool {
         && target().is_search(&intent)
 }
 
-fn prerequisites(runtime: Option<&str>) -> Value {
+pub fn prerequisites(runtime: Option<&str>) -> Value {
     match runtime {
         Some("rust") => json!(["cargo", "rustc"]),
         Some("python") => json!(["python3"]),
@@ -586,6 +586,17 @@ fn requested_cli(intent: &str) -> Option<&'static str> {
     }
     let directive = pyre!(r"(?:^|[.!?;])\s*(?:use|usa|utilizza)\s+([a-z0-9]+)\s*(?:[.!?]|$)", I).search(intent);
     directive.and_then(|m| lookup(m.group(1)?, true)).or_else(|| unsupported().is_search(intent).then_some("generic"))
+}
+
+/// The requested interface, independently of the language guessed by the router.
+pub fn requests_cli(request: &str) -> bool {
+    let intent = selection_str(before_follow(request));
+    if requests_window_ui(&intent) {
+        return false;
+    }
+    pyre!(r"\b(?:cli|command[- ]line|riga\s+di\s+comando|(?:from|in|nel|dal|da)\s+(?:(?:the|un|il)\s+)?terminal[e]?)\b", I).is_search(&intent)
+        || pyre!(concat!(r"\b(?:write|make|create|build|generate|want|need|scrivi(?:mi)?|crea(?:mi)?|fammi|prepara(?:mi)?|serve|vorrei)\s+",
+                         r"(?:me\s+)?(?:(?:a|an|one|un|uno)\s+)?(?:(?:small|simple|tiny|piccolo|semplice)\s+)?(?:[a-z0-9]+\s+)?script\b"), I).is_search(&intent)
 }
 
 pub fn names_runtime(request: &str) -> bool {
@@ -805,13 +816,7 @@ pub fn asks_for_program_made_file(request: &str) -> bool {
     asks_for_media_file(request) || asks_for_data_file(request)
 }
 
-/// A visual or interactive request that names no language, no technology and no native window.
-///
-/// Coordinator, 2026-11-26 (founder rule of 2026-11-25, «the delivery is what the person can open at
-/// once»): something a person looks at or clicks is one offline HTML page. By its nature that is an
-/// interface (an app, a page, a site, a dashboard, a timer, a tracker, a quiz, a game…) or something
-/// clicked, drawn, played or charted; a program, tool, script or converter that names none of that,
-/// and anything that works on files, folders, a terminal, a server or a library, keeps a script.
+/// Visual behavior to preserve independently of the chosen implementation.
 fn visual_without_technology(request: &str, route: &Value) -> bool {
     // A file of a named kind is that file, whatever it draws or plots (live test 2026-11-30, item 32).
     if asks_for_program_made_file(request) || named_text_kind(request).is_some() {
@@ -843,7 +848,7 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
         // ...or it is clicked, typed into, drawn on, played or charted.
         r"clic\w*|click\w*|mouse|tastiera|keyboard|grafici|charts?|bottone|bottoni|buttons?|suon\w*|sounds?|",
         r"sketch\w*|spunt\w*|tick\s+off|battitura|typing|arrow\s+keys?|frecce|tasti\s+freccia|score|punteggio)\b"), I);
-    if truthy(get(route, "graphical")) || visual.is_search(&intent) {
+    if (get(route, "source").is_null() && truthy(get(route, "graphical"))) || visual.is_search(&intent) {
         return true;
     }
     (interface.is_search(&intent) || drawn.is_search(&intent)) && !works_on_data.is_search(&intent)
@@ -1039,7 +1044,7 @@ pub fn static_file_format(request: &str) -> Option<&'static str> {
     }
     // The type of the requested artifact is independent of the verb or its conjugation.
     let artifact = pyre!(concat!(
-        r"\b(?:pagina\s+(?:web|html|statica)|(?:static|web|html)\s+page|webpage|single[- ]page\s+html|",
+        r"\b(?:pagina\s+(?:web|html|statica|offline)|(?:static|web|html)\s+page|webpage|single[- ]page\s+html|single\s+offline\s+page|",
         r"file\s+(?:statico\s+)?(?:html|json|csv|txt|md|markdown)|(?:html|json|csv|txt|markdown)\s+file)\b"), I);
     for target in artifact.finditer(&text) {
         let before = &text[..target.start()];
@@ -1298,27 +1303,28 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
         _ => unreachable!(),
     };
     let runtime = get(route, "runtime").as_str().filter(|r| known_runtime(r));
-    // A shell script named alone is one, whatever language the router guessed.
+    // A single named implementation takes precedence over a routing guess.
     let intent = selection_str(request);
     let explicit_cli = requested_cli(&intent);
     let named = named_runtimes(&intent);
     let runtime = if let Some(explicit) = explicit_cli {
         Some(explicit)
-    } else if named == ["shell"] || (runtime == Some("generic") && named.len() == 1) {
+    } else if named.len() == 1 {
         Some(named[0])
     } else {
         runtime
     };
-    // With no language or technology named, the delivery is what the person can open at once and the
-    // host can try with the job's tools, with no external dependencies: for something visual or
-    // interactive, one offline HTML page (canvas, Web Audio); otherwise a script (coordinator,
-    // 2026-11-25: a game with no language became a native Rust window that never compiled in 15 min).
-    // What the person wrote decides, not a runtime the router guessed (wiped install, build a04c2a1c: a
-    // space shooter routed with `runtime: python` became a tkinter program). In a follow-up the first
-    // request decides, so a delivered script never turns into a page because a later message draws.
     let first = before_follow(request);
     let named_nothing = explicit_cli.is_none() && named.is_empty() && !unsupported().is_search(&intent);
-    let runtime = if named_nothing && !result.contains_key("static_format") && visual_without_technology(first, route) {
+    let visual = named_nothing && visual_without_technology(first, route);
+    // A concrete legacy route without an origin retains the visual recipe used when it was saved.
+    let legacy_visual = visual && get(route, "source").is_null() && runtime.is_some_and(|r| r != "generic");
+    let browser = pyre!(concat!(r"\b(?:browser[- ](?:game|app|page)|(?:runs?|plays?|opens?|works?)\s+(?:directly\s+)?in\s+(?:(?:the|a|my|your)\s+)?browser|",
+        r"(?:gira|funziona|giocare|aprire|girare|giocabile|apribile|eseguibile)\s+(?:nel|in un)\s+browser|",
+        r"(?:make|build|create|design|want|need|fammi|crea(?:mi)?|realizza(?:mi)?|prepara(?:mi)?|vorrei)\s+(?:me\s+)?(?:(?:a|an|un|una)\s+)?",
+        r"(?:(?:small|simple|piccolo|semplice)\s+)?(?:website|web\s+site|landing\s+page|sito(?:\s+web)?|pagina\s+di\s+presentazione))\b"), I)
+        .is_search(&selection_str(first)) && !asks_for_program_made_file(first);
+    let runtime = if named_nothing && !result.contains_key("static_format") && (legacy_visual || browser) {
         result.insert("static_format".into(), py::s("html"));
         result.insert("needs_build".into(), json!(false));
         result.insert("needs_launch".into(), json!(false));
@@ -1326,20 +1332,18 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     } else {
         runtime
     };
-    // The router may mark interactive browser content as a native Rust window.
-    // Its containing workspace can use the ordinary lightweight runtime.
-    // A new language-neutral CLI may use any installed toolchain. A named stack, existing
-    // project, window, concrete file format, or legacy stored contract keeps its own path.
-    let open_cli = named_nothing && result.get("static_format").is_none() && result["role"] == "development"
-        && !result.get(Field::Continues.name()).is_some_and(truthy) && !result.get(Field::ProjectSlug.name()).is_some_and(truthy)
-        && !truthy(get(route, "graphical"))
-        && pyre!(r"\b(?:cli|command[- ]line|riga\s+di\s+comando)\b", I).is_search(&intent);
-    let inferred_route = get(route, "source").as_str() == Some("model");
-    let runtime = if open_cli && (inferred_route || runtime.is_none() || runtime == Some("generic")) {
-        Some("generic")
-    } else {
-        runtime
-    };
+    // A routing guess supplies no implementation constraint for a fresh project.
+    // Previously stored contracts and requests for a particular deliverable retain their recipes.
+    let inferred = matches!(get(route, "source").as_str(), Some("model" | "rule"));
+    let implementation_open = named_nothing && !result.contains_key("static_format")
+        && !asks_for_program_made_file(first) && named_text_kind(first).is_none()
+        && last_follow(request).is_none()
+        && (!result.get(Field::ProjectSlug.name()).is_some_and(truthy) || asks_for_new_program(request))
+        && (inferred || runtime.is_none() || runtime == Some("generic"));
+    if implementation_open && visual {
+        result.insert("visual_interface".into(), Value::Bool(true));
+    }
+    let runtime = if implementation_open { Some("generic") } else { runtime };
     let web_page = result.get("static_format").and_then(Value::as_str) == Some("html");
     let runtime = if web_page {
         runtime.filter(|r| *r != "rust").or(Some("python"))
@@ -1357,8 +1361,8 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
             result.shift_remove("help");
         }
     }
-    let window = !web_page && (truthy(get(route, "graphical")) ||
-        (result["runtime"].as_str() == Some("python") && requests_window_ui(&selection_str(first))));
+    let window = !web_page && ((truthy(get(route, "graphical")) && !implementation_open) ||
+        ((implementation_open || result["runtime"].as_str() == Some("python")) && requests_window_ui(&selection_str(first))));
     let graphical = window && result["runtime"].as_str() == Some("rust");
     if window && !graphical {
         // Only the Rust window kit supports the host's observation check. Other runtimes
@@ -1670,15 +1674,69 @@ mod tests {
         developer_request(&json!({"user_message": text}), true, &routes).unwrap()
     }
 
-    /// No language or technology named: something visual or interactive is one offline HTML page the
-    /// person opens at once; data work is a script; a named language or a native window is kept.
-    /// Requests written for this test only.
     #[test]
-    fn with_no_technology_named_the_delivery_is_what_opens_at_once() {
+    fn cli_is_a_requested_interface_independent_of_the_runtime() {
+        for request in ["Write a Perl script that prints dates.", "Crea uno script per unire due liste.",
+                        "Create a program for use from the terminal.", "Una utility da riga di comando."] {
+            assert!(requests_cli(request), "{request}");
+        }
+        for request in ["Make a native window that can open a script.", "Make a library for processing dates.",
+                        "Build a small tool for my Mac that imports a script."] {
+            assert!(!requests_cli(request), "{request}");
+        }
+    }
+
+    #[test]
+    fn new_jobs_keep_the_technology_open_across_rule_and_model_guesses() {
+        for source in ["rule", "model"] {
+            for guess in [Value::Null, json!("rust"), json!("python"), json!("node")] {
+                let route = json!({"runtime":guess, "source":source, "graphical":false});
+                let c = routed_contract("Make a little tool for my Mac that organizes saved reading lists.", &route);
+                assert_eq!(c["runtime"], "generic", "{route}: {c}");
+                assert_eq!(c["prerequisites"], json!([]));
+                assert!(c["static_format"].is_null());
+                assert_eq!(routed_contract("Build a Python tool for my Mac.", &route)["runtime"], "python");
+                assert_eq!(routed_contract("Build a Rust tool for my Mac.", &route)["runtime"], "rust");
+            }
+        }
+        let named_project = routed_contract("Create a project named almanac to organize saved recipes.", &json!({"source":"rule","runtime":"python"}));
+        assert_eq!(named_project["project_slug"], "almanac");
+        assert_eq!(named_project["runtime"], "generic");
+        let guessed_window = routed_contract("Build a tool for my Mac to group my recipes.", &json!({"source":"model","runtime":"rust","graphical":true}));
+        assert_eq!(guessed_window["runtime"], "generic");
+        assert!(guessed_window["static_format"].is_null());
+        assert!(!truthy(&guessed_window["window_app"]));
+        let window = routed_contract("Crea una finestra nativa per confrontare due elenchi.", &json!({"source":"rule","runtime":"rust","graphical":true}));
+        assert_eq!(window["runtime"], "generic");
+        assert_eq!(window["window_app"], true);
+        let pinned = routed_contract("Build a tool for my Mac.", &json!({"runtime":"rust"}));
+        assert_eq!(pinned["runtime"], "rust");
+    }
+
+    #[test]
+    fn visual_behavior_with_no_web_requirement_keeps_an_open_implementation() {
+        let route = develop(json!("rust"), true);
+        for request in ["Build an offline puzzle game with keyboard controls.", "Crea un’interfaccia grafica per confrontare due elenchi."] {
+            let c = routed(request, route.clone());
+            assert_eq!(c["runtime"], "generic", "{request}: {c}");
+            assert!(c["static_format"].is_null(), "{request}: {c}");
+            assert_eq!(c["visual_interface"], true, "{request}: {c}");
+        }
+        for request in ["Make a puzzle game that runs in the browser.", "Realizza una singola pagina offline con un cronometro."] {
+            assert_eq!(routed(request, route.clone())["static_format"], "html", "{request}");
+        }
+        let native = routed("Build a game in a native window.", route);
+        assert!(native["static_format"].is_null());
+        assert_eq!(native["window_app"], true);
+    }
+
+    #[test]
+    fn visual_requests_keep_their_interface_without_imposing_a_file_format() {
         for text in ["Fammi un gioco di ping pong con i tasti freccia", "Preparami un'animazione del sistema solare con i pianeti che girano",
                      "Voglio una simulazione di un pendolo con lo smorzamento regolabile"] {
             let c = routed(text, develop(Value::Null, false));
-            assert_eq!((c["static_format"].clone(), c["needs_launch"].clone()), (json!("html"), json!(false)), "{text}: {c}");
+            assert_eq!((c["static_format"].clone(), c["needs_launch"].clone()), (Value::Null, json!(false)), "{text}: {c}");
+            assert_eq!(c["visual_interface"], true, "{text}: {c}");
             assert_ne!(c["runtime"], "rust", "{text}");
         }
         for (text, graphical) in [("Scrivimi uno script che somma le colonne di un CSV", false), ("Fammi un gioco di ping pong in Rust", true),
@@ -1701,9 +1759,10 @@ mod tests {
             assert_eq!(c["static_format"], Value::Null, "{text}: {c}");
             assert_eq!(c["runtime"], "python", "{text}: {c}");
         }
-        // A drawing with no data to read is still what opens at once.
+        // A drawing with no specified format preserves the visual requirement.
         let c = routed("Disegnami un albero frattale che cresce piano piano", develop(Value::Null, false));
-        assert_eq!(c["static_format"], "html", "{c}");
+        assert!(c["static_format"].is_null(), "{c}");
+        assert_eq!(c["visual_interface"], true, "{c}");
     }
 
     /// Live test 2026-11-30, item 8: a picture, a chart, a GIF, a sound or a video asked for as a file
@@ -1836,7 +1895,7 @@ mod tests {
             ("Scrivi uno script in Ruby che conta le righe.", "ruby"),
             ("Write a Python script that reads a Lua script and reports dependencies.", "python"),
             ("Scrivi uno script Python che legge un file Ruby.", "python"),
-            ("Write a script that counts lines in Lua files.", "python"),
+            ("Write a script that counts lines in Lua files.", "generic"),
             ("Make a small command-line program to count vowels.", "generic"),
         ] {
             let wire = routed(request, develop(json!("python"), false));
@@ -2025,17 +2084,18 @@ mod tests {
     }
 
     #[test]
-    fn a_project_without_a_named_language_gets_python_or_rust_for_a_window() {
+    fn an_unspecified_project_language_preserves_plain_and_native_window_forms() {
         // S4, 2026-10-28: a person does not say "in Python" for a small converter.
         for runtime in [Value::Null, json!("unknown")] {
             let c = routed("Fammi un programma per le ricette", develop(runtime.clone(), false));
             assert!(c.get("skill_error").is_none(), "{c}");
-            assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("python"), &json!(["python3"])));
+            assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("generic"), &json!([])));
             assert_eq!(c["needs_launch"], json!(false));
             let c = routed("Fammi un programma con una finestra per le ricette", develop(runtime, true));
             assert!(c.get("skill_error").is_none(), "{c}");
-            assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("rust"), &json!(["cargo", "rustc"])));
-            assert_eq!((&c["needs_launch"], &c["needs_build"]), (&json!(true), &json!(true)));
+            assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("generic"), &json!([])));
+            assert_eq!(c["window_app"], true);
+            assert_eq!((&c["needs_launch"], &c["needs_build"]), (&json!(false), &json!(false)));
         }
         let go = routed("Fammi un convertitore in Go", develop(Value::Null, false));
         assert_eq!(go["runtime"], "generic");
