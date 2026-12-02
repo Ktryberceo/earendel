@@ -2177,6 +2177,31 @@ fn publication_repairs_only_the_owned_missing_reply() {
 }
 
 #[test]
+fn closing_a_saved_cloud_queue_placeholder_after_reload_uses_the_bound_actor() {
+    let pending = "The project is waiting to start. Requested model: GPT. Model assigned on the Mac: Heavy.";
+    let (host, calls, _dir) = fixture(move |c| {
+        if c.method == "GET" {
+            return ok(200,&super::view::dumps(&json!({"chat":{"history":{"messages":{"reply":{
+                "role":"assistant","id":"reply","parentId":"user","content":pending,"done":true,"childrenIds":[],
+                "model":"cloud/chatgpt/gpt-6.2-sol"}}}}})));
+        }
+        ok(200,b"true")
+    });
+    let receipt = json!({"assistant_message_id":"reply","user_message_id":"user","user_parent_id":null,
+        "user_message_sha256":pycompat::text::sha256_hex(b"request"), "placeholder":pending, "answer_model":"qwen3.6:35b-coding"});
+    let turn = Turn::new(json!({"chat_id":"chat","message_id":"reply","developer_receipt":receipt}),false);
+    run(&host, async {
+        let opts = Declare { files:Some(vec![]),guard:Some(&turn),terminal:true,..Default::default() };
+        assert!(declare_message(&host,"chat","reply",&Headers::new(),"Interrupted.",opts).await.unwrap());
+    });
+    let calls = lock(&calls);
+    let form = body_json(&calls[1]);
+    assert_eq!(form["placeholder"],pending);
+    assert_eq!(form["reply"]["model"],"qwen3.6:35b-coding");
+    assert_eq!(form["reply"]["content"],"Interrupted.");
+}
+
+#[test]
 fn publication_refuses_a_missing_reply_of_another_or_cancelled_turn() {
     for (chat, reply, cancelled) in [("other", "reply", false), ("chat", "other", false), ("chat", "reply", true)] {
         let (host, calls, _dir) = fixture(|_| ok(200, br#"{"chat":{"history":{"messages":{}}}}"#));

@@ -190,12 +190,25 @@ impl<'e> Rt<'e> {
         self.set(turn, "developer_cloud_note", json!(d.note))?;
         let mut model = d.model;
         // Resolve a download or memory stand-in before constructing the job and its stream reader.
+        let mut downloads = None;
         if model == local {
-            if let Some((name, sentence, delivered)) = self.engine_downloads(turn, Some(&local))?.and_then(|d| super::job_stand_in(&local, &d)) {
+            downloads = self.engine_downloads(turn, Some(&local))?;
+            if let Some((name, sentence, delivered)) = downloads.as_ref().and_then(|d| super::job_stand_in(&local, d)) {
                 model = name;
                 self.set(turn, "developer_stand_in", json!(delivered))?;
                 self.set(turn, "developer_stand_in_note", json!(sentence))?;
             }
+        }
+        if let Some(requested) = cloud.as_str().filter(|id| id.starts_with("cloud/")) {
+            let name = requested.rsplit('/').next().unwrap_or(requested);
+            let note = match d.fallback_reason {
+                Some(why) => {
+                    let local = crate::task_loop::workspace::model_text(&model, downloads.as_ref());
+                    trf!("Modello richiesto: {}. Modello assegnato sul Mac: {}. {}", name, local, why)
+                }
+                None => trf!("Modello assegnato nel cloud: {}.", name),
+            };
+            self.set(turn, "developer_routing_note", json!(note))?;
         }
         self.set(turn, "developer_job_model", json!(model))?;
         Ok(json!(model))

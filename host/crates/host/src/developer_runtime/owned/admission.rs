@@ -262,7 +262,8 @@ impl<'e> Rt<'e> {
             messages.insert(user_key.clone(), user.clone());
             let request = py::dget(&user, "content")?;
             let title = crate::chat_commands::titled(request.as_str().unwrap_or(""), tr("Progetto locale"));
-            let chat = json!({"title": title, "models": [py::ditem(body, "model")?], "messages": [],
+            let selected = body[crate::cloud_projects::JOB_KEY].as_str().map(|id| json!(id)).unwrap_or(py::ditem(body, "model")?);
+            let chat = json!({"title": title, "models": [selected], "messages": [],
                               "history": {"currentId": user_key, "messages": messages}, "tags": []});
             let request = py::dumps(&json!({"chat": chat}), &Dumps::default())?.into_bytes();
             let (status, raw) = self.exchange(lp, "POST", "/api/v1/chats/new", &json_headers, Some(request), None)?;
@@ -450,9 +451,20 @@ impl<'e> Rt<'e> {
         let &Admission { lp, turn, body, message_id, .. } = request;
         let AdmissionChat { chat_id, user, user_key, json_headers, path, mut saved } = chat;
         let actor = self.answering_model(turn, body)?;
-        if body[crate::cloud_projects::JOB_KEY].is_string() || self.get(turn, "developer_stand_in")?.is_string() {
+        let selected = &body[crate::cloud_projects::JOB_KEY];
+        let note = self.get(turn, "developer_routing_note")?;
+        let placeholder = match note.as_str() {
+            Some(note) => format!("{}\n\n{}", tr("Il progetto è in attesa di avvio."), note),
+            None => tr("Preparo il progetto locale.").to_owned(),
+        };
+        let pending_model = if note.is_string() { selected } else { &actor };
+        if selected.is_string() || self.get(turn, "developer_stand_in")?.is_string() {
             let mut binding = self.get(turn, "developer_receipt")?;
             binding["answer_model"] = actor.clone();
+            if note.is_string() {
+                binding["requested_model"] = selected.clone();
+                binding["placeholder"] = json!(placeholder);
+            }
             self.set(turn, "developer_receipt", binding)?;
         }
         let existing_user = &saved["history"]["messages"][&user_key];
@@ -469,7 +481,7 @@ impl<'e> Rt<'e> {
             messages.insert(
                 message_key.clone(),
                 json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
-                       "model": actor, "content": tr("Preparo il progetto locale."), "done": false}),
+                       "model": pending_model, "content": placeholder, "done": false}),
             );
             saved["history"].as_object_mut().unwrap().insert("currentId".into(), message_id.clone());
         }
