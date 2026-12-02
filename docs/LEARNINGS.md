@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-02 — Bind the project folder before admitting a cloud turn.** The 333-byte Signal Memory request in trial 011bd52b selected GPT, then acquired a new folder and appeared under Qwen. Consent on an earlier folder could not authorize that destination. The composer and admission must use the same account, reply ID, model and folder.
+
 - **2026-12-02 — Use the model tokenizer to resolve uncertain local chat sizes.** A byte estimate rejected an intact conversation before it reached a local endpoint that could count its tokens. Defer only for a single registered local model with preflight support. The inlet regression covers ambiguous and external backends. The facade regression exercises an unavailable tokenizer.
 
 - **2026-12-02 — An HTTP 429 can precede a local answer after the cloud endpoint has received the conversation.** Track dispatch at the inference request, separately from model selection, sign-in and catalog reads. A later tool round can also replace the engine record under the same message ID. Replays: `hybrid_dispatch_context_and_per_message_evidence` and `test_composer_thinking_models.cjs`.

@@ -2423,6 +2423,10 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
             }
             response
         }
+        Err(why) if job_request(&body) => {
+            eprintln!("[earendel-engine] cloud project on {name} stopped: {why}");
+            Response::error(409, &why)
+        }
         Err(why) => {
             let local = inner.cfg.cloud.as_ref().map(|c| c.fallback_model()).unwrap_or_else(|| crate::cloud::config::DEFAULT_FALLBACK.to_string());
             eprintln!("[earendel-engine] cloud: {name} answered locally by {local}: {why}");

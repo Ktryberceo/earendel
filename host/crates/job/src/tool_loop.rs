@@ -1073,6 +1073,10 @@ impl Job {
                     continue;
                 }
                 Err(error) if error.is("ValueError") => {
+                    if error.message() == "cloud_project_failed" {
+                        self.history_push(json!({"step":turn,"phase":"turn","ok":false,"reason":error.message(),"metrics":error.metrics()}));
+                        return Ok(self.with_summary(self.stop_result(error.message())));
+                    }
                     if error.message() == "project_context_too_large" || error.message() == "host_support_changed" {
                         return Err(error);
                     }

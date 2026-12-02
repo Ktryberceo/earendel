@@ -827,6 +827,7 @@ fn native_caller(headers: &Headers) -> crate::web_search::Caller {
 impl RoutedRequest<'_> {
     async fn dispatch(self, head_text: &str) -> Res<()> {
         match (self.method.as_str(), self.route.as_str()) {
+            (_, super::project_turn::ROUTE) => self.project_turn().await,
             (_, crate::cloud_projects::ROUTE) => self.project_cloud().await,
             (_, route) if route.starts_with("/earendel/routines") => self.routines().await,
             (_, crate::tables_route::ROUTE) => self.attachment(crate::tables_route::answer).await,
@@ -854,6 +855,13 @@ impl RoutedRequest<'_> {
             ("GET", MODULE_PATH) => self.health().await,
             _ => self.upstream(head_text).await,
         }
+    }
+
+    async fn project_turn(self) -> Res<()> {
+        let Self { host, reader, writer, method, headers, rest, .. } = self;
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let (code, value) = super::project_turn::answer(host, &method, &headers, &body).await?;
+        writer.write(&reply_json(code, &text(&value))).await
     }
 
     async fn project_cloud(self) -> Res<()> {

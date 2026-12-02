@@ -967,6 +967,10 @@ impl Job {
                 self.confirm_served_context(h).await;
                 return Ok(value);
             }
+            Err(error) if self.with_state(|st| st.model.as_str().is_some_and(|s| s.starts_with("cloud/")))
+                && error.metrics()["upstream_status"].as_i64().is_some() => {
+                return Err(JobError::value("cloud_project_failed").with("metrics", error.metrics()));
+            }
             // The engine is loading the model (503 while it waits for memory): asked again, not a
             // retry (live final27t, 2026-11-03: a job ended in 1.9 s while Heavy reloaded for it).
             Err(error) if waits_for_model(&error) && waited + poll <= wait_limit.min(*budget.get_or_insert((self.remaining(h)? - 60.0).max(0.0))) => {

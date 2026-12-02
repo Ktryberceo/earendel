@@ -512,3 +512,19 @@ fn reading_an_older_background_failure_after_a_retry_keeps_the_latest_exit() {
     assert_eq!(exits, [&json!(0)]);
     assert!(!first.stopped.load(Ordering::SeqCst) && !second.stopped.load(Ordering::SeqCst));
 }
+
+#[test]
+fn cloud_project_provider_refusal_is_terminal_on_the_first_attempt() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let failure = json!({"raise":"local_model_failed","metrics":{"upstream_status":409,"upstream_error":"Cloud usage limit reached."}});
+    let chat = Script::new(vec![failure; 8]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = Job::new(Kind { tool_loop:true, review_v2:false }, ClassAttrs::default(), cfg(), contract("python"), s("cloud/chatgpt/gpt-test"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(chat.seen.lock().unwrap().len(), 1);
+    assert_eq!(result["reason"], "cloud_project_failed");
+    assert_eq!(result["history"].as_array().unwrap().last().unwrap()["metrics"]["upstream_error"], "Cloud usage limit reached.");
+}

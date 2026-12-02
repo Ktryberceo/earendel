@@ -168,14 +168,64 @@ impl<'e> Rt<'e> {
         if Path::new(&record).exists() {
             return self.replay(lp, writer, body, &record, &identity, auth, message_id, direct, turn);
         }
+        let account = crate::cloud_gate::account_key(user_id.as_str().unwrap_or(""));
+        let message = message_id.as_str().unwrap_or("");
+        let text = di::current(body);
+        let token = headers["x-earendel-project-grant"].as_str();
+        let cloud = body[crate::cloud_projects::JOB_KEY].as_str();
+        let expected = headers["x-earendel-expected-cloud-model"].as_str();
+        let refuse = |why: &str| self.respond(lp, writer, 409, &json!({"reason":"cloud_project_not_admitted","detail":why}));
+        if (expected.is_some() && expected != cloud) || (token.is_some() && cloud.is_none()) || (rea && cloud.is_some()) {
+            return refuse(crate::language::pick("Il modello scelto non è disponibile per questo lavoro.", "The selected model is unavailable for this job."));
+        }
+        if token.is_none() && expected.is_some() {
+            return refuse(crate::language::pick("Controlla la destinazione del progetto prima di inviare.", "Review the project destination before sending."));
+        }
+        let target = match (token, cloud) {
+            (Some(token), Some(model)) => match crate::cloud_projects::turn::target(&account, message, model, token, &text) {
+                Ok(target) if target.parent() == Some(Path::new(&owner)) => Some(target),
+                Ok(_) => return refuse(crate::language::pick("La cartella del progetto è cambiata.", "The project folder changed.")),
+                Err(why) => return refuse(&why),
+            },
+            _ => None,
+        };
         let chat = self.load_admission_chat(&request, contract)?;
-        let project = self.bind_admission_project(&request, contract, &owner, &records, &chat, rea)?;
+        let slug = target.as_deref().and_then(Path::file_name).and_then(|s| s.to_str());
+        if token.is_some() && body[crate::chat_agent::ROUTE_KEY]["clarifies"].is_string()
+            && body[crate::chat_agent::ROUTE_KEY]["clarification_workspace"].as_str() != slug {
+            return refuse(crate::language::pick("Il chiarimento appartiene a un altro progetto. Ricontrolla la cartella.", "The clarification belongs to another project. Review the folder."));
+        }
+        let project = self.bind_admission_project(&request, contract, &owner, &records, &chat, rea, slug)?;
+        let mut reservation = None;
+        if let Some(model) = cloud {
+            let root = Path::new(&project.root);
+            let fresh = !root.exists();
+            let inputs = body["earendel_cloud_turn_had_inputs"] == true || crate::cloud_projects::turn::has_inputs(body) || project.contract[Field::NeedsMigration.name()] == true;
+            if body[crate::at_references::KEY]["root"].as_str().is_some_and(|p| Path::new(p) != root) {
+                return refuse(crate::language::pick("I file indicati appartengono a un altro progetto.", "The referenced files belong to another project."));
+            }
+            let turns = crate::arc_settings::ArcSettings::current().max_turns.max(1) as u64;
+            let decision = match crate::cloud_projects::turn::admit(&account, message, root, model, token, inputs, &text, turns, &|v| self.env.cloud_project_hold(v)) {
+                Ok(d) => d,
+                Err(why) => return refuse(&why),
+            };
+            reservation = crate::cloud_projects::CloudHold::new(decision.hold);
+            self.set(turn, "developer_job_model", json!(decision.model))?;
+            self.set(turn, "developer_cloud_note", json!(decision.note))?;
+            self.set(turn, "developer_routing_note", json!(decision.note))?;
+            if fresh {
+                use std::os::unix::fs::DirBuilderExt;
+                if std::fs::DirBuilder::new().mode(0o700).create(root).is_err() {
+                    return refuse(crate::language::pick("La cartella del progetto è cambiata. Controlla la destinazione prima di inviare.", "The project folder changed. Review the destination before sending."));
+                }
+            }
+        }
         let workspace = match self.prepare_admission_workspace(&request, &project, &owner, &user_id, rea)? {
             ControlFlow::Break(answer) => return Ok(answer),
             ControlFlow::Continue(workspace) => workspace,
         };
         let chat_id = self.save_admission_chat(&request, chat)?;
-        self.start_admitted_job(&request, &project.contract, &records, &record, identity, chat_id, workspace, rea)
+        self.start_admitted_job(&request, &project.contract, &records, &record, identity, chat_id, workspace, rea, reservation)
     }
 
     fn admission_account(&self, request: &Admission) -> R<ControlFlow<bool, Value>> {
@@ -283,7 +333,7 @@ impl<'e> Rt<'e> {
         Ok(AdmissionChat { chat_id, user, user_key, json_headers, path, saved })
     }
 
-    fn bind_admission_project(&self, request: &Admission, contract: &Value, owner: &str, records: &str, chat: &AdmissionChat, rea: bool) -> R<ProjectBinding> {
+    fn bind_admission_project(&self, request: &Admission, contract: &Value, owner: &str, records: &str, chat: &AdmissionChat, rea: bool, approved_slug: Option<&str>) -> R<ProjectBinding> {
         let &Admission { body, message_id, turn, .. } = request;
         let AdmissionChat { chat_id, saved, user, .. } = chat;
         // An explicit current name selects an owned project. Otherwise only a host receipt on
@@ -304,7 +354,7 @@ impl<'e> Rt<'e> {
             Value::Null
         };
         let previous_or = if py::truthy(&previous) { previous.clone() } else { json!({}) };
-        let mut slug = self.get(&current, Field::ProjectSlug.name())?;
+        let mut slug = match approved_slug { Some(slug) => json!(slug), None => self.get(&current, Field::ProjectSlug.name())? };
         if !py::truthy(&slug) {
             slug = self.get(&previous_or, "workspace_slug")?;
         }
@@ -509,7 +559,7 @@ impl<'e> Rt<'e> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn start_admitted_job(&self, request: &Admission, contract: &Value, records: &str, record: &str, identity: Value, chat_id: Value, workspace: Value, rea: bool) -> R<bool> {
+    fn start_admitted_job(&self, request: &Admission, contract: &Value, records: &str, record: &str, identity: Value, chat_id: Value, workspace: Value, rea: bool, reservation: Option<crate::cloud_projects::CloudHold>) -> R<bool> {
         let &Admission { lp, writer, trace, body, turn, message_id, .. } = request;
         let binding = self.activity_identity(turn)?;
         self.set(turn, "developer_activity_binding", binding)?;
@@ -541,9 +591,19 @@ impl<'e> Rt<'e> {
             (self.module_value("run_owned"), Map::new())
         };
         let args = vec![lp.clone(), body.clone(), turn.clone(), workspace.clone(), record_value.clone(), identity.clone()];
-        let task = self.env.create_task(&runner, args, runner_kwargs)?;
-        self.set(turn, "task", task.clone())?;
-        self.env.on_done_finish_owned(&task, vec![lp.clone(), turn.clone(), record_value, identity, chat_id, message_id.clone()])?;
+        if let Some(hold) = reservation {
+            self.env.attach_cloud_hold(turn, hold)?;
+        }
+        let register = || -> R<()> {
+            let task = self.env.create_task(&runner, args, runner_kwargs)?;
+            self.set(turn, "task", task.clone())?;
+            self.env.on_done_finish_owned(&task, vec![lp.clone(), turn.clone(), record_value, identity, chat_id, message_id.clone()])?;
+            Ok(())
+        };
+        if let Err(error) = register() {
+            self.env.release_cloud_hold(turn);
+            return Err(error);
+        }
         self.respond(lp, writer, 200, &response)
     }
 }

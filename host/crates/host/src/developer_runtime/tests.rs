@@ -1260,6 +1260,10 @@ fn diff_cards_stay_bounded_and_fenced() {
 struct ChatFollowupEnv {
     defer_worker: bool,
     events: RefCell<Vec<Value>>,
+    strict_cloud_fixture: bool,
+    denied_hold: bool,
+    project_test_replies: RefCell<Vec<Vec<Value>>>,
+    project_hold_requests: RefCell<Vec<Value>>,
     projects: Option<String>,
     chats: RefCell<Value>,
     routes: RefCell<di::Routes>,
@@ -1280,6 +1284,12 @@ impl ChatFollowupEnv {
 }
 
 impl Env for ChatFollowupEnv {
+    fn cloud_project_hold(&self, request: &Value) -> Result<Value, String> {
+        assert!(self.strict_cloud_fixture);
+        self.project_hold_requests.borrow_mut().push(request.clone());
+        if self.denied_hold { return Err("ChatGPT usage limit".into()); }
+        Ok(json!({"id":"fixture-hold","plan":true}))
+    }
     fn call(&self, _: &Value, method: Option<&str>, args: Vec<Value>, kwargs: Map<String, Value>, _: Mode, _: Option<f64>) -> R<Value> {
         match method {
             Some("declare_message") => {
@@ -1292,6 +1302,7 @@ impl Env for ChatFollowupEnv {
                 self.finished.borrow_mut().push(self.turn.borrow().get("diagnostics").cloned().unwrap_or(Value::Null));
                 Ok(Value::Null)
             }
+            Some("reply") if self.strict_cloud_fixture => { self.project_test_replies.borrow_mut().push(args); Ok(Value::Null) }
             Some("reply") if self.projects.is_some() => { assert_eq!(args[0], 200, "{args:?}"); Ok(Value::Null) }
             Some("turn_busy") => Ok(json!(false)),
             _ => Ok(Value::Null),
@@ -2838,3 +2849,5 @@ fn cargo_launcher_does_not_determine_the_delivered_interface() {
     }
 }
 mod owned_runner_concurrency;
+#[path = "tests/cloud_admission.rs"]
+mod cloud_admission;
