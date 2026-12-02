@@ -1,17 +1,17 @@
 //! Project work on cloud models (design docs/design/cloud-tools.md §4, cloud-models.md §5 rule 3).
 //!
-//! A developer job sends the project's files to its model through tool results, so a cloud model
-//! may work on a project only with the person's consent for that project's folder:
-//! `<project>/.earendel/cloud.json` = `{"format": 1, "cloud_consent": true, "folder", "granted_at"}`,
-//! host-owned (the sandbox never lets a model write `.earendel`), valid only for the folder it
-//! names (a moved or copied project asks again). It is set or withdrawn by the project's owner
-//! from the app (`/earendel/cloud/projects`, the Progetti window), never by a message's text.
+//! A developer job can send the project's files through tool results. The chat can authorize
+//! one cloud job in its composer using [`turn`]. The host checks and consumes that permission
+//! before creating the job. A denied cloud reservation returns the engine's reason to the caller.
 //!
-//! A project request in a chat set to a cloud model then runs on that model when the project has
-//! consent and the engine holds the job's estimated cost in today's budget
-//! (`POST /earendel/cloud/job`); otherwise on Arc's own model, and the delivery says why. The
-//! hold is released when the job ends; each call still reserves its own cost and writes its own
-//! egress record in the engine.
+//! The owner can also give persistent permission from the Projects window. Its host-owned
+//! `<project>/.earendel/cloud.json` records the canonical folder: moving or copying the project
+//! requires fresh consent. A one-job authorization does not change this file.
+//!
+//! The engine holds the job's estimated cost until the job ends. Individual model calls
+//! reserve their own cost and produce their own egress records.
+
+pub mod turn;
 
 use crate::language::{tr, trf};
 use serde_json::{json, Value};
@@ -65,10 +65,10 @@ pub fn set_consent(project: &Path, allow: bool, now: u64) -> Result<Value, Strin
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decision {
     pub model: String,
-    /// The engine's hold for the job's estimate (empty: none, as for the ChatGPT plan).
+    /// The engine's reservation ID. An empty value indicates that no hold was taken.
     pub hold: String,
     pub estimate_usd: f64,
-    /// The line the delivery adds: why the project stayed on the Mac, or what left it.
+    /// The decision or reservation details included in the delivery.
     pub note: String,
 }
 
@@ -92,19 +92,22 @@ pub fn decide(project: &Path, cloud: Option<&str>, local: &str, turns: u64, hold
             folder.display()
         ));
     }
-    match hold(&json!({"model": cloud, "turns": turns})) {
-        Ok(v) => {
-            let estimate = v["estimate_usd"].as_f64().unwrap_or(0.0);
-            let cost = if v["plan"] == json!(true) { tr("con il tuo piano ChatGPT").to_string() } else { trf!("stima prenotata sul budget di oggi: ${:.2}", estimate) };
-            Decision {
-                model: cloud.to_string(),
-                hold: v["id"].as_str().unwrap_or("").to_string(),
-                estimate_usd: estimate,
-                note: trf!("\n\n_Questo progetto l'ha fatto {} nel cloud, con il tuo consenso per {}: i file letti sono usciti dal Mac ({})._", name, folder.display(), cost),
-            }
-        }
-        Err(why) => stay(trf!("\n\n_Il progetto è rimasto sul Mac: {}. L'ha fatto Arc sul Mac._", why)),
-    }
+    reserve_cloud(&folder, cloud, turns, hold)
+        .unwrap_or_else(|why| stay(trf!("\n\n_Il progetto è rimasto sul Mac: {}. L'ha fatto Arc sul Mac._", why)))
+}
+
+/// A cloud decision for an already authorized folder. Preserve the engine's refusal as an error
+/// for admission paths where the person explicitly requested this cloud model.
+fn reserve_cloud(folder: &Path, cloud: &str, turns: u64, hold: &dyn Fn(&Value) -> Result<Value, String>) -> Result<Decision, String> {
+    let v = hold(&json!({"model": cloud, "turns": turns}))?;
+    let estimate = v["estimate_usd"].as_f64().unwrap_or(0.0);
+    let cost = if v["plan"] == json!(true) { tr("con il tuo piano ChatGPT").to_string() } else { trf!("stima prenotata sul budget di oggi: ${:.2}", estimate) };
+    Ok(Decision {
+        model: cloud.to_string(),
+        hold: v["id"].as_str().unwrap_or("").to_string(),
+        estimate_usd: estimate,
+        note: trf!("\n\n_Questo progetto l'ha fatto {} nel cloud, con il tuo consenso per {}: i file letti sono usciti dal Mac ({})._", label_of(cloud), folder.display(), cost),
+    })
 }
 
 static HOLDS: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
@@ -142,7 +145,14 @@ pub fn engine_hold(request: &Value) -> Result<Value, String> {
 
 /// Releases the job's hold on `project` in the engine (nothing to do without one).
 pub fn release(project: &Path) {
-    let Some(id) = take(project) else { return };
+    if let Some(id) = take(project) {
+        release_hold(&id);
+    }
+}
+
+/// Release this exact reservation, including one made before the project workspace exists.
+pub fn release_hold(id: &str) {
+    if id.is_empty() { return; }
     let dir = crate::cloud_gate::support_dir();
     if let (Some(port), Some(token)) = (crate::cloud_gate::engine_port_for_jobs(), crate::cloud_gate::admin_token_for_jobs(&dir)) {
         let _ = crate::cloud_gate::engine_call(port, "POST", "/earendel/cloud/job/release", Some(&json!({"id": id})), Some(&token));
