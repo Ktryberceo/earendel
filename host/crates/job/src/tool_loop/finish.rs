@@ -20,7 +20,7 @@ impl Job {
     /// pass (live test final17: a job rewrote main.py, the project's test_main.py then failed on an
     /// ImportError, and the delivery said "verificato"). Only tests that pass now are held to it.
     pub async fn measure_existing_tests(&self, h: &Host<'_>) {
-        if self.with_state(|st| st.tl.existing_measured) || self.inputs.runtime() != Some(Runtime::Python) {
+        if self.with_state(|st| st.tl.existing_measured) || (self.inputs.runtime() != Some(Runtime::Python) && !(self.inputs.field(Field::Runtime) == "generic" && self.existing_check_scope())) {
             return;
         }
         self.tl(|t| t.existing_measured = true);
@@ -507,7 +507,8 @@ impl Job {
     pub fn script_only(&self) -> bool {
         let role = self.inputs.optional(Field::Role).map_or(Some("development"), Value::as_str);
         (matches!(self.inputs.runtime(), Some(Runtime::Python | Runtime::Node))
-            || self.inputs.field(Field::Runtime) == "generic"
+            || (self.inputs.field(Field::Runtime) == "generic"
+                && earendel_core::developer_intent::requests_cli(self.inputs.request().unwrap_or_default()))
             || self.inputs.field(Field::Runtime).as_str().and_then(earendel_core::developer_intent::interpreted_cli).is_some())
             && self.inputs.as_value()[Field::StaticFormat.name()].is_null()
             && role == Some("development")

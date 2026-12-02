@@ -1212,6 +1212,113 @@ impl Job {
         }))
     }
 
+    fn media_outputs(&self, h: &Host<'_>, use_sources: bool) -> JR<(Vec<String>, Vec<String>)> {
+        let request = self.inputs.request().unwrap_or_default();
+        let mut paths = Vec::new();
+        if use_sources && earendel_core::developer_intent::asks_for_media_file(request) {
+            paths = crate::developer_checker::source_paths(h.workspace);
+            paths.extend(py::list(&h.workspace.list_other_files()?).iter().filter_map(|row| row["path"].as_str().map(str::to_owned)));
+        }
+        let media = earendel_media::preferred_outputs(request, paths.iter().filter_map(|p| {
+            earendel_media::Kind::of(p).map(|kind| (p.as_str(), kind.name()))
+        })).into_iter().map(str::to_owned).collect();
+        Ok((paths, media))
+    }
+
+    pub(crate) fn existing_check_scope(&self) -> bool {
+        self.inputs.continues() || self.with_state(|st| st.source_readonly)
+    }
+
+    /// The actor chose the stack. On fresh work only new or edited sources describe the
+    /// implementation. On a continued project its unchanged sources still belong to it.
+    fn open_project_checks(&self, h: &Host<'_>) -> JR<Vec<Value>> {
+        let listing = h.workspace.list_files()?;
+        let rows = py::list(&listing);
+        let existing = self.existing_check_scope();
+        let paths: Vec<&str> = self.with_state(|st| rows.iter().filter_map(|row| {
+            let path = row["path"].as_str()?;
+            if row["read_only"] == true || path.starts_with("build/in/") || st.support["path"].as_str() == Some(path)
+                || st.tl.inputs.iter().any(|input| input["path"].as_str() == Some(path)) {
+                return None;
+            }
+            let unchanged = st.tl.start_hashes.get(path).is_some_and(|hash| Some(hash.as_str()) == row["sha256"].as_str());
+            if unchanged && (!existing || st.tl.data_helper.as_str() == Some(path)) { return None; }
+            Some(path)
+        }).collect());
+        // Whole-workspace syntax checks are safe only if all files they would visit are eligible.
+        let excluded = |matches: &dyn Fn(&str) -> bool| rows.iter().filter_map(|row| row["path"].as_str())
+            .any(|path| matches(path) && !paths.contains(&path));
+        let mut checks = Vec::new();
+        let has = |name| paths.contains(&name);
+        if has("Cargo.toml") {
+            checks.push(json!({"profile":CheckProfile::CargoBuild,"path":""}));
+            checks.push(json!({"profile":CheckProfile::CargoTest,"path":""}));
+        } else if has("main.rs") {
+            checks.push(json!({"profile":CheckProfile::RustBuild,"path":"main.rs"}));
+            checks.push(json!({"profile":CheckProfile::RustTest,"path":"main.rs"}));
+        }
+        let python = |p: &str| p.ends_with(".py");
+        let python_test = |p: &str| p.starts_with("tests/") && crate::tool_loop::is_existing_test(p);
+        let shell = |p: &str| p.ends_with(".sh") || p.ends_with(".bash") || p.ends_with(".zsh");
+        let shell_test = |p: &str| p.starts_with("tests/") && shell(p);
+        for (profile, source, suite, test) in [
+            (CheckProfile::PythonCheck, &python as &dyn Fn(&str) -> bool, CheckProfile::PythonTest, &python_test as &dyn Fn(&str) -> bool),
+            (CheckProfile::ShellCheck, &shell, CheckProfile::ShellTest, &shell_test),
+        ] {
+            if !paths.iter().any(|p| source(p)) { continue; }
+            if excluded(source) {
+                for path in paths.iter().filter(|p| source(p)) {
+                    checks.push(json!({"profile":profile,"path":path}));
+                }
+            } else {
+                checks.push(json!({"profile":profile,"path":""}));
+            }
+            if paths.iter().any(|p| test(p)) && !excluded(test) {
+                checks.push(json!({"profile":suite,"path":""}));
+            }
+        }
+        let mut pages = paths.iter().copied().filter(|path| !path.starts_with("docs/") && !path.starts_with("doc/") && std::path::Path::new(path)
+            .extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")));
+        let page = if has("index.html") { Some("index.html") } else { pages.next().filter(|_| pages.next().is_none()) };
+        let package = has("package.json");
+        // A help page beside a native program is not its entry point. Data, fonts and other
+        // static assets may accompany an HTML project without declaring a toolchain.
+        let native = paths.iter().any(|path| matches!(std::path::Path::new(path).extension().and_then(|e| e.to_str()),
+            Some("swift" | "go" | "rs" | "c" | "cpp" | "cc" | "m" | "mm" | "cs" | "java" | "kt" | "lua" | "rb")));
+        if let Some(page) = page.filter(|_| checks.is_empty() && !package && !native) {
+            checks.push(json!({"profile":CheckProfile::CheckWeb,"path":page}));
+        } else {
+            let js = |p: &str| p.ends_with(".js") || p.ends_with(".mjs") || p.ends_with(".cjs");
+            for path in paths.iter().filter(|p| js(p)) {
+                checks.push(json!({"profile":CheckProfile::NodeCheck,"path":path}));
+            }
+            let package_test = if package && h.workspace.terminal() == "open" {
+                let content = h.workspace.read_file(&s("package.json"))?;
+                serde_json::from_str::<Value>(content.as_str().unwrap_or("")).ok()
+                    .is_some_and(|v| earendel_sandbox::recipe::package_script(&v, "test").is_some())
+            } else { false };
+            let js_test = |p: &str| [".test.js", ".test.mjs", ".test.cjs"].iter().any(|suffix| p.ends_with(suffix));
+            if package_test {
+                checks.push(json!({"profile":CheckProfile::NodeTest,"path":""}));
+            } else if paths.iter().any(|p| js_test(p)) {
+                if excluded(&js_test) || excluded(&|p| p == "package.json" || p.ends_with("/package.json")) {
+                    for path in paths.iter().filter(|p| js_test(p)) {
+                        checks.push(json!({"profile":CheckProfile::NodeTest,"path":path}));
+                    }
+                } else {
+                    checks.push(json!({"profile":CheckProfile::NodeTest,"path":""}));
+                }
+            }
+        }
+        for path in &paths {
+            let extension = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or_default();
+            if earendel_core::developer_intent::cli_for_extension(extension).is_some() {
+                checks.push(json!({"profile":CheckProfile::ScriptSyntax,"path":path}));
+            }
+        }
+        Ok(checks)
+    }
+
     pub fn mandatory_checks(&self, h: &Host<'_>) -> JR<Vec<Value>> {
         if let Some(f) = h.overrides.get("mandatory_checks") {
             return Ok(py::list(&f.call_sync(vec![], Map::new())?).to_vec());
@@ -1237,9 +1344,13 @@ impl Job {
             if format == "html" || !invented {
                 checks.push(json!({"profile": profile, "path": path}));
             }
+        } else if runtime == "generic" {
+            if recipe.is_none() {
+                checks.extend(self.open_project_checks(h)?);
+                let (_, media) = self.media_outputs(h, true)?;
+                checks.extend(media.into_iter().map(|path| json!({"profile":CheckProfile::CheckMedia,"path":path})));
+            }
         } else if let Some(language) = match runtime.as_str() {
-            Some("generic") if recipe.is_none() => self.generated_cli(h)?.or(Some("generic")),
-            Some("generic") => Some("generic"),
             Some(name) if earendel_core::developer_intent::interpreted_cli(name).is_some() => Some(name),
             Some("python" | "node") if recipe.is_none() => self.generated_cli(h)?,
             _ => None,
@@ -1274,18 +1385,7 @@ impl Job {
                 checks.push(json!({"profile": CheckProfile::CargoTest, "path": ""}));
             }
         } else if runtime.as_str() == Some("python") {
-            let request = contract.field(Field::Request).as_str().unwrap_or("");
-            let paths = if recipe.is_none() && earendel_core::developer_intent::asks_for_media_file(request) {
-                let mut paths = crate::developer_checker::source_paths(h.workspace);
-                // Open workspaces list binary output separately from UTF-8 project sources.
-                paths.extend(py::list(&h.workspace.list_other_files()?).iter().filter_map(|row| row["path"].as_str().map(str::to_owned)));
-                paths
-            } else {
-                Vec::new()
-            };
-            let media = earendel_media::preferred_outputs(request, paths.iter().filter_map(|p| {
-                earendel_media::Kind::of(p).map(|kind| (p.as_str(), kind.name()))
-            }));
+            let (paths, media) = self.media_outputs(h, recipe.is_none())?;
             if media.is_empty() || paths.iter().any(|p| p.ends_with(".py")) {
                 checks.push(json!({"profile": CheckProfile::PythonCheck, "path": ""}));
                 checks.push(json!({"profile": CheckProfile::PythonTest, "path": ""}));
@@ -1318,7 +1418,7 @@ impl Job {
         if !self.with_state(|st| st.migration_binding.is_null()) {
             checks.push(json!({"profile": CheckProfile::SqliteMigrate, "path": "migration.sql"}));
         }
-        if self.kind.tool_loop && self.script_only() && !self.tests_wanted() {
+        if runtime != "generic" && self.kind.tool_loop && self.script_only() && !self.tests_wanted() {
             checks.retain(|c| !py::str_of(&c["profile"]).ends_with("_test"));
         }
         Ok(checks)
