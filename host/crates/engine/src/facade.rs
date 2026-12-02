@@ -2053,7 +2053,11 @@ fn details(inner: &Inner, r: &Resolved) -> Value {
 }
 
 fn tag_of(inner: &Inner, name: &str, r: &Resolved) -> Value {
-    json!({"name": name, "model": name, "modified_at": modified_at(r), "size": r.size, "digest": r.entry.manifest_digest, "details": details(inner, r)})
+    let mut tag = json!({"name": name, "model": name, "modified_at": modified_at(r), "size": r.size, "digest": r.entry.manifest_digest, "details": details(inner, r)});
+    if r.entry.role.chat() && r.entry.ctx > 0 {
+        tag["earendel_prompt_preflight"] = json!(true);
+    }
+    tag
 }
 
 fn tags(inner: &Inner) -> Response {

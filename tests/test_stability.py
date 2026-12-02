@@ -79,6 +79,33 @@ class ContextTests(unittest.TestCase):
         users = [m['content'] for m in output['messages'] if m.get('role') == 'user']
         self.assertEqual(users[0], literal)
 
+    def test_only_a_single_validating_local_backend_admits_uncertain_chat_sizes(self):
+        from unittest.mock import patch
+        name = "qwen3.5:9b"
+        tag = {"model": name, "urls": [0], "earendel_prompt_preflight": True}
+        record = {"id": name, "owned_by": "ollama", "ollama": tag}
+        history = [{"role": "user", "content": "".join(f"Observation {i}. " for i in range(2600))},
+                   {"role": "assistant", "content": "Ready."},
+                   {"role": "user", "content": "Correction. Use violet and quote the attached record."}]
+        attachment = {"type": "text", "context": "full", "content": "Record CR-85-OU, 17 violet panels."}
+        def run(server_record, requested=name):
+            body = {"model": requested, "files": [dict(attachment)], "messages": copy.deepcopy(history),
+                    "earendel_prompt_preflight": True}
+            return asyncio.run(budget.Filter().inlet(body, __model__=server_record, __metadata__={}))
+        with tempfile.TemporaryDirectory() as isolated, patch.dict(os.environ, {"HOME": isolated}):
+            got = run(record)
+            self.assertEqual(got["files"][0], attachment)
+            user = [m["content"] for m in got["messages"] if m["role"] == "user"]
+            self.assertEqual(user[0], history[0]["content"])
+            self.assertIn(history[-1]["content"], user[-1])
+            for unavailable in (None, {}, {**record, "direct": True}, {**record, "connection_type": "external"},
+                                {**record, "owned_by": "openai"}, {**record, "id": "other"},
+                                {**record, "ollama": {**tag, "urls": [0, 1]}},
+                                {**record, "ollama": {**tag, "earendel_prompt_preflight": False}},
+                                {**record, "ollama": {**tag, "model": "other"}}):
+                with self.subTest(unavailable=unavailable), self.assertRaises(ValueError):
+                    run(unavailable)
+
     def test_schemas_are_budgeted(self):
         with self.assertRaises(ValueError):
             budget.fit_messages([{'role':'user','content':'Ciao'}], extra_tokens=budget.PROMPT_BUDGET)

@@ -208,6 +208,9 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
         // text tokenizes; one token per character made the pages of one chat answer at Light's 32K
         // (a_chat_answer_reads_its_pages_by_the_served_context_and_says_what_it_cut) look three times
         // their size and refused them (integrate/codex-4).
+        ("POST", "/v1/chat/completions/input_tokens") if loaded.lock().unwrap().iter().any(|id| id == "tokenizer-unavailable") => {
+            json_reply(&mut stream, "200 OK", json!({}))
+        }
         ("POST", "/v1/chat/completions/input_tokens") => {
             let n = body["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).map(|s| s.len().div_ceil(4)).sum::<usize>();
             json_reply(&mut stream, "200 OK", json!({"input_tokens": n}))
@@ -514,6 +517,8 @@ fn version_and_tags() {
     let tags: Value = serde_json::from_slice(&body).unwrap();
     let names: Vec<&str> = tags["models"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
     assert_eq!(names, vec!["qwen3.6:35b-coding", "qwen3.5:9b", "qwen3-embedding:4b"]);
+    assert_eq!(tags["models"][0]["earendel_prompt_preflight"], true);
+    assert_ne!(tags["models"][2]["earendel_prompt_preflight"], true, "embedding cannot preflight a chat");
     assert_eq!(tags["models"][0]["details"]["format"], "gguf");
     assert_eq!(tags["models"][0]["digest"].as_str().unwrap().len(), 64);
 }
@@ -2885,6 +2890,19 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     }
     assert_eq!(presets.lock().unwrap().last(), Some(&None), "applied when the job ends: Arc's own model");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn uncertain_prompt_with_unavailable_tokenizer_never_starts_generation() {
+    let w = world(vec!["tokenizer-unavailable"]);
+    let messages: Vec<_> = (0..20).map(|i| json!({"role":"user", "content":format!("Observation {i}")})).collect();
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({
+        "model":"qwen3.5:9b", "stream":false, "messages":messages
+    })));
+    assert_eq!(status, 502, "{}", String::from_utf8_lossy(&body));
+    let seen = w.seen.lock().unwrap();
+    assert_eq!(seen.iter().filter(|(_,path,_)| path == "/v1/chat/completions/input_tokens").count(), 1);
+    assert!(!seen.iter().any(|(_,path,_)| path == "/v1/chat/completions"));
 }
 
 /// The fixture tokenizer counts one token per four bytes. Exercise both sides of each
