@@ -89,6 +89,6 @@ if [ -f host/Cargo.toml ] && ! command -v cargo >/dev/null 2>&1; then
   echo "FAIL  rust-host  (cargo not found: the app's host cannot be tested)"; FAILED=1
 elif [ -f host/Cargo.toml ]; then
   # Failures of the parallel run are retried alone and named (tests/rust_port/cargo_tests.py).
-  run rust-host . "$PYTHON" -B tests/rust_port/cargo_tests.py
+  run rust-host . "$PYTHON" -B tests/rust_port/cargo_tests.py --log "$LOG_DIR/rust-workspace.log"
 fi
 exit "$FAILED"
