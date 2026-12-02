@@ -1029,6 +1029,43 @@ fn namespace_of(tools: &[Value]) -> Option<Value> {
         "tools": [{"type": "namespace", "name": TOOL_NAMESPACE, "description": "", "tools": functions}]}))
 }
 
+/// Close each fixed object for Responses structured outputs. An explicitly open
+/// dictionary or an optional property cannot preserve its contract in strict mode:
+/// making the property nullable still requires it to appear in every answer.
+fn close_response_objects(schema: &mut Value) -> bool {
+    let Some(node) = schema.as_object_mut() else { return false };
+    let unsupported = ["allOf", "oneOf", "not", "if", "then", "else", "patternProperties", "dependentSchemas", "dependentRequired"];
+    if unsupported.iter().any(|key| node.contains_key(*key)) {
+        return false;
+    }
+    if node.get("type").is_some_and(|ty| ty == "object" || ty.as_array().is_some_and(|types| types.iter().any(|t| t == "object")))
+        || node.contains_key("properties")
+    {
+        if node.get("additionalProperties").is_some_and(|additional| additional != false) {
+            return false;
+        }
+        let Some(properties) = node.get("properties").and_then(Value::as_object) else {
+            // Without a property list this may be a free-form dictionary.
+            return false;
+        };
+        let required = node.get("required").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        if required.len() != properties.len() || !properties.keys().all(|key| required.iter().any(|name| name.as_str() == Some(key))) {
+            return false;
+        }
+        node.entry("required").or_insert_with(|| json!([]));
+        node.insert("additionalProperties".into(), json!(false));
+    }
+    for key in ["properties", "$defs", "definitions"] {
+        if let Some(children) = node.get_mut(key).and_then(Value::as_object_mut) {
+            if !children.values_mut().all(close_response_objects) { return false; }
+        }
+    }
+    if let Some(children) = node.get_mut("anyOf").and_then(Value::as_array_mut) {
+        if !children.iter_mut().all(close_response_objects) { return false; }
+    }
+    node.get_mut("items").is_none_or(close_response_objects)
+}
+
 fn responses_request_with(body: &Value, slug: &str, tools: bool) -> Result<Value, String> {
     let empty = Map::new();
     let translated = if body["messages"].is_array() { translate::chat_request(body, &empty, slug)? } else { translate::generate_request(body, &empty, slug)? };
@@ -1120,7 +1157,21 @@ fn responses_request_with(body: &Value, slug: &str, tools: bool) -> Result<Value
     }
     match &body["format"] {
         Value::String(f) if f == "json" => out["text"] = json!({"format": {"type": "json_object"}}),
-        Value::Object(_) => out["text"] = json!({"format": {"type": "json_schema", "name": "answer", "schema": body["format"]}}),
+        Value::Object(_) => {
+            let mut schema = body["format"].clone();
+            if schema["type"] == "object" && (schema.get("anyOf").is_some() || !close_response_objects(&mut schema)) {
+                // JSON mode preserves omission, explicit dynamic keys and the original schema.
+                // Keep the entire schema as data in a separate message; host validators still run.
+                let guide = format!("Return a JSON object following this JSON Schema:\n{}", body["format"]);
+                out["input"].as_array_mut().expect("input array").push(json!({"role":"user","content":guide}));
+                out["text"] = json!({"format":{"type":"json_object"}});
+            } else if schema["type"] == "object" {
+                out["text"] = json!({"format":{"type":"json_schema","name":"answer","schema":schema,"strict":true}});
+            } else {
+                // A non-object root cannot be represented in object-only JSON mode.
+                out["text"] = json!({"format":{"type":"json_schema","name":"answer","schema":schema}});
+            }
+        }
         _ => {}
     }
     Ok(out)
