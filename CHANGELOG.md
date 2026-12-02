@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preparing the initial file list for a job uses fewer allocations, including for large projects.
+
 - Resuming an interrupted project avoids an extra copy of the reconstructed request and its contract.
 
 - After stopping a job, asking for an existing file by name attaches its saved bytes from the same chat’s project. A duplicate filename prompts for a relative path.

@@ -574,3 +574,30 @@ last read after the turn was partly updated. Ten targeted host tests passed
 before and after, plus a new wire-order regression on the candidate. Local
 drivers, logs and transcripts are in `output/r3-reopen/`. Full workspace,
 affected same-model bench and native app qualification belong to integration.
+
+### Post-RC R5 file listing in the job opening on 8c67d6d01
+
+The job accepts plain JSON file listings. For 256 entries or fewer the mask
+keeps every row and never needs the path depth. Beyond 256 it counts slashes
+once per path and selects the 256 smallest (depth, input position) pairs.
+Rendering still walks the original rows in order and includes read-only host
+support. A non-string path in an oversized listing still uses the legacy
+string conversion. The shared mask also serves existing file-list callers.
+
+The paired listing probe exercised 56 inputs up to 4,096 entries, including
+17 error outcomes. The masks, rendered file blocks and errors matched byte for
+byte (457,994 bytes). Across these fixtures allocating the mask took 47,586
+allocator calls before and 21,099 after. For 1,024 ordinary paths the count
+fell from 1,029 to two, with requested bytes falling from 68,512 to 17,408.
+These figures cover allocations and reallocations during selection. They do
+not measure model latency. Raw outputs and per-case counts are in
+`output/r5-listing/`. Dynamic callbacks and persisted receipt replay remain
+open R5 work.
+
+Seven complete Job::opening responses from separately compiled old and new
+libraries matched all 134,751 bytes (SHA-256
+`4205996a483f5bb5f94eb497a8a36643177f9512269656b46b92e6ff32dc355f`).
+Fixtures covered 0, 1, 255, 256, 257, 301 and 1,024 files. Seven targeted
+release tests passed on each revision. The integration branch includes
+the production commit by ancestry through `9e9d1f9a2`; its full gate
+is tracked by the central session.

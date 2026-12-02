@@ -4,6 +4,13 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — select the job opening's file listing in Rust
+
+- Private commit `8c67d6d01` ranks paths directly by depth and input position, with a legacy string conversion for malformed or tagged values when depth matters.
+- The 56 paired listings matched all 457,994 serialized bytes, including 17 errors. For an ordinary 1,024-path input the selection needed two allocator calls, down from 1,029.
+- All seven complete job openings matched 134,751 bytes. Seven targeted tests passed before and after. The production commit is an ancestor of integration `9e9d1f9a2`.
+- Evidence and limits are in `docs/refactor/BASELINE.md` and `output/r5-listing/`. Dynamic callbacks and persisted receipt replay remain open.
+
 ## 2026-12-02 — qualify the six remaining audited R3 sites
 
 - Private code `86a831a0e` uses shared fields at admission, reopening and delivery. A resumed contract moves into the reopening function.
