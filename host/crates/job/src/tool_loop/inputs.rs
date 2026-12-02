@@ -159,7 +159,7 @@ impl Job {
             if let Some(preview) = get(&item, "preview").as_str() {
                 previews.push((py::str_of(get(&item, "path")), unframed(preview)));
             } else if let Some(t) = get(&item, "text").as_str() {
-                let lines: Vec<String> = py::splitlines(t).into_iter().take(self.a().input_preview_lines).map(|l| text::head(l, 300).to_string()).collect();
+                let lines: Vec<&str> = text::splitlines_iter(t, false).take(self.a().input_preview_lines).map(|l| text::head(l, 300)).collect();
                 previews.push((py::str_of(get(&item, "path")), unframed(text::head(&lines.join("\n"), self.a().input_preview_chars))));
             }
         }

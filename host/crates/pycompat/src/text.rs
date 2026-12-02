@@ -8,6 +8,28 @@ use crate::unicode15 as u15;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
+/// Python's `str.splitlines` over borrowed slices, with CRLF treated as one boundary.
+pub fn splitlines_iter(mut text: &str, keepends: bool) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let boundary = text.char_indices().find(|&(_, c)| {
+            matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}')
+        });
+        let Some((at, c)) = boundary else {
+            return Some(std::mem::take(&mut text));
+        };
+        let mut end = at + c.len_utf8();
+        if c == '\r' && text[end..].starts_with('\n') {
+            end += 1;
+        }
+        let line = &text[..if keepends { end } else { at }];
+        text = &text[end..];
+        Some(line)
+    })
+}
+
 /// Whether `c` lies in one of the inclusive, sorted `ranges`.
 pub fn in_ranges(ranges: &[(u32, u32)], c: u32) -> bool {
     match ranges.binary_search_by(|&(a, _)| a.cmp(&c)) {
@@ -276,6 +298,17 @@ pub fn is_word(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splitlines_keeps_python_boundaries_and_empty_lines() {
+        for end in ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let input = format!("α{end}{end}β{end}");
+            assert_eq!(splitlines_iter(&input, false).collect::<Vec<_>>(), ["α", "", "β"]);
+            assert_eq!(splitlines_iter(&input, true).collect::<Vec<_>>(), [format!("α{end}"), end.to_owned(), format!("β{end}")]);
+        }
+        assert_eq!(splitlines_iter("", true).next(), None);
+        assert_eq!(splitlines_iter("α\r\nβ", false).collect::<Vec<_>>(), ["α", "β"]);
+    }
 
     #[test]
     fn whitespace_and_slices() {

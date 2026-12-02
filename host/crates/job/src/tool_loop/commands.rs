@@ -878,7 +878,7 @@ impl Job {
                 };
                 rows_out.push(format!("{name} | {status} | {}", variant["what"].as_str().expect("variant description")));
                 if status != "same" && differences.len() < 3 {
-                    let shown: String = py::splitlines_keepends(vtext.trim_start_matches('\u{feff}')).into_iter().take(3).collect();
+                    let shown: String = text::splitlines_iter(vtext.trim_start_matches('\u{feff}'), true).take(3).collect();
                     let mut diff = Value::from_iter([("variant", variant["name"].clone()), ("input_starts", s(text::head(&shown, 300)))]);
                     if status == "changed" {
                         diff["output_diff"] = json!(variants::diff(&original_stdout, &output, 12));

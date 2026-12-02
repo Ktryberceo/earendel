@@ -186,7 +186,7 @@ pub(super) fn describe_document(item: &mut Value, kind: Option<earendel_document
             py::set(item, "document", s(&doc.summary()));
             py::set(item, "has_text", json!(doc.has_text()));
             let first = doc.pages.first().map(|p| p.text.as_str()).unwrap_or("");
-            let shown: Vec<&str> = py::splitlines(first).into_iter().take(lines).map(|l| text::head(l, 300)).collect();
+            let shown: Vec<&str> = text::splitlines_iter(first, false).take(lines).map(|l| text::head(l, 300)).collect();
             py::set(item, "preview", s(text::head(&shown.join("\n"), chars)));
             Some(doc)
         }
