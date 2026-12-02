@@ -901,6 +901,10 @@ fn openai_fake() -> (Arc<OpenAiFake>, Log) {
                 {"slug": "gpt-test", "display_name": "GPT Test", "visibility": "list"},
                 {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide"},
             ]}), vec![]),
+            ("POST", "/v1/responses") if s.json()["text"]["format"]["type"] == "json_schema"
+                && s.json()["text"]["format"]["schema"]["additionalProperties"] != false => {
+                Reply::Status(400, json!({"error":{"message":"Invalid schema for 'answer': additionalProperties must be false"}}), vec![])
+            }
             ("POST", "/v1/responses") => st.responses.lock().unwrap().clone().unwrap_or_else(|| Reply::Sse(vec![
                 format!("event: response.created\ndata: {}", json!({"type": "response.created"})),
                 format!("event: response.output_text.delta\ndata: {}", json!({"type": "response.output_text.delta", "delta": "Ciao "})),
@@ -1065,6 +1069,34 @@ fn chatgpt_answers_through_the_public_responses_api_with_the_same_egress_record_
     assert!(applied()["slot"].is_string() && applied()["provider"].is_null());
     assert!(text.contains("Locale") && text.contains("spenti"), "{text}");
     assert_eq!(log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), before);
+}
+
+#[test]
+fn the_cloud_project_brief_reaches_responses_without_local_fallback() {
+    let (fake, upstream) = openai_fake();
+    let brief = json!({"goal":"Count unique rows","summary":"A small CLI","requirements":["Count unique rows"],
+        "interfaces":[],"constraints":[],"acceptance":[],"open_questions":[],"targets":[],"parts":[]});
+    *fake.responses.lock().unwrap() = Some(Reply::Sse(vec![
+        format!("event: response.output_text.delta\ndata: {}", json!({"type":"response.output_text.delta","delta":brief.to_string()})),
+        format!("event: response.completed\ndata: {}", json!({"type":"response.completed","response":{}})),
+    ]));
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    let model = "cloud/chatgpt/gpt-test";
+    assert!(listed(&w, model));
+    let hold = json!({"model":model, "turns":2});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/job", Some(hold), &[("X-Earendel-Admin", ADMIN)]).0, 200);
+    let mut turn = chat(model);
+    turn[earendel_job::ollama::JOB_MARK] = json!(true);
+    turn["messages"] = earendel_job::developer_brief::brief_messages(&json!("Write a CLI that counts unique rows."), &json!("generic"), &json!([])).unwrap();
+    turn["format"] = earendel_job::developer_brief::brief_schema().clone();
+    let (code, response) = from_earendel(&w, "/api/chat", turn);
+    assert_eq!(code, 200);
+    let returned: Value = serde_json::from_str(&text_of(&lines(&response))).expect("the provider returned a JSON object");
+    assert_eq!(returned, brief);
+    assert_eq!(earendel_job::developer_brief::validate(&returned).unwrap()["goal"], brief["goal"]);
+    assert_eq!(upstream.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), 1);
+    assert!(!w.router.lock().unwrap().iter().any(|s| s.path == "/v1/chat/completions"));
 }
 
 #[test]
