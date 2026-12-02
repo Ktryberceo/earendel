@@ -41,6 +41,8 @@ fn a_program_that_generates_a_static_file_keeps_program_checks() {
         "Build a forecast from a JSON file and print a table on stdout.",
         "Use a CSV file as input and write a Python script that sums its rows.",
         "Create a CLI to save an HTML file.",
+        "Build a Python program that generates one self-contained file named report.html.",
+        "Repair the Python CLI. It reads one standalone file called settings.json.",
         "Create a single HTML page and a Python server for synchronizing the results.",
     ] {
         let c = earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"python"}));

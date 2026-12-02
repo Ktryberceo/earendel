@@ -4,6 +4,8 @@
 
 - Preparing file attachments for a job uses less memory. The host and the job now share a single encoder for binary data.
 
+- A named self-contained file requested at handover uses its own format for checks and chat delivery, including when a job was routed to Python.
+
 - A small local model can answer ordinary chat and generation requests with the default output limit. The preflight reserves the same share of its context as the chat.
 
 - Assigning a local GGUF to a role shows the same model title in the picker, job reasoning settings and chat replies.

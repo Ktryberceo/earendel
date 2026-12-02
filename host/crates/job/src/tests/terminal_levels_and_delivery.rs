@@ -888,6 +888,33 @@ fn one_named_data_delivery_finishes_on_the_file_and_keeps_a_snapshot_of_its_byte
 }
 
 #[test]
+fn an_explicit_file_handover_uses_its_own_check_and_delivers_only_its_bytes() {
+    for (request, name, content, profile) in [
+        ("Make me a small 2D arcade game called Last Light. I pilot a tiny orange rescue tug over the dark side of a moon. Show the tug, a blinking stranded astronaut, and our lit landing pad together on one screen. Arrow keys fly the tug with a little drift. Pick up the astronaut by touching them, dodge two slow-moving rocks, and bring them home. Make the pickup unmistakable and the landing feel like a little celebration. Give it crisp pixel art, a big moonlit silhouette and a short glowing engine trail. Let me play immediately and retry with R. Deliver one self-contained file named last-light.html that I can open offline.", "last-light.html", "<!doctype html><html><body>Moon</body></html>", "check_web"),
+        ("Summarise the timetable. Return one downloadable file named stops.json.", "stops.json", "{\"stop\":\"A\"}", "check_static_file"),
+        ("Prepara la classifica. Consegnami un unico file autonomo chiamato punti.csv.", "punti.csv", "team,score\nA,2\n", "check_static_file"),
+    ] {
+        let contract = crate::job_runner::contract_for(&json!({"language":"python"}), request).unwrap();
+        let ws = MemWs::with(&[]);
+        *ws.web.lock().unwrap() = Some(json!({"ok":true, "console":[]}));
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        job.note_start_files(&h).unwrap();
+        assert_eq!(job.mandatory_checks(&h).unwrap(), [json!({"profile":profile,"path":name})], "{request}");
+        ws.write_file(&s(name), &s(content)).unwrap();
+        let (retry, done) = block(job.finish(&h, &s("Ready"), 1)).unwrap();
+        let done = done.unwrap_or_else(|| panic!("First finish requested rework: {retry:?}"));
+        assert_eq!(done["name"], name);
+        assert_eq!(done["delivered_files"], json!([name]));
+        assert_eq!(py::bytes_of(&done["payload"]).unwrap(), content.as_bytes());
+        assert_eq!(*ws.exports.lock().unwrap(), 0);
+    }
+}
+
+#[test]
 fn a_missing_named_output_does_not_deliver_an_archive_of_the_inputs() {
     let contract = crate::job_runner::contract_for(&json!({"language":"python"}), "Read movements.csv. Create output.csv with a row per person.").unwrap();
     let ws = MemWs::with(&[("movements.csv", "person,quantity\nAlice,3\n")]);
