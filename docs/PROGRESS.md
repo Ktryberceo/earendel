@@ -30,6 +30,8 @@ entries of the earlier Italian log, translated.
 - RC `d04d134f2ead`, Firefly job `20261202T111403779Z-f95c688b`: the first finish hit the archive read limit after compilation. The subsequent clean removed 8.1 GiB. Dependency-local toolchain selection then failed with E0514.
 - The open checks preserve the Rust launchers. Build reports keep their exit code and identify a local executable that exceeds the download budget. The project ZIP excludes that binary.
 - A scripted actor replayed the recovered Rust source and original finish through the real job runner offline. The first finish returned the four original files, all SHA-256 values matched, and all nine tests passed again from the extracted ZIP with a warm target. The local executable was 516,212,136 bytes. [Replay evidence](measurements/2026-12-bevy-cargo-handover.json).
+- The complete branch check passed: 908 Python cases (30 skipped), 38 Node groups, the Rust SDK and 2,855 Rust workspace tests (zero retries). A fresh extraction rebuilt Firefly offline for macOS arm64; the 227-frame input replay and Metal texture captures showed all three collections, the win message and restart.
+- An isolated Ubuntu ARM64 VM cold-built the same ZIP in 8m 15s and ran its unchanged graphical entry point under Xvfb. X11 key events produced scores 0–1–2–3, the victory message and a reset to 0 at the centre of the 900×700 window. All nine guest tests passed. The minimal guest required the Xcursor runtime.
 - Next: integration and an unseen native chat trial on the signed candidate, owned by the coordinator.
 
 ## 2026-12-02 — Verify cloud fallback notices and refresh message headings
