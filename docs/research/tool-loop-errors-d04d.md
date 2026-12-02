@@ -23,4 +23,12 @@ The completed-background Stop regression failed before the change at “observed
 
     cargo test --locked -p earendel-job --lib stop_keeps_the_observed_failure
 
-The live-row and run-only regressions on d563a6f29 remain red on the RC. Their implementation files were occupied by the Lua/runtime and delivery owners. Keep that test-only commit separate until the owners integrate a correction.
+## Follow-up on the integrated 0.4.0 sources
+
+The starting point was `f43660e0e`, including Lua/runtime, Cargo, ZIP-after-Stop and R3/R5. Its live-row, Stop fact collection and Stop message functions matched the code on which the two `d563a6f29` regressions failed.
+
+The live row now reports the process exit, the diagnostic tail and whether a requested stop completed. The status tool still reports whether the poll itself worked. The Stop message carries recorded runs and pending corrections even when the job only ran commands or had no source to check. The captured diagnostic is redacted for display.
+
+The headless workspace case runs two actual shell processes. The first prints a diagnostic containing an absolute path and exits 2. The second runs sleep and is stopped on request. The regression checks the live rows and the run-only Stop facts after both. The host regression checks the rendered message with a recorded failure, a private path and an unread correction.
+
+Twelve targeted Rust tests passed (seven job and five host), including the saved-file download after Stop. All 28 localization checks passed. The real-process test inspected the rows emitted to the job's live sink. These were headless checks; the coordinator owns the native qualification and final merge.

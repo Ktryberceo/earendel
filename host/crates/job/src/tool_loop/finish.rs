@@ -528,22 +528,26 @@ impl Job {
     /// the job's own is set by the Stop.
     pub async fn facts_at_stop(&self, h: &Host<'_>) -> JR<Value> {
         let written = self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty());
-        if !written || self.run_only() {
-            return Ok(json!({"state": "facts", "facts": [], "notes": [], "stopped": true, "written": written}));
-        }
-        self.with_state(|st| st.feedback = Vec::new());
-        let mut seen = BTreeSet::new();
-        for check in self.mandatory_checks(h)? {
-            if !seen.insert(self.canonical_check(h, &check)?) {
-                continue;
+        let run_only = self.run_only();
+        let mut summary = json!({"state": "facts", "facts": [], "notes": [], "stopped": true, "written": written});
+        if run_only {
+            summary["run_only"] = json!(true);
+        } else if written {
+            self.with_state(|st| st.feedback = Vec::new());
+            let mut seen = BTreeSet::new();
+            for check in self.mandatory_checks(h)? {
+                if !seen.insert(self.canonical_check(h, &check)?) {
+                    continue;
+                }
+                let row = self.run_one_check(h, &check, 0, "stop").await?;
+                self.with_state(|st| st.feedback.push(row));
             }
-            let row = self.run_one_check(h, &check, 0, "stop").await?;
-            self.with_state(|st| st.feedback.push(row));
+            summary["source_state"] = json!(self.source_state(h)?);
         }
-        let notes = self.with_state(|st| st.tl.delivery_notes.clone());
-        let mut facts = json!({"state": "facts", "facts": self.facts(), "notes": notes, "stopped": true, "written": true, "source_state": self.source_state(h)?});
-        self.unread_corrections(&mut facts);
-        Ok(facts)
+        summary["facts"] = json!(self.facts());
+        summary["notes"] = json!(self.with_state(|st| st.tl.delivery_notes.clone()));
+        self.unread_corrections(&mut summary);
+        Ok(summary)
     }
 
     /// The turns ran out: the host asks for the final verification once on the current source

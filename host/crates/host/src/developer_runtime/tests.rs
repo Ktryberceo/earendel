@@ -1611,6 +1611,19 @@ fn a_stop_says_what_ran_on_the_files_written_so_far() {
     assert!(noted.contains("Da guardare quando lo provi:\n- mi hai scritto «rosso»"), "{noted}");
 }
 
+#[test]
+fn stop_chat_shows_recorded_runs_without_new_files_and_keeps_unread_notes() {
+    let facts = json!({"run_only":true,"written":false,"facts":[
+        {"what":"check ledger","ok":false,"by":"model","exit_code":2,"excerpt":"invalid row in /private/tmp/customer/ledger.csv"}],
+        "notes":["Use the April totals"]});
+    let text = owned::stop_facts_text(Some(&facts));
+    assert!(text.contains("Prima dello Stop ho eseguito") && text.contains("uscita 2"), "{text}");
+    assert!(text.contains("invalid row") && !text.contains("ledger.csv"), "{text}");
+    assert!(text.contains("Use the April totals"), "{text}");
+    let empty = owned::stop_facts_text(Some(&json!({"written":false,"facts":[],"notes":["Use April"]})));
+    assert!(empty.contains("nessun file") && empty.contains("Use April"), "{empty}");
+}
+
 /// collaudo-unica, 2026-11-25: the job ran `python3 main.py` with build/venv first on its PATH; the
 /// same words in a plain Terminal found no pandas (ModuleNotFoundError). The command shown to the
 /// person must run from the project folder with a minimal PATH, and say where the libraries are.
