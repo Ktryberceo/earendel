@@ -773,6 +773,10 @@ enum SettingsCheck {
         let page2 = settings.pages[.models]![0]
         let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
         expect(settings.offers.map(\.stateText) == ["Ci sta", "Troppo grande", "Scarico… 50%", "Scaricato e verificato", "In uso come Light"], "states: \(settings.offers.map(\.stateText))")
+        let transfer = settings.row("transfer-glm.gguf")
+        expect(transfer?.detailLabel.stringValue.contains("50%") == true &&
+               transfer?.detailLabel.stringValue.contains("18") == true &&
+               (transfer?.below as? NSProgressIndicator)?.doubleValue == 50, "visible download totals and progress")
         expect(button("coder.gguf")?.title == "Scarica e usa come Heavy" && button("glm.gguf")?.title == "Annulla · 50 %" && button("q27.gguf")?.title == "Usa come Medium"
                && button("g8.gguf") == nil && button("big.gguf")?.isEnabled == false, "one action per offer: \(all(page2).compactMap { ($0 as? NSButton)?.title })")
         // The catalog's grammar: badges coloured under the description, «Consigliato» beside the name,
@@ -794,7 +798,7 @@ enum SettingsCheck {
         // «esperti misti». Each model sits under the level the engine's catalog gives it; each level
         // is a block of its own, its heading larger than the models' names, its model in use named
         // in its note and listed first.
-        expect(groups.map(\.title).prefix(7) == ["Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
+        expect(groups.map(\.title).prefix(8) == ["Download dei modelli", "Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
                && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Arc Medium") == ["19,0 GB"] && tag("Arc Heavy") == ["18,0–91,9 GB"],
                "groups: \(groups.map(\.title)), \(tag("Arc Medium") ?? [])")
         expect(groups.first { $0.title == "Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-big.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")

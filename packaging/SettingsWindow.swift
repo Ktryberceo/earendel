@@ -76,6 +76,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private let machineSlot = NSStackView()
     private(set) var machine: MachineInfo?
     /// The engine's verified catalog of equivalents, one group per level.
+    private let downloadsSlot = NSStackView()
     private let offersSlot = NSStackView()
     private(set) var offers: [ModelOffer] = []
     /// Every catalog model for this Mac, most capable first (`choices`, catalog.rs).
@@ -707,7 +708,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         // The breadcrumb names the page; the groups start under it.
         page.stack.arrangedSubviews.first?.isHidden = true
         page.stack.spacing = 32
-        for slot in [runtimeSlot, machineSlot, localGroupSlot, offersSlot] {
+        for slot in [downloadsSlot, runtimeSlot, machineSlot, localGroupSlot, offersSlot] {
             slot.orientation = .vertical
             slot.alignment = .leading
             slot.spacing = SettingsStyle.groupSpacing
@@ -1033,6 +1034,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             if offer.installed, let role = useAfterDownload.removeValue(forKey: offer.file) { useOffer(offer.file, role: role) }
             if ["failed", "cancelled"].contains(offer.download?.state ?? "") { useAfterDownload[offer.file] = nil }
         }
+        let transfers = offers.filter { $0.download != nil }
+        downloadsSlot.isHidden = transfers.isEmpty
+        if !transfers.isEmpty {
+            fill(downloadsSlot, SettingsGroup(L("Download dei modelli"), style: .list(symbol: "arrow.down.circle", tag: nil, accessory: nil), transfers.map(downloadRow)))
+        }
         let head = SettingsGroup(L("Altri modelli, divisi per ruolo"),
                                  footnote: L("Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac."),
                                  style: .list(symbol: "arrow.down.circle", tag: offers.isEmpty ? nil : "\(offers.count)", accessory: nil),
@@ -1104,6 +1110,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         let row = SettingsRow(title: choice.title, detail: choice.facts, control: control, below: SettingsBadge.row(badges), accessory: nil)
         row.identifier = NSUserInterfaceItemIdentifier("choice-" + choice.title)
+        return row
+    }
+
+    private func downloadRow(_ offer: ModelOffer) -> NSView {
+        guard let transfer = offer.download else { return offerRow(offer) }
+        let bytes = { (value: Int64) in ByteCountFormatter.string(fromByteCount: value, countStyle: .decimal) }
+        let progress = L10n.downloadPercent(done: transfer.done, total: transfer.total)
+        var detail = offer.stateText
+        var bar: NSProgressIndicator?
+        if offer.downloading {
+            let phase = transfer.state == "verifying" ? L("Verifica dei file") : L("Download in corso")
+            if let progress {
+                detail = L("\(phase) · \(bytes(transfer.done)) di \(bytes(transfer.total)) · \(progress)%")
+            } else {
+                detail = phase
+            }
+            let indicator = NSProgressIndicator()
+            indicator.style = .bar
+            indicator.isIndeterminate = progress == nil
+            indicator.doubleValue = Double(progress ?? 0)
+            indicator.setAccessibilityLabel(detail)
+            indicator.widthAnchor.constraint(equalToConstant: 180).isActive = true
+            if indicator.isIndeterminate { indicator.startAnimation(nil) }
+            bar = indicator
+        }
+        let row = SettingsRow(title: offer.name, detail: detail, control: nil, below: bar)
+        row.identifier = NSUserInterfaceItemIdentifier("transfer-" + offer.file)
         return row
     }
 
