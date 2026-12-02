@@ -6,7 +6,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/guide/en.md">English guide</a> ·
   <a href="docs/guide/italiano.md">Guida italiana</a> ·
-  <a href="docs/releases/0.3.1-alpha.md">What this alpha is</a> ·
+  <a href="docs/releases/0.4.0.md">0.4.0 candidate</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="docs/LEARNINGS.md">What we learned</a>
 </p>
@@ -15,9 +15,11 @@ Earendel is a workshop for your Mac. Its assistant, **Arc**, runs open-weight mo
 itself: it answers in the chat, reads your documents, and builds or changes programs in your
 projects. Local chat is meant to work offline after the model download; this alpha was not tried without a network.
 
-## Alpha status
+## Release status
 
-This alpha was tried on one 64 GB MacBook Pro M2 Max. A previous candidate returned an existing file through Download, delivered playable video and audio, and answered with each selected local model. A generated HTML guide opened and worked but missed explicit content requirements. Earlier builds were used for the broader 29-case acceptance run and the clean first-start measurements. [Trial results and known limits](docs/releases/0.3.1-alpha.md)
+Work on 0.4.0 is in progress. [Candidate qualification](docs/releases/0.4.0.md)
+
+The 0.3.1 alpha was tried on one 64 GB MacBook Pro M2 Max. A previous candidate returned an existing file through Download, delivered playable video and audio, and answered with each selected local model. A generated HTML guide opened and worked but missed explicit content requirements. Earlier builds were used for the broader 29-case acceptance run and the clean first-start measurements. [Trial results and known limits](docs/releases/0.3.1-alpha.md)
 
 ## How a job goes
 
