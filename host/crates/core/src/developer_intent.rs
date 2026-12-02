@@ -664,12 +664,8 @@ fn declared_cli(intent: &str) -> Result<Option<&'static str>, MultipleImplementa
     Ok(directive.and_then(|m| lookup(m.group(1)?, true)).or(declared))
 }
 
-/// A named standalone source constrains the implementation even when the workspace uses
-/// another language. Unregistered extensions keep the open project profile.
 fn handoff_runtime(request: &str) -> Option<&'static str> {
-    let path = named_source_handoff(request)?;
-    let ext = std::path::Path::new(&path).extension()?.to_str()?;
-    Some(source_runtime(ext).unwrap_or("generic"))
+    named_source_declaration(request)?.1
 }
 
 pub fn source_runtime(extension: &str) -> Option<&'static str> {
@@ -1111,6 +1107,10 @@ pub fn named_static_output(request: &str) -> Option<String> {
 /// interpreter. Bind the created object to the singular handoff; keep the project if either
 /// its filename or its role is ambiguous. A bound source extension can identify its runtime.
 pub fn named_source_handoff(request: &str) -> Option<String> {
+    named_source_declaration(request).map(|(path, _)| path)
+}
+
+fn named_source_declaration(request: &str) -> Option<(String, Option<&'static str>)> {
     if !request.contains('.') || last_follow(request).is_some() {
         return None;
     }
@@ -1125,7 +1125,7 @@ pub fn named_source_handoff(request: &str) -> Option<String> {
     let named = pyre!(&format!(concat!(
         r"(?:^|[,;.!?]\s+)(?:(?:please|per favore)\s+)?{action}\s+",
         r"(?P<qualifiers>(?:(?:a|an|one|un|una|uno|single|standalone|small|simple|singolo|unico)\s+)*)",
-        r"(?P<object>(?:[\w.+#-]+\s+)?(?:command[- ]line\s+)?(?:program|script|tool|file|programma|utility|cli)(?:\s+(?:in\s+)?[\w.+#-]+)?)\s+",
+        r"(?P<object>(?:[\w.+#-]+\s+)?(?:command[- ]line\s+)?(?P<noun>program|script|tool|file|programma|utility|cli)(?:\s+(?:in\s+)?[\w.+#-]+)?)\s+",
         r"(?:named|called|chiamat[oa]|denominat[oa])\s+(?P<path>[\w-]+(?:[./][\w-]+)*\.[a-z][\w-]*)(?=[\s,;.!?]|$)"
     ), action = CLI_ACTION), I).search(creation)?;
     let path = named.name("path")?;
@@ -1162,7 +1162,12 @@ pub fn named_source_handoff(request: &str) -> Option<String> {
     if pyre!(r"\b(?:(?:whole|entire|full|complete)\s+project|progetto\s+completo|intero\s+progetto|(?:also|and|with|e|con)\s+(?:(?:an?|the|its|a|il|i|un|una)\s+)?(?:manifest|readme|tests?|fixtures?|documentation)\b)", I).is_search(creation) {
         return None;
     }
-    Some(path.to_owned())
+    // A data file can be the attachment while any language generates it. Only a source
+    // extension or an explicitly named program constrains the implementation.
+    let ext = std::path::Path::new(path).extension()?.to_str()?;
+    let program = !named.name("noun")?.eq_ignore_ascii_case("file");
+    let runtime = source_runtime(ext).or(program.then_some("generic"));
+    Some((path.to_owned(), runtime))
 }
 
 pub fn named_single_html_output(request: &str) -> Option<String> {
@@ -2111,6 +2116,9 @@ mod tests {
             assert_eq!(declared_cli_runtime(request), Some(runtime), "{request}");
             assert_eq!(named_source_handoff(request).as_deref(), Some(path), "{request}");
         }
+        let data = "Create a single file named totals.csv. Send me the file.";
+        assert_eq!(named_source_handoff(data).as_deref(), Some("totals.csv"));
+        assert_eq!(declared_cli_runtime(data), None);
         for request in [
             "I also need a document about the Lua utility named shift.lua. Send me the document.",
             "Add a running total by reading the Ruby tool named dates.rb. Send me the tool.",
