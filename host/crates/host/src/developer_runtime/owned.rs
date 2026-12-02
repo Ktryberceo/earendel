@@ -138,9 +138,13 @@ impl<'e> Rt<'e> {
     /// [`super::stand_in_notice`] for this job: asks the embedded engine (no answer with
     /// Ollama; never during check.sh, `EARENDEL_AGENT_OFF=1`, so tests reach no live engine).
     pub(super) fn stand_in_line(&self, turn: &Value, body: &Value) -> R<String> {
-        // The job ran on the stand-in from its start ([`Self::cloud_job_model`]).
         if let Some(line) = self.get(turn, "developer_stand_in")?.as_str() {
             return Ok(line.to_string());
+        }
+        // Admission freezes the job's actor and any stand-in note together. Only
+        // legacy turns lack that decision and need the download history.
+        if self.get(turn, "developer_job_model")?.as_str().is_some_and(|id| !id.is_empty()) {
+            return Ok(String::new());
         }
         let model = py::str_of(&py::dget(body, "model")?);
         let Some(downloads) = self.engine_downloads(turn, None)? else { return Ok(String::new()) };
