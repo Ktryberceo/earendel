@@ -4,6 +4,14 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — qualify runner contract and check feedback after the frozen RC
+
+- On `e763dd212`, the runner now moves its contract into the job and projects four ordered fields from immutable job inputs. MCP reads the selection error through the same contract type.
+- All 179 paired result and rejection examples preserved 25,185 bytes. Moving 130 prepared inputs removed 3,454 allocations totalling 328,763 bytes at that call site.
+- Check feedback reads the success field once. All 20 serialized examples retained their 3,207 bytes, including legacy values and Rust diagnostics.
+- The combined code `71b0638ee` passed 29 targeted tests (6 core, 8 host, 15 job) with one offline Cargo worker. Evidence is in `output/r3-rc/`.
+- Next: qualify the combined branch in the next integration window. Six audited production reads remain in admission, reopening and delivery. Persisted replay values remain an R5 dependency.
+
 ## 2026-12-02 — qualify the private Rust integration on the alpha base
 
 - Code `6baf97930` contains the refactor, both model and generation labels, the small-context reserve, named handover checks, HTTPS retry and verified Qwen MTP downloads.

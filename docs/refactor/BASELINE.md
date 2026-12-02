@@ -528,3 +528,19 @@ bench gates remain with the coordinator.
 Separate follow-up commits `cc0818648` and `bb330ded3` address two R3
 sites (runner projection and MCP refusal). They have their own 179-case
 comparison. They are outside the source and build qualified above.
+
+### Post-RC contract projection and feedback on 71b0638ee
+
+The runner projects four result fields from the job's immutable contract. The
+MCP selection error retains its original wire type. The 179 pre/post examples
+have identical output (25,185 bytes). Of eight verified production sites with
+literal keys, six remain in admission, reopening and delivery metadata. A probe
+over 130 already parsed contracts measured 328,763 bytes in 3,454 allocator
+requests for the single deep copy removed from runner initialization. This
+excludes parsing, later result construction and inference.
+
+The feedback renderer now reads the success flag once and keeps legacy
+truthiness for non-booleans. Its 20 paired cases preserved 3,207 serialized
+bytes. On the combined source, 6 core, 8 host and 15 job tests passed. The
+full integration check and native qualification remain separate. The frozen
+release candidate remains on its original branch.
