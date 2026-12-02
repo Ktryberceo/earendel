@@ -322,7 +322,12 @@ struct SessionTabs: Equatable {
     }
 
     /// "+": a new session's tab, the existing one if there is one.
-    mutating func openNew() { follow(nil) }
+    mutating func openNew() {
+        // This replaces the reusable blank tab. A late save for its previous send
+        // belongs to the old conversation, which remains available in the sidebar.
+        draftMessage = nil
+        follow(nil)
+    }
 
     mutating func select(_ index: Int) {
         guard chats.indices.contains(index) else { return }

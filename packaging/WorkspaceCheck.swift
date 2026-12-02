@@ -234,6 +234,14 @@ enum WorkspaceCheck {
         for index in 0..<(SessionTabs.limit + 3) { tabs.follow("c\(index)") }
         expect(tabs.chats.count == SessionTabs.limit && tabs.activeChat == "c\(SessionTabs.limit + 2)" && !tabs.chats.contains("c0"),
                "beyond the limit the oldest tab closes: \(tabs.chats)")
+        var fresh = SessionTabs()
+        fresh.beginDraft("local")
+        fresh.openNew()
+        expect(!fresh.bindDraft("local", to: "previous") && fresh.activeChat == nil,
+               "an explicit new session must not be claimed by an earlier draft")
+        fresh.beginDraft("cloud")
+        expect(!fresh.bindDraft("local", to: "previous") && fresh.bindDraft("cloud", to: "new"),
+               "an earlier reply cannot displace the new session's first message")
         var sending = SessionTabs()
         sending.beginDraft("reply")
         sending.follow("other")
