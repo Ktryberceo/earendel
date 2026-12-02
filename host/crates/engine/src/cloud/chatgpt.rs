@@ -377,7 +377,9 @@ impl PlanModel {
         let slug = row["slug"].as_str().filter(|s| super::config::model_id_ok(s))?;
         let efforts = row["supported_reasoning_levels"].as_array().into_iter().flatten()
             .filter_map(|level| level["effort"].as_str())
-            .filter(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'))
+            // Match the effort token the chat header and filter can carry.
+            .filter(|s| !s.is_empty() && s.len() <= 16 && s.as_bytes()[0].is_ascii_alphanumeric()
+                && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c)))
             .map(str::to_owned).collect();
         Some(Self { slug: slug.into(), label: row["display_name"].as_str().unwrap_or(slug).into(),
             efforts, default_effort: row["default_reasoning_level"].as_str().map(str::to_owned) })
@@ -776,6 +778,19 @@ impl ChatGpt {
             });
         }
         cached.into_iter().flat_map(|(_, l)| l).map(PlanModel::picker_pair).collect()
+    }
+
+    /// Reuse the picker's account catalog. Reading the local reasoning menu never waits on the provider.
+    pub(crate) fn add_reasoning_rows(&self, rows: &mut serde_json::Map<String, Value>) {
+        let Ok(cache) = self.models.try_lock() else { return };
+        let Some((_, models)) = cache.as_ref() else { return };
+        for model in models {
+            let levels: Vec<Value> = model.efforts.iter().map(|effort| {
+                let id = if effort == "none" { "spento" } else { effort.as_str() };
+                json!({"id":id, "it":effort, "en":effort})
+            }).collect();
+            rows.insert(format!("{PREFIX}{}", model.slug), json!({"title":model.label, "levels":levels}));
+        }
     }
 
     fn fetch_models(&self) -> Result<ModelList, String> {
