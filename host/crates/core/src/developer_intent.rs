@@ -869,9 +869,9 @@ pub fn named_static_output(request: &str) -> Option<String> {
     // The handover/download clauses still require one file; the noun and name stay
     // adjacent so a filename mentioned as input or as an example does not qualify.
     const DESCRIPTION: &str = concat!(
-        r"(?:(?:single|self[- ]contained|stand[- ]?alone|downloadable|unic[oa]|singol[oa]|sol[oa]|autonom[oa]|autosufficiente)\s+)*",
+        r"(?:(?:single|self[- ]contained|stand[- ]?alone|downloadable|offline|unic[oa]|singol[oa]|sol[oa]|autonom[oa]|autosufficiente)\s+)*",
         r"(?:(?:html|json|csv|text|txt|md|markdown)\s+)?(?:file|page|pagina)",
-        r"(?:\s+(?:html|json|csv|txt|md|markdown|autonom[oa]|autosufficiente|scaricabile))*\s+",
+        r"(?:\s+(?:html|json|csv|txt|md|markdown|autonom[oa]|autosufficiente|scaricabile|offline))*\s+",
         r"(?:(?:named|called|chiamat[oa]|denominat[oa])\s+)?"
     );
     let clause = pyre!(&format!(concat!(
@@ -2011,6 +2011,7 @@ mod tests {
             ("Crea una mappa. Consegnami un unico file autonomo chiamato mappa.htm.", "mappa.htm"),
             ("Generate a table I can download as a single standalone file named totals.csv.", "totals.csv"),
             ("Create a CSV file named out/totals.csv from input.csv.", "out/totals.csv"),
+            ("Create a downloadable offline HTML file named bell.html. Put one button labeled Ring on the page. Clicking it should show Bell rang. Give me just that file.", "bell.html"),
             ("Generate summary.md using findings.txt.", "summary.md"),
             ("Create a single HTML file named map.html. Also include a button to zoom.", "map.html"),
             ("Create report.json. Example: Write dummy.csv.", "report.json"),
