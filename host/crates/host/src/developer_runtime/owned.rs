@@ -216,11 +216,11 @@ impl<'e> Rt<'e> {
 
     /// The engine records each accepted main-model request under the assistant message id.
     /// Keep its last actor in the receipt even when the stream or publication fails afterwards.
-    fn keep_applied_project_model(&self, turn: &Value) -> R<()> {
+    pub(super) fn keep_applied_project_model(&self, turn: &Value, port: Option<u16>) -> R<()> {
         let mut receipt = self.get(turn, "developer_receipt")?;
         if !receipt["requested_model"].is_string() { return Ok(()) }
         let Some(id) = receipt["assistant_message_id"].as_str() else { return Ok(()) };
-        let Some(port) = crate::cloud_gate::engine_port_for_jobs() else { return Ok(()) };
+        let Some(port) = port else { return Ok(()) };
         let path = format!("/earendel/reasoning/applied?turn={}", crate::chat_commands::quote(id));
         if let Some((200, body)) = crate::cloud_gate::engine_call_within(
             port, "GET", &path, None, None, std::time::Duration::from_secs(2),
@@ -599,7 +599,7 @@ impl<'e> Rt<'e> {
         self.add_attachments(lp, turn, body, &job)?;
         self.publication_remaining(turn)?;
         let ran = self.awaited_keep(&job, Some("run"));
-        self.keep_applied_project_model(turn)?;
+        self.keep_applied_project_model(turn, crate::cloud_gate::engine_port_for_jobs())?;
         let closed = (|| -> R<()> {
             let live = self.get(turn, "developer_live")?;
             if !live.is_null() {
