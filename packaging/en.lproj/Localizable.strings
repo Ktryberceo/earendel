@@ -2247,3 +2247,8 @@
 "Usa come riserva" = "Use as fallback";
 "modelli" = "models";
 "su disco" = "on disk";
+
+"Posizione del selettore progetto" = "Project selector position";
+"Sotto" = "Below";
+"Sopra" = "Above";
+"Rispetto al campo del messaggio." = "Relative to the message field.";

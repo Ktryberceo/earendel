@@ -350,6 +350,14 @@ fn the_mcp_endpoint_proposes_a_memory_for_the_asker() {
     let anonymous = rpc(call.clone(), None);
     assert_eq!(anonymous["result"]["isError"], json!(true));
     assert!(!s.memory.exists(), "nobody asking writes nothing");
+    let profile = crate::personal_memory::path_for_key(&s.memory, &crate::personal_memory::key(ANNA)).unwrap();
+    crate::personal_memory::set_chat_enabled(&profile, "c-now", false).unwrap();
+    let listed = rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}), Some(ANNA));
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(rpc(call.clone(), Some(ANNA))["result"]["isError"], true, "cached tool descriptions cannot bypass the choice");
+    assert!(!profile.exists());
+    assert!(crate::personal_memory::chat_enabled(&profile, "other-chat"));
+    crate::personal_memory::set_chat_enabled(&profile, "c-now", true).unwrap();
     let done = rpc(call, Some(ANNA));
     assert_eq!(done["result"]["isError"], json!(false));
     assert!(done["result"]["content"][0]["text"].as_str().unwrap().contains("pagina Memoria"));

@@ -525,10 +525,25 @@ async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Hea
     if let Some(model) = &cloud {
         body[crate::cloud_projects::JOB_KEY] = json!(model);
     }
+    let sent = monotonic();
+    let chat_id = if authenticated && !exact {
+        let saved = save_routing_turn(host, &body, &message_id, &chat_id, headers).await?;
+        if !saved.is_empty() { body["chat_id"] = json!(saved); }
+        saved
+    } else { chat_id };
+    let mut choice = body.get(crate::personal_memory::CHAT_SWITCH).and_then(Value::as_bool);
+    if authenticated && !chat_id.is_empty() && (choice == Some(false) || crate::personal_memory::chat_switch_dir(&crate::personal_memory::dir(), &chat_id).exists()) {
+        let user = login_user(host, headers).await?.ok_or_else(|| Fail::value("could not identify the chat owner"))?;
+        let path = crate::personal_memory::path_for_user(&user);
+        if let Some(enabled) = choice {
+            crate::personal_memory::set_chat_enabled(&path, &chat_id, enabled)
+                .map_err(|error| Fail::new("OSError", error.to_string()))?;
+        } else if !crate::personal_memory::chat_enabled(&path, &chat_id) {
+            choice = Some(false);
+            body[crate::personal_memory::CHAT_SWITCH] = json!(false);
+        }
+    }
     if authenticated && !exact {
-        let sent = monotonic();
-        let chat_id = save_routing_turn(host, &body, &message_id, &chat_id, headers).await?;
-        if !chat_id.is_empty() { body["chat_id"] = json!(chat_id); }
         // "Salva in memoria che …" keeps the rest in this person's Memoria before the chat answers,
         // which reads it: only for a login Open WebUI accepts, into that user's own profile.
         let current = earendel_core::developer_intent::current(&body);
@@ -541,7 +556,7 @@ async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Hea
                 }
             }
         }
-        if crate::personal_memory::explicit_statement(&current).or_else(|| crate::personal_memory::proposed_statement(&current)).is_some() {
+        if choice != Some(false) && crate::personal_memory::explicit_statement(&current).or_else(|| crate::personal_memory::proposed_statement(&current)).is_some() {
             if let Some(user) = login_user(host, headers).await? {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
                 match crate::personal_memory::keep_explicit(&crate::personal_memory::path_for_user(&user), &current, now, Some(chat_id.as_str()).filter(|c| !c.is_empty())) {

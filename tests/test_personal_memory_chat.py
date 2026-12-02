@@ -4,6 +4,7 @@ reaches every chat turn and both calls of a turn with a tool, and changes the pr
 person changes the profile. Each Open WebUI user reads only their own file; a model outside this Mac
 gets it only with the person's cloud switch on. Docker's chat has no folder: nothing changes there.
 """
+import asyncio
 import hashlib
 import json
 import os
@@ -52,6 +53,37 @@ class MemoryInTheChat(unittest.TestCase):
         system = system_of(self.body())
         self.assertTrue(system.endswith(PROFILE), system)
         self.assertLess(system.index(budget.today_line(NOW, 'Europe/Rome')), system.index(PROFILE))
+
+    def test_opt_out_does_not_read_the_profile_or_forward_the_switch(self):
+        self.file.write_text(json.dumps({'prompt': PROFILE, 'cloud': True}))
+        for model in ('qwen3.6:35b-coding', 'cloud/chatgpt/test'):
+            body = self.body(model)
+            body['earendel_personal_memory'] = False
+            with mock.patch.object(budget, 'person_line', side_effect=AssertionError('profile opened')):
+                self.assertNotIn(PROFILE, system_of(body))
+            self.assertNotIn('earendel_personal_memory', body)
+        self.assertIn(PROFILE, system_of(self.body()))
+
+    def test_a_disabled_chat_keeps_tool_followups_private_and_leaves_other_chats_enabled(self):
+        chat = "one-chat"
+        marker = self.file.parent / 'chat-opt-outs' / hashlib.sha256(chat.encode()).hexdigest()[:24] / self.file.name
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+        self.assertFalse(budget.chat_memory_enabled(USER, chat))
+        self.assertTrue(budget.chat_memory_enabled(USER, 'other-chat'))
+        self.assertTrue(budget.chat_memory_enabled('another-user', chat))
+        marker.unlink()
+        self.assertTrue(budget.chat_memory_enabled(USER, chat))
+
+    def test_a_tool_continuation_keeps_an_opted_out_draft_private_before_it_has_a_chat_id(self):
+        self.file.write_text(json.dumps({'prompt': PROFILE}))
+        metadata = {}
+        first = self.body()
+        first['earendel_personal_memory'] = False
+        for request in (first, self.body()):
+            sent = asyncio.run(budget.Filter().inlet(request, __user__={'id': USER}, __metadata__=metadata))
+            self.assertNotIn(PROFILE, sent['messages'][0]['content'])
+            self.assertNotIn('earendel_personal_memory', sent)
 
     def test_old_profiles_keep_the_persons_words_under_the_localized_heading(self):
         self.file.write_text(json.dumps({'prompt': PROFILE}))

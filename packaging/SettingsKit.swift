@@ -489,6 +489,8 @@ final class SettingsBreadcrumb: NSStackView {
         orientation = .horizontal
         spacing = 6
         translatesAutoresizingMaskIntoConstraints = false
+        // Every page begins below this single navigation row, including short subsections.
+        heightAnchor.constraint(equalToConstant: 24).isActive = true
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(L("Percorso"))

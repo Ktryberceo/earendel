@@ -2214,6 +2214,30 @@ fn salva_in_memoria_as_a_new_chats_first_message_is_kept_confirmed() {
         "user_message": {"id": "u1", "parentId": null, "childrenIds": [], "role": "user", "content": text, "timestamp": 1},
         "messages": [{"role": "user", "content": text}]}));
     run(&host, async { route_entry(&host, &raw, &headers(&[("authorization", "Bearer t"), ("content-type", "application/json")]), None).await.unwrap() });
+    let profile = memory.join(format!("{}.json", crate::personal_memory::key("user-1")));
+    let original = std::fs::read(&profile).unwrap();
+    let raw = super::view::dumps(&json!({"model": "qwen3.6:35b-coding", "id":"a2", "chat_id":"private-chat",
+        "earendel_personal_memory":false, "messages":[{"role":"user","content":"Save to memory that I work in London."}]}));
+    let routed = run(&host, async { route_entry(&host, &raw, &headers(&[("authorization","Bearer t")]), None).await.unwrap() });
+    assert_eq!(super::view::loads_utf8(&routed).unwrap()["earendel_personal_memory"], false);
+    assert_eq!(std::fs::read(&profile).unwrap(), original);
+    assert!(!crate::personal_memory::chat_enabled(&profile, "private-chat"));
+    assert!(crate::personal_memory::chat_enabled(&profile, "memory-chat"));
+    let (api, _) = host_with(&dir, quiet_services(), Box::new(two_accounts));
+    let route = "/earendel/memory/chat-capability?chat=private-chat";
+    let query = |path, token| native(&api, "GET", path, token, WINDOW_A);
+    crate::personal_memory::set_chat_enabled(&crate::personal_memory::path_for_user("alice"), "private-chat", false).unwrap();
+    let enabled = |path, token| {
+        let reply = query(path, token);
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        let state: Value = serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+        state["enabled"].as_bool().unwrap()
+    };
+    assert!(!enabled(route, Some("alice")));
+    assert!(enabled(route, Some("bob")));
+    assert!(enabled("/earendel/memory/chat-capability?chat=other-chat", Some("alice")));
+    assert!(query(route, None).starts_with("HTTP/1.1 401"));
+    assert!(query("/earendel/memory/chat-capability?chat=..", Some("alice")).starts_with("HTTP/1.1 400"));
     std::env::remove_var(crate::personal_memory::ENV);
     let kept = crate::personal_memory::load(&memory.join(format!("{}.json", crate::personal_memory::key("user-1")))).unwrap();
     let entry = kept.entries.iter().find(|e| e.text.contains("elenchi puntati")).expect("an entry");

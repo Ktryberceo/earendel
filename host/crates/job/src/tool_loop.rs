@@ -309,6 +309,8 @@ pub struct ToolState {
     pub chat_id: String,
     /// The chat reply this job owns. Helper models do not identify themselves as its author.
     pub assistant_message_id: String,
+    /// An opted-out turn stays private even if a later turn enables memory before this job runs.
+    pub personal_memory_off: bool,
     /// Diagnostics after a write (Rust host only): checks over budget in a row, per language.
     pub diagnose_over_budget: HashMap<String, i64>,
     /// `_delegations`: delegate calls this job made (developer_subagent).

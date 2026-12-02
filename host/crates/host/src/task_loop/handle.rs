@@ -851,6 +851,7 @@ impl RoutedRequest<'_> {
             (_, route) if route == "/earendel/capabilities" || route.starts_with("/earendel/capabilities/") => self.capabilities().await,
             (_, route) if crate::cloud_gate::is_route(route) => self.cloud_settings().await,
             ("GET" | "DELETE", route) if crate::lessons::is_route(route) => self.lessons().await,
+            ("GET", "/earendel/memory/chat-capability") => self.chat_memory_capability().await,
             (_, route) if route == crate::personal_memory::ROUTE || route.starts_with("/earendel/memory/") => self.memory().await,
             ("GET", route) if ENGINE_READS.contains(&route) => self.engine_read().await,
             ("GET", "/earendel/models/heavy") => self.heavy_model().await,
@@ -917,6 +918,24 @@ impl RoutedRequest<'_> {
         }
         writer.write(&reply_json(answer.code, &answer.body)).await?;
         Ok(())
+    }
+
+    async fn chat_memory_capability(self) -> Res<()> {
+        let Self { host, writer, path, headers, .. } = self;
+        let query = web::urlparse(&path)?.query;
+        if query.is_empty() {
+            return writer.write(&reply_json(200, r#"{"per_chat":true}"#)).await;
+        }
+        let chat = web::parse_qs_get(&query, "chat").and_then(|values| values.into_iter().next()).unwrap_or_default();
+        if !super::workspace::chat_id_ok(&chat) {
+            return writer.write(&reply_json(400, r#"{"reason":"invalid_chat"}"#)).await;
+        }
+        let Some(user) = caller(host, &auth_from(&headers)).await? else {
+            return writer.write(&reply_json(401, "{}")).await;
+        };
+        let profile = crate::personal_memory::path_for_user(&user);
+        let enabled = crate::personal_memory::chat_enabled(&profile, &chat);
+        writer.write(&reply_json(200, &text(&json!({"per_chat": true, "enabled": enabled})))).await
     }
 
     async fn chat_files(self) -> Res<()> {

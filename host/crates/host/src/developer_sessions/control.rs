@@ -51,6 +51,7 @@ pub trait ControlLoop {
 /// The `ProjectSessions` methods the routes call, with Python's argument values.
 pub trait Controller {
     fn authorize(&self, user: &Value, window: &Value, native_key: &Value) -> Res<()>;
+    fn project_choices(&self, user: &Value) -> Res<Value>;
     fn list_projects(&self, user: &Value) -> Res<Value>;
     fn import_selected(&self, user: &Value, window: &Value, path: &Value) -> Res<Value>;
     fn start_preview(&self, user: &Value, window: &Value, project_id: &Value) -> Res<Value>;
@@ -79,7 +80,8 @@ pub trait Controller {
     }
 }
 
-const ROUTES: [&str; 12] = [
+const ROUTES: [&str; 13] = [
+    "/earendel/projects/choices",
     "/earendel/projects",
     "/earendel/projects/import",
     "/earendel/projects/preview",
@@ -317,6 +319,8 @@ fn routes(cl: &dyn ControlLoop, method: &str, route: &str, headers: &Value) -> R
     let empty_body = body.as_object().is_some_and(|m| m.is_empty());
     let result = if method == "GET" && route == "/earendel/projects" {
         awaited(cl, controller.list_projects(&user))?
+    } else if method == "GET" && route == "/earendel/projects/choices" {
+        awaited(cl, controller.project_choices(&user))?
     } else if method == "POST" && route == "/earendel/projects/import" && keys_are(&body, &["path"]) {
         awaited(cl, controller.import_selected(&user, &window, &body_get(&body, "path")))?
     } else if method == "POST" && route == "/earendel/projects/preview" && keys_are(&body, &["project_id"]) {

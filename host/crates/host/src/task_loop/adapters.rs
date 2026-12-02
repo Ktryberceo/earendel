@@ -306,6 +306,9 @@ impl Controller for NativeController {
     fn authorize(&self, user: &Value, window: &Value, native_key: &Value) -> ds::Res<()> {
         self.sessions.authorize(user, window, native_key)
     }
+    fn project_choices(&self, user: &Value) -> ds::Res<Value> {
+        self.sessions.project_choices(user)
+    }
     fn list_projects(&self, user: &Value) -> ds::Res<Value> {
         self.sessions.list_projects(user)
     }

@@ -560,6 +560,9 @@ impl<'e> Rt<'e> {
         let job = self.sync_kw(&class, None, args, kwargs)?;
         *job_slot.borrow_mut() = job.clone();
         self.set(cell, "job", job.clone())?;
+        if body[crate::personal_memory::CHAT_SWITCH] == false {
+            self.set_attr(&job, "personal_memory_off", json!(true))?;
+        }
         if self.has_attr(&job, "deadline")? {
             let current = self.attr(&job, "deadline")?;
             self.set_attr(&job, "deadline", py::py_min(&current, &self.item(turn, "deadline")?)?)?;

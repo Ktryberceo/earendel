@@ -203,7 +203,11 @@ class OpenWebUIPatch(unittest.TestCase):
         (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;' + pw.CHIP_OLD, encoding='utf-8')
         markdown = site / pw.FRONTEND / 'chunks' / 'Md34Ef.js'
         markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};' + pw.GROUP_NAME_OLD + pw.DISPLAY_OLD + pw.TITLE_OLD + pw.CANCEL_OLD, encoding='utf-8')
+        composer = site / pw.FRONTEND / 'chunks' / 'Composer.js'
+        composer.write_text(';'.join(old for _, old, _ in pw.COMPOSER_PATCHES))
         self.assertEqual(pw.apply(site), [])
+        for _, _, replacement in pw.COMPOSER_PATCHES:
+            self.assertIn(replacement, composer.read_text())
         self.assertIn(pw.TILDE_NEW, markdown.read_text(encoding='utf-8'))
         self.assertIn('if(q||Q||g()){if(g())', chunk.read_text(encoding='utf-8'))
         self.assertIn('startsWith("earendel-project-")', chunk.read_text(encoding='utf-8'))

@@ -11,7 +11,7 @@ if [ -n "$UNMERGED" ] || [ -f "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null
   echo "A merge is not finished (${UNMERGED:-MERGE_HEAD present}); finish or abort it before building." >&2
   exit 1
 fi
-if ! node --check packaging/loader.js || ! node --check packaging/chat-cards.js; then
+if ! node --check packaging/loader.js || ! node --check packaging/chat-cards.js || ! node --check packaging/composer.js; then
   echo "The chat page's script does not parse (above); no package was created." >&2
   exit 1
 fi
@@ -82,6 +82,7 @@ cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
 cp packaging/loader.js "${APP}/Contents/Resources/loader.js"
+cp packaging/composer.js "${APP}/Contents/Resources/composer.js"
 cp packaging/chat-cards.js "${APP}/Contents/Resources/chat-cards.js"
 # English (docs/i18n.md): texts keyed by their Italian. English is the development region (the
 # fallback on a Mac in another language); it.lproj marks the app as Italian too and holds the
@@ -290,6 +291,7 @@ required=(
   see_image_filter.py
   loader.js
   chat-cards.js
+  composer.js
   SetupSymbol.png
   python/bin/python3
   open-webui/serve.py

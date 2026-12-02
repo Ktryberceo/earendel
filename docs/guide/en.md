@@ -120,11 +120,14 @@ plan. Changing model assignments or memory mode in Settings can change what load
 Write and press Return. Arc decides whether the request is a chat answer, a calculation, a question
 about an attachment, or work on a project, and shows a status line while it works.
 
+- **Project selector position** defaults to **Below**. Choose **Above** in Settings › Appearance › Chat to move it. Both layouts use the same routing and models.
+- **Auto · Project** opens the project list. Choosing a project adds its reference to your draft. Auto lets Arc choose from the request.
+- **Personal memory** can be toggled for this chat in +. The notebook appears when it is on. Turning it off keeps previously saved memories. Choose Tools in the same menu to see what is available.
 - **Model**: the selector lists «On the Mac» (Arc Light, Arc Medium, Arc Heavy) and, once you turn
   them on, «In the cloud». Settings › Models shows the model assigned to each local slot.
 - **Reasoning**: beside the model. Automatic, or a fixed level: Quick, Balanced, Accurate, Deep.
   Saved per chat; a new chat starts from your last choice.
-- **Web search**: on by default (Integrations menu). Ask «search the web for…»: a status line shows each
+- **Web search**: available in the + menu. Ask «search the web for…»: a status line shows each
   search and each page read, and the answer names its source. Without a network,
   a search already made is answered from the cache with its date.
 - **Calculations** asked in words are computed and checked on the Mac, with the steps.

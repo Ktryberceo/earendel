@@ -320,6 +320,25 @@ fn projects_arc_made_are_listed_next_to_imported_ones() {
     assert!(f.controller.list_projects(&s("another")).unwrap()["projects"].as_array().unwrap().is_empty());
 }
 
+#[test]
+fn project_choices_only_show_owned_roots_and_import_names() {
+    let f = fixture();
+    let user = s("account");
+    let owner = f.controller.owner(&user).unwrap();
+    let imported = json!({"project_id": f.project_id, "name": "original-project"});
+    let arc_id = "progetto-0123456789ab";
+    std::fs::create_dir(owner.join(arc_id)).unwrap();
+    let outside = f.base.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, owner.join("progetto-aaaaaaaaaaaa")).unwrap();
+    let data = f.controller.project_choices(&user).unwrap();
+    let rows = data["projects"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.contains(&imported));
+    assert!(rows.contains(&json!({"project_id": arc_id, "name": arc_id})));
+    assert_eq!(f.controller.project_choices(&s("another")).unwrap(), json!({"projects":[]}));
+}
+
 /// Live 2026-11-30 (de314b63): Background activity's heading read «MAIN.JS, PACKAGE.JSON E ALTRI 2» in
 /// the English app. The name of a project Arc made counts its other files in the app's language.
 #[test]

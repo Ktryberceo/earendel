@@ -49,6 +49,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let codeFont = SettingsControl.popup(CodeFont.allCases.map(\.title), nil, nil)
     let codeSize = SettingsControl.popup(AppearanceSettings.codeSizes.map { "\($0) pt" }, nil, nil)
     let density = SettingsControl.pills(Density.allCases.map(\.title))
+    let composerStyle = SettingsControl.pills([L("Sotto"), L("Sopra")])
     let chatWidth = SettingsControl.pills(ChatWidth.allCases.map(\.title))
     let reasoningOpen = SettingsControl.toggle(nil, nil)
     let toolView = SettingsControl.pills(ToolView.allCases.map(\.title))
@@ -580,7 +581,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     private func appearancePage() -> NSView {
         for control in [theme, gallery, accent, interfaceFont, interfaceScale, chatText, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
-        for control in [lineSpacing, density, chatWidth, toolView, diffView] { wire(control, #selector(appearanceChanged(_:))) }
+        for control in [lineSpacing, density, composerStyle, chatWidth, toolView, diffView] { wire(control, #selector(appearanceChanged(_:))) }
         // ⌘+, ⌘− and ⌘0 change the scale from the View menu: the page shows it.
         appearanceObserver = NotificationCenter.default.addObserver(forName: EarendelLook.changed, object: nil, queue: .main) { [weak self] _ in
             self?.loadAppearance()
@@ -621,7 +622,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             ]),
             SettingsGroup(L("Codice"), [SettingsRow("codeFont", control: codeFont), SettingsRow("codeSize", control: codeSize)]),
             SettingsGroup(L("Densità"), [SettingsRow("density", control: density)]),
-            SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("transcriptView", control: transcriptView), SettingsRow("reasoningOpen", control: reasoningOpen),
+            SettingsGroup("Chat", [SettingsRow("composerStyle", control: composerStyle), SettingsRow("chatWidth", control: chatWidth), SettingsRow("transcriptView", control: transcriptView), SettingsRow("reasoningOpen", control: reasoningOpen),
                                      SettingsRow("toolView", control: toolView), SettingsRow("diffView", control: diffView)]),
             SettingsGroup(L("Movimento"), [reduceMotionRow]),
             SettingsGroup(L("Finestra"), footnote: L("Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato."), layoutRows()),
@@ -641,6 +642,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         value.codeFont = CodeFont.allCases[max(0, codeFont.indexOfSelectedItem)]
         value.codeSize = AppearanceSettings.codeSizes[max(0, codeSize.indexOfSelectedItem)]
         value.density = Density.allCases[max(0, density.selectedSegment)]
+        value.composerStyle = composerStyle.selectedSegment == 1 ? .codex : .claude
         value.chatWidth = ChatWidth.allCases[max(0, chatWidth.selectedSegment)]
         value.reasoningOpen = reasoningOpen.state == .on
         value.reduceMotion = reduceMotion.state == .on
@@ -679,6 +681,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         codeFont.selectItem(at: CodeFont.allCases.firstIndex(of: saved.codeFont) ?? 0)
         codeSize.selectItem(at: AppearanceSettings.codeSizes.firstIndex(of: saved.codeSize) ?? 2)
         density.selectedSegment = Density.allCases.firstIndex(of: saved.density) ?? 0
+        composerStyle.selectedSegment = saved.composerStyle == .claude ? 0 : 1
         chatWidth.selectedSegment = ChatWidth.allCases.firstIndex(of: saved.chatWidth) ?? 1
         reasoningOpen.state = saved.reasoningOpen ? .on : .off
         reduceMotion.state = saved.reduceMotion ? .on : .off

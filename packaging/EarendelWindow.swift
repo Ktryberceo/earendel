@@ -289,6 +289,28 @@ private final class ChatPageBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
+private final class ComposerProjectBridge: NSObject, WKScriptMessageHandlerWithReply {
+    var token: () -> String = { "" }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        let origin = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, origin.protocol == "http",
+              isLocalChat(host: origin.host, port: origin.port),
+              let path = message.webView?.url?.path,
+              path.isEmpty || path == "/" || chatID(fromPath: path) != nil else {
+            replyHandler(nil, "Project selection is available in chat.")
+            return
+        }
+        loadProjectRows(token: token(), choicesOnly: true) { rows in
+            guard let rows else {
+                replyHandler(nil, "Project list unavailable.")
+                return
+            }
+            replyHandler(rows.map { ["id": $0.id, "name": $0.name] }, nil)
+        }
+    }
+}
+
 final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     static weak var current: ChatWindow?
     fileprivate let window: NSWindow
@@ -978,6 +1000,12 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             }
         }
         configuration.userContentController.add(choices, name: "earendelModelChoice")
+        let composerProjects = ComposerProjectBridge()
+        composerProjects.token = { [weak self] in self?.client.token ?? "" }
+        configuration.userContentController.addScriptMessageHandler(composerProjects, contentWorld: .page, name: "earendelComposerProject")
+        if let file = Bundle.main.url(forResource: "composer", withExtension: "js"), let code = try? String(contentsOf: file, encoding: .utf8) {
+            configuration.userContentController.addUserScript(WKUserScript(source: code, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         chatCards.attach(to: configuration.userContentController)
         if let url = Bundle.main.url(forResource: "heavy-discovery", withExtension: "js"),
            let script = try? String(contentsOf: url, encoding: .utf8) {
@@ -1304,7 +1332,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === self.webView { perform(services.pageLoaded()) }
+        if webView === self.webView {
+            perform(services.pageLoaded())
+            webView.callAsyncJavaScript("window.earendelComposerLayout?.(layout)", arguments: ["layout": AppearanceSettings(.standard).composerStyle.layout], in: nil, in: .page)
+        }
         // A voice the person picked stays theirs when the chat's default changes with the language
         // (Open WebUI drops a choice whose defaultVoice is not the chat's default).
         if webView === self.webView, VoiceSettings.chosenVoice() != nil { webView.evaluateJavaScript(VoiceSettings.chatScript()) }
@@ -1338,9 +1369,13 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             await MainActor.run {
                 guard let view = self.webView else { return }
                 let controller = view.configuration.userContentController
+                // Keep document-end features (including the composer and isolated chat cards)
+                // while replacing the document-start session and workspace scripts.
+                let features = controller.userScripts.filter { $0.injectionTime == .atDocumentEnd }
                 controller.removeAllUserScripts()
                 controller.addUserScript(startupScript(session: session))
                 controller.addUserScript(self.workspaceScript())
+                features.forEach(controller.addUserScript)
                 if let token = session?.token { self.setToken(token) }
                 let start = self.tabs.activeChat.flatMap { URL(string: "/c/\($0)", relativeTo: chatURL) } ?? chatURL
                 view.load(URLRequest(url: start, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -3727,8 +3762,13 @@ extension ChatWindow {
 
 /// The person's projects for the Routine editor, from the same list as Progetti.
 private func loadRoutineProjects(token: String, done: @escaping ([(id: String, name: String)]) -> Void) {
-    guard !token.isEmpty, let key = earendelNativeAccessKey() else { done([]); return }
-    var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/projects")!)
+    loadProjectRows(token: token, choicesOnly: false) { done($0 ?? []) }
+}
+
+private func loadProjectRows(token: String, choicesOnly: Bool, done: @escaping ([(id: String, name: String)]?) -> Void) {
+    guard !token.isEmpty, let key = earendelNativeAccessKey() else { done(nil); return }
+    let path = choicesOnly ? "/earendel/projects/choices" : "/earendel/projects"
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:47321" + path)!)
     request.timeoutInterval = 15
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
@@ -3736,7 +3776,7 @@ private func loadRoutineProjects(token: String, done: @escaping ([(id: String, n
     URLSession.shared.dataTask(with: request) { data, response, _ in
         let value = (response as? HTTPURLResponse)?.statusCode == 200
             ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
-        let projects = (value?["projects"] as? [[String: Any]] ?? []).compactMap { row -> (id: String, name: String)? in
+        let projects = (value?["projects"] as? [[String: Any]])?.compactMap { row -> (id: String, name: String)? in
             guard let id = row["project_id"] as? String else { return nil }
             return (id: id, name: row["name"] as? String ?? id)
         }

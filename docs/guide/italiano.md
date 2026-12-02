@@ -29,7 +29,11 @@ Serve un Mac con Apple Silicon e macOS 14 o successivo. Il collaudo dell’alpha
 
 ## Iniziare un progetto
 
-Descrivi in chat quello che vuoi ottenere. Arc interpreta la richiesta e avvia il lavoro sui file quando serve. Per modificare una consegna, continua nella stessa chat. Per lavorare su una cartella importata, copia il nome del progetto e inseriscilo nella richiesta.
+Descrivi in chat quello che vuoi ottenere. Arc interpreta la richiesta e avvia il lavoro sui file quando serve. Per modificare una consegna, continua nella stessa chat. Con Auto · Progetto puoi scegliere il progetto e inserirne il riferimento nella bozza. In Auto decide Arc in base alla richiesta.
+
+## Campo messaggio e strumenti
+
+Il selettore progetto appare sotto il messaggio. In Impostazioni › Aspetto › Chat puoi scegliere «Sopra» per spostarlo. Dal «+» puoi attivare Memoria personale o Ricerca web per la chat e aprire direttamente Strumenti. Il taccuino e il globo indicano le funzioni attive. Spegnere la memoria conserva i ricordi già salvati.
 
 ## Usare GPT in un progetto
 

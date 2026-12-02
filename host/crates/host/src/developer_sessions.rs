@@ -597,6 +597,34 @@ impl ProjectSessions {
         }
     }
 
+    /// Only read the imported name. Arc-created folders have a stable public id and do not
+    /// need a Workspace, a toolchain probe or a recursive file inventory to be selected.
+    pub fn project_choices(&self, user: &Value) -> Res<Value> {
+        let owner = self.owner(user)?;
+        let digest = owner_hash(user)?;
+        let mut names = paths::list_dir(&owner)?;
+        names.sort();
+        let mut projects = Vec::new();
+        for entry in names {
+            let Some(id) = entry.to_str() else { continue };
+            if project_re().fullmatch(id).is_none() {
+                continue;
+            }
+            let root = owner.join(id);
+            if paths::is_symlink(&root)? || !paths::is_dir(&root)? {
+                continue;
+            }
+            let root = earendel_sandbox::fsops::Root::from_resolved(root);
+            let metadata = root.bytes(".earendel/import.json", true, earendel_sandbox::MAX_ARCHIVE_BYTES).ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            let name = metadata.as_ref()
+                .filter(|m| m["owner"].as_str() == Some(digest.as_str()) && m["project_id"].as_str() == Some(id))
+                .and_then(|m| m["name"].as_str()).unwrap_or(id);
+            projects.push(json!({"project_id": id, "name": name}));
+        }
+        Ok(json!({"projects": projects}))
+    }
+
     pub fn list_projects(&self, user: &Value) -> Res<Value> {
         let _state = self.lock();
         let owner = self.owner(user)?;

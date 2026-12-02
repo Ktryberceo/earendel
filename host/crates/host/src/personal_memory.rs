@@ -121,6 +121,37 @@ pub fn path_for_workspace(dir: &Path, root: &Path) -> Option<PathBuf> {
     path_for_key(dir, root.parent()?.file_name()?.to_str()?)
 }
 
+/// A disabled chat gets an empty marker beside its owner's profile. The profile remains unchanged.
+/// Hash both identifiers: the browser's chat id never becomes a path component.
+pub const CHAT_SWITCH: &str = "earendel_personal_memory";
+
+pub fn chat_switch_dir(dir: &Path, chat: &str) -> PathBuf {
+    dir.join("chat-opt-outs").join(key(chat))
+}
+
+fn opt_out_path(profile: &Path, chat: &str) -> PathBuf {
+    let dir = profile.parent().unwrap_or(Path::new("."));
+    chat_switch_dir(dir, chat).join(profile.file_name().expect("profile has an owner"))
+}
+
+pub fn chat_enabled(profile: &Path, chat: &str) -> bool {
+    if chat.is_empty() { return true; }
+    matches!(std::fs::metadata(opt_out_path(profile, chat)), Err(ref error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
+pub fn set_chat_enabled(profile: &Path, chat: &str, enabled: bool) -> std::io::Result<()> {
+    let path = opt_out_path(profile, chat);
+    if enabled {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    } else {
+        std::fs::create_dir_all(path.parent().expect("marker has a parent"))?;
+        std::fs::write(path, [])
+    }
+}
+
 fn chars(text: &str) -> usize {
     text.chars().count()
 }

@@ -1269,6 +1269,7 @@ impl Env for NativeEnv {
                 match name {
                     "deadline" => job.job.with_state(|st| st.deadline = py::number(&value).unwrap_or(f64::NAN)),
                     "assistant_message_id" => job.job.with_state(|st| st.tl.assistant_message_id = value.as_str().unwrap_or("").to_string()),
+                    "personal_memory_off" => job.job.with_state(|st| st.tl.personal_memory_off = value == true),
                     "chat_id" => job.job.with_state(|st| st.tl.chat_id = value.as_str().unwrap_or("").to_string()),
                     "progress_observer" => *lock(&job.observer) = value,
                     "live_sink" => *lock(&job.live_sink) = value,
@@ -2029,12 +2030,13 @@ mod live_tests {
     }
 }
 
-/// The app's job's context lines: today's date and time, then its owner's Memoria profile (every job
-/// model runs on this Mac). The owner is the one of the job's Projects folder.
+/// The app's job's context lines: today's date and time, then the owner's Memoria profile when
+/// allowed for this chat and model. The job's Projects folder identifies the owner.
 fn today_and_person(job: &NativeJob) -> String {
     let root = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten();
     let file = root.and_then(|r| crate::personal_memory::path_for_workspace(&crate::personal_memory::dir(), std::path::Path::new(&r)));
-    let person = file.map(|f| crate::personal_memory::job_line_at(&f, true)).unwrap_or_default();
+    let (chat, memory_off, local) = job.job.with_state(|st| (st.tl.chat_id.clone(), st.tl.personal_memory_off, !st.model.as_str().is_some_and(|model| model.starts_with("cloud/"))));
+    let person = file.filter(|f| !memory_off && crate::personal_memory::chat_enabled(f, &chat)).map(|f| crate::personal_memory::job_line_at(&f, local)).unwrap_or_default();
     // Impostazioni › Chat: the chosen time zone and personality (arc_settings.rs), the personality last.
     let arc = crate::arc_settings::ArcSettings::current();
     // What earlier jobs taught (lessons.rs) goes with the profile, before the personality.

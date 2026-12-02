@@ -162,6 +162,11 @@ enum DiffView: String, CaseIterable {
 
 /// The saved choices. The theme keeps its key (EarendelAppearance, also the View › Aspetto menu);
 /// every other key is new and listed in SettingsArchive for Esporta and Importa.
+enum ComposerStyle: String {
+    case claude, codex
+    var layout: String { self == .claude ? "B" : "A" }
+}
+
 struct AppearanceSettings: Equatable {
     static let changed = EarendelLook.changed
     static let codeSizes = [12, 13, 14, 15, 16, 18]
@@ -180,6 +185,7 @@ struct AppearanceSettings: Equatable {
     static let codeSizeKey = "EarendelCodeSize"
     static let lineSpacingKey = "EarendelLineSpacing"
     static let densityKey = "EarendelDensity"
+    static let composerStyleKey = "EarendelComposerStyle"
     static let chatWidthKey = "EarendelChatWidth"
     static let reasoningKey = "EarendelReasoningOpen"
     static let reduceMotionKey = "EarendelReduceMotion"
@@ -191,7 +197,7 @@ struct AppearanceSettings: Equatable {
     static let archiveKeys: [String: SettingsArchive.Kind] = [
         accentKey: .string, paletteKey: .string, fontKey: .string, interfaceScaleKey: .number, chatTextKey: .number, codeFontKey: .string, codeSizeKey: .number,
         lineSpacingKey: .string, densityKey: .string, chatWidthKey: .string, reasoningKey: .bool, reduceMotionKey: .bool,
-        toolViewKey: .string, diffViewKey: .string, transcriptKey: .string,
+        composerStyleKey: .string, toolViewKey: .string, diffViewKey: .string, transcriptKey: .string,
     ]
 
     var theme: Appearance = .dark
@@ -205,6 +211,7 @@ struct AppearanceSettings: Equatable {
     var codeSize = 14
     var lineSpacing: LineSpacing = .normal
     var density: Density = .comfortable
+    var composerStyle: ComposerStyle = .claude
     var chatWidth: ChatWidth = .medium
     var reasoningOpen = false
     var reduceMotion = false
@@ -231,6 +238,7 @@ struct AppearanceSettings: Equatable {
         codeSize = Self.codeSizes.contains(size) ? size : 14
         lineSpacing = pick(Self.lineSpacingKey, .normal)
         density = pick(Self.densityKey, .comfortable)
+        composerStyle = pick(Self.composerStyleKey, .claude)
         chatWidth = pick(Self.chatWidthKey, .medium)
         reasoningOpen = defaults.bool(forKey: Self.reasoningKey)
         reduceMotion = defaults.bool(forKey: Self.reduceMotionKey)
@@ -250,6 +258,7 @@ struct AppearanceSettings: Equatable {
         defaults.set(codeSize, forKey: Self.codeSizeKey)
         defaults.set(lineSpacing.rawValue, forKey: Self.lineSpacingKey)
         defaults.set(density.rawValue, forKey: Self.densityKey)
+        defaults.set(composerStyle.rawValue, forKey: Self.composerStyleKey)
         defaults.set(chatWidth.rawValue, forKey: Self.chatWidthKey)
         defaults.set(reasoningOpen, forKey: Self.reasoningKey)
         defaults.set(reduceMotion, forKey: Self.reduceMotionKey)
@@ -391,6 +400,7 @@ struct AppearanceSettings: Equatable {
             style.parentNode.appendChild(style);
           }
           style.textContent = css;
+          window.earendelComposerLayout?.('\(composerStyle.layout)');
           var dark = window.matchMedia('(prefers-color-scheme: dark)');
           var follow = function() { document.documentElement.classList.toggle('dark', dark.matches); document.documentElement.classList.toggle('light', !dark.matches); };
           follow();

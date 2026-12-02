@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.0-rc.3 — 2026-12-03
+
+- The project selector appears below the message by default. Settings → Appearance → Chat can move it above the message.
+- The + menu includes personal memory and web search toggles and a direct link to available tools. Active features show beside +.
+- The project selector lists projects without scanning their files and inserts the selected reference in the draft.
+
 ## 0.4.0-rc.2 — 2026-12-02
 
 - Arc chooses how to handle each chat message, including in older chats with a saved Project switch. The composer keeps project routing and tool counts out of the input row.

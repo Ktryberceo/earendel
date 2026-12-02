@@ -829,6 +829,20 @@ def _person_file(user):
     return os.path.join(folder, hashlib.sha256(user.encode("utf-8")).hexdigest()[:24] + ".json")
 
 
+def chat_memory_enabled(user, chat):
+    path = _person_file(user)
+    if not path or not isinstance(chat, str) or not chat:
+        return True
+    marker = os.path.join(os.path.dirname(path), "chat-opt-outs", hashlib.sha256(chat.encode()).hexdigest()[:24], os.path.basename(path))
+    try:
+        os.stat(marker)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def pending_memory(user, question, now=None):
     """True when the host just saved a proposal from this message: an unconfirmed entry, added in the
     last ten minutes, whose text is in the question. The host decides what a proposal is
@@ -920,7 +934,9 @@ def arc_system(body, now=None, zone=None, user=None, model_record=None):
     if not isinstance(messages, list):
         return False
     system = ARC_SYSTEM_EN if app_language() == "en" and ARC_SYSTEM_EN else ARC_SYSTEM
-    head = "\n".join(part for part in (identity(system, body.get("model"), model_record), language_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
+    use_memory = body.pop("earendel_personal_memory", True) is not False
+    profile = person_line(user, body.get("model")) if use_memory else ""
+    head = "\n".join(part for part in (identity(system, body.get("model"), model_record), language_line(), today_line(now, zone), profile) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")
@@ -1168,6 +1184,11 @@ class Filter:
         The writer still revalidates any explicit arguments at execution.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
+        if metadata.get('earendel_personal_memory') is False and isinstance(body.get('tools'), list):
+            def memory_tool(tool):
+                name = (tool.get('function') or {}).get('name', '') if isinstance(tool, dict) else ''
+                return name == 'ricorda' or (name.endswith('_ricorda') and 'earendel' in name)
+            body['tools'] = [tool for tool in body['tools'] if not memory_tool(tool)]
         if developer_verdict(body, metadata):
             raise ValueError(say(DEVELOPER_HOST_REQUIRED))
         contract = metadata.get('earendel_file_contract')
@@ -1237,6 +1258,10 @@ class Filter:
         # never this generic provider path. Caller metadata cannot bypass it.
         if developer_request(body):
             raise ValueError(say(DEVELOPER_HOST_REQUIRED))
+        user_id = (__user__ or {}).get('id') if isinstance(__user__, dict) else None
+        chat = (__metadata__ or {}).get('chat_id') or __chat_id__ or body.get('chat_id')
+        if (__metadata__ or {}).get('earendel_personal_memory') is False or not chat_memory_enabled(user_id, chat):
+            body['earendel_personal_memory'] = False
         take_lead(body, __metadata__)
         if isinstance(__metadata__, dict):
             __metadata__.pop('earendel_skill_request', None)
@@ -1245,6 +1270,8 @@ class Filter:
             # (the attached text wrapped around the question), where the keyword rules can read a
             # document that describes a program as a project (audit 2026-11-29: a whole answer erased).
             __metadata__[DEVELOPER_KEY] = False
+            if body.get('earendel_personal_memory') is False:
+                __metadata__['earendel_personal_memory'] = False
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             return body
@@ -1333,7 +1360,7 @@ class Filter:
                 {'role': 'user', 'content': say(EXACT_TXT_TURN)}]
         return body
 
-    async def outlet(self, body, __event_emitter__=None, __user__=None):
+    async def outlet(self, body, __event_emitter__=None, __user__=None, __metadata__=None):
         messages = body.get("messages") if isinstance(body, dict) else None
         if not isinstance(messages, list):
             return body
@@ -1347,7 +1374,8 @@ class Filter:
             elif message.get("role") == "assistant":
                 assistant = message
         user = (__user__ or {}).get("id") if isinstance(__user__, dict) else None
-        if isinstance(assistant, dict) and pending_memory(user, question):
+        chat = (__metadata__ or {}).get('chat_id') or body.get('chat_id')
+        if isinstance(assistant, dict) and (__metadata__ or {}).get('earendel_personal_memory') is not False and chat_memory_enabled(user, chat) and pending_memory(user, question):
             content = assistant.get("content") if isinstance(assistant.get("content"), str) else ""
             content = without_saved_claims(content)
             pending = say(PENDING_MEMORY_LINE)

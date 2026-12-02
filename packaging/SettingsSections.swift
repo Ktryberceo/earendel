@@ -270,6 +270,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "codeFont", title: L("Carattere del codice"), detail: L("Monospaziato, per i blocchi di codice e i comandi."), keywords: "codice monospaziato mono font menlo monaco sf mono courier", section: .appearance, sub: 3),
     SettingsItem(id: "codeSize", title: L("Dimensione del codice"), detail: L("In punti, solo per i blocchi di codice."), keywords: "codice dimensione grandezza punti", section: .appearance, sub: 3),
     SettingsItem(id: "density", title: L("Densità"), detail: "Compatta stringe righe, barra laterale e schede.", keywords: L("densità compatta comoda spazio spaziature righe"), section: .appearance, sub: 4),
+    SettingsItem(id: "composerStyle", title: L("Posizione del selettore progetto"), detail: L("Rispetto al campo del messaggio."), keywords: "composer layout chat project position posizione progetto", section: .appearance, sub: 5),
     SettingsItem(id: "chatWidth", title: L("Larghezza dei messaggi"), detail: L("Quanto si allargano i messaggi nella chat."), keywords: "larghezza messaggi colonna stretta media piena", section: .appearance, sub: 5),
     SettingsItem(id: "transcriptView", title: L("Vista della trascrizione"), detail: L("Normale: niente ragionamento. Ragionamento: anche il ragionamento, chiuso al suo posto. Dettagliata: il ragionamento aperto. Gli strumenti usati restano chiusi su una riga e si aprono con un clic. Ogni chat può sceglierne un’altra dal menu «…» in alto."), keywords: L("trascrizione vista normale ragionamento dettagliata passi pensieri dettagli"), section: .appearance, sub: 5),
     SettingsItem(id: "reasoningOpen", title: L("Mostra il ragionamento aperto"), detail: L("Ragionamento e passi di Arc si aprono da soli; se spento restano chiusi, un clic li apre."), keywords: L("ragionamento pensiero dettagli espandi apri chiudi"), section: .appearance, sub: 5),
@@ -339,7 +340,7 @@ enum SettingsArchive {
         "EarendelAccent": .string, "EarendelTheme": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
         "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
         "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool, "EarendelToolView": .string, "EarendelDiffView": .string,
-        "EarendelTranscriptView": .string,
+        "EarendelComposerStyle": .string, "EarendelTranscriptView": .string,
         // La presentazione (OnboardingStore; name, language, accent and theme are above).
         "EarendelCallName": .string, "EarendelAbout": .string, "EarendelProjectsFolder": .string,
         "EarendelVoiceReadAloud": .bool, "EarendelVoiceDictation": .bool,

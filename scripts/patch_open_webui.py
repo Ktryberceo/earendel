@@ -194,9 +194,29 @@ CANCEL_OLD = 'fe.error={content:zt},fe.done=!0,Vr(je,r(je).messages[Q]=fe),Vr(je
 CANCEL_NEW = ('window.__earendelRollbackCloudCancel?.(Ee,Q,r(je))?c(je,{...r(je)}):('
               + CANCEL_OLD.removesuffix(',null') + '),null')
 CANCEL_PATCH = ('locally cancelled cloud turn', CANCEL_OLD, CANCEL_NEW)
+# Open WebUI 0.11.4, MessageInput.svelte and IntegrationsMenu.svelte. Mount the
+# composer controls on their actual trigger (one instance per input). Setters
+# below are the component bindings; the native integrations tab and OAuth
+# flow still own tool selection. No synthetic click opens a second dropdown.
+COMPOSER_PATCHES = [
+    ('integrations panel handle',
+     'Fr(),Zt(),Dn(e,{get closeOnOutsideClick(){return R()}',
+     'Fr(),Zt(),t.earendelExpose?.(tab=>{c(U,tab),c(A,true)}),Dn(e,{get closeOnOutsideClick(){return R()}'),
+    ('composer panel binding',
+     'var vt=w=>{qy(w,{get selectedModels(){return r(he)}',
+     'var vt=w=>{let earendelOpen; qy(w,{earendelExpose:fn=>earendelOpen=fn,get selectedModels(){return r(he)}'),
+    ('composer integration bindings',
+     'var Q=ew(),Ee=v(Q);tb(Ee,',
+     'var Q=ew(),Ee=v(Q);Q.earendelFeatures={'
+     'get web(){return r(hi)?Xe():null},toggleWeb(){Xe(!Xe()),oe()(Xe())},'
+     'get code(){return r(Rs)?Ve():null},toggleCode(){Ve(!Ve())},'
+     'get image(){return r(Es)?tt():null},toggleImage(){tt(!tt())},'
+     'get tools(){return r(so)},get skills(){return r(Ji)},get filters(){return !!r(Vi)?.length},'
+     'open(tab){earendelOpen(tab)}};tb(Ee,')
+]
 FRONTEND_PATCHES = [('stopResponse condition', STOP_OLD, STOP_NEW), ('message queue condition', QUEUE_OLD, QUEUE_NEW),
                     ('single-tilde text', TILDE_OLD, TILDE_NEW), ('grouped tool name', GROUP_NAME_OLD, GROUP_NAME_NEW),
-                    ('chat reasoning disclosure', DISPLAY_OLD, DISPLAY_NEW), ('first chat title', TITLE_OLD, TITLE_NEW), FILE_CHIP, CANCEL_PATCH]
+                    ('chat reasoning disclosure', DISPLAY_OLD, DISPLAY_NEW), ('first chat title', TITLE_OLD, TITLE_NEW), FILE_CHIP, CANCEL_PATCH] + COMPOSER_PATCHES
 FRONTEND_TEXTS = {}
 
 
@@ -211,7 +231,7 @@ def frontend_problems(site, patches=FRONTEND_PATCHES):
     problems = []
     for name, old, new in patches:
         found = [(path, text.count(old)) for path, text in texts.items() if old in text]
-        if (name, old, new) in (FILE_CHIP, CANCEL_PATCH) and not found and sum(text.count(new) for text in texts.values()) == 1:
+        if (name, old, new) in [FILE_CHIP, CANCEL_PATCH, *COMPOSER_PATCHES] and not found and sum(text.count(new) for text in texts.values()) == 1:
             continue
         if len(found) != 1 or found[0][1] != 1:
             problems.append(f'{FRONTEND}: expected one {name}, found {sum(c for _, c in found)} in {len(found)} files')
@@ -225,9 +245,9 @@ def frontend_problems(site, patches=FRONTEND_PATCHES):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] == ['--file-chip']:
+    if sys.argv[1:2] in (['--file-chip'], ['--composer']):
         # A local build may reuse a previously patched Open WebUI bundle.
-        trouble = frontend_problems(sys.argv[2], [FILE_CHIP, CANCEL_PATCH])
+        trouble = frontend_problems(sys.argv[2], COMPOSER_PATCHES if sys.argv[1] == "--composer" else [FILE_CHIP, CANCEL_PATCH])
         if not trouble:
             for path, text in FRONTEND_TEXTS.items():
                 path.write_text(text, encoding='utf-8')

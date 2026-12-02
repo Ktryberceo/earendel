@@ -80,10 +80,11 @@ enum AppearanceCheck {
 
         // Saved: the defaults are the look Earendel had; every choice round-trips; junk falls back.
         let first = AppearanceSettings(defaults)
-        expect(first == AppearanceSettings() && first.theme == .dark && first.interfaceScale == 100 && first.chatText == 100 && first.chatWidth == .medium, "first look")
+        expect(first == AppearanceSettings() && first.theme == .dark && first.interfaceScale == 100 && first.chatText == 100 && first.chatWidth == .medium && first.composerStyle == .claude, "first look")
         var chosen = AppearanceSettings()
         chosen.theme = .light; chosen.accent = .sage; chosen.font = .serif; chosen.interfaceScale = 125; chosen.chatText = 150; chosen.codeFont = .menlo
         chosen.codeSize = 16; chosen.lineSpacing = .airy; chosen.density = .compact; chosen.chatWidth = .narrow
+        chosen.composerStyle = .codex
         chosen.reasoningOpen = true; chosen.reduceMotion = true; chosen.transcriptView = .detailed
         chosen.save(defaults)
         expect(AppearanceSettings(defaults) == chosen, "round trip")
@@ -492,15 +493,35 @@ enum AppearanceCheck {
         expect(settings.current == .appearance && SettingsSection.allCases[1] == .appearance, "Aspetto after Generale")
         expect(NSImage(systemSymbolName: SettingsSection.appearance.symbol, accessibilityDescription: nil) != nil, "Aspetto's symbol")
         let ids = settingsIndex.filter { $0.section == .appearance }.map(\.id)
-        expect(ids.count == 18, "indexed rows: \(ids)")
+        expect(ids.count == 19, "indexed rows: \(ids)")
         for id in ids where !["appearancePreview", "palette"].contains(id) { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
         expect(settings.row("palette")?.subviews.contains(settings.gallery) == true, "the theme gallery in its row")
         expect(settings.row("appearancePreview")?.subviews.contains(settings.appearancePreview) == true, "the preview on top")
         for (query, id) in [("interlinea", "lineSpacing"), ("chiaro scuro", "theme"), ("solarized", "palette"), ("monospaziato", "codeFont"), ("animazioni", "reduceMotion"),
-                            ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("strumenti", "toolView"), ("trascrizione", "transcriptView"), ("diff", "diffView"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
+                            ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("strumenti", "toolView"), ("trascrizione", "transcriptView"), ("diff", "diffView"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("posizione progetto", "composerStyle"), ("densità", "density"), ("colore", "accent")] {
             expect(searchSettings(query).first?.id == id, "search \(query): \(searchSettings(query).map(\.id))")
         }
-        expect(settings.theme.selectedSegment == 2 && settings.gallery.selected == .earendel && settings.interfaceScale.indexOfSelectedItem == 1 && settings.chatText.indexOfSelectedItem == 1, "the page shows the first look")
+        expect(settings.composerStyle.selectedSegment == 0 && settings.theme.selectedSegment == 2 && settings.gallery.selected == .earendel && settings.interfaceScale.indexOfSelectedItem == 1 && settings.chatText.indexOfSelectedItem == 1, "the page shows the first look")
+
+        // A subsection shorter than the window starts at the top even on a large display.
+        settings.window?.orderOut(nil)
+        settings.anchorFrame = { NSRect(x: 0, y: 0, width: 1748, height: 926) }
+        settings.show(.appearance, pane: 5)
+        if let page = settings.pages[.appearance]?[5] as? SettingsPageView,
+           let heading = page.stack.arrangedSubviews.first,
+           let row = page.row("composerStyle") {
+            settings.window?.contentView?.layoutSubtreeIfNeeded()
+            let clip = page.contentView
+            let headingFrame = heading.convert(heading.bounds, to: clip)
+            let rowFrame = row.convert(row.bounds, to: clip)
+            let headingInset = headingFrame.minY - clip.bounds.minY
+            let rowInset = rowFrame.minY - clip.bounds.minY
+            expect(settings.breadcrumb.frame.height <= 28 && abs(headingInset - 12) < 2 && rowInset < 120,
+                   "chat settings breadcrumb \(settings.breadcrumb.frame.height), top inset: heading \(headingInset), first control \(rowInset), viewport \(clip.bounds)")
+        } else { expect(false, "chat appearance subsection") }
+        settings.window?.orderOut(nil)
+        settings.anchorFrame = { nil }
+        settings.show(.appearance, pane: 0)
 
         // The number field: bounds kept, − and + step, the action once per change.
         final class Sink: NSObject { var count = 0; @objc func changed(_ sender: Any?) { count += 1 } }

@@ -894,6 +894,11 @@ pub fn mcp(sources: &Sources, method: &str, body: &[u8], user: Option<&str>, cha
     let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
     let answer = |result: Value| (200, json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string());
     let tool_text = |text: String, error: bool| json!({"content": [{"type": "text", "text": text}], "isError": error});
+    let memory_available = || match (user, chat) {
+        (Some(user), Some(chat)) => crate::personal_memory::path_for_key(&sources.memory, &crate::personal_memory::key(user))
+            .is_some_and(|p| crate::personal_memory::chat_enabled(&p, chat)),
+        _ => true,
+    };
     match name {
         "initialize" => {
             let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
@@ -905,8 +910,15 @@ pub fn mcp(sources: &Sources, method: &str, body: &[u8], user: Option<&str>, cha
             }))
         }
         "ping" => answer(json!({})),
-        "tools/list" => answer(json!({"tools": [tool_schema(), memory_tool_schema()]})),
+        "tools/list" => {
+            let mut tools = vec![tool_schema()];
+            if memory_available() { tools.push(memory_tool_schema()); }
+            answer(json!({"tools": tools}))
+        }
         "tools/call" if params.get("name").and_then(Value::as_str) == Some(MEMORY_TOOL) => {
+            if !memory_available() {
+                return answer(tool_text(crate::language::pick("Memoria disattivata per questa chat.", "Memory is off for this chat.").to_string(), true));
+            }
             let Some(user) = user else { return answer(tool_text(tr("Non so chi sta chiedendo: non ho proposto nulla.").into(), true)) };
             let Some(path) = crate::personal_memory::path_for_key(&sources.memory, &crate::personal_memory::key(user)) else {
                 return answer(tool_text(tr("Non ho proposto nulla.").into(), true));
@@ -918,6 +930,9 @@ pub fn mcp(sources: &Sources, method: &str, body: &[u8], user: Option<&str>, cha
         "tools/call" => {
             if params.get("name").and_then(Value::as_str) != Some(TOOL) {
                 return answer(tool_text(trf!("Strumento sconosciuto: {}", params["name"]), true));
+            }
+            if !memory_available() {
+                return answer(tool_text(crate::language::pick("Memoria disattivata per questa chat.", "Memory is off for this chat.").to_string(), true));
             }
             let Some(user) = user else { return answer(tool_text(tr("Non so chi sta chiedendo: ricerca non disponibile.").into(), true)) };
             let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
