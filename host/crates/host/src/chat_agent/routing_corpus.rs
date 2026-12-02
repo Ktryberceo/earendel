@@ -9,7 +9,7 @@
 //! comes from [`di::developer_request`], as the job gets it.
 //!
 //! Spec: alternatives separated by ` | `, each `chat`, `file`, `job` or `run` (a job that only runs or
-//! reads, `run_only`), then for a job `rt=<rust|python|node|shell|any>`, and when they apply `fmt=html`,
+//! reads, `run_only`), then for a job `rt=<rust|python|node|shell|generic|any>`, and when they apply `fmt=html`,
 //! `role=<backend|frontend>`, `launch` (a native window to start), `err` (the input help, no job).
 //! A line with alternatives is a reading this corpus could not decide; the report names them.
 
@@ -196,7 +196,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "", "a React frontend and a Python FastAPI backend for a notes app", "job err"),
     ("en", "", "Make a website for my bakery with a menu page and a contact page", "job rt=python fmt=html role=frontend"),
     ("en", "", "Create a single HTML page with an interactive periodic table", "job rt=python fmt=html"),
-    ("en", "", "Write a C++ program that sorts numbers", "job err"),
+    ("en", "", "Write a C++ program that sorts numbers", "job rt=generic"),
     ("en", "", "Could you write a program that simulates a bouncing ball with gravity?", "job rt=python fmt=html"),
     ("en", "", "Write a python program that draws a fractal tree", "job rt=python"),
     ("en", "", "create a typescript library for parsing dates, with unit tests", "job rt=node"),
@@ -225,7 +225,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "", "create a small website for my photography portfolio", "job rt=python fmt=html role=frontend"),
     // ...unless a language, a terminal or a native window is named, or it works on files.
     ("en", "", "make a countdown timer in Python", "job rt=python"),
-    ("en", "", "a command-line calculator, please", "job rt=python"),
+    ("en", "", "a command-line calculator, please", "job rt=generic"),
     ("en", "", "a habit tracker with a native Mac window", "job rt=rust launch"),
     ("en", "", "a stopwatch that runs in the terminal", "job rt=python"),
     ("en", "", "an app that renames the photos in a folder by date", "job rt=python"),
@@ -314,7 +314,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "", "un frontend in React e un backend in Python per le note", "job err"),
     ("it", "", "fammi un sito per la mia pizzeria con il menù e i contatti", "job rt=python fmt=html role=frontend"),
     ("it", "", "crea una pagina HTML con una tavola periodica interattiva", "job rt=python fmt=html"),
-    ("it", "", "scrivi un programma in C++ che ordina dei numeri", "job err"),
+    ("it", "", "scrivi un programma in C++ che ordina dei numeri", "job rt=generic"),
     ("it", "", "potresti scrivere un programma che simula una palla che rimbalza con la gravità?", "job rt=python fmt=html"),
     ("it", "", "scrivi un programma python che disegna un albero frattale", "job rt=python"),
     ("it", "", "crea una libreria typescript per leggere le date, con i test", "job rt=node"),
@@ -344,7 +344,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "", "crea un selettore di colori che mostra il codice esadecimale", "job rt=python fmt=html"),
     // ...unless a language, a terminal or a native window is named, or it works on files.
     ("it", "", "un timer pomodoro in Python che suona alla fine", "job rt=python"),
-    ("it", "", "fammi una calcolatrice da riga di comando", "job rt=python"),
+    ("it", "", "fammi una calcolatrice da riga di comando", "job rt=generic"),
     ("it", "", "fammi un cronometro con una finestra nativa per il Mac", "job rt=rust launch"),
     ("it", "", "un'app che rinomina le foto di una cartella con la data", "job rt=python"),
     ("it", "", "una dashboard in React per le vendite", "job rt=node"),
@@ -423,6 +423,11 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
         }
         messages.push(user(text));
         let got = route_turn(&messages, &wants[0], &mut routes);
+        // The generic runtime leaves toolchain choice with the actor. Preserve every
+        // word of the user’s request, especially a language outside the built-in profiles.
+        if spec == &"job rt=generic" {
+            assert_eq!(got.contract.as_ref().and_then(|c| c["request"].as_str()), Some(*text));
+        }
         if !got.by_rule {
             deferred += 1;
         }
