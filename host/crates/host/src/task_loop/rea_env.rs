@@ -342,6 +342,7 @@ impl Collab for Ctx<'_> {
             return Err(JobErr::Builtin("TypeError".into(), "a foreign validator has no native generator".into()));
         };
         let plan = PlanCall {
+            assistant_message_id: None,
             model: call.model.as_str().map(str::to_string).unwrap_or_else(|| py::str_of(&call.model)),
             messages: call.messages.clone(),
             timeout: py::number(&call.timeout).ok(),

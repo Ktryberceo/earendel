@@ -1608,6 +1608,33 @@ fn queued_cloud_project_persists_selection_and_explains_the_admitted_fallback() 
 }
 
 #[test]
+fn a_cloud_projects_receipt_remembers_the_engine_reported_actor_after_a_fallback() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mock = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(&client);
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        assert!(first.starts_with("GET /earendel/reasoning/applied?turn=reply "));
+        for line in reader.lines() { if line.unwrap().is_empty() { break } }
+        let body = json!({"turns":{"reply":{"id":"qwen3.5:9b","model":"Local fixture model","slot":"Arc Light"}}}).to_string();
+        write!(client,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+    });
+    let env = ChatFollowupEnv::default();
+    let cloud = "cloud/chatgpt/gpt-6.2-sol";
+    let receipt = json!({"assistant_message_id":"reply","requested_model":cloud,"answer_model":cloud});
+    env.turn.borrow_mut().insert("developer_receipt".into(), receipt);
+    Rt::new(&env).keep_applied_project_model(&obj_ref("turn"), Some(port)).unwrap();
+    mock.join().unwrap();
+    let turn = env.turn.borrow();
+    assert_eq!(turn["developer_receipt"]["applied_model"],"qwen3.5:9b");
+    assert_eq!(turn["developer_receipt"]["requested_model"],cloud);
+    assert!(turn["developer_cloud_note"].as_str().unwrap().contains("Local fixture model"));
+}
+
+#[test]
 fn cloud_project_response_uses_the_admitted_actor_while_request_identity_stays_local() {
     let path = scratch("cloud-job-answer");
     let project = std::path::Path::new(&path);

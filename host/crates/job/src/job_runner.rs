@@ -1188,8 +1188,8 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     let chat = ChatFn::new(spec.endpoint.port);
     let notify = NotifyFn(out);
     let progress = ProgressFn(out);
-    let generator = crate::jobs_bridge::NativePlan { review: false, cfg: cfg.clone(), port: spec.endpoint.port };
-    let reviewer = crate::jobs_bridge::NativePlan { review: true, cfg: cfg.clone(), port: spec.endpoint.port };
+    let generator = crate::jobs_bridge::NativePlan { assistant_message_id: None, review: false, cfg: cfg.clone(), port: spec.endpoint.port };
+    let reviewer = crate::jobs_bridge::NativePlan { assistant_message_id: None, review: true, cfg: cfg.clone(), port: spec.endpoint.port };
     chat.attach(Observers { job: &job, workspace, cancel: &cancel, transport: &transport, progress_observer: Some(&progress), live_sink: None });
     let host = Host {
         workspace,
