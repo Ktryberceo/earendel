@@ -15,6 +15,10 @@ Two new chats received the same Harbor Light Python game request. The chats, rep
 
 The local and cloud jobs overlapped. Both delivered on the first request. The ZIP for the separate Lua task contained all six project files, despite the request for just triple.lua. Lua was selected correctly, only triple.lua changed, and running the downloaded script with -4, 0, 7 and 7 produced -12, 0, 21 and 21.
 
+Signal Garden used Rust and Bevy. The first write occurred at 66 s. A cloud call failed before receiving a response and the job ended at 279 s. The chat offered a partial ZIP, downloaded at 344 s. The 32,650-byte archive included the Cargo manifest, lockfile, README and Rust source. From its extracted sources, a clean target build completed in 45.66 s and all three project tests passed. Playing that executable with the arrow keys reached the blue flower and displayed “You reached the flower!”; pressing R restored the starting position and instruction. The game was playable from the first archive, while Earendel recorded a failed job.
+
+On the Harbor Light branch, a second edit stopped at 11.9 s without changing a project file. Asking for the last completed project as a downloadable ZIP then opened cloud consent and started a new job at 7.9 s. The tester stopped it before any files changed. An independent subsequent edit added only keys.txt to the project. The explicit cancellation worked; the first request to retrieve the previous archive failed.
+
 ## Signed host on the frozen f8f3f2ab6 candidate
 
 The host returned the original 2,739-byte attachment after Stop in Italian and English on the local and cloud paths. The original attachment ID, workspace and job receipts matched. In the cloud Python project, “Could you put the existing main.py in this chat as a separate download?” still selected the project route. “Attach the existing main.py.” returned only its 4,575 original bytes.
