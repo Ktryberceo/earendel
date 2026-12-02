@@ -412,14 +412,21 @@ fn delivery_bytes(file: std::fs::File, relative: &str, limit: u64) -> Result<Vec
     earendel_sandbox::offline_html::package(relative, source, limit as usize).map_err(|_| "too_large")
 }
 
-/// Bytes for a standalone chat attachment; the workspace stays editable in its authored form.
-pub(crate) fn project_attachment(root: &Path, relative: &str, limit: u64) -> Option<Vec<u8>> {
+/// Read a source without following links outside the authorized workspace.
+pub(crate) fn project_source_bytes(root: &Path, relative: &str, limit: u64) -> Option<Vec<u8>> {
     if Path::new(relative).is_absolute() { return None; }
     let root = rustix::fs::open(root, DIR_FLAGS, Mode::empty()).ok()?;
     let (parent, name) = relative.rsplit_once('/').unwrap_or(("", relative));
     let (file, info) = open_file(&subdir(&root, parent)?, name)?;
-    if info.st_size <= 0 || info.st_size as u64 > limit { return None; }
-    delivery_bytes(file, relative, limit).ok()
+    if info.st_size < 0 || info.st_size as u64 > limit { return None; }
+    read_limited(file, limit)
+}
+
+/// Bytes for a standalone chat attachment; the workspace stays editable in its authored form.
+pub(crate) fn project_attachment(root: &Path, relative: &str, limit: u64) -> Option<Vec<u8>> {
+    let source = project_source_bytes(root, relative, limit)?;
+    if source.is_empty() { return None; }
+    earendel_sandbox::offline_html::package(relative, source, limit as usize).ok()
 }
 
 /// The bytes the preview shows, with their content type.

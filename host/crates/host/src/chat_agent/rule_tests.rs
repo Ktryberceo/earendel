@@ -1577,3 +1577,31 @@ fn receiving_one_named_file_uses_its_own_chat_delivery_without_requesting_a_new_
         assert_ne!(route.unwrap()["rescued"], "hand_over", "{request}");
     }
 }
+
+#[test]
+fn a_named_download_from_a_stopped_project_never_runs_the_project() {
+    for (text, files, requested) in [
+        ("Give me only the existing last-light.html as a downloadable file.", vec!["last-light.html","build_check.js"], "last-light.html"),
+        ("Dammi solo il file esistente mappa.csv da scaricare.", vec!["dati/mappa.csv"], "mappa.csv"),
+        ("Send me only the existing panel.txt.", vec!["a/panel.txt","b/panel.txt"], "panel.txt"),
+        ("Send me only the existing a/panel.txt.", vec!["a/panel.txt","b/panel.txt"], "a/panel.txt"),
+        ("Send me only the existing panel.txt.", vec!["unrelated.txt"], "panel.txt"),
+    ] {
+        let mut body = after_delivery(text, &files, true);
+        body[DELIVERED_KEY]["unfinished"] = json!(true);
+        body[DELIVERED_KEY]["unfinished_state"] = json!("cancelled");
+        let (route, asked) = routed(&mut body, true, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!(route["rescued"], "hand_over", "{text}: {route}");
+        assert_eq!(asked, 0);
+        assert_eq!(route["hand_over"]["file"], requested);
+        assert_eq!(route["hand_over"]["as_saved"], true);
+    }
+    for text in ["Fix the existing demo.html and send it.", "Regenerate demo.html, then let me download it.", "Give me only the new demo.html.", "Continue the project."] {
+        let mut body = after_delivery(text, &["demo.html"], true);
+        body[DELIVERED_KEY]["unfinished"] = json!(true);
+        body[DELIVERED_KEY]["unfinished_state"] = json!("cancelled");
+        let (route, _) = routed(&mut body, true, &mut Routes::new());
+        assert_ne!(route.unwrap()["rescued"], "hand_over", "{text}");
+    }
+}

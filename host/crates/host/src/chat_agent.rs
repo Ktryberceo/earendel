@@ -1415,11 +1415,13 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     }
     // A naming phrase qualifies one actual filename in this chat's receipt.
     // By itself it cannot identify a file or select the archive.
-    let qualifier = |w: &str| named.len() == 1 && matches!(w, "single" | "named" | "called" | "unico" | "singolo" | "chiamato" | "denominato");
+    let qualifier = |w: &str| named.len() == 1 && matches!(w, "single" | "named" | "called" | "existing" | "esistente" | "unico" | "singolo" | "chiamato" | "denominato");
     let known = |w: &str| HAND_OVER_VERBS.contains(&w) || RESEND_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w) || qualifier(w);
     // A repeat modifier qualifies delivery. Keep its words paired: “un nuovo file” and “one more file”
     // ask for another file. Resolve real filenames first so matching a name still selects that file.
     let repeat = |i: usize| match words[i].as_str() {
+        "as" if !named.is_empty() => words.get(i+1..i+4).is_some_and(|tail| tail == ["a","downloadable","file"]),
+        "come" if !named.is_empty() => words.get(i+1..i+3).is_some_and(|tail| tail == ["file","scaricabile"]),
         "again" => true,
         "nuovo" => i > 0 && words[i - 1] == "di",
         "once" => words.get(i + 1).is_some_and(|w| w == "more"),
@@ -1458,6 +1460,48 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     let italian = words.iter().any(|w| HAND_OVER_ITALIAN.contains(&w.as_str()) || (w != "resend" && RESEND_VERBS.contains(&w.as_str())));
     let english = words.iter().any(|w| HAND_OVER_ENGLISH.contains(&w.as_str()) || w == "resend");
     Some((file, if italian == english { None } else { Some(english) }, zip))
+}
+
+/// A stopped job can have usable sources before it has a delivery receipt. Only a
+/// request naming one file can read those sources. Ambiguity and absence must not
+/// turn a download into a request to create or edit the project.
+fn stopped_file_handover(text: &str, program: &Value) -> Option<Value> {
+    if !matches!(program["unfinished_state"].as_str(), Some("cancelled" | "failed")) || !program["root"].is_string() {
+        return None;
+    }
+    let tokens = pycompat::pyre!(r#"`[^`\r\n]+`|"[^"\r\n]+"|«[^»\r\n]+»|\S+"#);
+    let mut names = tokens.finditer(text).into_iter().filter_map(|token| {
+        let name = token.as_str().trim_end_matches(['.', '!', '?', ',', ';']).trim_matches(['`', '"', '«', '»']);
+        let path = Path::new(name);
+        let extension = path.extension()?.to_str()?;
+        if !extension.chars().all(|c| c.is_alphanumeric()) || name.contains(['\\', ':']) || name.strip_prefix("./").unwrap_or(name).split('/').any(|part| part.is_empty() || part.starts_with('.')) {
+            return None;
+        }
+        Some((token.start(), token.end(), name))
+    });
+    let Some((begin, end, name)) = names.next() else {
+        // With no earlier attachment, ask which partial source they mean. Never
+        // substitute a whole unfinished project for the requested file.
+        let (_, english, archive) = asks_for_the_delivered_file(text, &[])?;
+        if archive || program["cards"].as_array().is_some_and(|cards| !cards.is_empty()) { return None; }
+        return Some(json!({"english":english,"issue":"need_name"}));
+    };
+    if names.next().is_some() { return None; }
+    // Parse the rest as an ordinary handover. Mask the literal filename so a
+    // directory, a quoted space, or a filename containing "zip" cannot alter intent.
+    let mut wording = text.to_owned();
+    wording.replace_range(begin..end, "requested.file");
+    let words = plain_words(&wording);
+    if !words.iter().any(|w| HAND_OVER_VERBS.contains(&w.as_str()) || RESEND_VERBS.contains(&w.as_str()) || matches!(w.as_str(),"only"|"solo"|"soltanto")) {
+        return None;
+    }
+    if !words.iter().any(|w| matches!(w.as_str(), "existing" | "esistente")) && program["cards"].as_array().into_iter()
+        .flatten().any(|card| card["name"].as_str() == Some(name)) {
+        return None; // A request to resend a delivered attachment keeps its original ID.
+    }
+    let (_, english, archive) = asks_for_the_delivered_file(&wording, &["requested.file".into()])?;
+    if archive { return None; }
+    Some(json!({"file":name,"english":english,"original":false,"as_saved":true}))
 }
 
 /// The project route of the latest earlier request this host remembers as a project, past chat
@@ -1930,11 +1974,13 @@ pub fn route_request(
             if files.is_empty() { return None; }
             asks_for_the_delivered_file(&current, &files).map(|(file, english, _)| (file, english, false))
         });
-        if let Some((single, english, original)) = wanted {
+        let handover = stopped_file_handover(&current, delivered).or_else(||
+            wanted.map(|(file, english, original)| json!({"file":file,"english":english,"original":original})));
+        if let Some(handover) = handover {
             let mut route = empty_action("chat");
             route.insert("reply".into(), json!("answer"));
             route.insert("rescued".into(), json!("hand_over"));
-            route.insert("hand_over".into(), json!({"file": single, "english": english, "original": original}));
+            route.insert("hand_over".into(), handover);
             route.insert("source".into(), json!("rule"));
             route.insert("model".into(), json!(""));
             route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));

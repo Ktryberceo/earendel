@@ -2,6 +2,9 @@
 //! (`tr("…")`, `trf!("…", …)`, or a `const` handed to `tr`). Grouped by the file that writes it.
 //! Values keep the same `{}` / `{N}` / `{name}` placeholders as their key.
 pub static EN: &[(&str, &str)] = &[
+    ("Quale file del progetto vuoi scaricare? Indicami il nome o il percorso relativo.", "Which project file would you like to download? Give me its name or relative path."),
+    ("Più file in questo progetto hanno quel nome. Indicami il percorso relativo del file che vuoi scaricare.", "Several files in this project have that name. Give me the relative path of the file you want to download."),
+    ("Non ho trovato il file richiesto nel progetto di questa chat.", "I could not find the requested file in this chat’s project."),
     ("Scarica l’allegato originale qui sotto.", "Download the original attachment below."),
     ("Scarica gli allegati originali qui sotto.", "Download the original attachments below."),
     ("Ecco `progetto.zip`, con i {} file del progetto: scaricalo dall'allegato qui sotto ed estrailo", "Here is `progetto.zip`, the project's {} files: download it from the attachment below and unzip it"),
