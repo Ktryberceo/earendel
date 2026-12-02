@@ -1697,15 +1697,25 @@ fn a_read_only_explanation_can_request_one_source_from_the_completed_project() {
         assert_eq!(route["hand_over"]["as_saved"], true);
         assert_eq!(asked, 0);
     }
+    let folder = std::env::temp_dir().join(format!("earendel-uncertain-source-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    std::fs::write(folder.join("main.py"), "# saved").unwrap();
     for request in [
         "I need main.py after the instrumentation pass. Please attach it.",
         "I need main.py. Attach it once the telemetry is smaller.",
     ] {
         let mut body = after_delivery(request, &["main.py","README.md"], true);
+        body[DELIVERED_KEY]["root"] = json!(folder);
         let (route, asked) = routed(&mut body,true,&mut Routes::new());
         assert_eq!(route.unwrap()["hand_over"]["issue"], "copy_or_change", "{request}");
         assert_eq!(asked, 0);
     }
+    std::fs::remove_file(folder.join("main.py")).unwrap();
+    let mut stale = after_delivery("I need main.py after the instrumentation pass. Please attach it.", &["main.py"], true);
+    stale[DELIVERED_KEY]["root"] = json!(folder);
+    assert_ne!(routed(&mut stale,true,&mut Routes::new()).0.unwrap()["rescued"], "hand_over");
+    std::fs::remove_dir(&folder).unwrap();
     for request in [
         "Fix main.py. Attach that existing source file exactly as it is.",
         "I want to read main.py and README.md. Attach those files.",

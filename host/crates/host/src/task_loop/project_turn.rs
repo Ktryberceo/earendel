@@ -165,7 +165,7 @@ async fn answer_in(host: &Host, method: &str, headers: &Headers, raw: &[u8], bas
     let local_copy = match (copy, &project) {
         (Some(copy @ crate::chat_agent::RequestedCopy::Clarify(_)), Some(path)) => {
             let path = path.clone();
-            tokio::task::spawn_blocking(move || copy.applies_in(&path, None)).await
+            tokio::task::spawn_blocking(move || copy.applies_in(&path)).await
                 .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?
         }
         (Some(_), Some(_)) => true,

@@ -58,11 +58,9 @@ pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
 impl RequestedCopy {
     /// An uncertain action is intercepted only if its object belongs to the branch.
     /// A clear request for an existing file can still report that it is missing.
-    pub(crate) fn applies_in(&self, root: &Path, listed: Option<&serde_json::Value>) -> bool {
+    pub(crate) fn applies_in(&self, root: &Path) -> bool {
         let Self::Clarify(name) = self else { return true; };
-        let present = listed.and_then(|files| files.as_array()).is_some_and(|files| files.iter().filter_map(|v| v.as_str())
-            .any(|path| path == name || (!name.contains('/') && Path::new(path).file_name().is_some_and(|n| n == name.as_str()))));
-        present || (!root.ancestors().any(Path::is_symlink) && !crate::chat_commands::named_sources(root, name).is_empty())
+        !root.ancestors().any(Path::is_symlink) && !crate::chat_commands::named_sources(root, name).is_empty()
     }
 }
 
