@@ -1,5 +1,9 @@
 # Earendel 0.4.0 release candidate qualification
 
+## Source transfer on revision e89cb701e
+
+The host extracted from the intermediate 2651356b0 app routed a request for the current src/main.rs into project work. An isolated HTTP replay used the original Bevy receipt and chat and branch identifiers. The corrected host returned the 8,585-byte source through the attachment upload and readback path. An explicit request to fix the source before attaching it still routed to the project. A conditional transfer with an unclear requested change produced a clarification. Native trials on the replacement ZIP are pending.
+
 ## Notarized candidate on production revision ffa1cfc8e
 
 Apple accepted the macOS 0.4.0 submission. The distributed ZIP has SHA-256 `d4c8625417cdfb415856e1f4e0b8875a051a1284460409387ddf125ba6ba4933`. The extracted application passed signature, stapling and Gatekeeper checks. All 74,798 manifest entries matched the stapled application, and the six extracted Rust executables matched their signed hashes. The application launched from this extracted copy on the M2 Max for the interactive trials.

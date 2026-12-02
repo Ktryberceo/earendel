@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Asking for a saved project source in a separate sentence can attach it directly. When a transfer includes an unclear condition, Arc asks whether to send the current file or change it first.
+
 - After Stop, a new project instruction uses the current message and the existing workspace. An explicit request to resume can restore the interrupted brief and plan.
 - Local handover now shares its decision between the cloud permission preview and the send path. A named standalone source can select its own language check and attachment in a mixed-language project.
 
