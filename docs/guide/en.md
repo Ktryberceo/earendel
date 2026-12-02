@@ -1,6 +1,6 @@
 # Earendel user guide
 
-For Earendel 0.3.1-alpha. [Italian quick guide](italiano.md) · [Release notes and trial results](../releases/0.3.1-alpha.md)
+For the Earendel 0.4.0 candidate. [Italian quick guide](italiano.md) · [0.4.0 qualification](../releases/0.4.0.md)
 
 Earendel runs an assistant called Arc on your Mac. Use chat to ask questions, read documents,
 build programs or change files in a project. Arc can show the commands it ran and their output.
@@ -28,11 +28,11 @@ brackets, the English text was not checked on screen.
 
 ## Install
 
-You need an Apple Silicon Mac running macOS 14 or later. This alpha was tried on macOS 27 on a
+You need an Apple Silicon Mac running macOS 14 or later. The 0.3.1 alpha was tried on macOS 27 on a
 64 GB M2 Max. Allow about 48 GB of free disk on that configuration. Memory decides
 which models stay loaded: see [Memory and models](#memory-and-models).
 
-1. Download `Earendel-0.3.1-alpha.zip` and check its SHA-256 against the one published with it.
+1. When the 0.4.0 archive is available, compare its SHA-256 with the checksum in the [0.4.0 release notes](../releases/0.4.0.md).
 2. Open the ZIP and drag `Earendel.app` to Applications.
 3. Open Earendel. If macOS reports a problem, keep the exact message for your report.
 
