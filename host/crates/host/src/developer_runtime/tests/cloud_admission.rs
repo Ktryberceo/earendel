@@ -3,10 +3,23 @@ use super::*;
 const BRIEF: &str = "Make a small Python desktop game for my Mac called Signal Memory. Show three colored lamps in a window and briefly flash a three-lamp sequence when I press Space. I should be able to repeat the sequence with keys 1, 2 and 3. Show a clear win or miss, and let me press R to start over. Give me the game and tell me how to launch it.li";
 const CLOUD: &str = "cloud/chatgpt/gpt-6.2-sol";
 
+// Use the host router to bind the request to its text, as completion does before dispatch.
+pub(super) fn routed_body(brief: &str, chat: &str, message: &str) -> Value {
+    let user = json!({"role":"user","id":"u","parentId":null,"content":brief});
+    let mut body = json!({"id":message,"assistant_message_id":message,"chat_id":chat,
+        "model":CLOUD,crate::cloud_projects::JOB_KEY:CLOUD,
+        "user_message":user,"messages":[user]});
+    let mut classifier = |_: Value, project: bool| {
+        assert!(project);
+        Ok(json!({"route":"develop"}))
+    };
+    crate::chat_agent::route_request(&mut body, true, None, Some(&mut classifier),
+        &mut earendel_core::developer_intent::Routes::new(), None, &mut Offline).unwrap();
+    body
+}
+
 fn dispatch(env: &ChatFollowupEnv, token: Option<&str>, message: &str) -> (Value, Value) {
-    let user = json!({"role":"user","id":"u","parentId":null,"content":BRIEF});
-    let body = json!({"id":message,"chat_id":"chat","model":CLOUD,crate::cloud_projects::JOB_KEY:CLOUD,
-        crate::chat_agent::ROUTE_KEY:{"route":"develop"},"user_message":user,"messages":[user]});
+    let body = routed_body(BRIEF, "chat", message);
     let mut headers = json!({"authorization":"Bearer t","x-earendel-window":WINDOW,"x-earendel-expected-cloud-model":CLOUD});
     if let Some(token) = token { headers["x-earendel-project-grant"] = json!(token); }
     assert!(Rt::new(env).dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap());

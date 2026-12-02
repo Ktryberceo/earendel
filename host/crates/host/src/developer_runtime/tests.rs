@@ -1606,19 +1606,18 @@ fn a_cloud_chats_project_job_runs_locally_without_consent_and_says_why() {
 
 #[test]
 fn queued_cloud_project_persists_selection_during_authorized_admission() {
-    for new_chat in [false, true] {
+    for (new_chat, message) in [(false, "queued-existing-chat"), (true, "queued-new-chat")] {
         let dir = std::fs::canonicalize(scratch("queued-cloud-identity")).unwrap().to_string_lossy().into_owned();
         let env = ChatFollowupEnv { projects: Some(dir.clone()), defer_worker: true, strict_cloud_fixture: true, ..Default::default() };
         let cloud = "cloud/chatgpt/gpt-6.2-sol";
 
-        let user = json!({"role":"user","id":"u","parentId":null,"content":"Create a Python app for inventory"});
+        let brief = "Create a Python app for inventory";
         if !new_chat { env.chats.replace(json!({"chat":{"models":[cloud],"history":{"messages":{}}}})); }
-        let body = json!({"id":"a","chat_id":if new_chat {""} else {"chat"},"model":cloud,crate::cloud_projects::JOB_KEY:cloud,
-            crate::chat_agent::ROUTE_KEY:{"route":"develop"},"user_message":user,"messages":[user]});
+        let body = cloud_admission::routed_body(brief, if new_chat { "" } else { "chat" }, message);
         let headers = json!({"authorization":"Bearer t","x-earendel-window":WINDOW});
         let owner = std::path::Path::new(&dir).join(crate::cloud_gate::account_key("fixture-user"));
         std::fs::create_dir_all(&owner).unwrap();
-        let token = crate::cloud_projects::turn::issue(&crate::cloud_gate::account_key("fixture-user"), "a", &owner.join("progetto-b0123456789a"), cloud, crate::cloud_projects::turn::Scope::New, false, "Create a Python app for inventory").unwrap();
+        let token = crate::cloud_projects::turn::issue(&crate::cloud_gate::account_key("fixture-user"), message, &owner.join("progetto-b0123456789a"), cloud, crate::cloud_projects::turn::Scope::New, false, brief).unwrap();
         let mut headers = headers;
         headers["x-earendel-project-grant"] = json!(token);
         headers["x-earendel-expected-cloud-model"] = json!(cloud);
@@ -1626,15 +1625,17 @@ fn queued_cloud_project_persists_selection_during_authorized_admission() {
         assert!(rt.dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap());
         let saved: Value = serde_json::from_slice(&serde_json::to_vec(&*env.chats.borrow()).unwrap()).unwrap();
         assert_eq!(saved["chat"]["models"], json!([cloud]));
-        let pending = &saved["chat"]["history"]["messages"]["a"];
+        let pending = &saved["chat"]["history"]["messages"][message];
         assert_eq!(pending["done"], false);
         assert_eq!(pending["model"], cloud);
         assert_eq!(env.turn.borrow()["developer_job_model"], cloud);
         let status = pending["content"].as_str().unwrap();
         assert!(status.contains("gpt-6.2-sol"), "{status}");
         let records = std::path::Path::new(&dir).join(&pycompat::text::sha256_hex(b"fixture-user")[..24]).join(".earendel-jobs");
-        let file = records.join(format!("{}.json", pycompat::text::sha256_hex(b"a")));
+        let file = records.join(format!("{}.json", pycompat::text::sha256_hex(message.as_bytes())));
         let receipt: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(receipt["identity"]["model"], "qwen3.6:35b-coding");
+        assert_eq!(receipt["assistant_message_id"], message);
         assert_eq!(receipt["answer_model"], cloud);
         assert_eq!(receipt["requested_model"], cloud);
         assert_eq!(receipt["placeholder"], status);
@@ -2334,13 +2335,14 @@ fn conversations_after_an_interrupted_job() {
 
 type ConversationStep = (&'static str, Option<usize>, [&'static str; 2]);
 
+struct Offline;
+impl crate::chat_agent::ModelStream for Offline {
+    fn start(&mut self, _: &Value, _: f64) -> Result<(), crate::chat_agent::StreamError> { panic!("unexpected model call") }
+    fn next_chunk(&mut self) -> Result<Option<Value>, crate::chat_agent::StreamError> { unreachable!() }
+}
+
 fn run_conversation(steps: &[ConversationStep], ending: Option<(&str, &str)>) {
-    use crate::chat_agent::{self, ModelStream, StreamError};
-    struct Offline;
-    impl ModelStream for Offline {
-        fn start(&mut self, _: &Value, _: f64) -> Result<(), StreamError> { panic!("unexpected model call") }
-        fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> { unreachable!() }
-    }
+    use crate::chat_agent;
     for language in 0..2 {
         let dir = scratch("conversation");
         let base = std::fs::canonicalize(&dir).unwrap();
