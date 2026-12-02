@@ -575,3 +575,6 @@ mod run_refusal_bytes;
 
 #[path = "tests/terminal_history_bytes.rs"]
 mod terminal_history_bytes;
+
+#[path = "tests/job_stop_bytes.rs"]
+mod job_stop_bytes;
