@@ -307,6 +307,8 @@ pub struct ToolState {
     pub base_limit: Option<f64>,
     /// The chat the job works for: a command waiting for the person's yes names it.
     pub chat_id: String,
+    /// The chat reply this job owns. Helper models do not identify themselves as its author.
+    pub assistant_message_id: String,
     /// Diagnostics after a write (Rust host only): checks over budget in a row, per language.
     pub diagnose_over_budget: HashMap<String, i64>,
     /// `_delegations`: delegate calls this job made (developer_subagent).

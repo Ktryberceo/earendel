@@ -716,6 +716,7 @@ pub static EN: &[(&str, &str)] = &[
      "The request keeps every source, but migration.sql is missing or empty. Select a project with the existing migration or ask explicitly to create it in a new message."),
     ("Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova.",
      "The project's context is too large for this request. The sources stay unchanged; select a copy with the needed files and try again."),
+    ("\n\n_Ultimo modello usato per il progetto: {}._", "\n\n_Last model used for the project: {}._"),
     ("Il progetto è in attesa di avvio.", "The project is waiting to start."),
     ("Manca il consenso cloud per questa cartella.", "This folder has no cloud consent."),
     ("Modello richiesto: {}. Modello assegnato sul Mac: {}. {}", "Requested model: {}. Model assigned on the Mac: {}. {}"),

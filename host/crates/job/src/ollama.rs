@@ -437,6 +437,7 @@ async fn bounded<F: Future<Output = Result<(), Stop>>>(timeout: Option<f64>, can
 /// turn's tool rounds so the model answers before Open WebUI's own stop, and keeps the tools of a
 /// request with this mark: a job is one long turn of tool calls. Other servers ignore it.
 pub const JOB_MARK: &str = "earendel_job";
+pub const JOB_ANSWER: &str = "earendel_job_answer";
 
 /// `developer_tools.chat_turn` arguments, with the module constants it reads.
 #[derive(Debug, Clone)]
@@ -470,10 +471,10 @@ pub const ENGINE_SILENCE_S: f64 = 600.0;
 impl ChatTurn {
     /// The request body, byte for byte `json.dumps(body, ensure_ascii=False).encode()`.
     pub fn request(&self) -> Vec<u8> {
-        self.request_with_budget(None, None, None)
+        self.request_with_budget(None, None, None, None)
     }
 
-    fn request_with_budget(&self, budget: Option<u32>, chat: Option<&str>, job_id: Option<&str>) -> Vec<u8> {
+    fn request_with_budget(&self, budget: Option<u32>, chat: Option<&str>, job_id: Option<&str>, answer: Option<&str>) -> Vec<u8> {
         let mut options = Map::new();
         let context = if py::truthy(&self.num_ctx) {
             self.num_ctx.clone()
@@ -494,6 +495,9 @@ impl ChatTurn {
         body.insert(JOB_MARK.into(), json!(true));
         if let Some(id) = job_id {
             body.insert("earendel_job_id".into(), json!(id));
+        }
+        if let Some(id) = answer.filter(|s| !s.is_empty()) {
+            body.insert(JOB_ANSWER.into(), json!(id));
         }
         if let Some(chat) = chat.filter(|id| !id.is_empty()) {
             body.insert("earendel_job_chat".into(), json!(chat));
@@ -517,13 +521,13 @@ impl ChatTurn {
 /// One streamed `/api/chat` turn; only a complete `done:true` stream counts.
 /// Returns `(reply, metrics)` or the exception chat_turn raises.
 pub async fn chat_turn(t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>) -> Result<(Value, Map<String, Value>), Raised> {
-    chat_turn_with_budget(t, sink, cancel, None, None, None).await
+    chat_turn_with_budget(t, sink, cancel, None, None, None, None).await
 }
 
 pub(crate) async fn chat_turn_with_budget(
-    t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>, budget: Option<u32>, chat: Option<&str>, job_id: Option<&str>,
+    t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>, budget: Option<u32>, chat: Option<&str>, job_id: Option<&str>, answer: Option<&str>,
 ) -> Result<(Value, Map<String, Value>), Raised> {
-    let request = t.request_with_budget(budget, chat, job_id);
+    let request = t.request_with_budget(budget, chat, job_id, answer);
     let started = Instant::now();
     let mut lines = ChatStream::new(&t.model, t.think_budget, t.max_plan_bytes);
     // A turn offered no tool writes its delivery as text (a direct page, a brief's JSON): only its
@@ -1118,10 +1122,12 @@ mod tests {
     #[test]
     fn a_job_turn_identifies_its_chat_to_the_engine() {
         let turn = turn(1, 1.0);
-        let tagged: Value = serde_json::from_slice(&turn.request_with_budget(None, Some("chat-X"), Some("native-lease"))).unwrap();
+        let tagged: Value = serde_json::from_slice(&turn.request_with_budget(None, Some("chat-X"), Some("native-lease"), Some("reply-X"))).unwrap();
         assert_eq!(tagged["earendel_job_chat"], "chat-X");
+        assert_eq!(tagged[JOB_ANSWER], "reply-X");
         assert_eq!(tagged["earendel_job_id"], "native-lease");
         let unbound: Value = serde_json::from_slice(&turn.request()).unwrap();
+        assert!(unbound.get(JOB_ANSWER).is_none());
         assert!(unbound.get("earendel_job_chat").is_none());
         assert!(unbound.get("earendel_job_id").is_none());
     }

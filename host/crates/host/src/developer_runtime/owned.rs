@@ -214,6 +214,31 @@ impl<'e> Rt<'e> {
         Ok(json!(model))
     }
 
+    /// The engine records each accepted main-model request under the assistant message id.
+    /// Keep its last actor in the receipt even when the stream or publication fails afterwards.
+    fn keep_applied_project_model(&self, turn: &Value) -> R<()> {
+        let mut receipt = self.get(turn, "developer_receipt")?;
+        if !receipt["requested_model"].is_string() { return Ok(()) }
+        let Some(id) = receipt["assistant_message_id"].as_str() else { return Ok(()) };
+        let Some(port) = crate::cloud_gate::engine_port_for_jobs() else { return Ok(()) };
+        let path = format!("/earendel/reasoning/applied?turn={}", crate::chat_commands::quote(id));
+        if let Some((200, body)) = crate::cloud_gate::engine_call_within(
+            port, "GET", &path, None, None, std::time::Duration::from_secs(2),
+        ) {
+            let actor = &body["turns"][id];
+            if let Some(model) = actor["id"].as_str().filter(|s| !s.is_empty()) {
+                if receipt["answer_model"] != model {
+                    // A cloud round may have reached its provider before the engine used a local fallback.
+                    let name = actor["model"].as_str().unwrap_or(model);
+                    self.set(turn, "developer_cloud_note", json!(trf!("\n\n_Ultimo modello usato per il progetto: {}._", name)))?;
+                }
+                receipt["applied_model"] = json!(model);
+                self.set(turn, "developer_receipt", receipt)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The resolved job actor also identifies the assistant message. The local admission
     /// alias remains the request identity for replay and for jobs without a resolved actor.
     pub(super) fn answering_model(&self, turn: &Value, body: &Value) -> R<Value> {
@@ -530,6 +555,10 @@ impl<'e> Rt<'e> {
             if chat.is_string() {
                 // Only the native developer job knows it; any other job runs without it.
                 let _ = self.set_attr(&job, "chat_id", chat);
+                let message = self.get(turn, "message_id")?;
+                if message.is_string() {
+                    let _ = self.set_attr(&job, "assistant_message_id", message);
+                }
             }
         }
         if self.has_attr(&job, "live_sink")? {
@@ -570,6 +599,7 @@ impl<'e> Rt<'e> {
         self.add_attachments(lp, turn, body, &job)?;
         self.publication_remaining(turn)?;
         let ran = self.awaited_keep(&job, Some("run"));
+        self.keep_applied_project_model(turn)?;
         let closed = (|| -> R<()> {
             let live = self.get(turn, "developer_live")?;
             if !live.is_null() {

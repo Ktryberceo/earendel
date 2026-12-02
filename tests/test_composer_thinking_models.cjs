@@ -72,7 +72,7 @@ context.fetch = function (input, init) {
   if (request.url.endsWith('/earendel/reasoning')) return Promise.resolve({ok: true, json: () => Promise.resolve(TABLE)});
   if (request.url.endsWith('turn=cloud-id')) return Promise.resolve({ok: true, json: async () => ({turns: {'cloud-id': cloudIdentity}})});
   if (request.url.includes('/earendel/reasoning/applied?turn=')) {
-    return Promise.resolve({ok: true, json: () => Promise.resolve({turns: recorded ? {'a-1': {model: 'Qwen3.6 35B-A3B', slot: 'Arc Heavy', quant: 'Q8_0', level: 'acceso', tokens: null}} : {}})});
+    return Promise.resolve({ok: true, json: () => Promise.resolve({turns: recorded ? {[request.url.endsWith('turn=pending') ? 'pending' : 'a-1']: {model: 'Qwen3.6 35B-A3B', slot: 'Arc Heavy', quant: 'Q8_0', level: 'acceso', tokens: null}} : {}})});
   }
   return Promise.resolve({ok: true});
 };
@@ -207,5 +207,23 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'effort:x',
   context.window.__earendelThinkingAnswers();
   await flush();
   assert.equal(heading.textContent, 'Arc Light · Gemma Q8', 'engine eviction preserves the last observed identity');
+  // The pending project already had text during the first three probes.
+  box.id = 'message-pending';
+  heading.textContent = 'Requested cloud model';
+  content.textContent = 'This project is queued.';
+  recorded = false;
+  const start = sent.length;
+  for (let i = 0; i < 3; i++) {
+    now += 16000;
+    context.window.__earendelThinkingAnswers();
+    await flush();
+  }
+  assert.equal(heading.textContent, 'Requested cloud model');
+  now += 61000;
+  recorded = true;
+  context.window.__earendelThinkingAnswers();
+  await flush();
+  assert.equal(heading.textContent, 'Arc Heavy · Qwen3.6 35B-A3B Q8', 'a long queue still finds the accepted actor');
+  assert.equal(sent.slice(start).filter(r => r.url.endsWith('turn=pending')).length, 4);
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });

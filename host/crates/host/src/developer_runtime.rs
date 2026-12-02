@@ -2368,7 +2368,7 @@ impl<'e> Rt<'e> {
         value.insert("state".into(), s(state));
         let live_sha = self.get(turn, "developer_last_live_sha256")?;
         if live_sha.is_string() { value.insert("last_live_sha256".into(), live_sha); }
-        for key in ["workspace_slug", "user_message_id", "assistant_message_id", "user_message_sha256", "user_parent_id", "answer_model", "requested_model", "placeholder"] {
+        for key in ["workspace_slug", "user_message_id", "assistant_message_id", "user_message_sha256", "user_parent_id", "answer_model", "requested_model", "applied_model", "placeholder"] {
             if py::contains(&binding, &s(key))? {
                 value.insert(key.into(), py::ditem(&binding, key)?);
             }

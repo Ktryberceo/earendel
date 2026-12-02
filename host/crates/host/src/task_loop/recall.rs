@@ -124,7 +124,10 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
     let actor = opts.guard.filter(|_| binding.is_some()).and_then(|turn| {
         let live = turn.get("developer_job_model");
         let saved = turn.get("developer_receipt");
-        live.as_str().or_else(|| saved["answer_model"].as_str()).filter(|id| !id.is_empty()).map(str::to_owned)
+        // A cloud project stopped in the queue has a selection and an admission decision,
+        // but no answer from either model. Preserve its pending identity in that case.
+        saved["applied_model"].as_str().or_else(|| saved["requested_model"].as_str())
+            .or_else(|| live.as_str()).or_else(|| saved["answer_model"].as_str()).filter(|id| !id.is_empty()).map(str::to_owned)
     });
     let mut repair = None;
     if opts.terminal && binding.is_some() && is_dict(&message) {

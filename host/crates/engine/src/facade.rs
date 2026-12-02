@@ -1917,7 +1917,9 @@ fn metadata(inner: &Inner, r: &Resolved) -> Option<Map<String, Value>> {
 
 // Only the answer has this key. Classifiers have a separate wait-turn key.
 fn answer_turn(body: &Value) -> Option<&str> {
-    body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80)
+    let turn = if job_request(body) { body[earendel_job::ollama::JOB_ANSWER].as_str().or(body["options"]["earendel_turn"].as_str()) }
+        else { body["options"]["earendel_turn"].as_str() };
+    turn.filter(|t| !t.is_empty() && t.len() <= 80)
 }
 
 /// Keep the answering model and its applied level when known (the last 200 turns).
@@ -2906,12 +2908,6 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     }
     // The model that ran: a level given a person's own file («Usa per») names that file's model.
     let reasoning = applied.record(&r.entry.title());
-    if let Some(turn) = answer_turn(&body) {
-        let mut record = reasoning.clone();
-        record["slot"] = json!(r.entry.role.label());
-        record["quant"] = json!(entry_quantization(&r.entry));
-        remember_applied(inner, turn, &record);
-    }
     if mode == Mode::Chat && crate::prewarm::is_prewarm(&body) {
         if note.is_some() {
             // Another model would stand in: its slot is not the question's.
@@ -3060,6 +3056,13 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         break (watch, up);
     };
+    if let Some(turn) = answer_turn(&body) {
+        let mut record = reasoning.clone();
+        record["id"] = json!(r.entry.name);
+        record["slot"] = json!(r.entry.role.label());
+        record["quant"] = json!(entry_quantization(&r.entry));
+        remember_applied(inner, turn, &record);
+    }
     if !streaming {
         let stalled = |guard: InFlight| {
             drop(guard);
