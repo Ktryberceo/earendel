@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Project replies describe a desktop or command-line interface when the project identifies one. If the interface is unspecified, Arc gives the launch command and calls the delivery a project.
+
 - Asking for the existing file after a successful delivery reuses the attachment from that chat. When several files match, Arc asks which one to send.
 
 - The Projects window lists empty projects so their owner can grant or withdraw cloud consent before the first file is written. Saved project replies carry the model selected for the job.
