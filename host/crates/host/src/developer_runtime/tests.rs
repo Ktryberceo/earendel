@@ -1572,7 +1572,7 @@ fn a_cloud_chats_project_job_runs_locally_without_consent_and_says_why() {
 #[test]
 fn queued_cloud_project_persists_selection_and_explains_the_admitted_fallback() {
     for new_chat in [false, true] {
-        let dir = scratch("queued-cloud-identity");
+        let dir = std::fs::canonicalize(scratch("queued-cloud-identity")).unwrap().to_string_lossy().into_owned();
         let env = ChatFollowupEnv { projects: Some(dir.clone()), defer_worker: true, ..Default::default() };
         let cloud = "cloud/chatgpt/gpt-6.2-sol";
         let local = "qwen3.6:35b-coding";
