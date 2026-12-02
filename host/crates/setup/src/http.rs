@@ -286,10 +286,16 @@ fn connect(url: &Url, timeout: Option<Duration>) -> PyResult<Box<dyn Stream>> {
     // Handshake now, so certificate failures are URLError(SSLCertVerificationError) as in urllib.
     while tls.conn.is_handshaking() {
         if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
-            let reason = if e.kind() == std::io::ErrorKind::TimedOut || e.kind() == std::io::ErrorKind::WouldBlock {
-                PyExc::new("TimeoutError", "_ssl.c:989: The handshake operation timed out")
-            } else {
-                PyExc::new("SSLCertVerificationError", format!("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: {e}"))
+            let tls_error = e.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>());
+            let reason = match tls_error {
+                Some(rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented) => {
+                    PyExc::new("SSLCertVerificationError", format!("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: {e}"))
+                }
+                Some(_) => PyExc::new("SSLError", e.to_string()),
+                None if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {
+                    PyExc::new("TimeoutError", "_ssl.c:989: The handshake operation timed out")
+                }
+                None => PyExc::from_io(&e, None),
             };
             return Err(PyExc::url_error(reason));
         }
@@ -552,7 +558,13 @@ fn read_head(reader: &mut BufReader<Box<dyn Stream>>) -> PyResult<Head> {
 fn send(req: &Request, method: &str) -> PyResult<Response> {
     let url = parse_url(&req.url)?;
     let timeout = req.timeout.filter(|t| *t > 0.0).map(Duration::from_secs_f64);
-    let mut stream = connect(&url, timeout)?;
+    let mut stream = match connect(&url, timeout) {
+        // The socket was reset before any HTTP request bytes went out. One fresh connection can
+        // recover a download without replaying a write, touching the partial file or relaxing TLS.
+        Err(e) if url.scheme == "https" && matches!(method, "GET" | "HEAD")
+            && e.reason.as_ref().and_then(|reason| reason.errno) == Some(i64::from(libc::ECONNRESET)) => connect(&url, timeout)?,
+        result => result?,
+    };
     let mut out = request_head(req, method, &url);
     if let Some(data) = &req.data {
         out.extend_from_slice(data);
@@ -681,6 +693,40 @@ pub fn urlopen_bytes(request: &earendel_host::resident_model::io::HttpRequest) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tls_reset_before_a_get_reconnects_once_and_preserves_the_network_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let request = Request::get(format!("https://{}/model.gguf", listener.local_addr().unwrap()), 2.0);
+        std::thread::scope(|scope| {
+            let client = scope.spawn(|| match urlopen(&request) {
+                Ok(_) => panic!("a reset connection cannot return a response"),
+                Err(error) => error,
+            });
+            let mut connections = 0;
+            while !client.is_finished() {
+                match listener.accept() {
+                    Ok((socket, _)) => {
+                        socket.set_nonblocking(false).unwrap();
+                        socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                        let mut hello = [0];
+                        assert_eq!(socket.peek(&mut hello).unwrap(), 1);
+                        assert_eq!(hello[0], 22, "the peer received a TLS handshake");
+                        // Closing with the ClientHello still unread resets the connection.
+                        connections += 1;
+                        assert!(connections <= 2, "bounded retry");
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(2)),
+                    Err(e) => panic!("accept: {e}"),
+                }
+            }
+            let error = client.join().unwrap();
+            assert_eq!(connections, 2, "{}", error.message);
+            assert_eq!(error.reason.as_ref().and_then(|e| e.errno), Some(i64::from(libc::ECONNRESET)));
+            assert!(!error.message.contains("CERTIFICATE_VERIFY_FAILED"));
+        });
+    }
 
     #[test]
     fn head_matches_urllib_order_and_case() {
