@@ -2664,11 +2664,12 @@ impl<'e> Rt<'e> {
     /// `cargo_run`: the job built a Cargo package with cargo at the open level.
     pub fn delivery_parts(&self, contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, cargo_run: bool, open: bool) -> R<(String, Vec<String>)> {
         let mut plain = Map::new();
-        for key in ["runtime", "needs_launch", "role", "window_app"] {
+        for field in [Field::Runtime, Field::NeedsLaunch, Field::Role, Field::WindowApp] {
+            let key = field.name();
             plain.insert(key.into(), self.get(contract, key)?);
         }
         plain.insert("cargo_run".into(), json!(cargo_run));
-        plain.insert("open_terminal".into(), json!(open));
+        plain.insert(Field::OpenTerminal.name().into(), json!(open));
         delivery_parts(&Value::Object(plain), desktop_name, example, project_dir)
     }
 

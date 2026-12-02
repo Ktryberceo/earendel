@@ -1285,23 +1285,22 @@ fn interrupted_notes(root: &std::path::Path, chat: &Value, previous: &Value) -> 
 /// memory, its previous output, "keep what works") in the language its sources are written in.
 /// S4 rows 23-25 (2026-10-29): corrections made a new project with a `main.py` written from
 /// scratch, one of them in Python for a Rust project.
-pub fn continued_contract(contract: &Value, root: &str) -> Value {
-    let mut out = contract.clone();
-    let Some(map) = out.as_object_mut() else { return out };
-    map.insert("continues".into(), json!(true));
+pub fn continued_contract(mut contract: Value, root: &str) -> Value {
+    let Some(map) = contract.as_object_mut() else { return contract };
+    map.insert(Field::Continues.name().into(), json!(true));
     if let [runtime] = project_runtimes(root)[..] {
-        if map.get("runtime").and_then(Value::as_str) != Some(runtime) {
+        if map.get(Field::Runtime.name()).and_then(Value::as_str) != Some(runtime) {
             let prerequisites = match runtime {
                 "rust" => json!(["cargo", "rustc"]),
                 "node" => json!(["node"]),
                 "shell" => json!(["bash"]),
                 _ => json!(["python3"]),
             };
-            map.insert("runtime".into(), json!(runtime));
-            map.insert("prerequisites".into(), prerequisites);
+            map.insert(Field::Runtime.name().into(), json!(runtime));
+            map.insert(Field::Prerequisites.name().into(), prerequisites);
         }
     }
-    out
+    contract
 }
 
 /// The turn's ceiling after the job: moved to the job's deadline when the job's is later (the job
