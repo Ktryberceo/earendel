@@ -1506,9 +1506,10 @@ pub(crate) fn local_handover(body: &mut Value, current: &str, routes: &Routes) -
             if files.is_empty() { return None; }
             asks_for_the_delivered_file(current, &files).map(|(file, english, _)| (file, english, false))
         });
-        let requested = requested_copy(current);
+        let requested = requested_copy(current).filter(|copy| delivered["root"].as_str()
+            .is_none_or(|root| copy.applies_in(Path::new(root), delivered.get("files"))));
         let explicit_copy = match requested {
-            Some(RequestedCopy::Clarify) if delivered["root"].is_string()
+            Some(RequestedCopy::Clarify(_)) if delivered["root"].is_string()
                 && wanted.as_ref().is_none_or(|(file, _, _)| file.is_none()) => Some(json!({"issue":"copy_or_change"})),
             Some(RequestedCopy::Source(name)) if delivered["root"].is_string()
                 && wanted.as_ref().is_none_or(|(file, _, _)| file.is_none()) =>

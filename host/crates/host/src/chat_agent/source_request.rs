@@ -6,7 +6,7 @@ use std::path::Path;
 pub(crate) enum RequestedCopy {
     Source(String),
     LastDelivery,
-    Clarify,
+    Clarify(String),
 }
 
 pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
@@ -47,8 +47,22 @@ pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
     };
     match transfer_intent(&wording)? {
         TransferIntent::Copy => Some(target),
-        TransferIntent::Clarify if matches!(target, RequestedCopy::Source(_)) => Some(RequestedCopy::Clarify),
+        TransferIntent::Clarify => match target {
+            RequestedCopy::Source(name) => Some(RequestedCopy::Clarify(name)),
+            _ => None,
+        },
         _ => None,
+    }
+}
+
+impl RequestedCopy {
+    /// An uncertain action is intercepted only if its object belongs to the branch.
+    /// A clear request for an existing file can still report that it is missing.
+    pub(crate) fn applies_in(&self, root: &Path, listed: Option<&serde_json::Value>) -> bool {
+        let Self::Clarify(name) = self else { return true; };
+        let present = listed.and_then(|files| files.as_array()).is_some_and(|files| files.iter().filter_map(|v| v.as_str())
+            .any(|path| path == name || (!name.contains('/') && Path::new(path).file_name().is_some_and(|n| n == name.as_str()))));
+        present || (!root.ancestors().any(Path::is_symlink) && !crate::chat_commands::named_sources(root, name).is_empty())
     }
 }
 
@@ -88,6 +102,9 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
     if understood { return Some(TransferIntent::Copy); }
     // Preserve explicit or compound actions (including "edit, then attach"). Unknown
     // descriptions, conditions or operations may not silently turn a transfer into a job.
+    // A requested new output is handled by the project even if a file with that name exists.
+    let new_output = pycompat::pyre!(r"\b(?:new|nuov[oa])\s+(?:(?:source\s+)?file\s+)?§|\bfile\s+nuovo\b");
+    if new_output.search(wording).is_some() { return Some(TransferIntent::Other); }
     let explicit_action = wording.split(['.', '!', '?', ';', ',', '\n']).any(|clause| {
         let words = super::plain_words(clause);
         if words.iter().any(|w| matches!(w.as_str(), "not" | "don" | "never" | "without" | "senza" | "non")) {

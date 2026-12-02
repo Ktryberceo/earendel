@@ -148,9 +148,9 @@ async fn answer_in(host: &Host, method: &str, headers: &Headers, raw: &[u8], bas
         && (crate::developer_runtime::project_continuation(&body["text"])
             || crate::chat_agent::asks_to_change_files(text)
             || crate::chat_agent::asks_to_run_in_project(text));
-    let copy = body["supports_local_handover"] == true && body["current_inputs"] != true
-        && !chat_id.is_empty() && crate::chat_agent::requested_copy(text).is_some();
-    let project = if requested || may_continue || copy {
+    let copy = (body["supports_local_handover"] == true && body["current_inputs"] != true && !chat_id.is_empty())
+        .then(|| crate::chat_agent::requested_copy(text)).flatten();
+    let project = if requested || may_continue || copy.is_some() {
         let saved = match saved_chat(host, chat_id, user_id, &auth).await? {
             Ok(saved) => saved,
             Err(reply) => return Ok(reply),
@@ -162,7 +162,16 @@ async fn answer_in(host: &Host, method: &str, headers: &Headers, raw: &[u8], bas
     } else {
         None
     };
-    if copy && project.is_some() {
+    let local_copy = match (copy, &project) {
+        (Some(copy @ crate::chat_agent::RequestedCopy::Clarify(_)), Some(path)) => {
+            let path = path.clone();
+            tokio::task::spawn_blocking(move || copy.applies_in(&path, None)).await
+                .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?
+        }
+        (Some(_), Some(_)) => true,
+        _ => false,
+    };
+    if local_copy {
         if action == "authorize" { return Ok(refusal(409, "changed", pick("La consegna locale non richiede un permesso cloud.", "Local delivery does not require cloud permission."))); }
         preview["mode"] = json!("handover");
         return Ok((200, preview));
@@ -401,6 +410,17 @@ mod tests {
         b["supports_local_handover"] = json!(true);
         b["text"] = json!("I want to inspect src/lib.rs. Please attach it unchanged.");
         assert_eq!(send(&b).1["mode"], "handover");
+        // A clearly requested copy reports a missing file locally. Only an uncertain
+        // transfer consults the branch before it offers clarification.
+        b["text"] = json!("Attach the existing missing.rs.");
+        assert_eq!(send(&b).1["mode"], "handover");
+        b["text"] = json!("I need src/lib.rs after the instrumentation pass. Please attach it.");
+        assert_eq!(send(&b).1["mode"], "persistent");
+        std::fs::create_dir(previous.join("src")).unwrap();
+        std::fs::write(previous.join("src/lib.rs"), "pub const A: u8 = 1;").unwrap();
+        assert_eq!(send(&b).1["mode"], "handover");
+        b["text"] = json!("Create a new src/lib.rs, then attach it.");
+        assert_eq!(send(&b).1["mode"], "persistent");
         b["text"] = json!("Edit src/lib.rs and attach it.");
         assert_eq!(send(&b).1["mode"], "persistent");
         b["project_mode"] = json!(false);
