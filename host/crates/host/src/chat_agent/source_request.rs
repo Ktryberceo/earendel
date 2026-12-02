@@ -71,6 +71,12 @@ fn receipt_reference(words: &str) -> Option<std::ops::Range<usize>> {
     let (mut object, mut previous, mut receipt_kind) = (false, false, false);
     for token in word.finditer(words) {
         let w = token.as_str();
+        // "Download" can name either the requested action or a stored artifact.
+        // Consume its grammatical role as the action before considering a noun.
+        if w == "download" {
+            let prefix = words[..token.end()].rsplit(['.', '!', '?', ';', '\n']).next().unwrap_or("").trim_start();
+            if transfer_head_end(prefix) == Some(prefix.len()) { continue; }
+        }
         let attachment = matches!(w, "delivery" | "attachment" | "download" | "export" | "allegato" | "consegna" | "esportazione");
         let kind = attachment || matches!(w, "version" | "archive" | "file" | "versione" | "archivio");
         let past = matches!(w, "last" | "previous" | "latest" | "recent" | "finished" | "completed" | "delivered"
@@ -108,14 +114,17 @@ impl RequestedCopy {
 
 enum TransferIntent { Copy, Clarify, Other }
 
+fn transfer_head_end(clause: &str) -> Option<usize> {
+    pycompat::pyre!(concat!(
+        r"^(?:(?:please|per\s+favore),?\s+|(?:can|could|would)\s+you\s+|puoi\s+)?",
+        r"(?:attach|send|resend|share|give|pass|download|allega(?:mi)?|invia(?:mi)?|(?:ri)?manda(?:mi)?|dammi|passami)\b"
+    )).search(clause).map(|m| m.end())
+}
+
 /// A source reference names an object. It cannot grant permission to modify it.
 /// Parse the transfer independently of a first-person description of the source.
 /// Unknown qualifiers on an otherwise explicit transfer need a decision before dispatch.
 fn transfer_intent(wording: &str) -> Option<TransferIntent> {
-    let transfer = pycompat::pyre!(concat!(
-        r"^(?:(?:please|per\s+favore),?\s+|(?:can|could|would)\s+you\s+|puoi\s+)?",
-        r"(?:attach|send|resend|share|give|pass|download|allega(?:mi)?|invia(?:mi)?|(?:ri)?manda(?:mi)?|dammi|passami)\b"
-    ));
     let mut found = false;
     let mut understood = true;
     let mut actionable = Vec::new();
@@ -126,9 +135,9 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
             continue;
         }
         actionable.push(clause);
-        if let Some(head) = transfer.search(clause) {
+        if let Some(end) = transfer_head_end(clause) {
             found = true;
-            let rest = &clause[head.end()..];
+            let rest = &clause[end..];
             understood &= source_description(rest, false);
         } else {
             // A statement about what the speaker wants to inspect can introduce the target.

@@ -1628,6 +1628,7 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
         ("Send the most recent completed project download again. I stopped the new change.", true),
         ("Ho annullato la modifica. Rimandami l’ultimo allegato.", true),
         ("Please send my previous export. I cancelled the edit.", true),
+        ("Download the previous project attachment again.", true),
         ("Please attach the last finished version again so I can download it here.", true),
         ("Rimandami l’ultima versione completata.", true),
         ("Just give me the existing project as a ZIP file.", false),
