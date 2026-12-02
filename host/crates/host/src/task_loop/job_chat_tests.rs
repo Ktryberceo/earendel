@@ -774,19 +774,18 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
         let approval = if cloud {
             let model = "cloud/chatgpt/test";
             let account = crate::cloud_gate::account_key("test-pilot");
-            let grant = crate::cloud_projects::turn::issue(&account, "a2", &root, model, crate::cloud_projects::turn::Scope::Existing, false, text).unwrap();
-            let local_preview = text.starts_with("I would like");
-            if local_preview {
-                crate::cloud_projects::turn::cancel(&account, &grant);
-                headers.insert("x-earendel-local-handover".into(), json!("1"));
-            } else {
-                headers.insert("x-earendel-project-grant".into(), json!(grant));
-            }
             headers.insert("x-earendel-expected-cloud-model".into(), json!(model));
             let mut body: Value = serde_json::from_slice(&request).unwrap();
             body["model"] = json!(model);
             request = super::view::dumps(&body);
-            Some((account, grant, model))
+            if text.starts_with("I would like") {
+                headers.insert("x-earendel-local-handover".into(), json!("1"));
+                None
+            } else {
+                let grant = crate::cloud_projects::turn::issue(&account, "a2", &root, model, crate::cloud_projects::turn::Scope::Existing, false, text).unwrap();
+                headers.insert("x-earendel-project-grant".into(), json!(grant));
+                Some((account, grant, model))
+            }
         } else { None };
         let raw = run(&host,async {
             let writer = Writer::buffer();
