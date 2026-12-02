@@ -363,8 +363,40 @@ pub fn system_browser() -> Opener {
     })
 }
 
-/// (slug, display name), in the server's order.
-type ModelList = Vec<(String, String)>;
+/// Account-specific model metadata from the same authorized listing as the picker.
+#[derive(Clone)]
+struct PlanModel {
+    slug: String,
+    label: String,
+    efforts: Vec<String>,
+    default_effort: Option<String>,
+}
+
+impl PlanModel {
+    fn from_listing(row: &Value) -> Option<Self> {
+        let slug = row["slug"].as_str().filter(|s| super::config::model_id_ok(s))?;
+        let efforts = row["supported_reasoning_levels"].as_array().into_iter().flatten()
+            .filter_map(|level| level["effort"].as_str())
+            .filter(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'))
+            .map(str::to_owned).collect();
+        Some(Self { slug: slug.into(), label: row["display_name"].as_str().unwrap_or(slug).into(),
+            efforts, default_effort: row["default_reasoning_level"].as_str().map(str::to_owned) })
+    }
+
+    fn effort_for(&self, think: &Value) -> Option<&str> {
+        let asked = match think {
+            Value::Bool(false) => "none",
+            Value::Bool(true) => self.default_effort.as_deref().filter(|v| *v != "none")?,
+            Value::String(s) => s.as_str(),
+            _ => return None,
+        };
+        self.efforts.iter().find(|level| level.as_str() == asked).map(String::as_str)
+    }
+
+    fn picker_pair(self) -> (String, String) { (self.slug, self.label) }
+}
+
+type ModelList = Vec<PlanModel>;
 
 /// One attempt in progress.
 struct Pending {
@@ -707,6 +739,10 @@ impl ChatGpt {
 
     /// The models of the signed-in account (`slug`, `display_name`), in the server's order.
     pub fn models(&self) -> Vec<(String, String)> {
+        self.model_catalog().into_iter().map(PlanModel::picker_pair).collect()
+    }
+
+    fn model_catalog(&self) -> ModelList {
         if !self.usable() {
             return vec![];
         }
@@ -739,10 +775,10 @@ impl ChatGpt {
                 me.listing.store(false, Ordering::SeqCst);
             });
         }
-        cached.map(|(_, l)| l).unwrap_or_default()
+        cached.into_iter().flat_map(|(_, l)| l).map(PlanModel::picker_pair).collect()
     }
 
-    fn fetch_models(&self) -> Result<Vec<(String, String)>, String> {
+    fn fetch_models(&self) -> Result<ModelList, String> {
         let mut token = self.access_token()?;
         for attempt in 0..2 {
             let (status, body) = call(&format!("{}/v1/models", self.api_base), "GET", None, vec![("Authorization".into(), format!("Bearer {token}"))], 20.0)?;
@@ -759,10 +795,7 @@ impl ChatGpt {
                 .map(|a| {
                     a.iter()
                         .filter(|m| m["visibility"] == "list")
-                        .filter_map(|m| {
-                            let slug = m["slug"].as_str().filter(|s| super::config::model_id_ok(s))?;
-                            Some((slug.to_string(), m["display_name"].as_str().unwrap_or(slug).to_string()))
-                        })
+                        .filter_map(PlanModel::from_listing)
                         .collect()
                 })
                 .unwrap_or_default());
@@ -784,8 +817,12 @@ impl ChatGpt {
                        else if self.tokens().is_some() { tr("l'uso del piano ChatGPT non è concesso: abilitalo nelle Impostazioni").into() }
                        else { tr("ChatGPT non è collegato").into() });
         }
-        let label = self.models().into_iter().find(|(s, _)| *s == slug).map(|(_, l)| l).ok_or_else(|| trf!("{} non è tra i modelli del tuo account ChatGPT", slug))?;
-        let payload = if cloud.config().chatgpt_tools { responses_request_with_tools(body, &slug)? } else { responses_request(body, &slug)? };
+        let model = self.model_catalog().into_iter().find(|m| m.slug == slug).ok_or_else(|| trf!("{} non è tra i modelli del tuo account ChatGPT", slug))?;
+        let mut payload = responses_request_with(body, &slug, cloud.config().chatgpt_tools)?;
+        if let Some(effort) = model.effort_for(&body["think"]) {
+            payload["reasoning"] = json!({"effort": effort});
+        }
+        let label = model.label;
         let bytes = payload.to_string().into_bytes();
         let mut token = self.access_token()?;
         let started = Instant::now();

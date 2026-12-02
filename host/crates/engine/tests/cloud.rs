@@ -838,6 +838,8 @@ struct OpenAiFake {
     opened: Mutex<Option<String>>,
     /// Tokens issued: n-th access token is `access-<n>`.
     issued: AtomicUsize,
+    /// Optional per-test model listing as returned by the account.
+    models: Mutex<Option<Value>>,
     /// What `/v1/responses` answers.
     responses: Mutex<Option<Reply>>,
     /// The token endpoint refuses refreshes with this error.
@@ -897,10 +899,10 @@ fn openai_fake() -> (Arc<OpenAiFake>, Log) {
                 Reply::Status(400, json!({"error": "unsupported_grant_type"}), vec![])
             }
             ("POST", "/oauth/revoke") => Reply::Status(200, json!({}), vec![]),
-            ("GET", "/v1/models") => Reply::Status(200, json!({"models": [
+            ("GET", "/v1/models") => Reply::Status(200, st.models.lock().unwrap().clone().unwrap_or_else(|| json!({"models": [
                 {"slug": "gpt-test", "display_name": "GPT Test", "visibility": "list"},
                 {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide"},
-            ]}), vec![]),
+            ]})), vec![]),
             ("POST", "/v1/responses") if s.json()["text"]["format"]["type"] == "json_schema"
                 && s.json()["text"]["format"]["schema"]["additionalProperties"] != false => {
                 Reply::Status(400, json!({"error":{"message":"Invalid schema for 'answer': additionalProperties must be false"}}), vec![])
@@ -1069,6 +1071,39 @@ fn chatgpt_answers_through_the_public_responses_api_with_the_same_egress_record_
     assert!(applied()["slot"].is_string() && applied()["provider"].is_null());
     assert!(text.contains("Locale") && text.contains("spenti"), "{text}");
     assert_eq!(log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), before);
+}
+
+#[test]
+fn chatgpt_forwards_supported_reasoning_to_the_responses_endpoint() {
+    let (fake, upstream) = openai_fake();
+    *fake.models.lock().unwrap() = Some(json!({"models":[
+        {"slug":"gpt-test","visibility":"list","default_reasoning_level":"medium",
+         "supported_reasoning_levels":[{"effort":"none"},{"effort":"medium"},{"effort":"high"}]},
+        {"slug":"always-thinks","visibility":"list","default_reasoning_level":"high",
+         "supported_reasoning_levels":[{"effort":"high"}]},
+        {"slug":"unspecified","visibility":"list"}
+    ]}));
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    let model = "cloud/chatgpt/gpt-test";
+    assert!(listed(&w, model));
+    for (think, expected) in [(Value::Null, None), (json!(false), Some("none")),
+                              (json!(true), Some("medium")), (json!("high"), Some("high")), (json!("xhigh"), None)] {
+        let mut turn = chat(model);
+        turn.as_object_mut().unwrap().remove("think");
+        if !think.is_null() { turn["think"] = think.clone(); }
+        assert_eq!(from_earendel(&w, "/api/chat", turn).0, 200);
+        let sent = upstream.lock().unwrap().iter().rev().find(|r| r.path == "/v1/responses").unwrap().json();
+        assert_eq!(sent.get("reasoning"), expected.map(|e| json!({"effort":e})).as_ref(), "think={think}");
+    }
+    for slug in ["always-thinks", "unspecified"] {
+        let mut turn = chat(&format!("cloud/chatgpt/{slug}"));
+        turn["think"] = json!(false);
+        assert_eq!(from_earendel(&w, "/api/chat", turn).0, 200);
+        let sent = upstream.lock().unwrap().iter().rev().find(|r| r.path == "/v1/responses").unwrap().json();
+        assert_eq!(sent["model"], slug);
+        assert!(sent.get("reasoning").is_none());
+    }
 }
 
 #[test]
