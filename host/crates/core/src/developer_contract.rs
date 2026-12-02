@@ -26,8 +26,8 @@ impl Runtime {
     }
 }
 
-/// A snapshot of the immutable job inputs. The runtime is decoded once; its original spelling
-/// remains in the wire value, including names a newer client introduces.
+/// A snapshot of the immutable job inputs. The runtime and decision flags are decoded once.
+/// Text and extension values borrow their original storage in the wire object.
 #[derive(Clone, Debug, Serialize)]
 #[serde(transparent)]
 pub struct Contract {
@@ -35,11 +35,20 @@ pub struct Contract {
     #[serde(skip)]
     runtime: Option<Runtime>,
     #[serde(skip)]
+    flags: ContractFlags,
+    #[serde(skip)]
+    dictionary: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ContractFlags {
     continues: bool,
-    #[serde(skip)]
     needs_launch: bool,
-    #[serde(skip)]
     clarified: bool,
+    needs_migration: bool,
+    source_readonly: bool,
+    run_only: bool,
+    window_app: bool,
 }
 
 impl From<Value> for Contract {
@@ -47,10 +56,18 @@ impl From<Value> for Contract {
         let fields = wire.as_object().filter(|_| pyobj::kind(&wire).is_none());
         let field = |key: Field| fields.and_then(|m| m.get(key.name()));
         let runtime = field(Field::Runtime).and_then(Value::as_str).map(Runtime::from_name);
-        let continues = field(Field::Continues).is_some_and(pyobj::truthy);
-        let needs_launch = field(Field::NeedsLaunch).is_some_and(pyobj::truthy);
-        let clarified = field(Field::Clarified).is_some_and(pyobj::truthy);
-        Self { wire, runtime, continues, needs_launch, clarified }
+        let truthy = |key| field(key).is_some_and(pyobj::truthy);
+        let enabled = |key| field(key).and_then(Value::as_bool) == Some(true);
+        let flags = ContractFlags {
+            continues: truthy(Field::Continues),
+            needs_launch: truthy(Field::NeedsLaunch),
+            clarified: truthy(Field::Clarified),
+            needs_migration: enabled(Field::NeedsMigration),
+            source_readonly: enabled(Field::SourceReadonly),
+            run_only: enabled(Field::RunOnly),
+            window_app: enabled(Field::WindowApp),
+        };
+        Self { dictionary: fields.is_some(), wire, runtime, flags }
     }
 }
 
@@ -66,15 +83,15 @@ impl Contract {
     }
 
     pub fn continues(&self) -> bool {
-        self.continues
+        self.flags.continues
     }
 
     pub fn needs_launch(&self) -> bool {
-        self.needs_launch
+        self.flags.needs_launch
     }
 
     pub fn clarified(&self) -> bool {
-        self.clarified
+        self.flags.clarified
     }
 
     pub fn as_value(&self) -> &Value {
@@ -94,16 +111,24 @@ impl Contract {
     }
 
     pub fn needs_migration(&self) -> bool {
-        self.field(Field::NeedsMigration).as_bool() == Some(true)
+        self.flags.needs_migration
     }
 
     pub fn source_readonly(&self) -> bool {
-        self.field(Field::SourceReadonly).as_bool() == Some(true)
+        self.flags.source_readonly
+    }
+
+    pub fn run_only(&self) -> bool {
+        self.flags.run_only
+    }
+
+    pub fn window_app(&self) -> bool {
+        self.flags.window_app
     }
 
     /// Missing and tagged non-dictionary inputs have no field, as in the job's dictionary lookup.
     pub fn optional(&self, field: Field) -> Option<&Value> {
-        if pyobj::kind(&self.wire).is_some() {
+        if !self.dictionary {
             return None;
         }
         self.wire.get(field.name())
@@ -185,6 +210,47 @@ mod tests {
         }
         let tagged = Contract::from(json!({(pyobj::PY): "dict", "needs_launch": true}));
         assert!(!tagged.needs_launch());
+    }
+
+    #[test]
+    fn strict_flags_preserve_wire_bytes_and_borrow_the_original_fields() {
+        let keys = [Field::NeedsMigration, Field::SourceReadonly, Field::RunOnly, Field::WindowApp];
+        for value in [json!(false), json!(true), Value::Null, json!(1), json!(1.0), json!("true"),
+                      json!([]), json!([true]), json!({}), json!({(pyobj::PY): "bytes", "hex": "01"})] {
+            for tag in [None, Some(json!(7)), Some(json!("dict"))] {
+                let mut wire = json!({"extension": {"z": 1, "a": 0}});
+                for key in keys {
+                    wire[key.name()] = value.clone();
+                }
+                if let Some(tag) = tag {
+                    wire[pyobj::PY] = tag;
+                }
+                let bytes = serde_json::to_vec(&wire).unwrap();
+                let input: Contract = serde_json::from_slice(&bytes).unwrap();
+                let dictionary = pyobj::kind(&wire).is_none();
+                let enabled = dictionary && value == Value::Bool(true);
+                assert_eq!([input.needs_migration(), input.source_readonly(), input.run_only(), input.window_app()], [enabled; 4]);
+                for key in keys {
+                    assert_eq!(input.as_value().get(key.name()), Some(&value));
+                    if dictionary {
+                        assert!(std::ptr::eq(input.optional(key).unwrap(), &input.as_value()[key.name()]));
+                    } else {
+                        assert!(input.optional(key).is_none());
+                    }
+                }
+                assert_eq!(serde_json::to_vec(&input).unwrap(), bytes);
+            }
+        }
+        for key in keys {
+            let input = Contract::from(json!({(key.name()): true}));
+            let decoded = [input.needs_migration(), input.source_readonly(), input.run_only(), input.window_app()];
+            assert_eq!(decoded, keys.map(|field| field == key));
+        }
+        for wire in [Value::Null, json!([]), json!(""), json!({})] {
+            let input = Contract::from(wire.clone());
+            assert_eq!([input.needs_migration(), input.source_readonly(), input.run_only(), input.window_app()], [false; 4]);
+            assert_eq!(input.into_value(), wire);
+        }
     }
 
     #[test]
