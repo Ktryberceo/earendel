@@ -9,8 +9,8 @@
 //! comes from [`di::developer_request`], as the job gets it.
 //!
 //! Spec: alternatives separated by ` | `, each `chat`, `file`, `job` or `run` (a job that only runs or
-//! reads, `run_only`), then for a job `rt=<rust|python|node|shell|any>`, and when they apply `fmt=html`,
-//! `role=<backend|frontend>`, `launch` (a native window to start), `err` (the input help, no job).
+//! reads, `run_only`), then for a job `rt=<rust|python|node|shell|generic>`, and when they apply `fmt=html`,
+//! `role=<backend|frontend>`, `window` (a native interface), `launch` (a native executable to start), `err` (the input help, no job).
 //! A line with alternatives is a reading this corpus could not decide; the report names them.
 
 use super::*;
@@ -38,6 +38,7 @@ struct Want {
     fmt: Option<String>,
     role: String,
     launch: bool,
+    window: bool,
     err: bool,
     /// Some(true): continues the chat's project; Some(false): a new one.
     cont: Option<bool>,
@@ -49,12 +50,13 @@ fn parse(spec: &str) -> Vec<Want> {
             let mut parts = alt.split_whitespace();
             let kind = parts.next().unwrap().to_string();
             assert!(["chat", "file", "job", "run"].contains(&kind.as_str()), "{spec}");
-            let mut want = Want { kind, rt: None, fmt: None, role: "development".into(), launch: false, err: false, cont: None };
+            let mut want = Want { kind, rt: None, fmt: None, role: "development".into(), launch: false, window: false, err: false, cont: None };
             for part in parts {
                 match part.split_once('=') {
                     Some(("rt", v)) => want.rt = Some(v.into()),
                     Some(("fmt", v)) => want.fmt = Some(v.into()),
                     Some(("role", v)) => want.role = v.into(),
+                    None if part == "window" => want.window = true,
                     None if part == "launch" => want.launch = true,
                     None if part == "err" => want.err = true,
                     None if part == "cont" => want.cont = Some(true),
@@ -87,11 +89,13 @@ impl Got {
         if err || want.err {
             return err == want.err;
         }
-        (want.rt.as_deref() == Some("any") || c["runtime"].as_str() == want.rt.as_deref())
+        (c["runtime"].as_str() == want.rt.as_deref())
             && c.get("static_format").and_then(Value::as_str) == want.fmt.as_deref()
             && c["run_only"] == json!(want.kind == "run")
             && c["role"].as_str() == Some(want.role.as_str())
-            && c["needs_launch"] == json!(want.launch)
+            && c["needs_launch"] == json!(want.launch || want.window)
+            && (!want.window || c["window_app"] == true)
+            && (want.rt.as_deref() != Some("generic") || truthy(&c["window_app"]) == want.window)
             && want.cont.is_none_or(|cont| truthy(c.get("continues").unwrap_or(&Value::Null)) == cont)
     }
 
@@ -141,11 +145,11 @@ const PRIORS: [(&str, &str, &str); 18] = [
     ("keep_en", "leave the colours alone, only change the date format", "job rt=python cont"),
     ("drop_en", "forget it, cancel the project", "chat"),
     ("drop_it", "lascia perdere, annulla il progetto", "chat"),
-    ("py_en", "write a script that turns a csv of expenses into a json summary", "job rt=python"),
+    ("py_en", "write a Python script that turns a csv of expenses into a json summary", "job rt=python"),
     ("page_en", "make a breakout game I can play in the browser", "job rt=python fmt=html"),
     ("rust_en", "create a rust cli that hashes every file in a directory", "job rt=rust"),
     ("node_en", "write a node.js server that returns the current time as json", "job rt=node role=backend"),
-    ("py_it", "scrivi uno script che trasforma un csv di spese in un riepilogo json", "job rt=python"),
+    ("py_it", "scrivi uno script Python che trasforma un csv di spese in un riepilogo json", "job rt=python"),
     ("page_it", "fammi un gioco breakout da giocare nel browser", "job rt=python fmt=html"),
     ("rust_it", "crea un programma da riga di comando in rust che calcola l'hash di ogni file di una cartella", "job rt=rust"),
     ("node_it", "scrivi un server node.js che risponde con l'ora corrente in json", "job rt=node role=backend"),
@@ -181,14 +185,14 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "", "Generate a JSON file listing the planets with their mass and radius", "file"),
     // English: new jobs.
     ("en", "", "write me a python script that renames all the jpg files in a folder by the date they were taken", "job rt=python"),
-    ("en", "", "I'd like a small tool that converts celsius to fahrenheit", "job rt=python"),
+    ("en", "", "I'd like a small tool that converts celsius to fahrenheit", "job rt=generic"),
     ("en", "", "make a tetris-like game i can play in the browser", "job rt=python fmt=html"),
     ("en", "", "Build a REST API in Python for a todo list stored in SQLite", "job rt=python role=backend"),
     ("en", "", "Create a command line app in Rust that counts the words in a file", "job rt=rust"),
     ("en", "", "Please write a bash script that backs up my Documents folder every night", "job rt=shell"),
-    ("en", "", "Can you make me a snake game?", "job rt=python fmt=html"),
-    ("en", "", "I need a script to merge several CSV files into one", "job rt=python"),
-    ("en", "", "build me a calculator app with a native mac window", "job rt=rust launch"),
+    ("en", "", "Can you make me a snake game?", "job rt=generic"),
+    ("en", "", "I need a script to merge several CSV files into one", "job rt=generic"),
+    ("en", "", "build me a calculator app with a native mac window", "job rt=generic window"),
     ("en", "", "Create a desktop app in Rust that shows a clock in a window", "job rt=rust launch"),
     ("en", "", "Write a Node.js server that serves the files of a folder", "job rt=node role=backend"),
     ("en", "", "I want a React frontend for a recipe list", "job rt=node role=frontend"),
@@ -197,38 +201,38 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "", "Make a website for my bakery with a menu page and a contact page", "job rt=python fmt=html role=frontend"),
     ("en", "", "Create a single HTML page with an interactive periodic table", "job rt=python fmt=html"),
     ("en", "", "Write a C++ program that sorts numbers", "job err"),
-    ("en", "", "Could you write a program that simulates a bouncing ball with gravity?", "job rt=python fmt=html"),
+    ("en", "", "Could you write a program that simulates a bouncing ball with gravity?", "job rt=generic"),
     ("en", "", "Write a python program that draws a fractal tree", "job rt=python"),
     ("en", "", "create a typescript library for parsing dates, with unit tests", "job rt=node"),
     ("en", "", "make a cargo project for a tiny key-value store, tests included", "job rt=rust"),
     ("en", "", "set up an npm package that formats phone numbers", "job rt=node"),
-    ("en", "", "Build a pomodoro timer", "job rt=python fmt=html"),
-    ("en", "", "make a quiz app about world capitals", "job rt=python fmt=html"),
-    ("en", "", "can u make a todo list app thx", "job rt=python fmt=html"),
+    ("en", "", "Build a pomodoro timer", "job rt=generic"),
+    ("en", "", "make a quiz app about world capitals", "job rt=generic"),
+    ("en", "", "can u make a todo list app thx", "job rt=generic"),
     ("en", "", "writ a pyhton scrpit that sums the numbers in a file", "job rt=python"),
-    ("en", "", "a script that sorts my photos into folders by year, could you write that?", "job rt=python"),
-    ("en", "", "Write a script that runs every morning and checks the weather", "job rt=python"),
+    ("en", "", "a script that sorts my photos into folders by year, could you write that?", "job rt=generic"),
+    ("en", "", "Write a script that runs every morning and checks the weather", "job rt=generic"),
     // Known refusal (coordinator, 2026-11-26): two languages in one request get the input help.
     ("en", "", "Write a Rust program and a Python script that both print the primes below 100", "job err"),
-    // Looked at or clicked, no technology named (coordinator, 2026-11-26): one offline HTML page.
-    ("en", "", "make me a countdown timer for my workouts", "job rt=python fmt=html"),
-    ("en", "", "I need a simple calculator", "job rt=python fmt=html"),
-    ("en", "", "build a dashboard that shows my monthly expenses as charts", "job rt=python fmt=html"),
-    ("en", "", "a flashcard app to learn spanish words", "job rt=python fmt=html"),
-    ("en", "", "create a color picker that shows the hex code", "job rt=python fmt=html"),
-    ("en", "", "can you make a stopwatch with lap times", "job rt=python fmt=html"),
+    // Interface features leave the implementation open; a requested web page keeps its format.
+    ("en", "", "make me a countdown timer for my workouts", "job rt=generic"),
+    ("en", "", "I need a simple calculator", "job rt=generic"),
+    ("en", "", "build a dashboard that shows my monthly expenses as charts", "job rt=generic"),
+    ("en", "", "a flashcard app to learn spanish words", "job rt=generic"),
+    ("en", "", "create a color picker that shows the hex code", "job rt=generic"),
+    ("en", "", "can you make a stopwatch with lap times", "job rt=generic"),
     ("en", "", "make a landing page for my podcast", "job rt=python fmt=html"),
-    ("en", "", "build a drawing app where I can sketch with the mouse", "job rt=python fmt=html"),
-    ("en", "", "a habit tracker where I tick off each day", "job rt=python fmt=html"),
-    ("en", "", "make a typing speed test", "job rt=python fmt=html"),
-    ("en", "", "a little piano I can play with the keyboard", "job rt=python fmt=html"),
+    ("en", "", "build a drawing app where I can sketch with the mouse", "job rt=generic"),
+    ("en", "", "a habit tracker where I tick off each day", "job rt=generic"),
+    ("en", "", "make a typing speed test", "job rt=generic"),
+    ("en", "", "a little piano I can play with the keyboard", "job rt=generic"),
     ("en", "", "create a small website for my photography portfolio", "job rt=python fmt=html role=frontend"),
-    // ...unless a language, a terminal or a native window is named, or it works on files.
+    // A named language, explicit terminal or native window keeps its own constraint.
     ("en", "", "make a countdown timer in Python", "job rt=python"),
-    ("en", "", "a command-line calculator, please", "job rt=python"),
-    ("en", "", "a habit tracker with a native Mac window", "job rt=rust launch"),
-    ("en", "", "a stopwatch that runs in the terminal", "job rt=python"),
-    ("en", "", "an app that renames the photos in a folder by date", "job rt=python"),
+    ("en", "", "a command-line calculator, please", "job rt=generic"),
+    ("en", "", "a habit tracker with a native Mac window", "job rt=generic window"),
+    ("en", "", "a stopwatch that runs in the terminal", "job rt=generic"),
+    ("en", "", "an app that renames the photos in a folder by date", "job rt=generic"),
     ("en", "", "a dashboard in React for my sales numbers", "job rt=node"),
     // A question about code: a read-only job in a project chat, the chat otherwise; a one-liner is chat.
     ("en", "", "what does a parse function usually do?", "chat"),
@@ -259,17 +263,17 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "rust_en", "the project doesn't compile anymore", "job rt=rust"),
     ("en", "py_en>nochange_en", "ok, now fix the failing ones", "job rt=python cont"),
     ("en", "py_en>keep_en", "and add the grand total at the bottom", "job rt=python cont"),
-    ("en", "py_en>drop_en", "write a script that counts the lines of a file", "job rt=python new"),
-    ("en", "py_en>test_en", "write a script that lists the empty folders", "job rt=python new"),
+    ("en", "py_en>drop_en", "write a script that counts the lines of a file", "job rt=generic new"),
+    ("en", "py_en>test_en", "write a script that lists the empty folders", "job rt=generic new"),
     ("en", "py_en", "when I run it nothing happens", "job rt=python"),
     ("en", "page_en", "the game should start with three lives", "job rt=python fmt=html"),
     ("en", "py_en", "it should check the input before saving", "job rt=python"),
     ("en", "page_en", "what about a pause button?", "job rt=python fmt=html"),
     ("en", "page_en", "add a new level", "job rt=python fmt=html cont"),
     ("en", "py_en", "add another column with the average", "job rt=python cont"),
-    ("en", "", "write a script that tidies the files on my desktop", "job rt=python"),
-    ("en", "", "make a tool that works on Windows and Mac", "job rt=python"),
-    ("en", "", "a tool that shows which files are duplicates", "job rt=python"),
+    ("en", "", "write a script that tidies the files on my desktop", "job rt=generic"),
+    ("en", "", "make a tool that works on Windows and Mac", "job rt=generic"),
+    ("en", "", "a tool that shows which files are duplicates", "job rt=generic"),
     ("en", "page_en", "why doesn't it start?", "job rt=python fmt=html"),
     ("en", "py_en", "could you make it print the totals in euros?", "job rt=python"),
     // Italian: chat.
@@ -298,15 +302,15 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "", "scrivi in un file di testo la lista delle cose da portare in vacanza", "file"),
     ("it", "", "genera un file JSON con i pianeti, la loro massa e il raggio", "file"),
     // Italian: new jobs.
-    ("it", "", "mi faresti uno script che rinomina le foto con la data dello scatto", "job rt=python"),
-    ("it", "", "serve un programmino per convertire euro in dollari", "job rt=python"),
+    ("it", "", "mi faresti uno script che rinomina le foto con la data dello scatto", "job rt=generic"),
+    ("it", "", "serve un programmino per convertire euro in dollari", "job rt=generic"),
     ("it", "", "vorrei un gioco tipo pong da giocare nel browser", "job rt=python fmt=html"),
     ("it", "", "Scrivimi un'API in Python con FastAPI per gestire le prenotazioni", "job rt=python role=backend"),
     ("it", "", "crea un'applicazione da riga di comando in Rust che calcola il codice fiscale", "job rt=rust"),
     ("it", "", "uno script bash che pulisce la cartella dei download, per favore", "job rt=shell"),
-    ("it", "", "fammi il gioco dell'impiccato", "job rt=python fmt=html"),
-    ("it", "", "ho bisogno di uno script per unire dei PDF", "job rt=python"),
-    ("it", "", "fammi una calcolatrice con una finestra per il Mac", "job rt=rust launch"),
+    ("it", "", "fammi il gioco dell'impiccato", "job rt=generic"),
+    ("it", "", "ho bisogno di uno script per unire dei PDF", "job rt=generic"),
+    ("it", "", "fammi una calcolatrice con una finestra per il Mac", "job rt=generic window"),
     ("it", "", "crea un'app desktop in Rust che mostra l'ora in una finestra", "job rt=rust launch"),
     ("it", "", "scrivi un server in Node che serve i file di una cartella", "job rt=node role=backend"),
     ("it", "", "voglio un frontend React per una lista di ricette", "job rt=node role=frontend"),
@@ -315,38 +319,38 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "", "fammi un sito per la mia pizzeria con il menù e i contatti", "job rt=python fmt=html role=frontend"),
     ("it", "", "crea una pagina HTML con una tavola periodica interattiva", "job rt=python fmt=html"),
     ("it", "", "scrivi un programma in C++ che ordina dei numeri", "job err"),
-    ("it", "", "potresti scrivere un programma che simula una palla che rimbalza con la gravità?", "job rt=python fmt=html"),
+    ("it", "", "potresti scrivere un programma che simula una palla che rimbalza con la gravità?", "job rt=generic"),
     ("it", "", "scrivi un programma python che disegna un albero frattale", "job rt=python"),
     ("it", "", "crea una libreria typescript per leggere le date, con i test", "job rt=node"),
     ("it", "", "fammi un progetto cargo per un piccolo database chiave-valore", "job rt=rust"),
     ("it", "", "prepara un pacchetto npm che formatta i numeri di telefono", "job rt=node"),
-    ("it", "", "fammi un timer pomodoro", "job rt=python fmt=html"),
-    ("it", "", "crea un quiz sulle capitali del mondo", "job rt=python fmt=html"),
-    ("it", "", "mi fai un'app per la lista della spesa?", "job rt=python fmt=html"),
-    ("it", "", "fammi un programa che conta le parole di un testo", "job rt=python"),
-    ("it", "", "un convertitore da metri a piedi, me lo scrivi?", "job rt=python"),
+    ("it", "", "fammi un timer pomodoro", "job rt=generic"),
+    ("it", "", "crea un quiz sulle capitali del mondo", "job rt=generic"),
+    ("it", "", "mi fai un'app per la lista della spesa?", "job rt=generic"),
+    ("it", "", "fammi un programa che conta le parole di un testo", "job rt=generic"),
+    ("it", "", "un convertitore da metri a piedi, me lo scrivi?", "job rt=generic"),
     ("it", "", "Per favore crea uno script zsh che svuota la cache di npm", "job rt=shell"),
     // Known refusal (coordinator, 2026-11-26): two languages in one request get the input help.
     ("it", "", "Scrivi uno script Python e uno bash per fare il backup", "job err"),
-    ("it", "", "un programma che ogni mattina controlla il meteo, me lo prepari?", "job rt=python"),
-    // Looked at or clicked, no technology named (coordinator, 2026-11-26): one offline HTML page.
-    ("it", "", "fammi un conto alla rovescia per gli allenamenti", "job rt=python fmt=html"),
-    ("it", "", "mi serve una calcolatrice semplice", "job rt=python fmt=html"),
-    ("it", "", "crea una dashboard con le spese del mese in grafici", "job rt=python fmt=html"),
-    ("it", "", "un'app di flashcard per imparare le parole di tedesco", "job rt=python fmt=html"),
-    ("it", "", "fammi un cronometro con i giri", "job rt=python fmt=html"),
+    ("it", "", "un programma che ogni mattina controlla il meteo, me lo prepari?", "job rt=generic"),
+    // Interface features leave the implementation open; a requested web page keeps its format.
+    ("it", "", "fammi un conto alla rovescia per gli allenamenti", "job rt=generic"),
+    ("it", "", "mi serve una calcolatrice semplice", "job rt=generic"),
+    ("it", "", "crea una dashboard con le spese del mese in grafici", "job rt=generic"),
+    ("it", "", "un'app di flashcard per imparare le parole di tedesco", "job rt=generic"),
+    ("it", "", "fammi un cronometro con i giri", "job rt=generic"),
     ("it", "", "prepara una pagina di presentazione per il mio podcast", "job rt=python fmt=html"),
-    ("it", "", "vorrei un'app per disegnare col mouse", "job rt=python fmt=html"),
-    ("it", "", "crea un tracker delle abitudini dove spunto ogni giorno", "job rt=python fmt=html"),
-    ("it", "", "fammi un test di velocità di battitura", "job rt=python fmt=html"),
-    ("it", "", "un piccolo pianoforte da suonare con la tastiera", "job rt=python fmt=html"),
+    ("it", "", "vorrei un'app per disegnare col mouse", "job rt=generic"),
+    ("it", "", "crea un tracker delle abitudini dove spunto ogni giorno", "job rt=generic"),
+    ("it", "", "fammi un test di velocità di battitura", "job rt=generic"),
+    ("it", "", "un piccolo pianoforte da suonare con la tastiera", "job rt=generic"),
     ("it", "", "fammi un sito per il mio studio di yoga", "job rt=python fmt=html role=frontend"),
-    ("it", "", "crea un selettore di colori che mostra il codice esadecimale", "job rt=python fmt=html"),
-    // ...unless a language, a terminal or a native window is named, or it works on files.
+    ("it", "", "crea un selettore di colori che mostra il codice esadecimale", "job rt=generic"),
+    // A named language, explicit terminal or native window keeps its own constraint.
     ("it", "", "un timer pomodoro in Python che suona alla fine", "job rt=python"),
-    ("it", "", "fammi una calcolatrice da riga di comando", "job rt=python"),
-    ("it", "", "fammi un cronometro con una finestra nativa per il Mac", "job rt=rust launch"),
-    ("it", "", "un'app che rinomina le foto di una cartella con la data", "job rt=python"),
+    ("it", "", "fammi una calcolatrice da riga di comando", "job rt=generic"),
+    ("it", "", "fammi un cronometro con una finestra nativa per il Mac", "job rt=generic window"),
+    ("it", "", "un'app che rinomina le foto di una cartella con la data", "job rt=generic"),
     ("it", "", "una dashboard in React per le vendite", "job rt=node"),
     // A question about code: a read-only job in a project chat, the chat otherwise; a one-liner is chat.
     ("it", "", "cosa fa di solito la funzione main in un programma Rust?", "chat"),
@@ -377,17 +381,17 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "rust_it", "il progetto non compila più", "job rt=rust"),
     ("it", "py_it>nochange_it", "ok, adesso correggi quelli che falliscono", "job rt=python cont"),
     ("it", "py_it>keep_it", "e aggiungi anche il totale in fondo", "job rt=python cont"),
-    ("it", "py_it>drop_it", "scrivi uno script che conta le righe di un file", "job rt=python new"),
-    ("it", "py_it>test_it", "scrivi uno script che elenca le cartelle vuote", "job rt=python new"),
+    ("it", "py_it>drop_it", "scrivi uno script che conta le righe di un file", "job rt=generic new"),
+    ("it", "py_it>test_it", "scrivi uno script che elenca le cartelle vuote", "job rt=generic new"),
     ("it", "py_it", "quando lo lancio non succede niente", "job rt=python"),
     ("it", "page_it", "il gioco dovrebbe avviarsi con tre vite", "job rt=python fmt=html"),
     ("it", "py_it", "deve controllare che il file esista prima di leggerlo", "job rt=python"),
     ("it", "page_it", "e se ci fosse un tasto pausa?", "job rt=python fmt=html"),
     ("it", "page_it", "aggiungi un altro nemico", "job rt=python fmt=html cont"),
     ("it", "py_it", "aggiungi un'altra colonna con la media", "job rt=python cont"),
-    ("it", "", "fammi un convertitore e salvalo sul desktop", "job rt=python"),
-    ("it", "", "uno strumento che funzioni su Windows e su Mac per rinominare le foto", "job rt=python"),
-    ("it", "", "un programmino che elenca i file più grandi", "job rt=python"),
+    ("it", "", "fammi un convertitore e salvalo sul desktop", "job rt=generic"),
+    ("it", "", "uno strumento che funzioni su Windows e su Mac per rinominare le foto", "job rt=generic"),
+    ("it", "", "un programmino che elenca i file più grandi", "job rt=generic"),
     ("it", "page_it", "perché non si avvia?", "job rt=python fmt=html"),
     ("it", "py_it", "puoi renderlo più veloce?", "job rt=python"),
 ];
@@ -438,84 +442,70 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
     assert!(failed.is_empty(), "{} of {} misread:\n  {}", failed.len(), CORPUS.len(), failed.join("\n  "));
 }
 
-/// Wiped install, build a04c2a1c (2026-11-26): «build me a little space shooter … arrow keys … score and
-/// sound» was routed by the classifier with `runtime: python`, and the job wrote a tkinter program instead
-/// of the page a person opens at once. What the person wrote decides, not the classifier's guess: with
-/// no language, technology, native window or terminal named, something visual or interactive is a page
-/// whatever runtime the route proposes. Written for this test only; most avoid the word «game».
-/// (request, guessed runtime, guessed graphical, want a page)
-const CLASSIFIER_GUESSES: &[(&str, Option<&str>, bool, bool)] = &[
-    ("build me a little space shooter with a ship I move with the arrow keys, enemies coming down, a score and sound", Some("python"), false, true),
-    ("build me a little space shooter with a ship I move with the arrow keys, enemies coming down, a score and sound", Some("python"), true, true),
-    ("a platformer where a cat jumps between clouds", Some("python"), true, true),
-    ("a snake I steer with the arrow keys that grows when it eats", Some("python"), false, true),
-    ("something tetris-like with falling blocks and a score", Some("node"), true, true),
-    ("pong for two players on one keyboard", Some("python"), true, true),
-    ("a paint program where I can pick colours and draw with the mouse", Some("python"), false, true),
-    ("a little piano I play with the keyboard, with real sounds", Some("node"), false, true),
-    ("an analog clock with moving hands", Some("python"), true, true),
-    ("an analog clock with moving hands", Some("rust"), true, true),
-    ("a breakout clone with a paddle and bricks", Some("rust"), true, true),
-    ("uno sparatutto spaziale con la navicella che muovo con le frecce, i nemici che scendono, il punteggio e i suoni", Some("python"), false, true),
-    ("un platform dove un gatto salta tra le nuvole", Some("python"), true, true),
-    ("un serpente che guido con le frecce e che si allunga quando mangia", Some("python"), false, true),
-    ("qualcosa tipo tetris con i blocchi che cadono e il punteggio", Some("node"), true, true),
-    ("pong per due giocatori sulla stessa tastiera", Some("python"), true, true),
-    ("un programma per dipingere dove scelgo i colori e disegno col mouse", Some("python"), false, true),
-    ("un piccolo pianoforte da suonare con la tastiera, con suoni veri", Some("node"), false, true),
-    ("un orologio analogico con le lancette che si muovono", Some("rust"), true, true),
-    ("un clone di breakout con la racchetta e i mattoncini", Some("python"), true, true),
-    // A language, a native window or a terminal named by the person still wins.
-    ("a space shooter in Python with pygame", Some("python"), true, false),
-    ("a snake that runs in the terminal", Some("python"), false, false),
-    ("an analog clock in a native Mac window", Some("rust"), true, false),
-    ("uno sparatutto spaziale in Rust con una finestra nativa", Some("rust"), true, false),
-    ("un serpente da giocare nel terminale", Some("python"), false, false),
-    ("un orologio analogico in Node", Some("node"), true, false),
-    // No visual or interactive thing: the guessed runtime stands.
-    ("a script that renames my photos by date", Some("python"), false, false),
-    ("uno strumento che conta le parole di un file", Some("node"), false, false),
+/// A classifier can suggest a language or window for any developer task.
+/// Check the resulting contract against the technology and interface the person actually asked for.
+/// (request, classifier runtime, classifier graphical, required contract)
+const CLASSIFIER_GUESSES: &[(&str, &str, bool, &str)] = &[
+    ("build me a little space shooter with a ship I move with the arrow keys, enemies coming down, a score and sound", "python", false, "job rt=generic"),
+    ("build me a little space shooter with a ship I move with the arrow keys, enemies coming down, a score and sound", "python", true, "job rt=generic"),
+    ("a platformer where a cat jumps between clouds", "python", true, "job rt=generic"),
+    ("a snake I steer with the arrow keys that grows when it eats", "python", false, "job rt=generic"),
+    ("something tetris-like with falling blocks and a score", "node", true, "job rt=generic"),
+    ("pong for two players on one keyboard", "python", true, "job rt=generic"),
+    ("a paint program where I can pick colours and draw with the mouse", "python", false, "job rt=generic"),
+    ("a little piano I play with the keyboard, with real sounds", "node", false, "job rt=generic"),
+    ("an analog clock with moving hands", "python", true, "job rt=generic"),
+    ("an analog clock with moving hands", "rust", true, "job rt=generic"),
+    ("a breakout clone with a paddle and bricks", "rust", true, "job rt=generic"),
+    ("uno sparatutto spaziale con la navicella che muovo con le frecce, i nemici che scendono, il punteggio e i suoni", "python", false, "job rt=generic"),
+    ("un platform dove un gatto salta tra le nuvole", "python", true, "job rt=generic"),
+    ("un serpente che guido con le frecce e che si allunga quando mangia", "python", false, "job rt=generic"),
+    ("qualcosa tipo tetris con i blocchi che cadono e il punteggio", "node", true, "job rt=generic"),
+    ("pong per due giocatori sulla stessa tastiera", "python", true, "job rt=generic"),
+    ("un programma per dipingere dove scelgo i colori e disegno col mouse", "python", false, "job rt=generic"),
+    ("un piccolo pianoforte da suonare con la tastiera, con suoni veri", "node", false, "job rt=generic"),
+    ("un orologio analogico con le lancette che si muovono", "rust", true, "job rt=generic"),
+    ("un clone di breakout con la racchetta e i mattoncini", "python", true, "job rt=generic"),
+    ("a space shooter in Python with pygame", "python", true, "job rt=python"),
+    ("a snake that runs in the terminal", "python", false, "job rt=generic"),
+    ("an analog clock in a native Mac window", "rust", true, "job rt=generic window"),
+    ("uno sparatutto spaziale in Rust con una finestra nativa", "rust", true, "job rt=rust launch"),
+    ("un serpente da giocare nel terminale", "python", false, "job rt=generic"),
+    ("un orologio analogico in Node", "node", true, "job rt=node"),
+    ("a script that renames my photos by date", "python", false, "job rt=generic"),
+    ("uno strumento che conta le parole di un file", "node", false, "job rt=generic"),
+    ("create a game in a single HTML file", "rust", true, "job rt=python fmt=html"),
+    ("crea un gioco da giocare nel browser", "rust", true, "job rt=python fmt=html"),
 ];
 
 #[test]
-fn a_runtime_the_classifier_guessed_does_not_turn_a_page_into_a_program() {
-    let mut failed = Vec::new();
-    for (text, runtime, graphical, page) in CLASSIFIER_GUESSES {
+fn the_classifier_guess_preserves_the_requested_technology_constraints() {
+    for &(text, guess, graphical, spec) in CLASSIFIER_GUESSES {
         let mut routes = Routes::new();
-        routes.remember(text, json!({"route": "develop", "runtime": runtime, "graphical": graphical, "desktop": false, "source": "model"}));
-        let c = di::developer_request(&json!({"messages": [user(text)]}), true, &routes).expect("a contract");
-        let is_page = c.get("static_format").and_then(Value::as_str) == Some("html");
-        let ok = if *page {
-            is_page && c["runtime"] != json!("rust") && c["needs_launch"] == json!(false) && !truthy(c.get("skill_error").unwrap_or(&Value::Null))
-        } else {
-            !is_page && (runtime.is_none() || c["runtime"].as_str() == *runtime)
-        };
-        if !ok {
-            failed.push(format!("{text} (guess {runtime:?}, graphical {graphical}): want page={page}, got rt={} fmt={} launch={}",
-                c["runtime"], c.get("static_format").unwrap_or(&Value::Null), c["needs_launch"]));
-        }
+        routes.remember(text, json!({"route":"develop", "runtime":guess, "graphical":graphical, "desktop":false, "source":"model"}));
+        let contract = di::developer_request(&json!({"messages":[user(text)]}), true, &routes).expect("a contract");
+        let got = Got { path: "job".into(), by_rule: false, contract: Some(contract) };
+        assert!(got.matches(&parse(spec)[0]), "{text} with guess {guess}/{graphical}: expected {spec}, got {}", got.describe());
     }
-    assert!(failed.is_empty(), "{} of {}:\n  {}", failed.len(), CLASSIFIER_GUESSES.len(), failed.join("\n  "));
 }
 
-/// In a follow-up the first request decides: a page whose route carried a guessed runtime stays a page,
-/// and a delivered script stays a script when a later message asks to draw something.
+/// A follow-up carries the first request's explicit technology and format.
 #[test]
 fn in_a_follow_up_the_first_request_decides_page_or_program() {
-    for (first, guess, next, page) in [
-        ("a snake I steer with the arrow keys that grows when it eats", "python", "add a pause when I press space", true),
-        ("un serpente che guido con le frecce e che si allunga quando mangia", "python", "aggiungi la pausa con la barra spaziatrice", true),
-        ("write a script that sums the expenses of a csv by month", "python", "now draw a chart of the totals", false),
-        ("scrivi uno script che somma le spese di un csv per mese", "python", "adesso disegna un grafico dei totali", false),
+    for (first, next, runtime, html) in [
+        ("make a snake I can play in the browser", "add a pause when I press space", "python", true),
+        ("un serpente da giocare nel browser", "aggiungi la pausa con la barra spaziatrice", "python", true),
+        ("write a Python script that sums the expenses of a csv by month", "now draw a chart of the totals", "python", false),
+        ("scrivi uno script Python che somma le spese di un csv per mese", "adesso disegna un grafico dei totali", "python", false),
     ] {
         let mut routes = Routes::new();
-        let route = json!({"route": "develop", "runtime": guess, "graphical": false, "desktop": false, "source": "model"});
+        let route = json!({"route":"develop", "runtime":runtime, "graphical":false, "desktop":false, "source":"model"});
         routes.remember(first, route.clone());
         routes.remember(next, route);
-        let body = json!({"messages": [user(first), {"role": "assistant", "content": "Done."}, user(next)]});
+        let body = json!({"messages":[user(first), {"role":"assistant", "content":"Done."}, user(next)]});
         let c = di::developer_request(&body, true, &routes).expect("a contract");
-        assert_eq!(c["continues"], json!(true), "{next}: {c}");
-        assert_eq!(c.get("static_format").and_then(Value::as_str) == Some("html"), page, "{next}: {c}");
-        assert_eq!(c["runtime"], json!("python"), "{next}: {c}");
+        assert_eq!(c["continues"], true, "{next}: {c}");
+        assert_eq!(c["static_format"].as_str(), html.then_some("html"), "{next}: {c}");
+        assert_eq!(c["runtime"], runtime, "{next}: {c}");
     }
 }
