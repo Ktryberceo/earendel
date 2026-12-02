@@ -240,3 +240,71 @@ fn ranked_qwen_download_requests_the_registry_blob_and_refuses_a_truncated_reply
     assert!(installed(&models, offer).is_none());
     std::fs::remove_dir_all(models).unwrap();
 }
+
+#[test]
+fn retry_after_a_projector_failure_reuses_only_verified_model_bytes() {
+    use earendel_engine::offer_downloads::OfferDownloads;
+    let key = "test/Qwen/model.gguf";
+    let model = b"model";
+    let projector = b"projector";
+    let spec = serde_json::json!({"repo": "test/Qwen", "revision": "b".repeat(40),
+        "file": "model.gguf", "size_bytes": model.len(), "sha256": sha(model),
+        "mmproj": {"file": "mmproj-test.gguf", "size_bytes": projector.len(), "sha256": sha(projector)}});
+    for case in ["valid", "truncated", "stale_marker", "wrong_marker"] {
+        let models = scratch(&format!("retry-projector-{case}"));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        let server = std::thread::spawn(move || {
+            let mut first_projector = true;
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let line = lines.next().unwrap().unwrap();
+                let path = line.split_whitespace().nth(1).unwrap();
+                let file = path.rsplit('/').next().unwrap();
+                for header in lines { if header.unwrap().is_empty() { break; } }
+                requests.lock().unwrap().push(file.to_owned());
+                let (body, done): (&[u8], bool) = if file == "model.gguf" {
+                    (model, false)
+                } else if first_projector {
+                    first_projector = false;
+                    (b"", false)
+                } else {
+                    (projector, true)
+                };
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                stream.write_all(body).unwrap();
+                if done { break; }
+            }
+        });
+        let downloads = Arc::new(OfferDownloads::default());
+        let start = |expected| {
+            downloads.start_found(&spec, &models, &base).unwrap();
+            for _ in 0..250 {
+                if downloads.progress(key).is_some_and(|p| p.state == expected) { return; }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("{case}: expected {expected}, got {:?}", downloads.progress(key));
+        };
+        start("failed");
+        let file = models.join("offers/test--Qwen/model.gguf");
+        assert_eq!(std::fs::read(&file).unwrap(), model);
+        match case {
+            "truncated" => std::fs::write(&file, b"mo").unwrap(),
+            "stale_marker" => std::fs::write(&file, b"other").unwrap(),
+            "wrong_marker" => std::fs::write(file.with_extension("gguf.sha256"), sha(b"other")).unwrap(),
+            _ => {}
+        }
+        start("installed");
+        server.join().unwrap();
+        let mut expected = vec!["model.gguf", "mmproj-test.gguf"];
+        if case != "valid" { expected.push("model.gguf"); }
+        expected.push("mmproj-test.gguf");
+        assert_eq!(*seen.lock().unwrap(), expected, "{case}");
+        assert_eq!(std::fs::read(&file).unwrap(), model);
+        assert_eq!(std::fs::read_to_string(file.with_extension("gguf.sha256")).unwrap(), sha(model));
+        std::fs::remove_dir_all(models).unwrap();
+    }
+}

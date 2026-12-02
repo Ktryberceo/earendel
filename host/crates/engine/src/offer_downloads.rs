@@ -93,19 +93,51 @@ pub fn remove(models: &Path, gguf: &Path) -> Result<u64, String> {
     Ok(freed)
 }
 
+fn receipt_matches(path: &Path, size: u64, sha: &str) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() == size)
+        && std::fs::read_to_string(path.with_extension("gguf.sha256")).is_ok_and(|s| s.trim() == sha)
+}
+
 pub fn installed(models: &Path, offer: &Offer) -> Option<(PathBuf, Option<PathBuf>)> {
     let dir = folder(models, offer);
     let ok = |file: &str, size: u64, sha: &str| {
         let path = dir.join(file);
-        let right = std::fs::metadata(&path).is_ok_and(|m| m.len() == size)
-            && std::fs::read_to_string(dir.join(format!("{file}.sha256"))).is_ok_and(|s| s.trim() == sha);
-        right.then_some(path)
+        receipt_matches(&path, size, sha).then_some(path)
     };
     let model = ok(offer.file, offer.size_bytes, offer.sha256)?;
     match offer.mmproj {
         Some((file, size, sha)) => Some((model, Some(ok(file, size, sha)?))),
         None => Some((model, None)),
     }
+}
+
+/// Hash bytes already on disk before resuming a partial file or reusing a complete part.
+fn hash_existing(mut file: std::fs::File, progress: &mut dyn FnMut(u64), stop: &AtomicBool) -> Result<(Sha256, u64), String> {
+    let mut hasher = Sha256::new();
+    let mut have = 0;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        if stop.load(Ordering::SeqCst) { return Err("annullato".into()); }
+        let count = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if count == 0 { return Ok((hasher, have)); }
+        hasher.update(&buf[..count]);
+        have += count as u64;
+        progress(have);
+    }
+}
+
+/// A projector may fail after the much larger model was verified. On retry the receipt names
+/// the expected download; check the current bytes too before counting that part as complete.
+fn fetch_offer_part(url: &str, path: &Path, size: u64, sha: &str, progress: &mut dyn FnMut(u64), stop: &AtomicBool) -> Result<(), String> {
+    if receipt_matches(path, size, sha) {
+        if let Ok(file) = std::fs::File::open(path) {
+            let (hasher, bytes) = hash_existing(file, progress, stop)?;
+            if bytes == size && hex(&hasher.finalize()) == sha { return Ok(()); }
+            std::fs::remove_file(path.with_extension("gguf.sha256")).map_err(|e| e.to_string())?;
+            progress(0);
+        }
+    }
+    fetch(url, path, size, sha, progress, stop)
 }
 
 /// One file: resumed from `<path>.part`, hashed as it arrives, renamed into place only when its
@@ -115,23 +147,10 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let mut hasher = Sha256::new();
-    let mut have = 0u64;
-    if let Ok(mut f) = std::fs::File::open(&part) {
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            if stop.load(Ordering::SeqCst) {
-                return Err("annullato".into());
-            }
-            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-            have += n as u64;
-            progress(have);
-        }
-    }
+    let (mut hasher, mut have) = match std::fs::File::open(&part) {
+        Ok(file) => hash_existing(file, progress, stop)?,
+        Err(_) => (Sha256::new(), 0),
+    };
     if have > size {
         let _ = std::fs::remove_file(&part);
         return Err(earendel_i18n::tr("il file parziale è più grande di quello vero: riparto da zero").into());
@@ -255,7 +274,7 @@ impl OfferDownloads {
             let mut before = 0u64;
             for (url, name, size, sha) in parts {
                 let local = dir.join(Path::new(&name).file_name().unwrap_or_default());
-                let result = fetch(&url, &local, size, &sha, &mut |done| me.set(&file, |p| p.done = before + done), &stop);
+                let result = fetch_offer_part(&url, &local, size, &sha, &mut |done| me.set(&file, |p| p.done = before + done), &stop);
                 if let Err(why) = result {
                     let cancelled = stop.load(Ordering::SeqCst);
                     me.set(&file, |p| {
