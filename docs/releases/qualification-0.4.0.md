@@ -1,5 +1,15 @@
 # Earendel 0.4.0 release candidate qualification
 
+## Notarized candidate on production revision ffa1cfc8e
+
+Apple accepted the macOS 0.4.0 submission. The distributed ZIP has SHA-256 `d4c8625417cdfb415856e1f4e0b8875a051a1284460409387ddf125ba6ba4933`. The extracted application passed signature, stapling and Gatekeeper checks. All 74,798 manifest entries matched the stapled application, and the six extracted Rust executables matched their signed hashes. The application launched from this extracted copy on the M2 Max for the interactive trials.
+
+On integration revision 05c570bba, scripts/check.sh exited with status 0. All 2,965 Rust workspace tests passed on the first run. The same run passed the Python, Node and Rust SDK groups. The integration delta from the signed source contained only tests. Live testing still found routing errors.
+
+The same 331-byte Python game request ran in distinct Inkling and GPT conversations and project folders. Two local samples showed 43 additional decoded Inkling tokens during a successful GPT request. GPT started the project 1.6 seconds after Send, delivered it at 124.3 seconds and the downloaded ZIP appeared on disk at 140.8 seconds. The 2,511-byte archive contained main.py and README.md. Playing the extracted game with the keyboard produced “You win!” on a correct sequence and “Miss” on a wrong one. R returned to “Ready?” after both outcomes.
+
+Inkling delivered the same brief in 527.3 seconds. Its generated Tk check defined a callback and never scheduled it. The operator closed that test window after 46.3 seconds. This timing includes the intervention. The downloaded 2,316-byte Inkling game opened on the Mac. Repeating the displayed 3, 2, 2 sequence won, entering 1, 1, 1 against 3, 2, 3 lost, and R reset the game after both. Both lanes received the same 21 tools on their first implementation turn. A later request in the GPT chat for the current main.py as a standalone attachment opened project consent, started another job and returned the 2,511-byte project ZIP. The before/after comparison found one new job journal and one newly written file, build/out/main.py. The source main.py was unchanged and the returned ZIP was byte-identical to the original game ZIP.
+
 ## Mac results on production revision 2177a6859
 
 The tests used the app extracted from the notarized ZIP on the development M2 Max. Both Signal Memory games launched from downloaded archives. A correct sequence won, an incorrect one lost, and R reset each game. Inkling delivered in 644 seconds, including installing Tk for the Homebrew Python. The ChatGPT run delivered in 493 seconds, including about 381 seconds before the job started. It used the already-installed Tk and a prompt with an explicit project path. These runs cannot establish relative model speed.
