@@ -4,6 +4,12 @@
 
 The host extracted from the intermediate 2651356b0 app routed a request for the current src/main.rs into project work. An isolated HTTP replay used the original Bevy receipt and chat and branch identifiers. The corrected host returned the 8,585-byte source through the attachment upload and readback path. An explicit request to fix the source before attaching it still routed to the project. A conditional transfer with an unclear requested change produced a clarification. Two creation requests subsequently exposed an overly broad clarification in e89cb701e. The 906af0e5e integration distinguishes requests to create a new source from requests to retrieve the current source, even when both use the same filename. Its preview and dispatch check the current project for ambiguous transfers. The signed host in 906af0e5e passed seven isolated HTTP cases. Reading the uploaded main.rs returned 8,585 identical bytes in 1.033 seconds. The tests compared the workspace and job receipts before and after the replay. The full qualification uses the same production sources with an updated wiring test and complete Cargo diagnostic logging. Native trials on the replacement ZIP are pending.
 
+## Additional Mac trials on 2651356b0
+
+In the existing Python game folder, the cloud model wrote doubled.lua and delivered after 36 seconds. Running the downloaded script on -3, 0, 7 and 7 produced -6, 0, 14 and 14. The finish step checked two Lua sources and the person received a four-file ZIP. The request had explicitly asked for just the Lua utility. The mixed-project regression on 7985047a0 checks and returns only the named source, keeping an older Lua source and the Python file in the workspace.
+
+When the operator stopped a change before a project journal existed, asking again for the completed download created another project job. Its brief included old instructions. The operator stopped that job before any source changes. The signed 906af0e5e host reproduced this admission error on the saved branch. Verification of the correction on a replacement ZIP is pending.
+
 ## Notarized candidate on production revision ffa1cfc8e
 
 Apple accepted the macOS 0.4.0 submission. The distributed ZIP has SHA-256 `d4c8625417cdfb415856e1f4e0b8875a051a1284460409387ddf125ba6ba4933`. The extracted application passed signature, stapling and Gatekeeper checks. All 74,798 manifest entries matched the stapled application, and the six extracted Rust executables matched their signed hashes. The application launched from this extracted copy on the M2 Max for the interactive trials.
