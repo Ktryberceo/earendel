@@ -813,7 +813,11 @@ enum SettingsCheck {
         // «Cambia» on a card: the page goes to that level's models.
         let arcPage = page2 as! SettingsPageView
         arcPage.reveal(arcPage.stack)
-        button("change-heavy")?.performClick(nil)
+        let picker = button("change-heavy") as! NSPopUpButton
+        let items = picker.menu!.items
+        expect(items.contains { ($0.representedObject as? String) == "coder.gguf" && $0.isEnabled }, "the Heavy picker offers compatible models")
+        expect(items.contains { ($0.representedObject as? String) == "big.gguf" && !$0.isEnabled }, "the Heavy picker identifies models outside the memory budget")
+        settings.revealModelRole(items.last!)
         let heavyGroup = groups.first { $0.title == "Arc Heavy" }!
         let heavyTop = heavyGroup.convert(heavyGroup.bounds, to: arcPage.documentView!).minY - 12
         let lastTop = arcPage.documentView!.bounds.height - arcPage.contentView.bounds.height
@@ -825,7 +829,8 @@ enum SettingsCheck {
         expect(SettingsConfirm.lastText.contains("18,0 GB") && SettingsConfirm.lastText.contains("Arc Heavy usa questo modello")
                && !sent.contains { $0.1 == "/earendel/models/download" }, "asks before downloading: \(SettingsConfirm.lastText)")
         SettingsConfirm.answer = { _ in true }
-        button("coder.gguf")?.performClick(nil)
+        let coderIndex = items.firstIndex { ($0.representedObject as? String) == "coder.gguf" }!
+        picker.menu!.performActionForItem(at: coderIndex)
         SettingsConfirm.answer = nil
         expect(sent.contains { $0.1 == "/earendel/models/download" && $0.2?["file"] as? String == "coder.gguf" }, "Scarica")
         // Downloaded and verified: Arc Heavy uses it, once.

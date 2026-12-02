@@ -324,7 +324,7 @@ final class SettingsPopUp: NSPopUpButton {
         SettingsControlPalette.edge.setStroke()
         path.lineWidth = 1
         path.stroke()
-        let title = NSAttributedString(string: titleOfSelectedItem ?? "", attributes: [.font: SettingsControlPalette.font, .foregroundColor: SettingsPalette.text])
+        let title = NSAttributedString(string: (pullsDown ? itemTitles.first : titleOfSelectedItem) ?? "", attributes: [.font: SettingsControlPalette.font, .foregroundColor: SettingsPalette.text])
         let size = title.size()
         title.draw(with: NSRect(x: shape.minX + 10, y: shape.midY - size.height / 2, width: shape.width - 34, height: size.height),
                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])

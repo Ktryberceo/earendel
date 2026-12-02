@@ -2202,3 +2202,7 @@
 "Download in corso" = "Downloading";
 
 "%@ · %@ di %@ · %@%%" = "%@ · %@ of %@ · %@%%";
+
+"Modelli locali" = "Local models";
+
+"Mostra nel catalogo" = "Show in library";
