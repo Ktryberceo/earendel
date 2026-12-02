@@ -178,6 +178,7 @@ impl crate::ollama::PlanHooks for PlanChecks<'_> {
 /// `generate_plan` / `generate_review` over the Rust transport (the production defaults of
 /// DeveloperJob's generator and reviewer).
 pub struct NativePlan {
+    pub assistant_message_id: Option<String>,
     pub review: bool,
     pub cfg: JobsConfig,
     pub port: u16,
@@ -192,6 +193,7 @@ impl Callable for NativePlan {
             let model = args.first().cloned().unwrap_or(Value::Null);
             let messages = args.get(1).cloned().unwrap_or(Value::Null);
             let call = crate::ollama::PlanCall {
+                assistant_message_id: self.assistant_message_id.clone(),
                 model: py::str_of(&model),
                 messages: messages.clone(),
                 timeout: kwargs.get("timeout").and_then(py::num),

@@ -663,8 +663,9 @@ impl NativeEnv {
         let mut chat = ChatFn::new(self.0.port);
         chat.engine_job_id = engine_job_id;
         let (cfg, _) = configs(&self.0.host.scripts);
-        let generator = earendel_job::jobs_bridge::NativePlan { review: false, cfg: cfg.clone(), port: self.0.port };
-        let reviewer = earendel_job::jobs_bridge::NativePlan { review: true, cfg, port: self.0.port };
+        let assistant_message_id = job.job.with_state(|st| (!job.job.kind.tool_loop && !st.tl.assistant_message_id.is_empty()).then(|| st.tl.assistant_message_id.clone()));
+        let generator = earendel_job::jobs_bridge::NativePlan { assistant_message_id, review: false, cfg: cfg.clone(), port: self.0.port };
+        let reviewer = earendel_job::jobs_bridge::NativePlan { assistant_message_id: None, review: true, cfg, port: self.0.port };
         let notify = Hopped { env: self.clone(), target: lock(&job.notify).clone(), kind: HopKind::Notify };
         let observer = Hopped { env: self.clone(), target: lock(&job.observer).clone(), kind: HopKind::Observer };
         let sink = Hopped { env: self.clone(), target: lock(&job.live_sink).clone(), kind: HopKind::Sink };

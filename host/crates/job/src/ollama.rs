@@ -570,6 +570,7 @@ pub trait PlanHooks {
 /// `generate_plan` arguments; `validator` is `"none"`, `"callable"` or `"other"`.
 #[derive(Debug, Clone)]
 pub struct PlanCall {
+    pub assistant_message_id: Option<String>,
     pub model: String,
     pub messages: Value,
     pub timeout: Option<f64>,
@@ -668,6 +669,10 @@ pub async fn generate_plan(
         json!(false)
     };
     let mut body = Map::new();
+    if let Some(id) = &c.assistant_message_id {
+        body.insert(JOB_MARK.into(), json!(true));
+        body.insert(JOB_ANSWER.into(), json!(id));
+    }
     body.insert("model".into(), Value::String(c.model.clone()));
     body.insert("messages".into(), c.messages.clone());
     body.insert("format".into(), schema.clone());
@@ -1348,6 +1353,7 @@ mod tests {
 
     fn plan(port: u16, timeout: f64) -> PlanCall {
         PlanCall {
+            assistant_message_id: None,
             model: "m".into(),
             messages: json!([]),
             timeout: Some(timeout),
@@ -1360,6 +1366,22 @@ mod tests {
             structured_thinking: json!(true),
             max_plan_bytes: MAX_PLAN_BYTES,
         }
+    }
+
+    #[test]
+    fn a_bound_plan_identifies_its_answer_to_the_engine() {
+        crate::bridge::block_on(async {
+            let frame = json!({"model":"m","done":true,"message":{"content":"{}"}});
+            let (port, server) = serve(chunked(format!("{frame}\n").as_bytes()), false).await;
+            let mut call = plan(port, 5.0);
+            call.assistant_message_id = Some("plan-reply".into());
+            generate_plan(&call, &mut Structured, &mut NoSink, never()).await.unwrap();
+            let (raw, _) = server.await.unwrap();
+            let raw = String::from_utf8(raw).unwrap();
+            let sent: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(sent[JOB_MARK], true);
+            assert_eq!(sent[JOB_ANSWER], "plan-reply");
+        });
     }
 
     /// test_developer_transport: test_cancellation_after_partial_output_closes_socket_no_plan and
