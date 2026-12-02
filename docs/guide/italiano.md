@@ -43,6 +43,8 @@ La riga da 64 GB è stata provata sul Mac fisico. Le altre descrivono le scelte 
 
 Se hai scelto un modello cloud e poi risponde un modello locale, leggi l’avviso. Distingue una richiesta trattenuta prima dell’invio, un invio senza conferma di ricezione e una risposta del provider. Un errore come HTTP 429 conferma che il provider ha già ricevuto la richiesta. Con i modelli cloud disabilitati, l’inferenza rimane sul Mac.
 
+La risposta di un progetto conserva il nome del modello che ha preso in carico il lavoro. Se il lavoro passa al modello locale, la risposta riporta il suo nome. Chiedere di nuovo un allegato conserva il modello indicato nel messaggio originale.
+
 I modelli di chat locali arrivano da Hugging Face, quelli per immagini e documenti dal registro Ollama. L’inferenza locale avviene sul Mac. La ricerca web invia la richiesta al servizio di ricerca. I modelli cloud si abilitano separatamente.
 
 Chat, modelli e copie dei progetti si trovano in `~/Library/Application Support/Earendel`. Il motore sceglie una porta locale libera a partire dalla 11434 e la registra in `engine-port`. Se il setup si ferma, conserva il messaggio mostrato. Nella stessa cartella trovi `engine.log`, `engine/llama-server.log` e `open-webui.log`. Da Impostazioni › Diagnostica puoi esportare il rapporto da allegare alla segnalazione.

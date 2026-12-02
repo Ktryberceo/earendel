@@ -244,6 +244,7 @@ leaves the Mac.
 - Measured: a short answer from Claude Haiku 5.5 about $0.0003; a web search answer $0.0012; a whole
   project job $0.0095.
 - When Arc falls back to a local model, read the notice to see whether it held the cloud request before sending, attempted to send it without confirmation, or received a response from the provider. A provider that returned an error such as HTTP 429 already received the request, even if the answer came from the Mac.
+- A project answer records the model admitted for that job. If the cloud model was unavailable and the local model handled the job, the answer carries the local model’s name. Asking again for an attachment preserves the model recorded on its original message.
 - A call whose provider reports no usage is estimated at the highest known price.
 
 ## Cloud consent per project
