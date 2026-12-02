@@ -3250,6 +3250,11 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           'X-Earendel-Window': '\(windowSessionID)'
         }}).catch(() => {});
       }, true);
+      const visibleResponse = function() {
+        const messages = document.querySelectorAll('#messages-container .chat-user, #messages-container .chat-assistant');
+        const last = messages[messages.length - 1]?.closest('[id^="message-"]');
+        return last ? last.id.slice('message-'.length) : '';
+      };
       window.fetch = function(input, init) {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         const method = String(init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
@@ -3260,6 +3265,11 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         if (url.origin === location.origin && (url.pathname.includes('/chat/completions') || stop)) {
           const request = new Request(input, init);
           const headers = new Headers(request.headers);
+          // Open WebUI also issues chat-wide Stop from its own composer. A branch
+          // can change before our next poll. Give the host the displayed reply.
+          if (stop && url.pathname.startsWith('/api/tasks/chat/') && !headers.has('X-Earendel-Stop-Response')) {
+            headers.set('X-Earendel-Stop-Response', visibleResponse() || 'unresolved');
+          }
           headers.set('X-Earendel-Window', '\(windowSessionID)');
           return counted(originalFetch.call(this, new Request(request, { headers })));
         }
@@ -3302,6 +3312,11 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           const match = location.pathname.match(/^\\/c\\/([0-9A-Za-z-]{1,64})$/);
           return match ? match[1] : null;
         };
+        let jobs = [];
+        const visibleJob = function() {
+          const message = visibleResponse();
+          return message && jobs.find(job => job.chat === openChat() && job.message === message);
+        };
         const make = function() {
           const made = document.createElement('button');
           made.id = 'earendel-arc-stop';
@@ -3313,13 +3328,16 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             event.preventDefault();
             // Per chat: a Stop still pending in another chat never silences this one (d3769b0d).
             if (!chat || stopping === chat) return;
-            window.earendelStopChat(chat);
+            const job = visibleJob();
+            if (job) window.earendelStopChat(chat, job.task);
           });
           return made;
         };
-        window.earendelStopChat = function(target) {
-          const request = () => window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', signal: AbortSignal.timeout(15000), headers: {
-            'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
+        window.earendelStopChat = function(target, task) {
+          const path = task ? '/api/tasks/stop/' + encodeURIComponent(task) : '/api/tasks/chat/' + encodeURIComponent(target) + '/stop';
+          const request = () => window.fetch(path, {method: 'POST', signal: AbortSignal.timeout(15000), headers: {
+            'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json',
+            'X-Earendel-Stop-Response': task ? '' : '*'
           }, body: '{}'});
           if (target !== openChat()) return request().then(r => r.status).catch(() => 0);
           if (stopping === target) return Promise.resolve(409);
@@ -3410,7 +3428,8 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
               if (polling !== probe || openChat() !== id) return;
               misses = 0;
               if (noteChat === id && note?.textContent === '\(jsString(statusUnanswered))') say('', null);
-              const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
+              jobs = Array.isArray(v.jobs) ? v.jobs : [];
+              const running = !!visibleJob();
               chat = running ? id : null;
               if (stopping !== null && stopping !== id) stopping = null;
               if (!running && accepted === id) {
@@ -3434,7 +3453,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.
         // A composer drawn again takes the note along (say() moves it only when it is not in place).
         new MutationObserver(function() {
-          if (chat) show(true);
+          if (chat) show(!!visibleJob());
           if (noteChat !== null && note && note.style.display !== 'none') say(note.textContent, noteChat, note.className.indexOf('text-red') >= 0 ? 'error' : '');
         }).observe(document.documentElement, {childList: true, subtree: true});
       })();

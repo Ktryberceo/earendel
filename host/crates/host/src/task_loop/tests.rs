@@ -1738,8 +1738,12 @@ fn two_accounts(call: &Call) -> Res<Exchanged> {
 }
 
 fn native(host: &Arc<Host>, method: &str, route: &str, token: Option<&str>, window: &str) -> String {
+    native_scoped(host, method, route, token, window, "")
+}
+
+fn native_scoped(host: &Arc<Host>, method: &str, route: &str, token: Option<&str>, window: &str, response: &str) -> String {
     let login = token.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
-    let request = format!("{method} {route} HTTP/1.1\r\n{login}X-Earendel-Window: {window}\r\nContent-Length: 0\r\n\r\n").into_bytes();
+    let request = format!("{method} {route} HTTP/1.1\r\n{login}X-Earendel-Window: {window}\r\nX-Earendel-Stop-Response: {response}\r\nContent-Length: 0\r\n\r\n").into_bytes();
     let answer = run(host, async {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1828,15 +1832,27 @@ fn test_running_lists_only_this_windows_jobs_of_this_account() {
             true,
         )
     };
-    host.active_set("m-a1", job("a1", "alice", WINDOW_A));
+    let local = job("a1", "alice", WINDOW_A);
+    local.add_provider_tasks(["earendel-project-local".to_owned()]);
+    host.active_set("m-a1", local);
+    let sibling = job("a1", "alice", WINDOW_A);
+    sibling.set("message_id", json!("cloud"));
+    sibling.add_provider_tasks(["earendel-project-cloud".to_owned()]);
+    host.active_set("cloud", sibling);
     host.active_set("m-a2", job("a2", "alice", WINDOW_B));
     host.active_set("m-b1", job("b1", "bob", WINDOW_A));
     let chat = Turn::new(json!({"chat_id": "a3", "message_id": "m-a3", "auth": {"authorization": "Bearer alice"}, "window_id": WINDOW_A, "phase": "attesa"}), true);
     host.active_set("m-a3", chat);
     let alice = native(&host, "GET", "/earendel/running", Some("alice"), WINDOW_A);
-    assert!(alice.starts_with("HTTP/1.1 200") && alice.ends_with(r#"{"chats": ["a1"]}"#), "{alice}");
+    assert!(alice.starts_with("HTTP/1.1 200"), "{alice}");
+    let payload: Value = serde_json::from_str(alice.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(payload["chats"], json!(["a1"]));
+    let jobs = payload["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2);
+    assert!(jobs.contains(&json!({"chat":"a1","message":"m-a1","task":"earendel-project-local"})));
+    assert!(jobs.contains(&json!({"chat":"a1","message":"cloud","task":"earendel-project-cloud"})));
     let bob = native(&host, "GET", "/earendel/running", Some("bob"), WINDOW_B);
-    assert!(bob.ends_with(r#"{"chats": []}"#), "{bob}");
+    assert!(bob.ends_with(r#"{"chats": [], "jobs": []}"#), "{bob}");
     let anonymous = native(&host, "GET", "/earendel/running", None, WINDOW_A);
     assert!(anonymous.starts_with("HTTP/1.1 403"), "{anonymous}");
 }
@@ -2265,6 +2281,25 @@ fn test_the_chat_stop_over_tcp_ends_a_running_developer_job() {
     assert_eq!(*lock(&stopped), vec!["a1".to_string()], "the job's own stop ran");
     assert!(job.truthy("cancelled"), "the job's model turn is cancelled");
     assert!(!paths(&calls).contains(&"/api/tasks/chat/a1/stop".to_string()), "the job's stop is the host's, not Open WebUI's");
+}
+
+#[test]
+fn the_composer_stop_is_bound_to_the_displayed_reply_across_branches() {
+    let (host, _, stopped) = stop_host("stop-sibling");
+    let job = |id: &str| Turn::new(json!({"chat_id":"same","message_id":id,"auth":{"authorization":"Bearer alice"},
+        "window_id":WINDOW_A,"developer_contract":{"runtime":"python"}}), true);
+    let local = job("local");
+    host.active_set("local", local.clone());
+    let stop = |response: &str| native_scoped(&host, "POST", "/api/tasks/chat/same/stop", Some("alice"), WINDOW_A, response);
+    assert!(stop("cloud").starts_with("HTTP/1.1 409"));
+    assert!(!local.truthy("cancelled") && lock(&stopped).is_empty());
+    let cloud = job("cloud");
+    host.active_set("cloud", cloud.clone());
+    assert!(stop("cloud").starts_with("HTTP/1.1 200"));
+    assert!(cloud.truthy("cancelled") && !local.truthy("cancelled"));
+    assert_eq!(lock(&stopped).len(), 1);
+    assert!(stop("*").starts_with("HTTP/1.1 200"));
+    assert!(local.truthy("cancelled"));
 }
 
 #[test]

@@ -195,7 +195,7 @@ async fn futures_join_all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
     outputs.into_iter().map(|o| o.expect("joined")).collect()
 }
 
-fn cancel_turn(host: &Host, turn: &TurnRef) {
+pub(super) fn cancel_turn(host: &Host, turn: &TurnRef) {
     turn.set("cancelled", json!(true));
     if turn.get("outcome").as_str() != Some("risposta") {
         turn.update(&[("outcome", json!("annullata")), ("phase", json!("annullata")), ("notice", json!(crate::language::tr(CANCELLED)))]);

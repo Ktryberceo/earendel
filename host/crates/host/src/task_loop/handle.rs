@@ -687,12 +687,13 @@ async fn caller_is_admin(host: &Host, auth: &Headers) -> Res<bool> {
 }
 
 /// The chats of `window` where a project job of `user` is running, in the order they started.
-async fn running_chats(host: &Host, window: &str, user: &str) -> Res<Vec<String>> {
+async fn running_jobs(host: &Host, window: &str, user: &str) -> Res<Value> {
     let mut known: Vec<(Value, bool)> = Vec::new();
     let mut chats: Vec<String> = Vec::new();
+    let mut jobs = Vec::new();
     for turn in host.active_values().into_iter().filter(|t| t.get("window_id") == json!(window) && t.truthy("developer_contract")) {
         let chat = turn.str("chat_id");
-        if chat.is_empty() || chats.contains(&chat) {
+        if chat.is_empty() {
             continue;
         }
         let auth = turn.get("auth");
@@ -705,10 +706,13 @@ async fn running_chats(host: &Host, window: &str, user: &str) -> Res<Vec<String>
             }
         };
         if mine {
-            chats.push(chat);
+            if let Some(task) = turn.provider_tasks().into_iter().find(|task| task.starts_with("earendel-project-")) {
+                jobs.push(json!({"chat": chat, "message": turn.str("message_id"), "task": task}));
+            }
+            if !chats.contains(&chat) { chats.push(chat); }
         }
     }
-    Ok(chats)
+    Ok(json!({"chats": chats, "jobs": jobs}))
 }
 
 /// Whether every running turn of `window` belongs to `user`: a window's work is stopped only by
@@ -1192,8 +1196,8 @@ impl RoutedRequest<'_> {
         match user {
             None => writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await?,
             Some(user) => {
-                let chats = running_chats(host, &window, &user).await?;
-                writer.write(&reply_json(200, &text(&json!({"chats": chats})))).await?;
+                let running = running_jobs(host, &window, &user).await?;
+                writer.write(&reply_json(200, &text(&running))).await?;
             }
         }
         Ok(())
@@ -1294,6 +1298,8 @@ impl RoutedRequest<'_> {
         }
         let body = read_body(reader, &headers, rest).await?;
         if let Some((kind, value)) = view::stop_target(&method, &path)? {
+            let response = header(&headers, "x-earendel-stop-response");
+            let scoped = kind == "chat" && !response.is_empty() && response != "*";
             let owned: Vec<_> = host
                 .active_values()
                 .into_iter()
@@ -1305,13 +1311,22 @@ impl RoutedRequest<'_> {
             // Every Stop is written to the host's log with what it matched (collaudo-app, build 23: a
             // development job went on for 2 min 48 s after the chat's Stop, and nothing showed why).
             eprintln!("[earendel-host] stop {kind} {value}: {} running job(s) matched", owned.len());
+            if scoped && !owned.is_empty() && !owned.iter().any(|t| t.str("message_id") == response) {
+                writer.write(&reply_json(409, &text(&json!({"status": false})))).await?;
+                return Ok(());
+            }
+            let owned: Vec<_> = owned.into_iter().filter(|t| !scoped || t.str("message_id") == response).collect();
             if !owned.is_empty() {
                 let auth = Value::Object(auth_from(&headers));
                 let window = json!(header(&headers, WINDOW_HEADER));
                 if owned.iter().any(|t| t.get("auth") != auth || t.get("window_id") != window) {
                     writer.write(&reply_json(403, &text(&json!({"detail": crate::language::tr("Il progetto appartiene a un\u{2019}altra finestra.")})))).await?;
                 } else {
-                    cancel_turns(host, kind, &value);
+                    if scoped {
+                        for turn in &owned { super::turns::cancel_turn(host, turn); }
+                    } else {
+                        cancel_turns(host, kind, &value);
+                    }
                     let results = super::turns::gather(owned.iter().map(|t| stop_provider(host, t)).collect()).await?;
                     let all = results.iter().all(|r| *r);
                     writer.write(&reply_json(if all { 200 } else { 503 }, &text(&json!({"status": all})))).await?;

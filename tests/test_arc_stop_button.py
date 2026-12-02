@@ -37,7 +37,8 @@ class ArcStopButtonTests(unittest.TestCase):
 
     def stop_block(self):
         start = self.script.index('earendel-arc-stop')
-        return self.script[self.script.rfind('(function() {', 0, start):self.script.index('setInterval(poll, 2000);', start)]
+        visible = self.script[self.script.index('const visibleResponse = function()'):self.script.index('      window.fetch = function(input, init)', self.script.index('const visibleResponse = function()'))]
+        return visible + self.script[self.script.rfind('(function() {', 0, start):self.script.index('setInterval(poll, 2000);', start)]
 
     def test_no_floating_pill_the_stop_takes_the_send_buttons_place(self):
         block = self.stop_block()
@@ -61,7 +62,7 @@ class ArcStopButtonTests(unittest.TestCase):
     def test_the_button_stops_through_the_chat_stop_route_with_window_and_login(self):
         click = self.script[self.script.index('earendel-arc-stop'):]
         # window.fetch (not originalFetch): the override adds X-Earendel-Window to stop routes.
-        self.assertIn("window.fetch('/api/tasks/chat/' + encodeURIComponent(", click)
+        self.assertIn("'/api/tasks/chat/' + encodeURIComponent(target) + '/stop'", click)
         self.assertIn("'Authorization': 'Bearer ' + (localStorage.getItem('token') || '')", click)
 
     def test_a_pending_stop_never_silences_another_chat_and_a_refusal_frees_it(self):
@@ -79,7 +80,7 @@ class ArcStopButtonTests(unittest.TestCase):
         table = (ROOT / 'packaging' / 'en.lproj' / 'Localizable.strings').read_text()
         self.assertIn('"Arresta il lavoro di Arc" = "Stop Arc\'s job";', table)
 
-    def run_stop_block(self, composer, answers=('running',), stop='ok', press=None, after=(), wait=0):
+    def run_stop_block(self, composer, answers=('running',), stop='ok', press=None, after=(), wait=0, visible='local', switch=None):
         """The Stop block run in node on a minimal composer: `composer` is 'voice' (empty prompt: Open
         WebUI's voice-mode button where send goes, MessageInput.svelte 0.11.4) or 'send'. Each poll
         gets the next of `answers` from `GET /earendel/running`: 'running' (the open chat runs a job),
@@ -118,7 +119,9 @@ right.append(new El('button', 'voice-input-button', 'rounded-full p-1.5 mr-0.5 s
 const last = right.append(new El('div', '', 'flex items-center'));
 if (COMPOSER === 'send') last.append(new El('button', 'send-message-button', 'transition rounded-full p-[0.3125rem] self-center'));
 else last.append(new El('button', '', 'bg-black text-white transition rounded-full p-[0.3125rem] self-center'));
-global.document = { createElement: t => new El(t), getElementById: id => id && [...root.walk()].find(e => e.id === id) || null, body: root };
+let visible = VISIBLE;
+const replies = () => [{ closest: () => ({ id: 'message-' + visible }) }];
+global.document = { querySelectorAll: replies, createElement: t => new El(t), getElementById: id => id && [...root.walk()].find(e => e.id === id) || null, body: root };
 global.location = { pathname: '/c/abc' };
 global.localStorage = { getItem: () => 'tok' };
 global.MutationObserver = class { constructor(f) {} observe() {} };
@@ -134,7 +137,8 @@ const originalFetch = (_, options) => {
   if (a === 'stalled') return stalled(options);
   if (a === 'down') return Promise.reject(new Error('down'));
   if (a === 'error') return Promise.resolve({ ok: false, status: 503, json: () => ({}) });
-  return Promise.resolve({ ok: true, json: () => ({ chats: a === 'running' ? ['abc'] : [] }) });
+  return Promise.resolve({ ok: true, json: () => ({ chats: a === 'running' ? ['abc'] : [],
+    jobs: a === 'running' ? [{ chat: 'abc', message: 'local', task: 'earendel-project-local' }] : [] }) });
 };
 global.AbortSignal.timeout = ms => {
   const controller = new AbortController();
@@ -145,8 +149,9 @@ const stalled = options => new Promise((resolve, reject) => {
   if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('unanswered')));
 });
 const STATUS = { ok: 200, refused: 403, unconfirmed: 503 };
-global.window = { fetch: (_, options) => STOP === 'stalled' ? stalled(options) : STOP === 'down' ? Promise.reject(new Error('down')) : Promise.resolve({ ok: STOP === 'ok', status: STATUS[STOP],
-  json: () => Promise.resolve(STOP === 'refused' ? { detail: 'Il progetto appartiene a un’altra finestra.' } : { status: STOP === 'ok' }) }) };
+let stopUrl = null;
+global.window = { fetch: (url, options) => (stopUrl = url, STOP === 'stalled' ? stalled(options) : STOP === 'down' ? Promise.reject(new Error('down')) : Promise.resolve({ ok: STOP === 'ok', status: STATUS[STOP],
+  json: () => Promise.resolve(STOP === 'refused' ? { detail: 'Il progetto appartiene a un’altra finestra.' } : { status: STOP === 'ok' }) })) };
 BLOCK
 setInterval(poll, 2000);
 })();
@@ -155,6 +160,7 @@ const find = () => [...root.walk()].find(e => e.id === 'earendel-arc-stop');
 (async () => {
   const seen = [];
   for (const _ of ANSWERS) { poll(); await settle(); const s = find(); seen.push(!!s && s.style.display !== 'none'); }
+  if (SWITCH) visible = SWITCH;
   let stop = find();
   if ((PRESS === null ? STOP !== 'ok' : PRESS) && stop) { stop.listeners.click({ preventDefault() {} }); await settle(); stop = find(); }
   const pressedNote = (document.getElementById('earendel-arc-stop-note') || {}).textContent || '';
@@ -164,15 +170,24 @@ const find = () => [...root.walk()].find(e => e.id === 'earendel-arc-stop');
   const note = document.getElementById('earendel-arc-stop-note');
   const shown = [...root.walk()].filter(e => e.tagName === 'BUTTON' && e.style.display !== 'none').map(e => e.id || e.className.split(' ')[0]);
   console.log(JSON.stringify({ stop: !!stop && stop.style.display !== 'none', placed: !!stop && stop.parentElement === last, shown, seen,
-    asked, label: stop ? stop.title : null, aria: stop ? stop.getAttribute('aria-label') : null, disabled: stop ? stop.disabled : null,
+    asked, stopUrl, label: stop ? stop.title : null, aria: stop ? stop.getAttribute('aria-label') : null, disabled: stop ? stop.disabled : null,
     pressedNote, note: note && note.style.display !== 'none' ? note.textContent : '', role: note ? note.getAttribute('role') : null }));
 })();
-""".replace('COMPOSER', json.dumps(composer)).replace('ANSWERLIST', json.dumps(list(answers))).replace('STOPANSWER', json.dumps(stop)).replace('PRESSED', json.dumps(press)).replace('AFTERLIST', json.dumps(list(after))).replace('WAIT', json.dumps(wait)).replace('BLOCK', block)
+""".replace('COMPOSER', json.dumps(composer)).replace('ANSWERLIST', json.dumps(list(answers))).replace('STOPANSWER', json.dumps(stop)).replace('PRESSED', json.dumps(press)).replace('AFTERLIST', json.dumps(list(after))).replace('WAIT', json.dumps(wait)).replace('BLOCK', block).replace('VISIBLE', json.dumps(visible)).replace('SWITCH', json.dumps(switch))
         with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
             handle.write(harness)
         ran = subprocess.run([node, handle.name], capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         return json.loads(ran.stdout.strip().splitlines()[-1])
+
+    def test_the_composer_stops_only_the_visible_project_response(self):
+        same = self.run_stop_block('send', press=True)
+        self.assertEqual(same['stopUrl'], '/api/tasks/stop/earendel-project-local')
+        other = self.run_stop_block('send', press=True, visible='cloud')
+        self.assertFalse(other['stop'])
+        self.assertIsNone(other['stopUrl'])
+        switched = self.run_stop_block('send', press=True, switch='cloud')
+        self.assertIsNone(switched['stopUrl'])
 
     def test_the_stop_shows_while_a_job_runs_even_with_an_empty_composer(self):
         # Wiped install, build a04c2a1c (2026-11-26): with nothing typed, Open WebUI shows its voice-mode
