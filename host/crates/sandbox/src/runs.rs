@@ -485,20 +485,14 @@ impl Workspace {
                 Ok(Some(vec![command]))
             }
             CheckProfile::NodeTest if path.is_empty() => {
-                let script = self.root.read("package.json", false).ok()
-                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                    .and_then(|v| v.pointer("/scripts/test").and_then(Value::as_str).map(str::to_owned))
-                    .unwrap_or_default();
-                // npm's own placeholder («Error: no test specified») is no test script.
-                if script.trim().is_empty() || script.contains("no test specified") {
-                    return Ok(None);
-                }
+                let Some(args) = self.default_npm_test_args()? else { return Ok(None); };
                 let npm = self.tool_path("node")
                     .and_then(|node| Path::new(&node).parent().map(|dir| dir.join("npm")))
                     .filter(|npm| npm.is_file())
                     .map(|npm| npm.to_string_lossy().into_owned())
                     .or_else(|| crate::workspace::which_in("npm", &crate::terminal::open_path()));
-                Ok(npm.map(|npm| vec![vec![npm, "test".into()]]))
+                let npm = npm.ok_or(WorkspaceError::MissingNpm)?;
+                Ok(Some(vec![std::iter::once(npm).chain(args).collect()]))
             }
             CheckProfile::NodeTest | CheckProfile::NodeCheck | CheckProfile::PythonCheck | CheckProfile::PythonTest | CheckProfile::RustBuild | CheckProfile::RustTest
             | CheckProfile::ShellCheck | CheckProfile::ShellTest | CheckProfile::LaunchGui | CheckProfile::LaunchCli | CheckProfile::Diagnose

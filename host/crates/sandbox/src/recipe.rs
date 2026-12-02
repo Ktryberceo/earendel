@@ -9,7 +9,8 @@
 //! commands; the developer job runs them as its mandatory checks (`Workspace::run_recipe`).
 //!
 //! Precedence per step: the project's check script, then Makefile and package.json scripts, then
-//! commands written in the documentation, then the ecosystem's defaults.
+//! commands written in the documentation, then the ecosystem's defaults. Between competing test
+//! targets, a declared invocation corroborated by the project instructions takes precedence.
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -88,8 +89,57 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+fn package_script<'a>(manifest: &'a Value, name: &str) -> Option<&'a str> {
+    manifest["scripts"][name].as_str().filter(|s| !s.trim().is_empty() && !s.contains("no test specified"))
+}
+
+fn declares_node_test(text: Option<String>) -> bool {
+    text.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .is_some_and(|p| package_script(&p, "test").is_some())
+}
+
+/// Called when the root declares no test script. With multiple packages, running one
+/// component's command (or only a recursive smoke test) cannot report the project suite.
+fn nested_test_manifest<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    read: impl Fn(&str) -> Option<String>,
+) -> std::result::Result<Option<&'a str>, crate::WorkspaceError> {
+    let mut manifests = paths.into_iter().filter(|p| {
+        p.ends_with("/package.json") && !p.split('/').any(|dir| dir == "vendor")
+    }).peekable();
+    let Some(first) = manifests.next() else { return Ok(None) };
+    let has_test = |path| declares_node_test(read(path));
+    if manifests.peek().is_none() {
+        return Ok(has_test(first).then_some(first));
+    }
+    if has_test(first) || manifests.any(has_test) {
+        return Err(crate::WorkspaceError::AmbiguousNodeTestScope);
+    }
+    Ok(None)
+}
+
+fn npm_test_args(manifest: &str) -> Vec<String> {
+    match manifest.strip_suffix("/package.json") {
+        Some(dir) => vec!["--prefix".into(), format!("./{dir}"), "test".into()],
+        None => vec!["test".into()],
+    }
+}
+
 /// The recipe for a project (see the module comment).
 pub fn detect(project: &dyn Project) -> Value {
+    let mut recipe = detected_commands(project);
+    if let Some(dependencies) = recipe["dependencies"].as_array_mut() {
+        for item in dependencies {
+            *item = with_uncached(project, item.take());
+        }
+    }
+    assess_all(&mut recipe, project);
+    recipe
+}
+
+/// Resolve commands and their origins from project sources. Reading an older stored plan
+/// need not probe installed Python modules or package caches for unrelated dependencies.
+fn detected_commands(project: &dyn Project) -> Value {
     let paths = project.paths();
     let mut ecosystems: Vec<&str> = Vec::new();
     let mut dependencies: Vec<Value> = Vec::new();
@@ -202,13 +252,7 @@ pub fn detect(project: &dyn Project) -> Value {
     if has(&paths, "package.json") {
         ecosystems.push("node");
         let package: Value = serde_json::from_str(&read("package.json")).unwrap_or(Value::Null);
-        let scripts = package["scripts"].as_object().cloned().unwrap_or_default();
-        let script = |name: &str| {
-            scripts
-                .get(name)
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty() && !s.contains("no test specified"))
-        };
+        let script = |name| package_script(&package, name);
         let source = "package.json".to_string();
         if script("build").is_some() {
             explicit.push(Candidate {
@@ -327,45 +371,6 @@ pub fn detect(project: &dyn Project) -> Value {
             });
         }
     }
-    if let Some(makefile) = ["Makefile", "makefile", "GNUmakefile"]
-        .into_iter()
-        .find(|p| has(&paths, p))
-    {
-        ecosystems.push("make");
-        let targets = make_targets(&read(makefile));
-        let source = makefile.to_string();
-        if targets.iter().any(|t| t == "build") {
-            explicit.push(Candidate {
-                step: "build",
-                line: "make build".into(),
-                source: source.clone(),
-            });
-        } else if !targets.is_empty() {
-            explicit.push(Candidate {
-                step: "build",
-                line: "make".into(),
-                source: source.clone(),
-            });
-        }
-        if let Some(target) = ["test", "check"]
-            .into_iter()
-            .find(|t| targets.iter().any(|x| x == t))
-        {
-            explicit.push(Candidate {
-                step: "test",
-                line: format!("make {target}"),
-                source: source.clone(),
-            });
-        }
-        if targets.iter().any(|t| t == "run") {
-            explicit.push(Candidate {
-                step: "run",
-                line: "make run".into(),
-                source,
-            });
-        }
-    }
-
     let instructions: Vec<String> = DOCS
         .iter()
         .filter_map(|d| {
@@ -396,6 +401,68 @@ pub fn detect(project: &dyn Project) -> Value {
         }
     }
 
+    if let Some(makefile) = ["Makefile", "makefile", "GNUmakefile"]
+        .into_iter()
+        .find(|p| has(&paths, p))
+    {
+        ecosystems.push("make");
+        let targets = make_targets(&read(makefile));
+        let source = makefile.to_string();
+        if targets.iter().any(|t| t == "build") {
+            explicit.push(Candidate {
+                step: "build",
+                line: "make build".into(),
+                source: source.clone(),
+            });
+        } else if !targets.is_empty() {
+            explicit.push(Candidate {
+                step: "build",
+                line: "make".into(),
+                source: source.clone(),
+            });
+        }
+        // A named test/check target keeps its usual precedence. Also admit a
+        // documented test invocation when its single target exists in this Makefile.
+        for target in ["test", "check"].into_iter().chain(
+            documented_candidates.iter()
+                .filter(|c| c.step == "test")
+                .filter_map(|c| c.line.strip_prefix("make "))
+                .filter(|t| !matches!(*t, "test" | "check"))
+        ).filter(|t| targets.iter().any(|x| x == t)) {
+            explicit.push(Candidate {
+                step: "test",
+                line: format!("make {target}"),
+                source: source.clone(),
+            });
+        }
+        if targets.iter().any(|t| t == "run") {
+            explicit.push(Candidate {
+                step: "run",
+                line: "make run".into(),
+                source,
+            });
+        }
+    }
+
+    // A command already declared by the project and also named in its instructions wins
+    // over a competing package script. A dedicated project check script still comes first.
+    explicit.sort_by_key(|candidate| {
+        if CHECK_SCRIPTS.contains(&candidate.source.as_str()) { 0 }
+        else if candidate.step == "test" && documented.contains(&candidate.line) { 1 }
+        else { 2 }
+    });
+
+    // A component check is a fallback for projects without a project-wide test command.
+    if !explicit.iter().any(|c| c.step == "test" && c.source == "package.json") {
+        if let Ok(Some(manifest)) = nested_test_manifest(paths.iter().map(String::as_str), |p| project.read(p)) {
+            let line = format!("npm {}", pycompat::shlex::join(&npm_test_args(manifest)));
+            if valid_line(&line) {
+                if !ecosystems.contains(&"node") { ecosystems.push("node"); }
+                defaults.push(Candidate { step: "test", line, source: manifest.to_owned() });
+            }
+        }
+    }
+
     let mut commands = Map::new();
     for candidate in explicit
         .into_iter()
@@ -410,23 +477,30 @@ pub fn detect(project: &dyn Project) -> Value {
             json!({"line": candidate.line, "source": candidate.source}),
         );
     }
-    let mut recipe = json!({
+    json!({
         "format": 1,
         "ecosystems": ecosystems,
         "commands": Value::Object(commands),
         "missing": [],
-        "dependencies": dependencies.into_iter().map(|item| with_uncached(project, item)).collect::<Vec<_>>(),
+        "dependencies": dependencies,
         "documented": documented,
         "instructions": instructions_unique,
         "edited": false,
-    });
-    assess_all(&mut recipe, project);
-    recipe
+    })
 }
 
 /// The tools a command line needs: the words in command position that are not shell built-ins
 /// or paths, folded by [`ALIASES`]; `python3 -m pytest` needs the pytest module.
 pub fn tools_of(line: &str) -> Vec<String> {
+    // A generated component command has exactly one tool. Its quoted directory can
+    // contain shell punctuation, which is ordinary filename data in this argv.
+    if line.starts_with("npm --prefix ") {
+        if let Ok(args) = pycompat::shlex::split(line, false) {
+            if matches!(args.as_slice(), [_, _, _, action] if action == "test") && pycompat::shlex::join(&args) == line {
+                return vec!["npm".into()];
+            }
+        }
+    }
     let mut tools: Vec<String> = Vec::new();
     for segment in line.split(|c| c == ';' || c == '|' || c == '&') {
         let words: Vec<&str> = segment
@@ -1095,6 +1169,17 @@ fn cargo_cached(name: &str) -> bool {
 }
 
 impl Workspace {
+    /// npm's argv is shared with the recipe writer; --prefix makes npm run the script
+    /// in that package, including scripts using relative imports and local binaries.
+    pub(crate) fn default_npm_test_args(&self) -> Result<Option<Vec<String>>> {
+        let read = |p: &str| self.read_file(p).ok();
+        if declares_node_test(read("package.json")) {
+            return Ok(Some(npm_test_args("package.json")));
+        }
+        let rows = self.sources()?;
+        Ok(nested_test_manifest(rows.iter().map(|r| r.path.as_str()), read)?.map(npm_test_args))
+    }
+
     /// The installed program a recipe line names, or None.
     pub fn recipe_program(&self, name: &str) -> Option<String> {
         match name {
@@ -1144,9 +1229,30 @@ impl Workspace {
     /// The stored recipe, None when there is none or it is not a valid recipe.
     pub fn read_recipe(&self) -> Result<Option<Value>> {
         match self.root.bytes(FILE, true, 64 * 1024) {
-            Ok(payload) => Ok(String::from_utf8(payload)
-                .ok()
-                .and_then(|text| parse(&text).ok())),
+            Ok(payload) => {
+                let Some(mut recipe) = String::from_utf8(payload).ok().and_then(|text| parse(&text).ok()) else { return Ok(None) };
+                // Format 1 records the origin of each inferred step and any manual edit.
+                // Keep personal commands and old records without this provenance verbatim.
+                if recipe["edited"] == false {
+                    let old = &recipe["commands"]["test"];
+                    let docs = strings(&recipe["documented"]);
+                    let competing = old["source"] == "package.json" && old["line"] == "npm test"
+                        && !docs.is_empty() && !docs.iter().any(|line| line == "npm test");
+                    let missing = old.is_null() && self.default_npm_test_args().ok().flatten().is_some_and(|args| args.len() > 1);
+                    if competing || missing {
+                        let current = detected_commands(&Sources(self));
+                        let test = &current["commands"]["test"];
+                        let documented = competing && test["line"].as_str().is_some_and(|line| docs.iter().any(|doc| doc == line));
+                        let component = missing && test["source"].as_str().is_some_and(|p| p.ends_with("/package.json"));
+                        if documented || component {
+                            recipe["commands"]["test"] = test.clone();
+                            if component { recipe["ecosystems"] = current["ecosystems"].clone(); }
+                            assess_all(&mut recipe, &Sources(self));
+                        }
+                    }
+                }
+                Ok(Some(recipe))
+            }
             Err(crate::fsops::FsError::Workspace(_)) => Ok(None),
             Err(error) => Err(error.into()),
         }

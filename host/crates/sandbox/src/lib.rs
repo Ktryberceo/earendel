@@ -72,6 +72,7 @@ pub const TEST_PORTS_ENV: &str = "EARENDEL_TEST_PORTS";
 /// (`class WorkspaceError(ValueError)`). [`WorkspaceError::code`] is the Python message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkspaceError {
+    AmbiguousNodeTestScope,
     AppCopyFailed,
     AppNameUnavailable,
     AppNotPackaged,
@@ -106,6 +107,7 @@ pub enum WorkspaceError {
     MissingFfprobe,
     MissingMacosSdk,
     MissingNode,
+    MissingNpm,
     MissingPython,
     MissingPythonSource,
     MissingRustc,
@@ -137,6 +139,7 @@ pub enum WorkspaceError {
 impl WorkspaceError {
     /// Every reason, for the JSON boundary (`WorkspaceError::from_code`).
     pub const ALL: &'static [WorkspaceError] = &[
+        WorkspaceError::AmbiguousNodeTestScope,
         WorkspaceError::AppCopyFailed,
         WorkspaceError::AppNameUnavailable,
         WorkspaceError::AppNotPackaged,
@@ -171,6 +174,7 @@ impl WorkspaceError {
         WorkspaceError::MissingFfprobe,
         WorkspaceError::MissingMacosSdk,
         WorkspaceError::MissingNode,
+        WorkspaceError::MissingNpm,
         WorkspaceError::MissingPython,
         WorkspaceError::MissingPythonSource,
         WorkspaceError::MissingRustc,
@@ -200,6 +204,7 @@ impl WorkspaceError {
     /// The exact `str(WorkspaceError)` of the Python implementation.
     pub fn code(self) -> &'static str {
         match self {
+            WorkspaceError::AmbiguousNodeTestScope => "ambiguous_node_test_scope",
             WorkspaceError::AppCopyFailed => "app_copy_failed",
             WorkspaceError::AppNameUnavailable => "app_name_unavailable",
             WorkspaceError::AppNotPackaged => "app_not_packaged",
@@ -236,6 +241,7 @@ impl WorkspaceError {
             WorkspaceError::MissingFfprobe => "missing_ffprobe",
             WorkspaceError::MissingMacosSdk => "missing_macos_sdk",
             WorkspaceError::MissingNode => "missing_node",
+            WorkspaceError::MissingNpm => "missing_npm",
             WorkspaceError::MissingPython => "missing_python",
             WorkspaceError::MissingPythonSource => "missing_python_source",
             WorkspaceError::MissingRustc => "missing_rustc",
