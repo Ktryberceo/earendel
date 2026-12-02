@@ -4,6 +4,10 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — resolve a project’s local actor under memory pressure
+
+- Reproduced the Heavy/Light mismatch from the native counter trial with an HTTP router fixture and a strict job reader. The fixed path selects Light before the stream, shows its identity, and keeps Heavy when it fits. The integrated app trial is next.
+
 ## 2026-12-02 — qualify the private Rust integration on the alpha base
 
 - Code `6baf97930` contains the refactor, both model and generation labels, the small-context reserve, named handover checks, HTTPS retry and verified Qwen MTP downloads.

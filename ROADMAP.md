@@ -95,6 +95,8 @@ The private Rust integration `6baf97930` on the 2 December alpha base passed the
 
 ### First public alpha · 0.3.1-alpha · 2026-12-01
 
+The Heavy-to-Light pressure fallback now has an HTTP regression from job admission through stream parsing. Repeat the counter request on the integrated signed app with Light resident and Heavy outside the memory budget.
+
 Context preservation now has regression coverage at the chat inlet and the Rust job's bounded model view. The complete candidate gate and signed-app trials are pending.
 
 The flight replay on the later private candidate `5dafd579d` returned identical bytes after 139 seconds and opened a developer job. The follow-up corrects the repeat-delivery route. The release gate includes repeating this operation in the signed app and comparing the attachment ID and project journal.

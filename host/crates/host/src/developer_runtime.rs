@@ -1072,6 +1072,7 @@ pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> Stri
     }
 }
 
+/// A project job whose model cannot fit in memory uses the engine’s admission decision.
 /// A project job whose `model` is still downloading in the embedded engine runs on the chat's
 /// stand-in, as a chat answer does (first start, 2026-12-01: the
 /// engine answered with Light under Light's name, the job's stream refused the other name and the
@@ -1080,7 +1081,20 @@ pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> Stri
 /// its start, the delivery's line)`; `None` when the model is there or nothing can stand in.
 pub fn job_stand_in(model: &str, downloads: &Value) -> Option<(String, String, String)> {
     let models = downloads.get("models").and_then(Value::as_array)?;
-    let row = models.iter().find(|m| m["name"] == model && m["usable"] != json!(true))?;
+    let row = models.iter().find(|m| m["name"] == model)?;
+    if row["usable"] == true {
+        let advice = &downloads["job_stand_in"];
+        let name = advice["model"].as_str()?;
+        if advice["asked"] != model || name == model {
+            return None;
+        }
+        let other = models.iter().find(|m| m["name"] == name && m["usable"] == true)?;
+        let reason = advice["reason"].as_str()?;
+        let label = other["label"].as_str()?;
+        let note = trf!("{}. Per questo progetto lavoro con {}.", reason, label);
+        let delivery = trf!("\n\n_{}. Questo progetto è stato eseguito da {}._", reason, label);
+        return Some((name.to_owned(), note, delivery));
+    }
     let stand_in = download_stand_in(downloads, models, row)?;
     let (name, other, label) = (stand_in["name"].as_str()?, stand_in["label"].as_str()?, row["label"].as_str()?);
     let sentence = match (row["state"].as_str(), row["percent"].as_f64()) {
