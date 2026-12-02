@@ -2,7 +2,7 @@
 
 The 106 spellings follow the declaration order of `Reason::ALL` in
 `host/crates/job/src/refusals.rs`. This inventory includes the job's Rust tests
-through the builder retry tests from `e732c1c87`. The table records the assertion in source. Execution on a
+through the builder and history fixtures from `b51a17406`. The table records the assertion in source. Execution on a
 candidate or on the previous host must be recorded separately.
 
 **JSON** means the test contains a fixed compact serialized reply or ordered
@@ -77,8 +77,8 @@ registry and constructor tests are excluded from these counts.
 | `host_prerequisite` | Job stop | JSON | `r1_finish_web_host_prerequisite_returns_the_reason_and_final_history` |
 | `migration_not_verified` | Job stop | Field | `a_migration_on_the_tool_loop_is_staged_at_finish_and_promoted_on_the_same_sources` |
 | `needs_clarification` | Job stop | Field | `r1_boundaries_clarification_and_empty_turn_limit_are_job_results` |
-| `turn_timeout` | History / facts | Field | `a_turns_own_timeout_is_not_the_jobs_deadline` |
-| `thinking_budget` | History / facts | Field | `a_runaway_thinking_attempt_stops_at_the_thinking_budget_and_its_time_is_recorded` |
+| `turn_timeout` | History / facts | JSON | `timed_out_turn_resumes_and_delivers_the_unchanged_source_facts` |
+| `thinking_budget` | History / facts | Field | `thinking_budget_keeps_the_measured_duration_and_recovers_on_the_next_turn` |
 | `cut_off` | Tool | JSON | `a_cut_turn_runs_its_complete_calls_and_names_the_cause` |
 | `no_image_text` | Tool | JSON | `r1_boundaries_image_document_and_media_readers_propagate_different_errors` |
 | `image_unreadable` | Tool | JSON | `r1_boundaries_image_document_and_media_readers_propagate_different_errors` |
@@ -88,7 +88,7 @@ registry and constructor tests are excluded from these counts.
 | `search_failed` | Tool | JSON | `r1_finish_web_search_preserves_service_status_and_connector_history` |
 | `original_input_failed` | Tool | JSON | `variant_inputs_and_original_output_can_be_corrected` |
 | `no_output` | Tool | JSON | `variant_inputs_and_original_output_can_be_corrected` |
-| `no_changes` | History / facts | Field | `a_finish_that_changed_nothing_is_not_held_to_the_checker` |
+| `no_changes` | History / facts | JSON | `timed_out_turn_resumes_and_delivers_the_unchanged_source_facts` |
 | `delegate_disabled` | Tool | JSON | `r1_file_helper_delegate_validates_before_spending_the_six_calls` |
 | `unknown_kind` | Tool | JSON | `r1_file_helper_delegate_validates_before_spending_the_six_calls` |
 | `empty_task` | Tool | JSON | `r1_file_helper_delegate_validates_before_spending_the_six_calls` |
@@ -117,12 +117,12 @@ registry and constructor tests are excluded from these counts.
 | `arguments_mismatch` | Tool | JSON | `r1_boundaries_argument_diagnostics_name_the_next_valid_call` |
 | `arguments_must_be_strings` | Tool | JSON | `r1_boundaries_argument_diagnostics_name_the_next_valid_call` |
 | `command_denied` | Tool + history/facts/stop | JSON | `ask_runs_a_command_open_only_after_the_persons_yes` |
-| `rewrite_refused_early` | History / facts | Field | `a_rewrite_the_rule_refuses_is_refused_before_its_content` |
+| `rewrite_refused_early` | History / facts | JSON | `rewrite_refused_early_records_the_two_history_rows_before_a_successful_edit` |
 | `correction_limit` | Job stop | Field | `r1_finish_web_two_pending_messages_defer_finish_and_the_third_stays_pending` |
 | `no_tool_calls` | Job stop | Field | `replies_without_tool_calls_deliver_the_files_with_the_facts` |
 | `turn_limit` | Job stop | Field | `r1_boundaries_clarification_and_empty_turn_limit_are_job_results` |
 
-Of the 106 rows, 96 have an ordered JSON example, nine have a behavior or field example, and one is a defensive fallback.
+Of the 106 rows, 99 have an ordered JSON example, six have a behavior or field example, and one is a defensive fallback.
 
 ## Recovery and limits by family
 
