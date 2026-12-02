@@ -71,7 +71,7 @@ fn the_levels_are_the_decided_models_under_the_names_callers_use() {
     let mut all: Vec<&earendel_engine::catalog::Entry> = c.entries.iter().chain(c.alternatives.iter()).filter(|e| e.rank > 0).collect();
     all.sort_by_key(|e| std::cmp::Reverse(e.rank));
     let order: Vec<String> = all.iter().map(|e| e.title()).collect();
-    assert_eq!(order, ["Inkling 2 Mini", "Qwen3.8 27B", "Qwen3.6 35B-A3B", "Gemma 4 26B-A4B", "Gemma 4 12B", "Gemma 4 E4B"]);
+    assert_eq!(order, ["Inkling 2 Mini", "Qwen3.8 27B", "Qwen3.6 35B-A3B MTP", "Gemma 4 26B-A4B", "Gemma 4 12B", "Gemma 4 E4B"]);
     // The sampling the measurements used: Gemma temperature 1, top-k 64, top-p 0.95; Inkling temperature 1,
     // top-k off, top-p 1 (results.jsonl rows 90, 112-114).
     let get = |e: &earendel_engine::catalog::Entry, k: &str| e.defaults.iter().find(|(n, _)| n == k).map(|(_, v)| *v);
@@ -165,12 +165,12 @@ fn the_choices_for_a_mac_list_every_model_most_capable_first() {
     let row = |rows: &[serde_json::Value], title: &str| rows.iter().find(|r| r["title"] == title).cloned().unwrap();
     let at64 = c.choices(Some(budget_gb(gib(64), None)));
     let titles: Vec<&str> = at64.iter().map(|r| r["title"].as_str().unwrap()).collect();
-    assert_eq!(titles, ["Inkling 2 Mini", "Qwen3.8 27B", "Qwen3.6 35B-A3B", "Gemma 4 26B-A4B", "Gemma 4 12B", "Gemma 4 E4B"]);
+    assert_eq!(titles, ["Inkling 2 Mini", "Qwen3.8 27B", "Qwen3.6 35B-A3B MTP", "Gemma 4 26B-A4B", "Gemma 4 12B", "Gemma 4 E4B"]);
     let ink = row(&at64, "Inkling 2 Mini");
     assert_eq!((ink["fits"].clone(), ink["default"].clone(), ink["window"].clone(), ink["light_beside"].clone(), ink["quant"].clone()),
                (serde_json::json!(true), serde_json::json!(true), serde_json::json!(262_144), serde_json::json!(false), serde_json::json!("Q8_0")));
     assert_eq!(ink["disk_bytes"], 27_820_099_264u64);
-    assert_eq!(row(&at64, "Qwen3.6 35B-A3B")["fits"], false, "42.11 + 5 > 45.0: needs a larger Mac");
+    assert_eq!(row(&at64, "Qwen3.6 35B-A3B MTP")["fits"], false, "42.11 + 5 > 45.0: needs a larger Mac");
     assert_eq!(row(&at64, "Qwen3.8 27B")["default"], false);
     assert_eq!(row(&at64, "Gemma 4 E4B")["window"], 32_768);
     let at48 = c.choices(Some(budget_gb(gib(48), None)));
@@ -187,15 +187,15 @@ fn the_choices_for_a_mac_list_every_model_most_capable_first() {
 fn a_model_is_offered_at_the_largest_measured_window_of_64k_or_more_that_fits() {
     let mut c = Catalog::pinned();
     let row = |rows: &[serde_json::Value], title: &str| rows.iter().find(|r| r["title"] == title).cloned().unwrap();
-    let q36 = c.alternatives.iter_mut().find(|e| e.title() == "Qwen3.6 35B-A3B").unwrap();
+    let q36 = c.alternatives.iter_mut().find(|e| e.title() == "Qwen3.6 35B-A3B MTP").unwrap();
     q36.costs = vec![(262_144, 42.11, Some(128)), (131_072, 40.3, Some(128)), (65_536, 39.4, Some(128)), (32_768, 38.9, Some(128))];
     let at64 = c.choices(Some(budget_gb(gib(64), None)));
-    let r = row(&at64, "Qwen3.6 35B-A3B");
+    let r = row(&at64, "Qwen3.6 35B-A3B MTP");
     assert_eq!((r["fits"].clone(), r["window"].clone(), r["gb"].clone()), (serde_json::json!(true), serde_json::json!(65_536), serde_json::json!(39.4)));
     // Only a window under 64K fits: a larger Mac.
-    let q36 = c.alternatives.iter_mut().find(|e| e.title() == "Qwen3.6 35B-A3B").unwrap();
+    let q36 = c.alternatives.iter_mut().find(|e| e.title() == "Qwen3.6 35B-A3B MTP").unwrap();
     q36.costs = vec![(262_144, 42.11, Some(128)), (65_536, 40.5, Some(128)), (32_768, 38.9, Some(128))];
-    assert_eq!(row(&c.choices(Some(budget_gb(gib(64), None))), "Qwen3.6 35B-A3B")["fits"], false);
+    assert_eq!(row(&c.choices(Some(budget_gb(gib(64), None))), "Qwen3.6 35B-A3B MTP")["fits"], false);
 }
 
 /// What `/api/tags` reports for the shipped levels (audit 2026-11-29: it said Q4_K_M for all):

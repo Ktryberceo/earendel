@@ -1249,10 +1249,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     /// «Usa per»: the engine checks the file and its fit, saves it and changes the level when it is free.
     func useOffer(_ file: String, role: String) {
-        guard let offer = offers.first(where: { $0.file == file }), let path = offer.path else { return }
+        guard let offer = offers.first(where: { $0.file == file }), let body = offer.assignment(to: role) else { return }
         let level = ["light": "Light", "medium": "Medium", "heavy": "Heavy"][role] ?? role
-        var body: [String: Any] = ["role": role, "gguf": path]
-        if let mmproj = offer.mmprojPath { body["mmproj"] = mmproj }
         arc.request("POST", "/earendel/models/use", body) { [weak self] code, value in
             guard let self else { return }
             if code == 200 {

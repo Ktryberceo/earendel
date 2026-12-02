@@ -21,3 +21,7 @@ streaming guide shows it (a cumulative `usage` object in every chunk, `prompt_to
 final27o egress records imply (grok-4.7 calls with bytes in and out but 0 tokens);
 `openai-no-usage-chunk.sse` is OpenAI's stream without the final usage chunk (an interrupted or
 non-reporting stream). Written from the documented formats, not captured.
+
+`qwen36-mtp-manifest.json` is the original registry manifest for
+`library/qwen3.6:35b-a3b-mtp-q8_0` preserved by the Earendel model staging run.
+Its exact bytes pin the model and image-projector layers for the Qwen MTP offer.

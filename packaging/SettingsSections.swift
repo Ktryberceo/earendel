@@ -668,6 +668,7 @@ struct ModelOffer: Equatable {
     var installed: Bool
     var path: String?
     var mmprojPath: String?
+    var embeddedMTP: Bool
     var inUse: Bool
     /// The level whose own model this is, on the Mac in Arc's file (offers.rs `arc`): nothing to download.
     var arcLevel: String?
@@ -700,11 +701,20 @@ struct ModelOffer: Equatable {
         installed = value["installed"] as? Bool ?? false
         path = value["path"] as? String
         mmprojPath = value["mmproj_path"] as? String
+        embeddedMTP = value["mtp"] as? Bool ?? false
         inUse = value["in_use"] as? Bool ?? false
         arcLevel = value["arc_level"] as? String
         download = (value["download"] as? [String: Any]).map { d in
             (d["state"] as? String ?? "", (d["done"] as? NSNumber)?.int64Value ?? 0, (d["total"] as? NSNumber)?.int64Value ?? 0, d["error"] as? String)
         }
+    }
+
+    func assignment(to role: String) -> [String: Any]? {
+        guard let path else { return nil }
+        var body: [String: Any] = ["role": role, "gguf": path]
+        if let mmprojPath { body["mmproj"] = mmprojPath }
+        if embeddedMTP { body["mtp"] = true }
+        return body
     }
 
     var downloading: Bool { ["downloading", "verifying"].contains(download?.state ?? "") }

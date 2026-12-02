@@ -186,3 +186,57 @@ fn cancelling_while_a_partial_catalog_file_is_checked_keeps_it_for_resume() {
     assert_eq!(result.unwrap_err(), "annullato");
     assert!(part.is_file() && !path.exists());
 }
+
+#[test]
+fn ranked_qwen_mtp_download_selects_the_measured_registry_weights() {
+    use earendel_engine::{catalog::Catalog, offers::catalog_for};
+    let catalog = Catalog::pinned();
+    let choices = catalog.choices(Some(64.0));
+    let choice = choices.iter().find(|row| row["rank"] == 4).unwrap();
+    let file = choice["file"].as_str().expect("ranked MTP must have a download action");
+    let offers = catalog_for(Some(45.0), &|_| None, true);
+    let offer = offers["offers"].as_array().unwrap().iter().find(|row| row["file"] == file).unwrap();
+    assert_eq!(offer["sha256"], "e143bcc4e3375b59b1cde199d897c54f2e4ca0c75eeee1c559d64b80b445570a");
+    assert_eq!(choice["title"], offer["name"]);
+    assert_eq!(choice["disk_bytes"], offer["size_bytes"]);
+    assert_eq!(offer["source"], "https://ollama.com/library/qwen3.6:35b-a3b-mtp-q8_0");
+    assert_eq!(offer["mtp"], true);
+    let plain = offers["offers"].as_array().unwrap().iter().find(|row| row["name"] == "Qwen3.6 35B-A3B").unwrap();
+    assert_ne!(plain["file"], choice["file"]);
+    assert!(plain.get("mtp").is_none());
+    assert!(plain["source"].as_str().unwrap().starts_with("https://huggingface.co/"));
+    assert_eq!(offer["fits"], true);
+    assert_eq!(offer["size_bytes"], 38_705_794_976_u64);
+}
+
+#[test]
+fn ranked_qwen_download_requests_the_registry_blob_and_refuses_a_truncated_reply() {
+    use earendel_engine::offer_downloads::{installed, OfferDownloads};
+    let offer = earendel_engine::offers::OFFERS.iter().find(|o| o.file == "Qwen3.6-35B-A3B-MTP-Q8_0.gguf").unwrap();
+    let models = scratch("registry-qwen");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let registry = format!("http://{}", listener.local_addr().unwrap());
+    let (send, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let mut request = String::new();
+        reader.read_line(&mut request).unwrap();
+        for line in reader.lines() {
+            if line.unwrap().is_empty() { break; }
+        }
+        client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nGGUF").unwrap();
+        send.send(request).unwrap();
+    });
+    let downloads = Arc::new(OfferDownloads::default());
+    downloads.start(offer.file, &models, "http://127.0.0.1:1", &registry).unwrap();
+    let request = received.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert_eq!(request.split_whitespace().nth(1), Some("/v2/library/qwen3.6/blobs/sha256:e143bcc4e3375b59b1cde199d897c54f2e4ca0c75eeee1c559d64b80b445570a"));
+    for _ in 0..100 {
+        if downloads.progress(offer.file).is_some_and(|p| p.state == "failed") { break; }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(downloads.progress(offer.file).unwrap().state, "failed");
+    assert!(installed(&models, offer).is_none());
+    std::fs::remove_dir_all(models).unwrap();
+}

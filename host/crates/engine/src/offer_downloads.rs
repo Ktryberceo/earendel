@@ -1,9 +1,9 @@
-//! «Scarica» for the catalog's models (offers.rs, final26 point 46): each file from Hugging Face at
-//! the commit the catalog pins (`/<repo>/resolve/<revision>/<file>`), resumed where it stopped
+//! «Scarica» for the catalog's models (offers.rs, final26 point 46): files from a pinned Hugging Face commit
+//! or an Ollama registry blob digest, resumed where the download stopped
 //! (`Range`), its size and SHA-256 checked against the catalog before it counts as installed. A
 //! file whose bytes do not match is deleted, never used. Files go to `<models>/offers/<repo>/`.
 
-use crate::offers::{Offer, OFFERS};
+use crate::offers::{Offer, Origin, OFFERS};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -142,7 +142,7 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
             headers.push(("Range".into(), format!("bytes={have}-")));
         }
         let request = earendel_setup::http::Request { url: url.to_string(), method: Some("GET".into()), data: None, headers, timeout: Some(60.0) };
-        let mut response = earendel_setup::http::urlopen(&request).map_err(|e| earendel_i18n::trf!("Hugging Face non ha risposto: {}", e.message))?;
+        let mut response = earendel_setup::http::urlopen(&request).map_err(|e| earendel_i18n::trf!("download interrotto: {}", e.message))?;
         if have > 0 && response.status != 206 {
             // The server sent the whole file: start again from the first byte.
             hasher = Sha256::new();
@@ -159,7 +159,7 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
             }
             if have + chunk.len() as u64 > size {
                 let _ = std::fs::remove_file(&part);
-                return Err(earendel_i18n::tr("Hugging Face ha mandato più byte di quelli del catalogo: file scartato").into());
+                return Err(earendel_i18n::tr("il server ha mandato più byte di quelli del catalogo: file scartato").into());
             }
             out.write_all(&chunk).map_err(|e| e.to_string())?;
             hasher.update(&chunk);
@@ -182,6 +182,16 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn catalog_parts(offer: &Offer, hf_base: &str, registry: &str) -> Vec<(String, String, u64, String)> {
+    std::iter::once((offer.file, offer.size_bytes, offer.sha256)).chain(offer.mmproj).map(|(name, size, sha)| {
+        let url = match offer.origin {
+            Origin::HuggingFace(commit) => format!("{}/{}/resolve/{commit}/{name}", hf_base.trim_end_matches('/'), offer.repo),
+            Origin::Ollama { .. } => format!("{}/v2/{}/blobs/sha256:{sha}", registry.trim_end_matches('/'), offer.repo),
+        };
+        (url, name.to_owned(), size, sha.to_owned())
+    }).collect()
 }
 
 impl OfferDownloads {
@@ -212,24 +222,24 @@ impl OfferDownloads {
         }
         let key = format!("{repo}/{}", model.0);
         let dir = models.join("offers").join(repo.replace('/', "--"));
-        self.run(&key, dir, base, repo, revision, parts)
+        let urls = parts.into_iter().map(|(name, size, sha)| {
+            (format!("{}/{repo}/resolve/{revision}/{name}", base.trim_end_matches('/')), name, size, sha)
+        }).collect();
+        self.run(&key, dir, urls)
     }
 
-    /// Starts the offer named by its model `file`, from `base` (Hugging Face, or a fake in tests).
-    pub fn start(self: &Arc<Self>, file: &str, models: &Path, base: &str) -> Result<Value, String> {
+    /// Starts the offer named by its model `file`, from its pinned origin.
+    pub fn start(self: &Arc<Self>, file: &str, models: &Path, hf_base: &str, registry: &str) -> Result<Value, String> {
         let offer = OFFERS.iter().find(|o| o.file == file).ok_or(earendel_i18n::tr("questo modello non è nel catalogo"))?;
         if installed(models, offer).is_some() {
             return Ok(json!({"file": file, "state": "installed"}));
         }
-        let mut parts = vec![(offer.file.to_string(), offer.size_bytes, offer.sha256.to_string())];
-        if let Some((f, s, h)) = offer.mmproj {
-            parts.push((f.to_string(), s, h.to_string()));
-        }
-        self.run(file, folder(models, offer), base, offer.repo, offer.revision, parts)
+        let urls = catalog_parts(offer, hf_base, registry);
+        self.run(file, folder(models, offer), urls)
     }
 
-    fn run(self: &Arc<Self>, file: &str, dir: PathBuf, base: &str, repo: &str, revision: &str, parts: Vec<(String, u64, String)>) -> Result<Value, String> {
-        let total: u64 = parts.iter().map(|p| p.1).sum();
+    fn run(self: &Arc<Self>, file: &str, dir: PathBuf, parts: Vec<(String, String, u64, String)>) -> Result<Value, String> {
+        let total: u64 = parts.iter().map(|p| p.2).sum();
         let stop = Arc::new(AtomicBool::new(false));
         {
             let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
@@ -238,13 +248,12 @@ impl OfferDownloads {
             }
             running.insert(file.into(), (Progress { state: "downloading".into(), done: 0, total, error: None }, stop.clone()));
         }
-        let (me, base, repo, revision) = (self.clone(), base.trim_end_matches('/').to_string(), repo.to_string(), revision.to_string());
+        let me = self.clone();
         let answer = json!({"file": file, "state": "downloading"});
         let file = file.to_string();
         std::thread::spawn(move || {
             let mut before = 0u64;
-            for (name, size, sha) in parts {
-                let url = format!("{base}/{repo}/resolve/{revision}/{name}");
+            for (url, name, size, sha) in parts {
                 let local = dir.join(Path::new(&name).file_name().unwrap_or_default());
                 let result = fetch(&url, &local, size, &sha, &mut |done| me.set(&file, |p| p.done = before + done), &stop);
                 if let Err(why) = result {
@@ -272,6 +281,30 @@ impl OfferDownloads {
                 true
             }
             None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_urls_sizes_and_checksums_match_the_archived_manifest() {
+        let bytes = include_bytes!("../tests/fixtures/qwen36-mtp-manifest.json");
+        let manifest: Value = serde_json::from_slice(bytes).unwrap();
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        let offer = OFFERS.iter().find(|o| matches!(o.origin, Origin::Ollama { manifest, .. } if manifest == digest)).unwrap();
+        let parts = catalog_parts(offer, HUGGING_FACE, crate::REGISTRY);
+        assert_eq!(parts.len(), 2);
+        for ((url, file, size, sha), kind) in parts.iter().zip(["model", "projector"]) {
+            let media_type = format!("application/vnd.ollama.image.{kind}");
+            let layer = manifest["layers"].as_array().unwrap().iter().find(|layer| layer["mediaType"] == media_type).unwrap();
+            let blob = layer["digest"].as_str().unwrap();
+            assert_eq!(url, &format!("https://registry.ollama.ai/v2/library/qwen3.6/blobs/{blob}"));
+            assert_eq!(Some(sha.as_str()), blob.strip_prefix("sha256:"));
+            assert_eq!(Some(*size), layer["size"].as_u64());
+            assert_eq!(file.starts_with("mmproj-"), kind == "projector");
         }
     }
 }

@@ -4885,7 +4885,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             let started = if body["repo"].is_string() {
                 inner.offer_downloads.start_found(&body, &inner.cfg.store.own, &inner.cfg.offers_base)
             } else {
-                inner.offer_downloads.start(file, &inner.cfg.store.own, &inner.cfg.offers_base)
+                inner.offer_downloads.start(file, &inner.cfg.store.own, &inner.cfg.offers_base, &inner.cfg.registry)
             };
             match started {
                 Ok(v) => Response::json(200, &v),

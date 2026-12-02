@@ -724,7 +724,7 @@ enum SettingsCheck {
                 catalogReads += 1
                 done(200, ["offers": [
                     ["role": "heavy", "name": "Qwen3-Coder 30B-A3B", "file": "coder.gguf", "size_bytes": 18_000_000_000, "fits": true,
-                     "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "license": "apache-2.0", "installed": coderInstalled, "path": "/m/coder.gguf"],
+                     "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "license": "apache-2.0", "installed": coderInstalled, "path": "/m/coder.gguf", "mtp": true],
                     ["role": "heavy", "name": "Big One", "file": "big.gguf", "size_bytes": 91_900_000_000, "fits": false, "badges": ["Troppo grande per questo Mac"], "installed": false],
                     ["role": "heavy", "name": "GLM-4.7-Flash", "file": "glm.gguf", "size_bytes": 18_000_000_000, "params": "31,2 miliardi, esperti misti", "fits": true, "badges": [],
                      "download": ["state": "downloading", "done": 9_000_000_000, "total": 18_000_000_000]],
@@ -799,7 +799,7 @@ enum SettingsCheck {
         answers["/earendel/models/use"] = (200, ["applied": true])
         settings.refreshModels()
         let usedCoder = sent.filter { $0.1 == "/earendel/models/use" && $0.2?["gguf"] as? String == "/m/coder.gguf" }
-        expect(usedCoder.count == 1 && usedCoder[0].2?["role"] as? String == "heavy", "after the download Arc Heavy uses it: \(usedCoder.map { $0.2 ?? [:] })")
+        expect(usedCoder.count == 1 && usedCoder[0].2?["role"] as? String == "heavy" && usedCoder[0].2?["mtp"] as? Bool == true, "after the download Arc Heavy uses it: \(usedCoder.map { $0.2 ?? [:] })")
         coderInstalled = false
         settings.refreshModels()
         button("glm.gguf")?.performClick(nil)
@@ -824,7 +824,7 @@ enum SettingsCheck {
         readsBefore = catalogReads
         settings.useOffer("q27.gguf", role: "medium")
         let used = sent.last { $0.1 == "/earendel/models/use" }?.2
-        expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
+        expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf" && used?["mtp"] == nil, "Usa per: \(used ?? [:])")
         expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("Arc Medium usa Qwen3.6 27B da ora.") == true, "a free level changes at once")
         // final26: the button stayed «Usa per Light», «In uso» and «Torna al modello di Arc» came only
         // after reopening, the Arc card kept the old model: the page reads the engine again at once.

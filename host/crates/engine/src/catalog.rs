@@ -394,8 +394,10 @@ impl Catalog {
             let beside = !light && fits && budget_gb.is_some_and(|b| gb + margin + light_gb + margin <= b + 1e-9);
             let default = fits && !default_taken;
             default_taken |= default;
-            let file = e.hf.as_ref().map(|f| f.file.clone());
-            let disk = e.hf.as_ref().map(|f| f.size + e.draft.as_ref().map_or(0, |d| d.size));
+            let registry_offer = crate::offers::OFFERS.iter().find(|o| matches!(o.origin,
+                crate::offers::Origin::Ollama { manifest, .. } if manifest == e.manifest_digest));
+            let file = e.hf.as_ref().map(|f| f.file.clone()).or_else(|| registry_offer.map(|o| o.file.to_owned()));
+            let disk = e.hf.as_ref().map(|f| f.size + e.draft.as_ref().map_or(0, |d| d.size)).or_else(|| registry_offer.map(|o| o.total_bytes()));
             serde_json::json!({
                 "title": e.title(), "role": e.role.as_str(), "rank": e.rank, "quant": crate::facade::quantization(&e.tag),
                 "window": window, "gb": (gb * 10.0).round() / 10.0, "disk_bytes": disk, "file": file,
@@ -444,8 +446,8 @@ impl Catalog {
             // Qwen3.6 35B-A3B Q8_0 with its MTP layer (the registry's manifest, model layer e143bcc4…), Heavy
             // until 2026-11-29: 42.11 GB at 256K with ubatch 128, 2.85 per more slot; about 55 tok/s, the fast choice.
             {
-                let mut q36 = Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-mtp-q8_0", "c61138a79add459de71c9227941af0a2aaa89597e4c1e81a611043d43cd6d023");
-                q36.display = Some("Qwen3.6 35B-A3B".into());
+                let mut q36 = Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-mtp-q8_0", crate::offers::QWEN36_MTP_MANIFEST);
+                q36.display = Some("Qwen3.6 35B-A3B MTP".into());
                 ranked(q36, 4, &[(262_144, 42.11, Some(128))], 2.85)
             },
             // Gemma 4 26B-A4B Q8_0 + its MTP head, Medium until 2026-11-29: 32.67 GB at 256K, ubatch 128;

@@ -2,7 +2,8 @@
 //! Medium and Heavy, each verified on Hugging Face's official API on 2026-11-01 (Inkling 2 Mini on 2026-11-23) (repo, commit,
 //! GGUF file, size and SHA-256 from `/api/models/<repo>/tree/main`, licence from its card, context
 //! from the base model's config.json). Only Apache-2.0 and MIT, compatible with Earendel's
-//! AGPL-3.0. Nothing here is from memory; a new entry needs the same reading.
+//! AGPL-3.0. Qwen3.6 MTP uses the Ollama registry manifest pinned below; the engine's
+//! fixture preserves its exact bytes and layer digests.
 //!
 //! The badges come from the same memory budget the engine loads models with
 //! ([`crate::catalog::models_budget_gb`], [`crate::catalog::memory_gb`]): a model «ci sta» when its
@@ -11,14 +12,28 @@
 use crate::catalog::{memory_gb, Role};
 use serde_json::{json, Value};
 
+pub const QWEN36_MTP_MANIFEST: &str = "c61138a79add459de71c9227941af0a2aaa89597e4c1e81a611043d43cd6d023";
+
 pub const VERIFIED_ON: &str = "2026-11-01";
+
+#[derive(Clone, Copy)]
+pub enum Origin {
+    HuggingFace(&'static str),
+    Ollama { manifest: &'static str, tag: &'static str, embedded_mtp: bool },
+}
+
+impl Origin {
+    fn revision(self) -> &'static str {
+        match self { Self::HuggingFace(commit) => commit, Self::Ollama { manifest, .. } => manifest }
+    }
+}
 
 pub struct Offer {
     pub role: Role,
     pub name: &'static str,
     pub about: &'static str,
     pub repo: &'static str,
-    pub revision: &'static str,
+    pub origin: Origin,
     pub file: &'static str,
     pub size_bytes: u64,
     pub sha256: &'static str,
@@ -49,70 +64,76 @@ pub const OFFERS: &[Offer] = &[
     // Mini Arc's Heavy; Qwen3.5 4B and Qwen3.6 35B-A3B stay as choices. Files, revisions and SHA-256 as measured
     // that day (downloads.log, candidati/), licence apache-2.0.
     Offer { role: L, name: "Gemma 4 E4B", about: "Il modello di Arc Light: veloce, smista le richieste; usato a 32K con la sua testa MTP.", repo: "ggml-org/gemma-4-E4B-it-GGUF",
-            revision: "8903cb408c7df39cde2ed15fac397e6d7be92951", file: "gemma-4-E4B-it-Q8_0.gguf", size_bytes: 8_031_237_344,
+            origin: Origin::HuggingFace("8903cb408c7df39cde2ed15fac397e6d7be92951"), file: "gemma-4-E4B-it-Q8_0.gguf", size_bytes: 8_031_237_344,
             sha256: "49008e7cc7edadf154c8748904a89ee86eb6905d220aac568f6b7b92ca6aa0c6", mmproj: None,
             license: "apache-2.0", params: "7,5 miliardi", context: 32_768, recommended: true, arc: Some("qwen3.5:9b"), measured_gb: Some(6.0), ubatch: None },
     Offer { role: L, name: "Qwen3.5 4B", about: "Il Light fino al 29/11/2026: smista peggio di Gemma 4 E4B; usato a 32K.", repo: "ggml-org/Qwen3.5-4B-GGUF",
-            revision: "8d43d974efc48399cb58957ad49c8b26bf5a109c", file: "Qwen3.5-4B-Q8_0.gguf", size_bytes: 4_482_403_264,
+            origin: Origin::HuggingFace("8d43d974efc48399cb58957ad49c8b26bf5a109c"), file: "Qwen3.5-4B-Q8_0.gguf", size_bytes: 4_482_403_264,
             sha256: "1b19cef95f45262988c3a82319cc0018022ef4a930ee11182425023587cd2ca5", mmproj: None,
             license: "apache-2.0", params: "4 miliardi", context: 32_768, recommended: false, arc: None, measured_gb: Some(6.5), ubatch: Some(128) },
     Offer { role: L, name: "Qwen3.5 9B", about: "Il Light di prima: più lento del 4B e quasi il doppio della memoria.", repo: "unsloth/Qwen3.5-9B-GGUF",
-            revision: "3885219b6810b007914f3a7950a8d1b469d598a5", file: "Qwen3.5-9B-Q4_K_M.gguf", size_bytes: 5_680_522_464,
+            origin: Origin::HuggingFace("3885219b6810b007914f3a7950a8d1b469d598a5"), file: "Qwen3.5-9B-Q4_K_M.gguf", size_bytes: 5_680_522_464,
             sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", mmproj: None,
             license: "apache-2.0", params: "9 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: L, name: "Ministral 3 8B", about: "Di Mistral: veloce, vede le immagini, contesto lungo.", repo: "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
-            revision: "0102285ad796bd99af90f58de616092e5630e970", file: "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf", size_bytes: 5_198_911_904,
+            origin: Origin::HuggingFace("0102285ad796bd99af90f58de616092e5630e970"), file: "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf", size_bytes: 5_198_911_904,
             sha256: "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761",
             mmproj: Some(("Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf", 858_283_168, "e799380f596d152ff4026a72d409ecc89c96cd437676804bc3f2ab3bd6b486ec")),
             license: "apache-2.0", params: "8,9 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: L, name: "Qwen3 8B", about: "Di Qwen: generazione precedente, testo soltanto.", repo: "Qwen/Qwen3-8B-GGUF",
-            revision: "7c41481f57cb95916b40956ab2f0b139b296d974", file: "Qwen3-8B-Q4_K_M.gguf", size_bytes: 5_027_783_488,
+            origin: Origin::HuggingFace("7c41481f57cb95916b40956ab2f0b139b296d974"), file: "Qwen3-8B-Q4_K_M.gguf", size_bytes: 5_027_783_488,
             sha256: "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", mmproj: None,
             license: "apache-2.0", params: "8,2 miliardi", context: 40_960, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: L, name: "Granite 4.2 8B", about: "Di IBM: testo soltanto, contesto fino a 128K.", repo: "ibm-granite/granite-4.2-8b-GGUF",
-            revision: "93f3f6a8938ee922b784cf4e5b4203cd3428df8f", file: "granite-4.2-8b-Q4_K_M.gguf", size_bytes: 5_347_917_952,
+            origin: Origin::HuggingFace("93f3f6a8938ee922b784cf4e5b4203cd3428df8f"), file: "granite-4.2-8b-Q4_K_M.gguf", size_bytes: 5_347_917_952,
             sha256: "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311", mmproj: None,
             license: "apache-2.0", params: "8,8 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
     // 2026-11-29 (founder: capability first): Qwen3.8 27B is Arc's Medium, unsloth's Q8_0 (no maker GGUF), as
     // measured that day; Gemma 4 26B-A4B and Gemma 4 12B stay, the faster choices.
     Offer { role: M, name: "Qwen3.8 27B", about: "Il modello di Arc Medium: denso, ragiona a livelli (basso, medio, altissimo); lento, 10-12 parole al secondo.", repo: "unsloth/Qwen3.8-27B-GGUF",
-            revision: "4af51b3542f775b0a8e4b310bfb3f17e01c306c9", file: "Qwen3.8-27B-Q8_0.gguf", size_bytes: 29_047_086_048,
+            origin: Origin::HuggingFace("4af51b3542f775b0a8e4b310bfb3f17e01c306c9"), file: "Qwen3.8-27B-Q8_0.gguf", size_bytes: 29_047_086_048,
             sha256: "a680f44a06920e5d689774823782006aa3acc8db95750323373b24139b67e348", mmproj: None,
             license: "apache-2.0", params: "27 miliardi", context: 262_144, recommended: true, arc: Some("qwen3.8:27b"), measured_gb: Some(38.0), ubatch: None },
     Offer { role: M, name: "Gemma 4 26B-A4B", about: "Il Medium fino al 29/11/2026: esperti misti, la scelta veloce (61-72 parole al secondo), con la sua testa MTP.", repo: "ggml-org/gemma-4-26B-A4B-it-GGUF",
-            revision: "1ca99aae748b4b01f609fa51eb23682ee5f00b85", file: "gemma-4-26B-A4B-it-Q8_0.gguf", size_bytes: 26_859_860_992,
+            origin: Origin::HuggingFace("1ca99aae748b4b01f609fa51eb23682ee5f00b85"), file: "gemma-4-26B-A4B-it-Q8_0.gguf", size_bytes: 26_859_860_992,
             sha256: "b5108fd13147d1c866bb595295bc9d56f5fe744d7209f18421031d0cc47009c6", mmproj: None,
             license: "apache-2.0", params: "26 miliardi, 4 attivi", context: 262_144, recommended: false, arc: None, measured_gb: Some(32.67), ubatch: Some(128) },
     Offer { role: M, name: "Gemma 4 12B", about: "Denso, per i Mac da 32 e 48 GB: entra con il contesto pieno; 44-46 parole al secondo.", repo: "unsloth/gemma-4-12b-it-GGUF",
-            revision: "fc034cfff751157913579611efad8462ac1be606", file: "gemma-4-12b-it-Q8_0.gguf", size_bytes: 12_669_647_680,
+            origin: Origin::HuggingFace("fc034cfff751157913579611efad8462ac1be606"), file: "gemma-4-12b-it-Q8_0.gguf", size_bytes: 12_669_647_680,
             sha256: "f20e7ff1be28c283eeeb18fc895733791c56a5851d5cd3fe9691b7f7d12afa72", mmproj: None,
             license: "apache-2.0", params: "12 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: Some(16.1), ubatch: None },
     Offer { role: M, name: "Qwen3.6 27B", about: "Generazione precedente del Medium, stessa architettura.", repo: "ggml-org/Qwen3.6-27B-GGUF",
-            revision: "1132d03976d88e30a09ab0ddbf1531d5e1b46e7c", file: "Qwen3.6-27B-Q4_K_M.gguf", size_bytes: 19_095_766_304,
+            origin: Origin::HuggingFace("1132d03976d88e30a09ab0ddbf1531d5e1b46e7c"), file: "Qwen3.6-27B-Q4_K_M.gguf", size_bytes: 19_095_766_304,
             sha256: "65b753ea835627f7b511143c6ceb976525c7f21f5df8c664bc0a9c23d1c49921",
             mmproj: Some(("mmproj-Qwen3.6-27B-Q8_0.gguf", 629_247_104, "dd184a692287f0d7e8fa56c8744df20c46667818efc04e6d48996d18d9521a4e")),
             license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: M, name: "Magistral Small 2509", about: "Di Mistral: ragionamento, testo soltanto in GGUF.", repo: "mistralai/Magistral-Small-2509-GGUF",
-            revision: "429b90d8a8f0037241db6fab46a20b0f90859b03", file: "Magistral-Small-2509-Q4_K_M.gguf", size_bytes: 14_334_432_256,
+            origin: Origin::HuggingFace("429b90d8a8f0037241db6fab46a20b0f90859b03"), file: "Magistral-Small-2509-Q4_K_M.gguf", size_bytes: 14_334_432_256,
             sha256: "d3a024d29e0e8f35d9353f5d4f08fc3715406835c8ae1328ce2f3bd212a43434", mmproj: None,
             license: "apache-2.0", params: "24 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
+    Offer { role: H, name: "Qwen3.6 35B-A3B MTP", about: "Q8_0 · MTP", repo: "library/qwen3.6",
+            origin: Origin::Ollama { manifest: QWEN36_MTP_MANIFEST, tag: "35b-a3b-mtp-q8_0", embedded_mtp: true },
+            file: "Qwen3.6-35B-A3B-MTP-Q8_0.gguf", size_bytes: 37_802_973_248,
+            sha256: "e143bcc4e3375b59b1cde199d897c54f2e4ca0c75eeee1c559d64b80b445570a",
+            mmproj: Some(("mmproj-Qwen3.6-35B-A3B-MTP.gguf", 902_821_728, "a62390d25b4b4a2d8afd7cc3c90021c11935c1fdd48d7cb0723ab71cd02a598e")),
+            license: "apache-2.0", params: "36 miliardi, 3 attivi", context: 262_144, recommended: false, arc: None, measured_gb: Some(42.11), ubatch: Some(128) },
     // Qwen3.6 35B-A3B, Arc's Heavy until 2026-11-29 as the registry's Q8_0 with its MTP layer (42.1 GB at 256K,
     // 55 tok/s, measured): here ggml-org's Q8_0 file without MTP (output/memoria-modelli/finestre/catalogo.json),
     // not measured itself; its memory is the estimate (file + HEAVY_OVERHEAD_256K_GB).
     Offer { role: H, name: "Qwen3.6 35B-A3B", about: "Il Heavy fino al 29/11/2026: esperti misti, veloce; testo soltanto.", repo: "ggml-org/Qwen3.6-35B-A3B-GGUF",
-            revision: "52f9f9b8052fb9c8b69bba4a95eda0f319ac3d2a", file: "Qwen3.6-35B-A3B-Q8_0.gguf", size_bytes: 36_903_139_616,
+            origin: Origin::HuggingFace("52f9f9b8052fb9c8b69bba4a95eda0f319ac3d2a"), file: "Qwen3.6-35B-A3B-Q8_0.gguf", size_bytes: 36_903_139_616,
             sha256: "f189cedbe18dc524dd74014b23431081262bc9fcc57c18fec7a7a25149246570", mmproj: None,
             license: "apache-2.0", params: "36 miliardi, 3 attivi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: Some(128) },
     Offer { role: H, name: "Qwen3-Coder 30B-A3B", about: "Di Qwen, fatto per il codice; testo soltanto.", repo: "ggml-org/Qwen3-Coder-30B-A3B-Instruct-GGUF",
-            revision: "0ca51122012fe4a20dc82988ee58780b008ce4e3", file: "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf", size_bytes: 17_988_419_552,
+            origin: Origin::HuggingFace("0ca51122012fe4a20dc82988ee58780b008ce4e3"), file: "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf", size_bytes: 17_988_419_552,
             sha256: "f6050b4da22869aa3fb9d94bb3314e9fc5a027d4741c1f97761c387d6b2b2335", mmproj: None,
             license: "apache-2.0", params: "30,5 miliardi, 3 attivi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: H, name: "GLM-4.7-Flash", about: "Di Z.ai: esperti misti, testo soltanto, contesto fino a 198K.", repo: "ggml-org/GLM-4.7-Flash-GGUF",
-            revision: "7559e96b7e324ab405897dc2b91492b0f376ad4a", file: "GLM-4.7-Flash-Q4_K.gguf", size_bytes: 18_244_193_920,
+            origin: Origin::HuggingFace("7559e96b7e324ab405897dc2b91492b0f376ad4a"), file: "GLM-4.7-Flash-Q4_K.gguf", size_bytes: 18_244_193_920,
             sha256: "b6019edc5fbe37d3660d2e994d16c839a7855a6f03362c5dcf8142ba479cd0d2", mmproj: None,
             license: "mit", params: "31,2 miliardi, esperti misti", context: 202_752, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: H, name: "Granite 4.2 30B", about: "Di IBM: denso, quindi più lento per parola delle versioni a esperti.", repo: "ibm-granite/granite-4.2-30b-GGUF",
-            revision: "27b350a791e81d9a4d1ddca1c49282e9ec533768", file: "granite-4.2-30b-Q4_K_M.gguf", size_bytes: 17_721_455_328,
+            origin: Origin::HuggingFace("27b350a791e81d9a4d1ddca1c49282e9ec533768"), file: "granite-4.2-30b-Q4_K_M.gguf", size_bytes: 17_721_455_328,
             sha256: "f299dace85d77ee0e24ca0b6720bd211b1f4cd1f65b9c0a2111e79692e29c9be", mmproj: None,
             license: "apache-2.0", params: "29,3 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
     // Verified 2026-11-23 (docs/research/inkling-2-mini.md): ggml-org's Q8_0. In IQ4_NL (17.6 GB) Inkling
@@ -122,13 +143,13 @@ pub const OFFERS: &[Offer] = &[
     // (compute buffers grow with ubatch × context): on 64 GB it fits the models' budget alone, not beside
     // Light (30.1 GB of room). Needs llama.cpp >= b12611. Licence: Apache-2.0 on thinkingmachines/Inkling-2-Mini.
     Offer { role: H, name: "Inkling 2 Mini", about: "Il modello di Arc Heavy: esperti misti a ciclo, il più capace, lento (24 parole al secondo).", repo: "ggml-org/Inkling-2-Mini-GGUF",
-            revision: "0bdc580634ceac4c4d921f452777bf44228de9af", file: "Inkling-2-Mini-Q8_0.gguf", size_bytes: 27_820_099_264,
+            origin: Origin::HuggingFace("0bdc580634ceac4c4d921f452777bf44228de9af"), file: "Inkling-2-Mini-Q8_0.gguf", size_bytes: 27_820_099_264,
             sha256: "d57542f8aea5d7639beba5fc4ae7f584754916f63ac5d5a69328c27f652f45da",
             mmproj: Some(("mmproj-Inkling-2-Mini-Q8_0.gguf", 345_910_944, "233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb")),
             license: "apache-2.0", params: "26 miliardi, 5,4 attivi", context: 262_144, recommended: true, arc: Some("qwen3.6:35b-coding"), measured_gb: Some(38.82), ubatch: Some(128) },
     // Flint 40B UD-Q6_K_XL: 5/8 Arc Bench, 40.64 GB with llama-server's measure at 256K (classifica 2026-11-25).
     Offer { role: H, name: "Flint 40B", about: "Di RecursiveSI: denso, testo soltanto; risolve meno compiti di Qwen3.6.", repo: "unsloth/flint-GGUF",
-            revision: "20468edfc38ab43d6914cc88b08cbecb05d0fc62", file: "flint-UD-Q6_K_XL.gguf", size_bytes: 36_319_999_424,
+            origin: Origin::HuggingFace("20468edfc38ab43d6914cc88b08cbecb05d0fc62"), file: "flint-UD-Q6_K_XL.gguf", size_bytes: 36_319_999_424,
             sha256: "086231093581c67f8bf2964f8b49198889c4f0775b39857ba63b4c37041279c2", mmproj: None,
             license: "apache-2.0", params: "40 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: Some(40.64), ubatch: None },
 ];
@@ -224,13 +245,20 @@ impl Offer {
         if self.recommended {
             badges.push("Consigliato".into());
         }
-        json!({
-            "role": self.role.as_str(), "name": self.name, "about": self.about, "repo": self.repo, "revision": self.revision,
+        let mut row = json!({
+            "role": self.role.as_str(), "name": self.name, "about": self.about, "repo": self.repo, "revision": self.origin.revision(),
             "file": self.file, "size_bytes": self.total_bytes(), "sha256": self.sha256, "license": self.license, "params": self.params,
             "context": self.context, "ubatch": self.ubatch, "vision": self.mmproj.is_some(), "recommended": self.recommended, "need_gb": (need * 10.0).round() / 10.0,
             "fits": fits, "badges": badges,
-            "source": format!("https://huggingface.co/{}/blob/{}/{}", self.repo, self.revision, self.file),
-        })
+            "source": match self.origin {
+                Origin::HuggingFace(commit) => format!("https://huggingface.co/{}/blob/{}/{}", self.repo, commit, self.file),
+                Origin::Ollama { tag, .. } => format!("https://ollama.com/{}:{}", self.repo, tag),
+            },
+        });
+        if matches!(self.origin, Origin::Ollama { embedded_mtp: true, .. }) {
+            row["mtp"] = json!(true);
+        }
+        row
     }
 }
 
@@ -253,10 +281,13 @@ mod tests {
     fn the_catalog_is_verified_licenced_and_complete() {
         for o in OFFERS {
             assert!(o.sha256.len() == 64 && o.sha256.chars().all(|c| c.is_ascii_hexdigit()), "{}", o.name);
-            assert!(o.revision.len() == 40 && o.file.ends_with(".gguf") && o.size_bytes > 1_000_000_000, "{}", o.name);
+            let revision = o.origin.revision();
+            let digits = match o.origin { Origin::HuggingFace(_) => 40, Origin::Ollama { .. } => 64 };
+            assert!(revision.len() == digits && revision.bytes().all(|b| b.is_ascii_hexdigit()), "{}", o.name);
+            assert!(o.file.ends_with(".gguf") && o.size_bytes > 1_000_000_000, "{}", o.name);
             assert!(["apache-2.0", "mit"].contains(&o.license), "{}: only licences compatible with AGPL-3.0", o.name);
             if let Some((file, size, sha)) = o.mmproj {
-                assert!(file.ends_with(".gguf") && size > 0 && sha.len() == 64, "{}", o.name);
+                assert!(file.ends_with(".gguf") && size > 0 && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "{}", o.name);
             }
         }
         for role in [Role::Light, Role::Medium, Role::Heavy] {
