@@ -144,7 +144,7 @@ impl<'e> Rt<'e> {
             return Ok(line.to_string());
         }
         let model = py::str_of(&py::dget(body, "model")?);
-        let Some(downloads) = self.engine_downloads(turn)? else { return Ok(String::new()) };
+        let Some(downloads) = self.engine_downloads(turn, None)? else { return Ok(String::new()) };
         let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
         let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
         Ok(super::stand_in_notice(&model, &downloads, epoch - (monotonic() - started)))
@@ -186,10 +186,9 @@ impl<'e> Rt<'e> {
         crate::cloud_projects::remember(project, &d.hold);
         self.set(turn, "developer_cloud_note", json!(d.note))?;
         let mut model = d.model;
-        // Its local model still downloading: the stand-in the chat answers with runs the job, and
-        // says so from the start ([`super::job_stand_in`]).
+        // Resolve a download or memory stand-in before constructing the job and its stream reader.
         if model == local {
-            if let Some((name, sentence, delivered)) = self.engine_downloads(turn)?.and_then(|d| super::job_stand_in(&local, &d)) {
+            if let Some((name, sentence, delivered)) = self.engine_downloads(turn, Some(&local))?.and_then(|d| super::job_stand_in(&local, &d)) {
                 model = name;
                 self.set(turn, "developer_stand_in", json!(delivered))?;
                 self.set(turn, "developer_stand_in_note", json!(sentence))?;
@@ -199,8 +198,7 @@ impl<'e> Rt<'e> {
         Ok(json!(model))
     }
 
-    /// The model the job's answer is labelled with: the stand-in that runs it while the chat's model
-    /// downloads (first start 2026-12-01: Arc Light wrote it, the label said «Arc Heavy · Inkling 2 Mini
+    /// The model the job's answer is labelled with: the stand-in chosen for memory or a download (first start 2026-12-01: Arc Light wrote it, the label said «Arc Heavy · Inkling 2 Mini
     /// Q8»), else the request's.
     pub(super) fn answering_model(&self, turn: &Value, body: &Value) -> R<Value> {
         if self.get(turn, "developer_stand_in")?.is_string() {
@@ -212,7 +210,7 @@ impl<'e> Rt<'e> {
     /// The embedded engine's `GET /earendel/downloads` for this turn: the turn's own reading when it
     /// has one (`engine_downloads`), else the engine's (none with Ollama, nor during check.sh,
     /// `EARENDEL_AGENT_OFF=1`, so tests reach no live engine).
-    fn engine_downloads(&self, turn: &Value) -> R<Option<Value>> {
+    fn engine_downloads(&self, turn: &Value, model: Option<&str>) -> R<Option<Value>> {
         let own = self.get(turn, "engine_downloads")?;
         if !own.is_null() {
             return Ok(Some(own));
@@ -220,8 +218,7 @@ impl<'e> Rt<'e> {
         if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
             return Ok(None);
         }
-        use crate::task_loop::services::HeavyStatus;
-        Ok(crate::task_loop::services::NativeHeavy.downloads())
+        Ok(crate::task_loop::services::NativeHeavy::downloads_for_job(model))
     }
 
     pub(super) fn deadline_of(&self, turn: &Value) -> R<()> {
@@ -636,7 +633,7 @@ impl<'e> Rt<'e> {
             let mut text = super::failure_with_helpers(reason_text, &result_ref, &rows, &request)?;
             // A model error while the job's model is still downloading says so, not «try another model».
             let model = py::str_of(&self.answering_model(turn, body)?);
-            if let Some(missing) = self.engine_downloads(turn)?.and_then(|d| super::model_missing_text(reason_text, &model, &d)) {
+            if let Some(missing) = self.engine_downloads(turn, None)?.and_then(|d| super::model_missing_text(reason_text, &model, &d)) {
                 text = missing;
             }
             let missing_target = reason_text == "missing_static_file" && py::truthy(&self.get(&result_ref, "declared_output")?);

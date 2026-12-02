@@ -2766,6 +2766,11 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 if !owns_hold && active_actor.as_ref().is_some_and(|actor| leave.contains(actor)) {
                     return Response::error(503, earendel_i18n::pick("Il modello è impegnato in un progetto. Riprova quando il lavoro è terminato.", "The model is working on a project. Try again when that job has finished."));
                 }
+                // Memory can change after the host selected the actor. Never stream a
+                // different identity to its reader, or unload anything for a refused turn.
+                if let Some(reason) = why.as_ref().filter(|_| job_request(&body) && by != id) {
+                    return Response::error(503, &reason.refusal(p.budget_gb));
+                }
                 if registered && by != id && why.is_none() {
                     return Response::error(503, earendel_i18n::pick("Il modello scelto per questo progetto non è disponibile. Riprova tra poco.", "The selected model is unavailable for this project. Try again shortly."));
                 }
@@ -4306,9 +4311,28 @@ fn entry_quantization(e: &crate::catalog::Entry) -> String {
     }
 }
 
+/// A project resolves its actor before it sizes its context or creates its strict stream reader.
+fn memory_stand_in_for_job(inner: &Inner, cat: &Catalog, router: &[(String, String)], name: &str) -> Option<Value> {
+    let asked = cat.find(name).filter(|e| e.role.chat())?;
+    let id = asked.router_id();
+    if loaded_now(inner, router, &id) {
+        return None;
+    }
+    let plan = plan(inner)?;
+    let v = view(inner, router);
+    // Admission also records waits and window changes. Preview it on a copy: reading status
+    // must not change the memory policy or evict an active model.
+    let mut trial = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let decision = trial.admit_level(&v, &id, inner.cfg.one_model, !plan.is_resident(&id), false, Instant::now());
+    let crate::policy::Decision::Use { id: by, note: Some(why), .. } = decision else { return None };
+    let other = cat.entries.iter().find(|e| e.role.chat() && e.router_id() == by && by != id)?;
+    Some(json!({"asked": asked.name, "model": other.name, "reason": why.why(plan.budget_gb)}))
+}
+
 /// `GET /earendel/downloads`: every pinned model's state for the setup screen and the bar.
-fn downloads_status(inner: &Inner) -> Response {
-    let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
+fn downloads_status(inner: &Inner, job_model: Option<&str>) -> Response {
+    let router = router_models(inner).unwrap_or_default();
+    let loaded: Vec<&str> = router.iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id.as_str()).collect();
     let on = !inner.cfg.registry.is_empty();
     let cat = catalog_now(inner);
     let models: Vec<Value> = cat
@@ -4321,7 +4345,7 @@ fn downloads_status(inner: &Inner) -> Response {
                 (Some(r), _) => {
                     let mut v = json!({"name": e.name, "label": e.role.label(), "role": e.role.as_str(), "done_bytes": r.size, "total_bytes": r.size,
                         "percent": 100.0, "speed_bps": 0, "eta_s": null, "error": null});
-                    v["state"] = json!(if loaded.contains(&e.router_id()) { "loaded" } else { "downloaded" });
+                    v["state"] = json!(if loaded.contains(&e.router_id().as_str()) { "loaded" } else { "downloaded" });
                     v["ready_at"] = json!(p.as_ref().and_then(|p| p.ready_at));
                     v
                 }
@@ -4380,7 +4404,11 @@ fn downloads_status(inner: &Inner) -> Response {
     // The level the plan keeps for work (Heavy, or Medium on 64 GB, Light on smaller Macs): the
     // setup warms that one.
     let working = plan(inner).and_then(|p| p.working_level()).and_then(|r| catalog_now(inner).entries.iter().find(|e| e.role == r).map(|e| e.name.clone()));
-    Response::json(200, &json!({"working": working, "downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
+    let mut status = json!({"working": working, "downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models});
+    if let Some(stand_in) = job_model.and_then(|name| memory_stand_in_for_job(inner, &cat, &router, name)) {
+        status["job_stand_in"] = stand_in;
+    }
+    Response::json(200, &status)
 }
 
 /// `POST /earendel/models/unload-idle`: every loaded model without a running request leaves memory
@@ -4773,7 +4801,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             }
             Response::json(200, &json!({"cancelled": inner.warming.cancel_all()}))
         }
-        ("GET", "/earendel/downloads") => downloads_status(inner),
+        ("GET", "/earendel/downloads") => {
+            let requested = req.target.split_once('?').and_then(|(_, q)| earendel_host::task_loop::web::parse_qs_get(q, "job_model"));
+            downloads_status(inner, requested.as_ref().and_then(|names| names.first()).map(String::as_str))
+        }
         ("GET", "/earendel/reasoning") => Response::json(200, &reasoning_table(inner)),
         ("GET", "/earendel/reasoning/applied") => Response::json(200, &applied_for(inner, req.target.split_once('?').map_or("", |(_, q)| q))),
         ("GET", "/earendel/machine") => Response::json(200, &machine(inner)),

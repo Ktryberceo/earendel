@@ -3817,6 +3817,47 @@ fn a_level_switch_whose_unload_is_refused_does_not_load_beside_the_model_that_st
 }
 
 #[test]
+fn a_project_adopts_the_memory_stand_in_before_opening_its_stream() {
+    use earendel_core::ollama_stream::{ChatStream, NoSink};
+    let heavy = "qwen3.6:35b-coding";
+    let light = "qwen3.5:9b";
+    let strict = Arc::new(Mutex::new(1.0));
+    let macos = Arc::new(Mutex::new(5.0));
+    let w = world_one_loaded(strict.clone(), macos.clone(), vec!["qwen3.5-9b"]);
+    let snapshot = || {
+        let (status, bytes) = request(w.port, "GET", "/earendel/downloads?job_model=qwen3.6%3A35b-coding", None);
+        assert_eq!(status, 200);
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    let (actor, note, receipt) = earendel_host::developer_runtime::job_stand_in(heavy, &snapshot())
+        .expect("an installed Heavy unable to fit gets the actor admitted by the engine");
+    assert_eq!(actor, light);
+    for text in [note, receipt] {
+        assert!(text.contains("Arc Light") && text.contains("Arc Heavy"), "{text}");
+    }
+    host_request(w.port, "POST", "/earendel/job/open", Some(json!({"id":"pressure-job","owner":"47321"})));
+    let ask = |model: &str| request(w.port, "POST", "/api/chat", Some(json!({
+        "model": model, "earendel_job": true, "earendel_job_id": "pressure-job",
+        "stream": true, "messages": [{"role":"user","content":"job owner fixture"}]
+    })));
+    let (status, bytes) = ask(&actor);
+    assert_eq!(status, 200);
+    let mut stream = ChatStream::new(&actor, None, 1 << 20);
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        stream.feed(line, 0.0, &mut NoSink).unwrap();
+    }
+    stream.finish(0.0, &mut NoSink).unwrap();
+    assert_eq!(stream.content, "qwen3.5-9b");
+    assert!(w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.5-9b"));
+    // A snapshot taken before memory tightened cannot hand foreign frames to a strict job reader.
+    assert_eq!(ask(heavy).0, 503);
+    host_request(w.port, "POST", "/earendel/job/close", Some(json!({"id":"pressure-job","owner":"47321"})));
+    *strict.lock().unwrap() = 50.0;
+    *macos.lock().unwrap() = 50.0;
+    assert!(earendel_host::developer_runtime::job_stand_in(heavy, &snapshot()).is_none());
+}
+
+#[test]
 fn the_registered_job_chooses_light_while_other_chats_keep_their_hold() {
     let w = world_one(Arc::new(Mutex::new(50.0)), Arc::new(Mutex::new(50.0)));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));

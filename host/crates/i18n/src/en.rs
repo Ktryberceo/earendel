@@ -561,6 +561,8 @@ pub static EN: &[(&str, &str)] = &[
     ("ha scritto anche fuori dalla sua parte, non unita", "also wrote outside its part, not merged"),
     ("ragionamento troppo lungo, non unita", "reasoning too long, not merged"),
     ("costruzione di {} ({})", "building {} ({})"),
+    ("{}. Per questo progetto lavoro con {}.", "{}. Working with {} on this project."),
+    ("\n\n_{}. Questo progetto è stato eseguito da {}._", "\n\n_{}. This project ran on {}._"),
     ("\n\n_{} si stava ancora scaricando: questo progetto l'ha fatto {}._",
      "\n\n_{} was still downloading: {} did this project._"),
     (" ({} %", " ({}%"),

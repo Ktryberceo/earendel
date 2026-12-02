@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Projects select the model the memory policy can admit before opening the job stream. When a smaller model takes the job, the project reports the reason and names the model that did the work.
+
 - After stopping a job, asking for an existing file by name attaches its saved bytes from the same chat’s project. A duplicate filename prompts for a relative path.
 
 - Preparing file attachments for a job uses less memory. The host and the job now share a single encoder for binary data.

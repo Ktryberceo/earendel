@@ -263,6 +263,21 @@ impl NativeHeavy {
 }
 
 impl NativeHeavy {
+    pub(crate) fn downloads_for_job(model: Option<&str>) -> Option<Value> {
+        NativeHeavy::with(|h| {
+            let mut address = format!("{}/earendel/downloads", h.resident.cfg.ollama_url);
+            if let Some(model) = model {
+                let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("job_model", model).finish();
+                address.push('?');
+                address.push_str(&query);
+            }
+            let request = crate::resident_model::io::HttpRequest::get(address, 2.0);
+            let raw = h.resident.sys.urlopen(&request)?;
+            Ok(serde_json::from_slice::<Value>(&raw).ok())
+        })
+        .ok()
+        .flatten()
+    }
     /// `heavy_model.inventory()`: name → item.
     pub fn inventory() -> Res<Vec<(Value, Value)>> {
         NativeHeavy::with(|h| h.inventory()).map(|items| items.into_iter().map(|(k, v)| (k, crate::resident_model::io::val_to_value(&v))).collect())
@@ -281,13 +296,7 @@ impl HeavyStatus for NativeHeavy {
         Some(names.iter().map(earendel_core::py::py_str).collect())
     }
     fn downloads(&self) -> Option<Value> {
-        NativeHeavy::with(|h| {
-            let request = crate::resident_model::io::HttpRequest::get(format!("{}/earendel/downloads", h.resident.cfg.ollama_url), 2.0);
-            let raw = h.resident.sys.urlopen(&request)?;
-            Ok(serde_json::from_slice::<Value>(&raw).ok())
-        })
-        .ok()
-        .flatten()
+        Self::downloads_for_job(None)
     }
     fn cloud(&self, account: Option<&str>) -> Option<Value> {
         crate::cloud_gate::bar_state(account)

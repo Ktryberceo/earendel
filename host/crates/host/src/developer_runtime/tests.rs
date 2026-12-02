@@ -974,6 +974,32 @@ fn a_project_job_sent_while_its_model_downloads_runs_on_the_stand_in_and_says_so
 }
 
 #[test]
+fn memory_stand_in_sets_the_actor_and_label_once_per_project_turn() {
+    let heavy = "qwen3.6:35b-coding";
+    let light = "qwen3.5:9b";
+    let body = json!({"model": heavy});
+    let snapshot = json!({"job_stand_in": {"asked": heavy, "model": light, "reason": "Arc Heavy needs 35 GB."},
+        "models": [{"name":heavy,"usable":true,"label":"Arc Heavy"}, {"name":light,"usable":true,"label":"Arc Light"}]});
+    let project = scratch("pressure-model-job");
+    let env = ChatFollowupEnv::default();
+    let turn = obj_ref("turn");
+    env.turn.borrow_mut().insert("engine_downloads".into(), snapshot.clone());
+    let rt = Rt::new(&env);
+    assert_eq!(rt.cloud_job_model(&turn, &body, &project).unwrap(), light);
+    assert_eq!(rt.answering_model(&turn, &body).unwrap(), light);
+    assert!(rt.stand_in_line(&turn, &body).unwrap().contains("Arc Light"));
+    assert!(env.turn.borrow()["developer_stand_in_note"].as_str().unwrap().contains("35 GB"));
+    env.turn.borrow_mut().insert("engine_downloads".into(), json!({}));
+    assert_eq!(rt.cloud_job_model(&turn, &body, &project).unwrap(), light);
+    for (field, value) in [("asked", json!("another")), ("model", json!("unknown")), ("model", json!(heavy))] {
+        let mut stale = snapshot.clone();
+        stale["job_stand_in"][field] = value;
+        assert!(super::job_stand_in(heavy, &stale).is_none());
+    }
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[test]
 fn the_working_model_stands_in_for_a_chosen_download_in_both_languages() {
     let medium = "qwen3.8:27b";
     let heavy = "qwen3.6:35b-coding";
