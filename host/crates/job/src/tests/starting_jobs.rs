@@ -732,3 +732,25 @@ fn live_status_reports_a_real_failed_command_and_a_requested_stop() {
     assert!(facts["notes"].to_string().contains("Use the April totals"), "{facts}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn language_neutral_desktop_tool_reaches_the_brief_and_the_actor_without_a_script_recipe() {
+    let request = "I keep recipes on my Mac. Build a little tool for my Mac to group them by season.";
+    let inputs = earendel_core::developer_intent::routed_contract(request, &json!({"route":"develop","source":"rule","runtime":null,"graphical":false,"desktop":false}));
+    let brief = crate::developer_brief::brief_messages_for(&json!(request), &inputs["runtime"], &json!([]), None, true).unwrap();
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(inputs);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(30);
+    let opening = job.opening(&h).unwrap();
+    for messages in [brief, opening] {
+        let prompt = messages.to_string();
+        assert!(prompt.contains("choose the language"), "{prompt}");
+        assert!(!prompt.contains("python3 main.py"), "{prompt}");
+        assert!(!prompt.contains("This is a command-line program"), "{prompt}");
+    }
+    assert!(ws.files.lock().unwrap().is_empty());
+    assert!(!crate::developer_jobs::actor_instruction(&json!("generic")).contains("write main.rs"));
+}

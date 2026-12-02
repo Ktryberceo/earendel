@@ -34,6 +34,7 @@ pub const PROFILES: [&str; 7] =
     CheckProfile::names([CheckProfile::RustBuild, CheckProfile::RustTest, CheckProfile::PythonCheck, CheckProfile::PythonTest, CheckProfile::NodeCheck, CheckProfile::NodeTest, CheckProfile::SqliteMigrate]);
 pub const INSTRUCTION: &str = include_str!("jobs_texts/jobs_instruction.txt");
 /// INSTRUCTION without the Rust blocks (computed in Python by exact block removal).
+const GENERIC_INSTRUCTION: &str = "Implement the requested project. Respect any named language, platform and interface. When left open, choose the language and project structure that fit the task and available tools. Return only one JSON plan containing files, checks, finish and summary. Each source file has a workspace-relative path and its complete content. Keep existing project conventions, preserve read-only files, and use the actual results of available checks to guide repairs.";
 pub const NON_RUST_INSTRUCTION: &str = include_str!("jobs_texts/jobs_non_rust_instruction.txt");
 pub const COMPACT_NON_RUST_INSTRUCTION: &str = include_str!("jobs_texts/jobs_compact_non_rust_instruction.txt");
 pub const NODE_PREVIEW_SPEC: &str = include_str!("jobs_texts/jobs_node_preview_spec.txt");
@@ -115,7 +116,9 @@ impl JobsConfig {
 /// `actor_instruction(runtime)`: unsupported runtimes retain the established conservative
 /// instruction.
 pub fn actor_instruction(runtime: &Value) -> &'static str {
-    if py::eq(runtime, &s("node")) || py::eq(runtime, &s("python")) {
+    if runtime.as_str() == Some("generic") {
+        GENERIC_INSTRUCTION
+    } else if py::eq(runtime, &s("node")) || py::eq(runtime, &s("python")) {
         NON_RUST_INSTRUCTION
     } else {
         INSTRUCTION
@@ -860,7 +863,7 @@ fn plan_schema_inner(messages: &Value, cfg: &JobsConfig) -> Value {
         return base;
     };
     let system = item(&list[0], "content");
-    let known = [INSTRUCTION, NON_RUST_INSTRUCTION, compact.as_str()];
+    let known = [INSTRUCTION, GENERIC_INSTRUCTION, NON_RUST_INSTRUCTION, compact.as_str()];
     if !py::eq(item(&list[0], "role"), &s("system"))
         || !system.as_str().is_some_and(|c| known.contains(&c))
         || !py::eq(item(&list[1], "role"), &s("user"))
@@ -878,6 +881,9 @@ fn plan_schema_inner(messages: &Value, cfg: &JobsConfig) -> Value {
     };
     let phase = item(&context, "task_phase");
     if !py::is_dict(&context) || !phase.as_str().is_some_and(|p| ["implement", "repair", "verify"].contains(&p)) {
+        return base;
+    }
+    if system.as_str() == Some(GENERIC_INSTRUCTION) && item(&context, "runtime") != "generic" {
         return base;
     }
     let runtime_known = item(&context, "runtime").as_str().is_some_and(|r| r == "node" || r == "python");
