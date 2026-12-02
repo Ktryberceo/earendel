@@ -4,6 +4,12 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — Signed source-transfer replay
+
+- The 906af0e5e signed host passed seven HTTP transfer cases, including creating a source whose name already exists. The requested Bevy source matched all 8,585 bytes after upload and readback. The workspace and job receipts matched their initial state.
+- Updated both entry-point assertions in the project-reference wiring test for the handover argument. All four reference tests passed. The full check now keeps Cargo's raw output alongside its summary.
+- Native app acceptance and the private source update are pending. [Qualification record](releases/qualification-0.4.0.md)
+
 ## 2026-12-02 — Mixed-language delivery and cancelled instructions
 
 The notarized ffa1 build delivered playable Python games with Inkling and GPT and a playable multi-file Bevy game. The Lua utility worked inside a Python folder, but finish checked Python and returned the game ZIP. Two existing-file requests started unwanted jobs, including one that replayed a cancelled edit. The replacement candidate combines handover preview, standalone output checking and cancelled-turn admission changes. Its full suite and signed build are running. Next, exercise the notarized replacement through the native chat.
