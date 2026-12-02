@@ -91,6 +91,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
+The private hybrid fallback fix has replay coverage for HTTP 429 and a changed answering model on the same message. Verify the notices and heading on the integrated app.
+
 The private Rust integration `6baf97930` on the 2 December alpha base passed the complete local gate and built the six release binaries. [Refactor milestones and paired measurements](docs/refactor/BASELINE.md). The coordinator owns the signed-app trial and merge.
 
 ### First public alpha · 0.3.1-alpha · 2026-12-01

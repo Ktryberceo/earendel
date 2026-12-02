@@ -13,6 +13,7 @@ const code = source.slice(start, end);
 const storage = {};
 const sent = [];
 let recorded = false;
+let cloudIdentity = {model: 'GPT-6.2-Sol', provider: 'ChatGPT', id: 'cloud/chatgpt/gpt-6.2-sol'};
 const timers = [];
 const documentListeners = {};
 function element(tag) {
@@ -69,7 +70,7 @@ context.fetch = function (input, init) {
   const request = input instanceof Request ? new Request(input, init) : new Request(new URL(input, location.href), init);
   sent.push(request);
   if (request.url.endsWith('/earendel/reasoning')) return Promise.resolve({ok: true, json: () => Promise.resolve(TABLE)});
-  if (request.url.endsWith('turn=cloud-id')) return Promise.resolve({ok: true, json: async () => ({turns: {'cloud-id': {model: 'GPT-6.2-Sol', provider: 'ChatGPT', id: 'cloud/chatgpt/gpt-6.2-sol'}}})});
+  if (request.url.endsWith('turn=cloud-id')) return Promise.resolve({ok: true, json: async () => ({turns: {'cloud-id': cloudIdentity}})});
   if (request.url.includes('/earendel/reasoning/applied?turn=')) {
     return Promise.resolve({ok: true, json: () => Promise.resolve({turns: recorded ? {'a-1': {model: 'Qwen3.6 35B-A3B', slot: 'Arc Heavy', quant: 'Q8_0', level: 'acceso', tokens: null}} : {}})});
   }
@@ -191,5 +192,20 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'effort:x',
   context.window.__earendelThinkingAnswers();
   assert.equal(heading.textContent, 'GPT-6.2-Sol · ChatGPT');
   assert.equal(name.children.filter((c) => c.className === 'earendel-level').length, 0);
+  // A later tool round for this assistant message used a local fallback.
+  cloudIdentity = {slot: 'Arc Light', model: 'Gemma', quant: 'Q8_0', level: 'acceso'};
+  now += 60000;
+  context.window.__earendelThinkingAnswers();
+  await flush();
+  assert.equal(heading.textContent, 'Arc Light · Gemma Q8', 'the final answering model supersedes the earlier cloud round');
+  const requests = () => sent.filter((r) => r.url.endsWith('turn=cloud-id')).length;
+  const count = requests();
+  context.window.__earendelThinkingAnswers();
+  assert.equal(requests(), count, 'a redraw uses the cache without another request');
+  cloudIdentity = null;
+  now += 60000;
+  context.window.__earendelThinkingAnswers();
+  await flush();
+  assert.equal(heading.textContent, 'Arc Light · Gemma Q8', 'engine eviction preserves the last observed identity');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -348,7 +348,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         wire(fallbackModel, #selector(fallbackChanged(_:)))
         fallbackRow = SettingsRow("fallbackModel", control: fallbackModel)
         return SettingsPageView(title: L("Riserva"), summary: L("Chi risponde quando un modello cloud non può."), groups: [
-            SettingsGroup(L("Modello di riserva"), footnote: L("Sempre un modello sul Mac: con la riserva niente esce dal Mac."), [fallbackRow]),
+            SettingsGroup(L("Modello di riserva"), footnote: L("Il modello di riserva genera la risposta sul Mac anche quando una richiesta al cloud fallisce."), [fallbackRow]),
         ])
     }
 

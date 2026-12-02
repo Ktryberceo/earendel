@@ -1366,7 +1366,7 @@
 "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro." = "The engine runs them together only if there is enough free memory; otherwise one at a time. They apply from the next job.";
 "Riserva" = "Fallback";
 "Chi risponde quando un modello cloud non può." = "Who answers when a cloud model cannot.";
-"Sempre un modello sul Mac: con la riserva niente esce dal Mac." = "Always a model on the Mac: with the fallback nothing leaves the Mac.";
+"Il modello di riserva genera la risposta sul Mac anche quando una richiesta al cloud fallisce." = "The fallback model generates the answer on the Mac even when a cloud request fails.";
 "Limiti di Arc" = "Arc’s limits";
 "Valgono dal prossimo lavoro. Più alti: lavori più lunghi e più memoria; i valori fuori dai limiti sicuri non si possono scegliere." = "They apply from the next job. Higher: longer jobs and more memory; values outside the safe limits cannot be chosen.";
 "%@ (predefinito)" = "%@ (default)";

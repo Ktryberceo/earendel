@@ -4,6 +4,11 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — Verify cloud fallback notices and refresh message headings
+
+- Two isolated replays failed on `869e0982a`: a 429 after receipt claimed nothing left the Mac, and the loader kept an older cloud identity. Both fixes have loopback or simulated-DOM coverage.
+- The coordinator owns integration and live verification on a signed candidate.
+
 ## 2026-12-02 — resolve a project’s local actor under memory pressure
 
 - Reproduced the Heavy/Light mismatch from the native counter trial with an HTTP router fixture and a strict job reader. The fixed path selects Light before the stream, shows its identity, and keeps Heavy when it fits. The integrated app trial is next.

@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-02 — An HTTP 429 can precede a local answer after the cloud endpoint has received the conversation.** Track dispatch at the inference request, separately from model selection, sign-in and catalog reads. A later tool round can also replace the engine record under the same message ID. Replays: `hybrid_dispatch_context_and_per_message_evidence` and `test_composer_thinking_models.cjs`.
+
 - **2026-12-02 — On disk and admitted for inference are distinct.** In job 20261202T080638810Z-a9dc2775, Heavy was installed while Light answered the brief and three actor requests. The strict stream reader expected Heavy and rejected every frame before recording a byte. Resolve the engine’s memory decision before constructing the job and record that same model in the turn. The HTTP regression `a_project_adopts_the_memory_stand_in_before_opening_its_stream` covers the stream, a late pressure change and recovery.
 
 - **2026-12-02 — Test the requested output through first finish.** A browser game had already written its only requested HTML file when the Python fallback required a source file. The model added a launcher and the host exported both files as a ZIP. Creation and handover used separate descriptions of a named file and disagreed about “one self-contained file”. The regression `an_explicit_file_handover_uses_its_own_check_and_delivers_only_its_bytes` follows a Python-routed request through mandatory checks and compares the attachment bytes.

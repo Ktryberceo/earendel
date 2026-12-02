@@ -361,8 +361,9 @@ Choices made while building, with reasons:
 - **Choice per chat, local unless chosen.** The status bar's chip opens a menu: "Sul Mac" or each
   usable cloud model. The host rewrites only plain chat turns. Developer jobs, skills and
   commands are dispatched before that and stay local until per-project consent (§5 rule 3) exists.
-- **Every cloud answer starts with a line saying it left the Mac**, every fallback with the reason
-  and "niente esce dal Mac"; JSON answers carry no line (they must parse).
+- A cloud answer opens with a notice about transmission. On local fallback the notice says whether Earendel
+  held the request before dispatch, attempted a send without confirming receipt, or received an HTTP response
+  from the endpoint. Structured JSON answers omit the notice to preserve the requested format.
 - **Prices shipped for Anthropic only** (from Anthropic's model table, cached 2026-10-06). OpenAI
   ships with no model; the person adds each model with its two prices, and a model without prices
   is never called.

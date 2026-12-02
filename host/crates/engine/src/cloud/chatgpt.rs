@@ -773,6 +773,10 @@ impl ChatGpt {
     /// Answers `body` (Ollama's chat or generate) with ChatGPT model `name` (`cloud/chatgpt/<slug>`),
     /// or says why it may not: `Err` is the reason the person reads, and the facade answers locally.
     pub fn start(self: &Arc<Self>, cloud: Arc<super::Cloud>, name: &str, body: &Value, mode: Mode) -> Result<(Response, Value), String> {
+        self.start_tracked(cloud, name, body, mode, &mut super::PayloadDispatch::NotAttempted)
+    }
+
+    pub(crate) fn start_tracked(self: &Arc<Self>, cloud: Arc<super::Cloud>, name: &str, body: &Value, mode: Mode, dispatch: &mut super::PayloadDispatch) -> Result<(Response, Value), String> {
         let slug = name.strip_prefix(PREFIX).filter(|s| super::config::model_id_ok(s)).ok_or(tr("nome di modello ChatGPT non valido"))?.to_string();
         if !self.usable() {
             let a = self.account();
@@ -797,7 +801,7 @@ impl ChatGpt {
                               ("Authorization".into(), format!("Bearer {token}")), ("User-Agent".into(), format!("Earendel/{}", env!("CARGO_PKG_VERSION")))],
                 timeout: Some(READ_TIMEOUT),
             };
-            match net::urlopen(&req) {
+            match dispatch.send(&req) {
                 Ok(r) => {
                     up = Some(r);
                     break;

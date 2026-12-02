@@ -2393,6 +2393,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
     if !name.starts_with(crate::cloud::PREFIX) {
         return complete_local(inner, body, mode, peer, None);
     }
+    let mut dispatch = crate::cloud::PayloadDispatch::NotAttempted;
     let started = match &inner.cfg.cloud {
         Some(cloud) => {
             // The cloud's copy: a fallback to the local model below starts from the request as sent.
@@ -2400,7 +2401,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
             if mode == Mode::Chat && answer_now(&mut sent, true) {
                 eprintln!("[earendel-engine] {name} answers without another tool round");
             }
-            cloud.start(&name, &sent, mode)
+            cloud.start_tracked(&name, &sent, mode, &mut dispatch)
         }
         None => Err(tr("i modelli cloud non sono disponibili in questo motore").to_string()),
     };
@@ -2413,11 +2414,10 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         }
         Err(why) => {
             let local = inner.cfg.cloud.as_ref().map(|c| c.fallback_model()).unwrap_or_else(|| crate::cloud::config::DEFAULT_FALLBACK.to_string());
-            let role = catalog_now(inner).find(&local).map(|e| e.role.label()).unwrap_or(tr("il modello locale"));
             eprintln!("[earendel-engine] cloud: {name} answered locally by {local}: {why}");
             let mut body = body;
             body["model"] = json!(local);
-            let note = trf!("_Cloud non usato: {}. Risponde {}, sul Mac: niente esce dal Mac._\n\n", why, role);
+            let note = dispatch.fallback_note(&why);
             complete_local(inner, body, mode, peer, Some(note))
         }
     }

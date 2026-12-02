@@ -1329,7 +1329,7 @@ def g070(ctx):
             ctx.d.wait(lambda: g_json("cloud.json").get("fallback_model") == before, 4)
         g_close_settings(ctx)
     ok = crumb == "Impostazioni › Modelli › Riserva" and "Chi risponde quando un modello cloud non può." in blob and \
-        "Sempre un modello sul Mac: con la riserva niente esce dal Mac." in blob and items == ["Arc Light", "Arc Medium", "Arc Heavy"] and names.get(saved) == target
+        "Il modello di riserva genera la risposta sul Mac anche quando una richiesta al cloud fallisce." in blob and items == ["Arc Light", "Arc Medium", "Arc Heavy"] and names.get(saved) == target
     return g_ok(ctx, ok, f"«{crumb}»; items {items}; «{target}» → cloud.json fallback_model={saved!r}; restored {g_json('cloud.json').get('fallback_model') == before}")
 
 

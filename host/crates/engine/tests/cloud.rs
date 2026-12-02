@@ -309,7 +309,7 @@ fn off_by_default_lists_no_cloud_model_and_answers_locally_without_calling_out()
         assert_eq!(status, 200);
         let text = text_of(&lines(&body));
         assert!(text.contains("Locale"), "the local model answers: {text}");
-        assert!(text.contains("sul Mac"), "and says the answer stayed on the Mac: {text}");
+        assert!(text.contains("Richiesta non inviata al modello cloud") && text.contains("sul Mac"), "{text}");
         let (_, status) = request(w.port, "GET", "/earendel/cloud", None, &[]);
         let status: Value = serde_json::from_slice(&status).unwrap();
         assert_eq!(status["enabled"], false);
@@ -580,6 +580,7 @@ fn provider_failures_fall_back_to_the_local_model_once_and_say_why() {
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{free}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
     let (_, body) = from_earendel(&w, "/api/chat", chat(SONNET));
     assert!(text_of(&lines(&body)).contains("Locale"));
+    assert!(text_of(&lines(&body)).contains("Ricezione non confermata"));
 }
 
 #[test]
@@ -1651,4 +1652,57 @@ fn the_chats_connection_key_is_the_pass_on_every_request() {
         assert_eq!(status, 200, "an unload is answered at once");
     }
     assert_eq!(calls.lock().unwrap().len(), 2, "an unload sends nothing out");
+}
+
+#[test]
+fn hybrid_dispatch_context_and_per_message_evidence() {
+    let (fake, upstream) = openai_fake();
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    let cloud = "cloud/chatgpt/gpt-test";
+    assert!(listed(&w, cloud));
+    let payloads = |log: &Log, path: &str| -> Vec<Value> {
+        log.lock().unwrap().iter().filter(|s| s.path == path).map(|s| s.json()).collect()
+    };
+    let run = |id: &str, model: &str| {
+        let turn = json!({"model":model, "options":{"earendel_turn":id}, "messages":[
+            {"role":"user","content":"Previous turn marker ORBIT-107"},
+            {"role":"assistant","content":"ACK-107"},
+            {"role":"user","content":"Current marker NOVA-208, token=syntheticCredential208"}
+        ]});
+        let (code, response) = from_earendel(&w, "/api/chat", turn);
+        assert_eq!(code, 200);
+        text_of(&lines(&response))
+    };
+    assert!(run("local-first", "qwen3.5:9b").contains("Locale"));
+    assert!(payloads(&upstream, "/v1/responses").is_empty());
+    assert!(run("cloud-next", cloud).contains("Ciao dal piano!"));
+    assert_eq!(payloads(&w.router, "/v1/chat/completions").len(), 1);
+    *fake.responses.lock().unwrap() = Some(Reply::Status(429, json!({"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"limit"}}), vec![]));
+    let fallback = run("local-fallback", cloud);
+    assert!(fallback.contains("Locale"));
+    let sent = payloads(&upstream, "/v1/responses");
+    assert_eq!(sent.len(), 2);
+    for body in sent {
+        assert_eq!(body["model"], "gpt-test");
+        let text = body["input"].to_string();
+        for marker in ["ORBIT-107", "ACK-107", "NOVA-208", "[segreto]"] {
+            assert!(text.contains(marker), "missing {marker}");
+        }
+        assert!(!text.contains("syntheticCredential208"));
+    }
+    let local = payloads(&w.router, "/v1/chat/completions");
+    assert_eq!(local.len(), 2);
+    for body in local {
+        assert_eq!(body["model"], "qwen3.5-9b");
+        assert!(body["messages"].to_string().contains("syntheticCredential208"));
+    }
+    let (_, bytes) = request(w.port, "GET", "/earendel/reasoning/applied?turn=local-first,cloud-next,local-fallback", None, &[]);
+    let records = serde_json::from_slice::<Value>(&bytes).unwrap()["turns"].clone();
+    assert_eq!(records["local-first"]["slot"], "Arc Light");
+    assert_eq!(records["local-fallback"], records["local-first"]);
+    assert_eq!(records["cloud-next"], json!({"provider":"ChatGPT","model":"GPT Test","id":cloud}));
+    // A provider that returned HTTP 429 already received the redacted request.
+    assert!(fallback.contains("L’endpoint cloud ha risposto alla richiesta"));
+    assert!(!fallback.contains("niente esce dal Mac"), "misleading fallback notice: {fallback}");
 }

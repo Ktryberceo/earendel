@@ -1068,14 +1068,21 @@
   function answers() {
     var boxes = document.querySelectorAll ? document.querySelectorAll("[id^='message-']") : [];
     var wanted = [];
+    var recheck = [];
     Array.prototype.forEach.call(boxes, function (box) {
       if (!box.getElementsByClassName || !box.getElementsByClassName("chat-assistant")[0]) return;
       var id = String(box.id).slice("message-".length);
       var saved = null;
       try { saved = JSON.parse(localStorage.getItem(SAID + id) || "null"); } catch (e) { saved = null; }
-      if (saved && (saved.level || saved.provider)) return label(box, saved);
+      var seen = asked[id] || (asked[id] = { at: 0, times: 0 });
+      if (saved && (saved.level || saved.provider)) {
+        label(box, saved);
+        // Tool rounds may change the answering model under the same message ID.
+        // Keep the cached heading through redraws, eviction, and failed reads.
+        if (Date.now() - seen.at >= 60000) recheck.push(id);
+        return;
+      }
       // Older answers may have no engine record.
-      var seen = asked[id] || { at: 0, times: 0 };
       // A cold model can take longer to load than the initial polls. When the answer first
       // appears, look again even if the empty bubble already used all three attempts.
       var content = !seen.hasAnswer && box.querySelector && box.querySelector("#response-content-container");
@@ -1085,9 +1092,10 @@
       asked[id] = seen;
       if (seen.times < 3 && Date.now() - seen.at > 15000) wanted.push(id);
     });
+    wanted = wanted.concat(recheck.sort(function (a, b) { return asked[a].at - asked[b].at; })).slice(0, 50);
     if (!wanted.length) return;
-    wanted = wanted.slice(0, 50);
-    wanted.forEach(function (id) { asked[id].at = Date.now(); asked[id].times++; });
+    var requestedAt = Date.now();
+    wanted.forEach(function (id) { asked[id].at = requestedAt; asked[id].times++; });
     var token = "";
     try { token = localStorage.getItem("token") || ""; } catch (e) { /* none */ }
     try {
@@ -1096,6 +1104,7 @@
         .then(function (body) {
           var turns = (body && body.turns) || {};
           Object.keys(turns).forEach(function (id) {
+            if (!asked[id] || asked[id].at !== requestedAt) return;
             var record = turns[id];
             if (!record || !(record.level || record.provider)) return;
             write(SAID + id, { model: record.model || "", slot: record.slot, quant: record.quant, level: record.level, provider: record.provider, id: record.id });

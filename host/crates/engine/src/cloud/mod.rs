@@ -37,6 +37,34 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+/// Tracks only attempts to send this turn's inference payload, excluding sign-in and catalog requests.
+pub(crate) enum PayloadDispatch {
+    NotAttempted,
+    Unconfirmed,
+    HttpResponse,
+}
+
+impl PayloadDispatch {
+    fn send(&mut self, request: &net::Request) -> net::PyResult<net::Response> {
+        let response = net::urlopen(request);
+        // Keep evidence from an earlier attempt (e.g. a 401 before a token refresh).
+        if response.as_ref().map_or_else(|e| e.http.is_some(), |_| true) {
+            *self = Self::HttpResponse;
+        } else if matches!(self, Self::NotAttempted) {
+            *self = Self::Unconfirmed;
+        }
+        response
+    }
+
+    pub(crate) fn fallback_note(&self, reason: &str) -> String {
+        match self {
+            Self::NotAttempted => trf!("_Richiesta non inviata al modello cloud. Risposta generata sul Mac. Motivo: {}._\n\n", reason),
+            Self::Unconfirmed => trf!("_Invio al modello cloud tentato. Ricezione non confermata. Risposta generata sul Mac. Motivo: {}._\n\n", reason),
+            Self::HttpResponse => trf!("_L’endpoint cloud ha risposto alla richiesta. Risposta generata sul Mac. Motivo: {}._\n\n", reason),
+        }
+    }
+}
+
 /// The prefix of every cloud model name.
 pub const PREFIX: &str = "cloud/";
 /// The token the host sends (`X-Earendel-Admin`) to change settings or keys: a random 64-hex
@@ -548,6 +576,10 @@ impl Cloud {
     /// or could not: `Err` is the reason the person reads, and the facade then answers locally.
     /// Once the provider has begun to answer, failures end the answer with a note instead.
     pub fn start(self: &Arc<Self>, name: &str, body: &Value, mode: Mode) -> Result<(Response, Value), String> {
+        self.start_tracked(name, body, mode, &mut PayloadDispatch::NotAttempted)
+    }
+
+    pub(crate) fn start_tracked(self: &Arc<Self>, name: &str, body: &Value, mode: Mode, dispatch: &mut PayloadDispatch) -> Result<(Response, Value), String> {
         let cfg = self.config();
         if name.starts_with(chatgpt::PREFIX) {
             if !cfg.enabled {
@@ -561,7 +593,7 @@ impl Cloud {
             } else {
                 body
             };
-            return self.chatgpt.start(self.clone(), name, body, mode);
+            return self.chatgpt.start_tracked(self.clone(), name, body, mode, dispatch);
         }
         let (provider, model_id) = parse_name(name).ok_or(tr("nome di modello cloud non valido"))?;
         if !cfg.enabled {
@@ -633,7 +665,7 @@ impl Cloud {
         let out_guard = self.out();
         let mut ended = Ended { provider, price: price.clone(), bytes_out: bytes.len() as u64, bytes_in: 0, input_tokens: 0, output_tokens: 0,
                                 request_id: String::new(), outcome: "failed_before_answer", started, reservation };
-        let mut up = match net::urlopen(&request) {
+        let mut up = match dispatch.send(&request) {
             Ok(r) => r,
             Err(e) => {
                 let why = failure(&e, provider);
