@@ -1381,6 +1381,12 @@ const HAND_OVER_FILLER: &[&str] = &[
 const HAND_OVER_ITALIAN: &[&str] = &["dammi", "dammelo", "mandami", "mandamelo", "inviami", "passami", "fammelo", "scaricare", "dove", "grazie", "soltanto", "solo"];
 const HAND_OVER_ENGLISH: &[&str] = &["give", "send", "download", "where", "please", "thanks", "just", "only", "the", "can"];
 
+/// A singular reference to a file already delivered, even when its filename was omitted.
+fn existing_file_reference(words: &[String]) -> bool {
+    words.windows(2).any(|p| matches!((p[0].as_str(), p[1].as_str()),
+        ("existing" | "current", "file") | ("file", "esistente" | "attuale")))
+}
+
 /// A message that only asks to receive what this chat's project already delivered («dammi il file da
 /// scaricare», «send me the zip», «just the file, thanks», «where is the file?»): every word is one of
 /// a closed vocabulary (the delivered files' own names count), it names the file, the ZIP or the project
@@ -1416,7 +1422,8 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     // A naming phrase qualifies one actual filename in this chat's receipt.
     // By itself it cannot identify a file or select the archive.
     let project = named.is_empty() && words.iter().any(|w| matches!(w.as_str(), "project" | "progetto" | "sources" | "sorgenti" | "files"));
-    let qualifier = |w: &str| (project && matches!(w, "existing" | "current" | "esistente" | "attuale")) || named.len() == 1 && matches!(w, "single" | "named" | "called" | "existing" | "esistente" | "unico" | "singolo" | "chiamato" | "denominato");
+    let existing_file = existing_file_reference(&words);
+    let qualifier = |w: &str| ((project || existing_file) && matches!(w, "existing" | "current" | "esistente" | "attuale")) || named.len() == 1 && matches!(w, "single" | "named" | "called" | "existing" | "esistente" | "unico" | "singolo" | "chiamato" | "denominato");
     let known = |w: &str| HAND_OVER_VERBS.contains(&w) || RESEND_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w) || qualifier(w);
     // A repeat modifier qualifies delivery. Keep its words paired: “un nuovo file” and “one more file”
     // ask for another file. Resolve real filenames first so matching a name still selects that file.
@@ -1427,8 +1434,8 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
             let tail = if tail.first().is_some_and(|s| matches!(s.as_str(),"a" | "an" | "un" | "uno")) { &tail[1..] } else { tail };
             tail.first().is_some_and(|s| matches!(s.as_str(),"zip" | "archivio" | "archive"))
         }
-        "as" if !named.is_empty() => words.get(i+1..i+4).is_some_and(|tail| tail == ["a","downloadable","file"]),
-        "come" if !named.is_empty() => words.get(i+1..i+3).is_some_and(|tail| tail == ["file","scaricabile"]),
+        "as" if !named.is_empty() || existing_file => words.get(i+1..i+4).is_some_and(|tail| tail == ["a","downloadable","file"]),
+        "come" if !named.is_empty() || existing_file => words.get(i+1..i+3).is_some_and(|tail| tail == ["file","scaricabile"]),
         "again" => true,
         "nuovo" => i > 0 && words[i - 1] == "di",
         "once" => words.get(i + 1).is_some_and(|w| w == "more"),
@@ -1989,8 +1996,14 @@ pub fn route_request(
             if files.is_empty() { return None; }
             asks_for_the_delivered_file(&current, &files).map(|(file, english, _)| (file, english, false))
         });
-        let handover = stopped_file_handover(&current, delivered).or_else(||
-            wanted.map(|(file, english, original)| json!({"file":file,"english":english,"original":original})));
+        let handover = stopped_file_handover(&current, delivered).or_else(|| {
+            wanted.map(|(file, english, original)| {
+                if file.is_none() && existing_file_reference(&plain_words(&current)) {
+                    return json!({"english":english,"issue":"need_name"});
+                }
+                json!({"file":file,"english":english,"original":original})
+            })
+        });
         if let Some(handover) = handover {
             let mut route = empty_action("chat");
             route.insert("reply".into(), json!("answer"));

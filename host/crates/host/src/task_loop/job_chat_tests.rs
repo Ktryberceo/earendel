@@ -545,25 +545,35 @@ fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
         "user_parent_id":null});
     std::fs::write(records.join(format!("{}.json", pycompat::text::sha256_hex(b"a1"))), serde_json::to_vec(&receipt).unwrap()).unwrap();
     let before = folder_state(&owner);
-    for text in ["Just give me the file again.", "Mandami di nuovo il file, grazie."] {
+    for (text, archive, ambiguous) in [("Just give me the file again.",false,false), ("Mandami di nuovo il file, grazie.",false,false),
+        ("Just give me the existing file.",true,false), ("Dammi solo il file esistente.",true,false),
+        ("Please send the existing file.",true,true)] {
         let asked = Arc::new(Mutex::new(0));
         let runtime = Taking::default();
         let dispatched = runtime.dispatched.clone();
         let mut services = quiet_services();
         services.runtime = Box::new(runtime);
         services.route_model = Box::new(DeliveredRouting { root: None, asked: asked.clone(), archived: false });
-        let page = b"<!doctype html><title>Standalone flight</title>";
-        let card = json!({"type":"file","name":"flight.html","id":"original-flight","size":page.len(),"content_type":"text/html"});
+        let (name, kind, data) = if archive {
+            let mut zip = crate::runtime_diagnostics::zip::ZipWriter::default();
+            zip.writestr("totals.lua", b"print(3)", [2026,12,2,12,30,0]);
+            zip.writestr("sample.tsv", b"x\n3", [2026,12,2,12,30,0]);
+            ("progetto.zip","application/zip",zip.finish())
+        } else {
+            ("flight.html","text/html",b"<!doctype html><title>Standalone flight</title>".to_vec())
+        };
+        let card = json!({"type":"file","name":name,"id":"original-flight","size":data.len(),"content_type":kind});
+        let cards = if ambiguous { json!([card,{"type":"file","name":"report.pdf","id":"original-pdf","size":9}]) } else { json!([card]) };
         let chat = json!({"chat":{"history":{"currentId":"a2","messages":{
             "u1":{"id":"u1","role":"user","parentId":null,"content":initial},
-            "a1":{"id":"a1","role":"assistant","parentId":"u1","done":true,"files":[card]},
+            "a1":{"id":"a1","role":"assistant","parentId":"u1","done":true,"files":cards},
             "u2":{"id":"u2","role":"user","parentId":"a1","content":text},
             "a2":{"id":"a2","role":"assistant","parentId":"u2","done":false,"content":""}
         }}}});
         let (host, calls) = host_with(&owner.parent().unwrap().join("redelivery-host"), services, Box::new(move |call| match (call.method.as_str(),call.path.as_str()) {
             ("GET","/api/v1/auths/") => ok(200, br#"{"id":"test-pilot"}"#),
             ("GET","/api/v1/chats/chat-a") => ok(200, &super::view::dumps(&chat)),
-            ("GET","/api/v1/files/original-flight/content") => ok(200, page),
+            ("GET","/api/v1/files/original-flight/content") => ok(200, &data),
             ("POST", path) if path.ends_with("/event") => ok(200, b"true"),
             _ => ok(200, b"{}"),
         }));
@@ -578,6 +588,14 @@ fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
         let response = String::from_utf8_lossy(&written);
         assert!(response.starts_with("HTTP/1.1 200") && response.contains("\"task_ids\": []"), "{response}");
         let calls = calls.lock().unwrap();
+        if ambiguous {
+            assert!(!calls.iter().any(|c| c.path.starts_with("/api/v1/files/")));
+            assert!(calls.iter().filter(|c| c.method == "POST" && c.path == "/api/v1/chats/chat-a")
+                .filter_map(|c| serde_json::from_slice::<Value>(c.body.as_deref()?).ok())
+                .any(|c| c["chat"]["history"]["messages"]["a2"]["content"].as_str().is_some_and(|s| s.contains("Which project file"))));
+            assert_eq!(folder_state(&owner), before);
+            continue;
+        }
         assert!(calls.iter().any(|c| c.method == "GET" && c.path == "/api/v1/files/original-flight/content"));
         assert!(!calls.iter().any(|c| c.method == "POST" && c.path.starts_with("/api/v1/files/")));
         let saved = calls.iter().filter(|c| c.method == "POST" && c.path == "/api/v1/chats/chat-a")
@@ -585,6 +603,7 @@ fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
             .find_map(|c| c["chat"]["history"]["messages"]["a2"]["files"].as_array().cloned()).unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0]["id"], "original-flight");
+        assert_eq!(saved[0]["name"], name);
         assert_eq!(folder_state(&owner), before);
     }
 }
@@ -642,9 +661,11 @@ fn inline_handover_respects_project_boundaries_and_newer_user_uploads() {
         "a0":{"role":"assistant","parentId":null,"files":[card]},"u2":direct});
     let pick = |body: &Value, request, project| super::completion::inline_delivery(request, body, &direct, project);
     assert!(pick(&messages,"Send me report.pdf",None).is_some());
+    assert!(pick(&messages,"Just give me the existing file.",None).is_some());
     assert!(pick(&messages,"Update report.pdf",None).is_none());
     assert!(pick(&messages,"Send me wrong.pdf",None).is_none());
     assert!(pick(&messages,"dammi solo il file",Some("a1")).is_none());
+    assert!(pick(&messages,"Just give me the existing file.",Some("a1")).is_none());
     messages["u1"]["files"] = json!([card]);
     assert!(pick(&messages,"dammi solo il file",None).is_none());
     messages["u1"]["files"] = json!([]);

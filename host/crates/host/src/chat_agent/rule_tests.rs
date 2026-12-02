@@ -1622,3 +1622,29 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
         assert_ne!(route.unwrap()["rescued"], "hand_over", "{text}");
     }
 }
+
+#[test]
+fn existing_file_resolves_within_the_delivery_or_asks_to_disambiguate() {
+    for text in ["Just give me the existing file.", "Mandami il file attuale.", "Please send the existing file as a downloadable file."] {
+        for cards in [json!([{"id":"one","name":"progetto.zip"}]), json!([{"id":"one","name":"a.pdf"},{"id":"two","name":"b.csv"}]), json!([])] {
+            let mut body = after_delivery(text, &["totals.lua","sample.tsv"], true);
+            body[DELIVERED_KEY]["cards"] = cards.clone();
+            let (route, asked) = routed(&mut body, true, &mut Routes::new());
+            let route = route.unwrap();
+            assert_eq!(route["rescued"], "hand_over", "{text}: {route}");
+            assert_eq!(asked, 0);
+            if cards.as_array().unwrap().len() == 1 {
+                assert_eq!(route["hand_over"]["file"], "progetto.zip");
+                assert_eq!(route["hand_over"]["original"], true);
+            } else {
+                assert_eq!(route["hand_over"]["issue"], "need_name");
+            }
+        }
+    }
+    for (text, same_branch) in [("Fix the existing file and send it.",true),
+        ("Replace the current file.",true),("Just give me the existing file.",false)] {
+        let mut body = after_delivery(text, &["a.lua"], same_branch);
+        let (route, _) = routed(&mut body, true, &mut Routes::new());
+        assert_ne!(route.unwrap()["rescued"], "hand_over", "{text}");
+    }
+}
