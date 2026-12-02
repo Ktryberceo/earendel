@@ -890,6 +890,8 @@ fn one_named_data_delivery_finishes_on_the_file_and_keeps_a_snapshot_of_its_byte
 #[test]
 fn an_explicit_file_handover_uses_its_own_check_and_delivers_only_its_bytes() {
     for (request, name, content, profile) in [
+        ("In a new local project, build a tiny offline counter for a board game. Start at seven, label its only button Add a turn, and increase the displayed count by one on each click. Give me the finished page as a single file named turn-counter.html.", "turn-counter.html", "<!doctype html><button>Add a turn</button>", "check_web"),
+        ("Design a packing list for my trip. Return the page as one standalone file called packing.html.", "packing.html", "<!doctype html><title>Packing list</title>", "check_web"),
         ("Make me a small 2D arcade game called Last Light. I pilot a tiny orange rescue tug over the dark side of a moon. Show the tug, a blinking stranded astronaut, and our lit landing pad together on one screen. Arrow keys fly the tug with a little drift. Pick up the astronaut by touching them, dodge two slow-moving rocks, and bring them home. Make the pickup unmistakable and the landing feel like a little celebration. Give it crisp pixel art, a big moonlit silhouette and a short glowing engine trail. Let me play immediately and retry with R. Deliver one self-contained file named last-light.html that I can open offline.", "last-light.html", "<!doctype html><html><body>Moon</body></html>", "check_web"),
         ("Summarise the timetable. Return one downloadable file named stops.json.", "stops.json", "{\"stop\":\"A\"}", "check_static_file"),
         ("Prepara la classifica. Consegnami un unico file autonomo chiamato punti.csv.", "punti.csv", "team,score\nA,2\n", "check_static_file"),
@@ -902,6 +904,9 @@ fn an_explicit_file_handover_uses_its_own_check_and_delivers_only_its_bytes() {
         let job = tool_job(contract);
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(4);
+        if name == "turn-counter.html" {
+            job.with_state(|st| st.tl.brief = json!({"goal":"Build a tiny offline counter for a board game: a single self-contained HTML page that starts at seven and lets the user add a turn with one button.", "parts":[]}));
+        }
         job.note_start_files(&h).unwrap();
         assert_eq!(job.mandatory_checks(&h).unwrap(), [json!({"profile":profile,"path":name})], "{request}");
         ws.write_file(&s(name), &s(content)).unwrap();
@@ -939,6 +944,8 @@ fn a_missing_named_output_does_not_deliver_an_archive_of_the_inputs() {
 fn programs_multiple_outputs_and_imported_projects_keep_their_source_archive() {
     for (request, imported) in [
         ("Write a Python program that generates a single file called counts.csv.", false),
+        ("Build a Python tool that reads HTML. Give me the finished page as a single file named report.html.", false),
+        ("Build a converter that generates a webpage. Return the page as one file named converted.html.", false),
         ("Create counts.csv and details.json.", false),
         ("Create counts.csv.", true),
     ] {
