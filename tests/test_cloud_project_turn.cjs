@@ -199,5 +199,22 @@ const timeout = setTimeout(() => { throw new Error('an unanswered confirmation l
     await pending;
     assert.ok(p.calls.every(c=>c.path==='/earendel/cloud/project-turn'),'typing uses only the local preview');
   }
+  {
+    const p=page(); p.env.location.pathname='/';
+    p.env.__earendelWebCloudSelected('cloud/chatgpt/gpt-test');
+    p.input.innerText='crea un nuovo progetto';
+    assert.ok((await p.send('web', {parent_id:null,model:'cloud/chatgpt/gpt-test'}, 'enter')).ok);
+  }
+  {
+    const p=page(); p.host.mode='chat'; await p.ready();
+    for (const [extra, expected] of [
+      [{attachments:{document:'source'}},true], [{metadata:{file_ids:'source'}},true],
+      [{user_message:{role:'user',content:[{type:'input_text',text:'Ciao'}]}},false],
+      [{messages:[{role:'user',content:[{type:'image_url'}]}]},true]
+    ]) {
+      assert.ok((await p.send('inputs',extra)).ok);
+      assert.equal(p.calls.filter(c=>c.body.message_id==='inputs').at(-1).body.has_files,expected);
+    }
+  }
   console.log('ok');
 })().catch(err=>{ console.error(err); process.exitCode=1; }).finally(()=>clearTimeout(timeout));

@@ -1596,13 +1596,17 @@
   // The row of exactly this model, once the menu's filter has drawn it, is clicked; Enter would
   // take whatever row the menu has highlighted. If it never appears (about 0.5 s), nothing is
   // picked and the search stays for the person to see.
-  function choose(box, id, tries) {
+  function choose(box, id, tries, trusted) {
     if (!document.body.contains(box)) return;
     var rows = box.querySelectorAll("button[role=option][data-value]");
     for (var i = 0; i < rows.length; i++) {
-      if (rows[i].getAttribute("data-value") === id) { rows[i].click(); return; }
+      if (rows[i].getAttribute("data-value") === id) {
+        if (trusted && window.__earendelWebCloudSelected && box.querySelector(".earendel-project-scope")) window.__earendelWebCloudSelected(id);
+        rows[i].click();
+        return;
+      }
     }
-    if (tries > 0) setTimeout(function () { choose(box, id, tries - 1); }, 30);
+    if (tries > 0) setTimeout(function () { choose(box, id, tries - 1, trusted); }, 30);
   }
 
   function style() {
@@ -1772,8 +1776,9 @@
 
   // Open WebUI clicks the option itself (including ⌘digit). Enter on the search
   // field selects its arrow-highlighted row without dispatching a click.
-  function tellChoice(row) {
+  function tellChoice(row, trusted) {
     var id = row && row.getAttribute("data-value");
+    if (trusted && id && window.__earendelWebCloudSelected) window.__earendelWebCloudSelected(id);
     var bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.earendelModelChoice;
     if (!id || family(id) !== "arc" || !bridge) return;
     if (row.getAttribute("aria-selected") !== "true") return bridge.postMessage({ model: id });
@@ -1790,12 +1795,17 @@
     style();
     if (!open.box.hasAttribute(MARK)) {
       open.box.setAttribute(MARK, "");
+      var scope = document.createElement("p");
+      scope.className = "earendel-project-scope";
+      scope.style.cssText = "padding:.35rem .5rem;font-size:.75rem;line-height:1.35";
+      scope.textContent = t("Nuovo progetto vuoto: con Invia autorizzi la richiesta e i file che il modello cloud produrrà solo per quel lavoro.");
+      open.box.appendChild(scope);
       open.box.addEventListener("click", function (event) {
         var button = event.target.closest && event.target.closest("button");
-        if (button && button.getAttribute("role") === "option") tellChoice(button);
+        if (button && button.getAttribute("role") === "option") tellChoice(button, event.isTrusted);
       });
       open.input.addEventListener("keydown", function (event) {
-        if (event.code === "Enter") tellChoice(open.box.querySelector('button[role=option][data-arrow-selected="true"]'));
+        if (event.code === "Enter") tellChoice(open.box.querySelector('button[role=option][data-arrow-selected="true"]'), event.isTrusted);
       });
       load(function () {
         if (!document.body.contains(open.box) || open.box.querySelector(".earendel-rail")) return;
@@ -1817,7 +1827,7 @@
     e.preventDefault();
     e.stopPropagation();
     search(open.input, id);
-    setTimeout(function () { choose(open.box, id, 16); }, 30);
+    setTimeout(function () { choose(open.box, id, 16, e.isTrusted); }, 30);
   }, true);
 
   if (window.__earendelDom) window.__earendelDom.on(function () { ensure(); });
@@ -4637,7 +4647,7 @@
   var t = window.__earendelText || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var original = window.fetch;
   var panel, notice, choice, checkbox, yes, no, approved = null;
-  var nativeChoice = null;
+  var selectorChoice = null;
   var previewKey = "", previewVersion = 0, shown = null, renderedFields = null, sendGesture = null, waiting = null;
 
   function chat() {
@@ -4790,7 +4800,7 @@
       event.key === "Enter" && !event.shiftKey && !event.isComposing && target.closest("#chat-input");
     if (send) {
       var fields = draft();
-      var informed = nativeChoice && nativeChoice.chat === fields.chat_id ? nativeChoice : null;
+      var informed = selectorChoice && selectorChoice.chat === fields.chat_id ? selectorChoice : null;
       var visible = shown && panel && !panel.hidden ? shown : null;
       sendGesture = (visible || informed) ? {shown:visible, native:informed, fields:fields, confirmed:!!visible && approved === visible, at:Date.now()} : null;
       approved = null;
@@ -4846,14 +4856,19 @@
       var messages = Array.isArray(body.messages) ? body.messages : [];
       var user = body.user_message || messages.slice().reverse().find(function (m) { return m && m.role === "user"; }) || {};
       function inputs(message) {
-        return message && (["files","file_ids","images"].some(function (key) { return Array.isArray(message[key]) && message[key].length; }) ||
-          (Array.isArray(message.content) && message.content.some(function (part) { return part && part.type !== "text"; })) ||
-          (message.role === "user" && references(content(message.content))));
+        return message && (["files","file_ids","images","attachments"].some(function (key) {
+          var value = message[key];
+          if (value == null) return false;
+          if (typeof value === "object") return Object.keys(value).length > 0;
+          return typeof value !== "string" || value.length > 0;
+        }) || (Array.isArray(message.content) && message.content.some(function (part) {
+          return !part || !["text","input_text","output_text"].includes(part.type);
+        })) || ((!message.role || message.role === "user") && references(content(message.content))));
       }
       var fields = {chat_id:body.chat_id || "", message_id:body.assistant_message_id || body.id || "", model:body.model || "",
         parent_id:Object.prototype.hasOwnProperty.call(user, "parentId") ? user.parentId : body.parent_id, project_mode:projectMode() || request.headers.get("X-Earendel-Project") === "1",
         text:content(typeof user === "string" ? user : user.content),
-        has_files:!!(inputs(body) || inputs(user) || messages.some(inputs))};
+        has_files:!!(inputs(body) || inputs(body.metadata) || inputs(user) || messages.some(inputs))};
       var informed = gesture && gesture.native;
       var first = informed && !informed.chat && fields.parent_id === null && Date.now() - gesture.at <= 30000 &&
         gesture.fields.text.trim() === fields.text.trim() && gesture.fields.project_mode === fields.project_mode;
@@ -4862,7 +4877,7 @@
       // The window moves its saved selection from the draft to the new chat asynchronously.
       // Wait only for this informed root turn and always verify the definitive account/chat choice.
       for (var attempt = 0; first && fields.chat_id && view.mode === "local" && attempt < 8; attempt++) {
-        if (request.signal.aborted || !sameScreen() || nativeChoice !== informed) throw new Error(t("Invio cloud annullato."));
+        if (request.signal.aborted || !sameScreen() || selectorChoice !== informed) throw new Error(t("Invio cloud annullato."));
         await new Promise(function (resolve) { setTimeout(resolve, 125); });
         view = await ask(fields, "preview", request.signal);
       }
@@ -4874,7 +4889,7 @@
       }
       if (view.mode === "new" || view.mode === "existing" || view.mode === "persistent") {
         if (!sameScreen() || request.signal.aborted) throw new Error(t("Invio cloud annullato."));
-        var matches = sameScope(fields, view, gesture) || !!(first && view.mode === "new" && !fields.has_files && view.model === informed.model && nativeChoice === informed);
+        var matches = sameScope(fields, view, gesture) || !!(first && view.mode === "new" && !fields.has_files && view.model === informed.model && selectorChoice === informed);
         var confirmed = !!(view.mode === "existing" && matches && gesture.confirmed);
         if (!confirmed && (view.mode === "existing" || (!matches && (view.mode === "new" || gesture)))) {
           confirmed = await confirmView(view, request.signal);
@@ -4915,8 +4930,9 @@
     var request = new Request(input instanceof Request ? input.clone() : url, init);
     return complete(this, input, init, request, gesture);
   };
+  window.__earendelWebCloudSelected = function (model) { return window.__earendelCloudSelected(model, chat()); };
   window.__earendelCloudSelected = function (model, selectedChat) {
-    nativeChoice = typeof model === "string" && model.startsWith("cloud/") ? {model:model, chat:selectedChat} : null;
+    selectorChoice = typeof model === "string" && model.startsWith("cloud/") ? {model:model, chat:selectedChat} : null;
     return window.__earendelCloudProjectRefresh();
   };
   window.__earendelCloudProjectRefresh = function () {

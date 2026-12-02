@@ -144,3 +144,5 @@
 "Destinazione · Progetto" = "Destination · Project";
 "Invia in chat" = "Send to chat";
 "Avvia lavoro sul progetto" = "Start project job";
+
+"Nuovo progetto vuoto: con Invia autorizzi la richiesta e i file che il modello cloud produrrà solo per quel lavoro." = "New empty project: Send authorizes the request and the files the cloud model will produce for this job only.";

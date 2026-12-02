@@ -319,3 +319,15 @@ test('removing a model from a comparison does not request its download', async (
   await settle();
   assert.deepEqual(picks, []);
 });
+
+test('the web picker discloses a one-job scope before accepting a trusted cloud model choice', () => {
+  const {ui,picker,window}=load();
+  const informed=[];
+  window.__earendelWebCloudSelected=id=>informed.push(id);
+  picker.ensure();
+  assert.match(ui.box.querySelector('.earendel-project-scope')?.textContent || '', /richiesta e i file/);
+  ui.box.dispatchEvent({type:'click',target:ui.rows[4],isTrusted:true});
+  assert.deepEqual(informed,[MODELS[4]]);
+  ui.box.dispatchEvent({type:'click',target:ui.rows[3],isTrusted:false});
+  assert.deepEqual(informed,[MODELS[4]]);
+});
