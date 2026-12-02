@@ -745,7 +745,7 @@ struct ModelOffer: Equatable {
         var out: [(String, SettingsTone, String?)] = badges.filter { $0 != "Consigliato" }.map { badge in
             switch badge {
             case "Ci sta sul tuo Mac": return (catalogText(badge), .good, "checkmark.circle")
-            case "Troppo grande per questo Mac": return (catalogText(badge), .bad, "xmark.octagon")
+            case "Troppo grande per questo Mac": return (catalogText(badge), .warning, "exclamationmark.triangle")
             default: return (catalogText(badge), .neutral, nil)
             }
         }

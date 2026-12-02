@@ -6,7 +6,7 @@ import Cocoa
 
 /// What a badge says about its row: good (it fits), bad (it does not), accent (recommended),
 /// neutral (a fact).
-enum SettingsTone { case good, bad, accent, neutral }
+enum SettingsTone { case good, bad, accent, neutral, warning }
 
 extension SettingsPalette {
     /// Green for «Ci sta», readable on the page in both appearances (AA on the badge's tint).
@@ -14,6 +14,7 @@ extension SettingsPalette {
 
     static func tone(_ tone: SettingsTone) -> NSColor {
         switch tone {
+        case .warning: return EarendelPalette.dynamic(light: 0x865400, dark: 0xf3bd65)
         case .good: return good
         case .bad: return danger
         case .accent: return accent
