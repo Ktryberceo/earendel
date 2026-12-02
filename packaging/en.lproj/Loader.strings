@@ -149,3 +149,5 @@
 "Avvia lavoro sul progetto" = "Start project job";
 "Gestito dal modello" = "Model default";
 "usa il livello predefinito del provider" = "uses the provider’s default reasoning level";
+
+"Nuovo progetto vuoto: con Invia autorizzi la richiesta e i file che il modello cloud produrrà solo per quel lavoro." = "New empty project: Send authorizes the request and the files the cloud model will produce for this job only.";
