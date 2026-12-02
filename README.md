@@ -13,11 +13,11 @@
 
 Earendel is a workshop for your Mac. Its assistant, **Arc**, runs open-weight models on the Mac
 itself: it answers in the chat, reads your documents, and builds or changes programs in your
-projects. Local chat is meant to work offline after the model download; this alpha was not tried without a network.
+projects. Local chat is designed for offline use after the model download. The 0.3.1 alpha trials did not include running the whole app offline.
 
 ## Release status
 
-Work on 0.4.0 is in progress. [Candidate qualification](docs/releases/0.4.0.md)
+The earlier notarized ZIP was tested on the M2 Max. The replacement candidate updates cloud project admission and queueing. Its archive qualification is pending. [Candidate qualification](docs/releases/0.4.0.md)
 
 The 0.3.1 alpha was tried on one 64 GB MacBook Pro M2 Max. A previous candidate returned an existing file through Download, delivered playable video and audio, and answered with each selected local model. A generated HTML guide opened and worked but missed explicit content requirements. Earlier builds were used for the broader 29-case acceptance run and the clean first-start measurements. [Trial results and known limits](docs/releases/0.3.1-alpha.md)
 
@@ -48,7 +48,7 @@ You look at the result, and if something is off you say so in the same chat and 
 
 You need a Mac with Apple Silicon and macOS 14 or later. The alpha was tried on macOS 27.
 
-1. When a binary is available, download `Earendel-0.3.1-alpha.zip` and compare its SHA-256 with the checksum supplied for that release using `shasum -a 256`. [Releases](../../releases)
+1. Use the checksum for the exact build you received. The [0.4.0 release notes](docs/releases/0.4.0.md) identify the earlier signed archive.
 2. Unzip the archive, copy `Earendel.app` to Applications and open it.
 3. On a fresh installation, setup checks the Mac's memory and starts the bundled services. The engine downloads Arc Light first (about 8.1 GB); the chat is ready when it is in, and Arc Light answers until the working model arrives. Then come the working model and the document and image models. On the 64 GB test Mac that was 44.6 GB in about 16 minutes, so allow about 48 GB of free disk with the app. Other model levels download when you choose them; voice downloads only when you choose it, and the package copy only at a fenced terminal level.
 4. When the chat is ready, send a question or attach a file. Ask Arc to build a program to start a project.
