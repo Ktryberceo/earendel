@@ -31,7 +31,7 @@ use earendel_core::developer_context::pyobj;
 use earendel_core::py::get;
 pub use b64::{b64decode_validate, b64encode};
 use pycompat::{pyre, text};
-pub(crate) use sandbox::named_sources;
+pub(crate) use sandbox::{archive_sources, named_sources};
 pub use sandbox::{delivered_sources, read_outputs, ChatSandbox, CommandWorkspace, Limits, DELIVERED_DIR};
 use serde_json::{json, Map, Value};
 

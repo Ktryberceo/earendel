@@ -674,7 +674,11 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
     std::fs::create_dir_all(&records).unwrap();
     for (name, bytes) in [("progetto-light/last-light.html",page.as_slice()),("progetto-light/build_check.js",b"setup".as_slice()),
         ("progetto-light/a/notes.txt",b"first"),("progetto-light/b/notes.txt",b"second"),
-        ("other/last-light.html",b"other chat"),("other/foreign.html",b"other chat")] {
+        ("progetto-light/src/a/b/c/d/e/mod.rs",b"pub const FUEL: u8 = 8;"),
+        ("progetto-light/.gitignore",b"/target\n"),("progetto-light/.git/config",b"private"),
+        ("progetto-light/.env",b"private"),("progetto-light/credentials.json",b"private"),
+        ("progetto-light/Cargo.toml",b"[package]"),("progetto-light/assets/empty.txt",b""),
+        ("progetto-light/target/debug/game",b"compiled binary"),("other/last-light.html",b"other chat"),("other/foreign.html",b"other chat")] {
         let file = owner.join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file,bytes).unwrap();
@@ -687,6 +691,8 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
     std::fs::write(records.join(format!("{}.json", pycompat::text::sha256_hex(b"a1"))), serde_json::to_vec(&receipt).unwrap()).unwrap();
     let before = folder_state(&owner);
     for (text, issue) in [("Give me only the existing last-light.html as a downloadable file.",None),
+        ("Just give me the existing project as a ZIP file.",None),
+        ("Mandami il progetto esistente in formato ZIP.",None),
         ("Send me only the existing notes.txt.",Some("relative path")),
         ("Just give me the file.",Some("Which project file")),
         ("Send me only the existing foreign.html.",Some("could not find"))] {
@@ -702,11 +708,18 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
             "u2":{"id":"u2","role":"user","parentId":"a1","content":text},
             "a2":{"id":"a2","role":"assistant","parentId":"u2","done":false,"content":""}
         }}}});
+        let uploaded = Arc::new(Mutex::new(Vec::new()));
         let (host,calls) = host_with(&owner.parent().unwrap().join("host"),services,Box::new(move |call| match (call.method.as_str(),call.path.as_str()) {
             ("GET","/api/v1/auths/") => ok(200,br#"{"id":"test-pilot"}"#),
             ("GET","/api/v1/chats/chat-a") => ok(200,&super::view::dumps(&chat)),
-            ("POST","/api/v1/files/?process=false") => ok(200,br#"{"id":"download-light"}"#),
-            ("GET","/api/v1/files/download-light/content") => ok(200,page),
+            ("POST","/api/v1/files/?process=false") => {
+                let body=call.body.as_deref().unwrap();
+                let start=body.windows(4).position(|w| w==b"\r\n\r\n").unwrap()+4;
+                let end=body.windows(4).rposition(|w| w==b"\r\n--").unwrap();
+                *uploaded.lock().unwrap()=body[start..end].to_vec();
+                ok(200,br#"{"id":"download-light"}"#)
+            },
+            ("GET","/api/v1/files/download-light/content") => ok(200,&uploaded.lock().unwrap()),
             (_,path) if path.ends_with("/event") => ok(200,b"true"),
             _ => ok(200,b"{}"),
         }));
@@ -732,9 +745,28 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
             let body = uploads[0].body.as_deref().unwrap();
             let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
             let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
-            assert_eq!(&body[start..end],page);
+            if text.to_lowercase().contains("zip") {
+                assert_eq!(saved["files"][0]["name"],"progetto.zip");
+                let archive = owner.parent().unwrap().join("download.zip");
+                std::fs::write(&archive,&body[start..end]).unwrap();
+                let verify = r#"import sys,zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+ assert z.testzip() is None
+ assert len(z.namelist()) == 53, z.namelist()
+ assert z.read('src/a/b/c/d/e/mod.rs') == b'pub const FUEL: u8 = 8;'
+ assert z.read('.gitignore') == b'/target\n'
+ assert all(name not in z.namelist() for name in ['.git/config', '.env', 'credentials.json'])
+ assert z.read('Cargo.toml') == b'[package]'
+ assert z.read('assets/empty.txt') == b''
+ assert 'target/debug/game' not in z.namelist() and 'foreign.html' not in z.namelist()
+"#;
+                let verified = std::process::Command::new("python3").args(["-I","-c",verify]).arg(archive).output().unwrap();
+                assert!(verified.status.success(),"{}",String::from_utf8_lossy(&verified.stderr));
+            } else {
+                assert_eq!(&body[start..end],page);
+                assert_eq!(saved["files"][0]["name"],"last-light.html");
+            }
             assert_eq!(saved["files"][0]["id"],"download-light");
-            assert_eq!(saved["files"][0]["name"],"last-light.html");
         }
         assert_eq!(folder_state(&owner), before);
         assert_eq!(std::fs::read(root.join("last-light.html")).unwrap(), page);
@@ -772,6 +804,12 @@ fn a_project_of_several_files_is_handed_over_as_its_zip() {
         std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
         std::fs::write(root.join(path), text).unwrap();
     }
+    #[cfg(unix)]
+    {
+        let outside = dir.join("private.txt");
+        std::fs::write(&outside, "outside").unwrap();
+        std::os::unix::fs::symlink(outside, root.join("linked-secret.txt")).unwrap();
+    }
     let (name, kind, data, count, page) = super::completion::hand_over_payload(&root, None, false).unwrap();
     assert_eq!((name.as_str(), kind, count, page.as_deref()), ("progetto.zip", "application/zip", 2, Some("index.html")));
     let listed = String::from_utf8_lossy(&data).to_string();
@@ -779,5 +817,8 @@ fn a_project_of_several_files_is_handed_over_as_its_zip() {
     let (name, kind, data, _, page) = super::completion::hand_over_payload(&root, Some("index.html"), false).unwrap();
     assert_eq!((name.as_str(), kind, data.as_slice(), page.as_deref()), ("index.html", "text/html", b"<html></html>".as_slice(), Some("index.html")));
     assert!(super::completion::hand_over_payload(&root, Some("gone.html"), false).is_none());
+    let too_large = std::fs::File::create(root.join("large.dat")).unwrap();
+    too_large.set_len(32 * 1024 * 1024 + 1).unwrap();
+    assert!(super::completion::hand_over_payload(&root, None, false).is_none(), "never deliver an archive missing an oversized source");
     let _ = std::fs::remove_dir_all(&dir);
 }

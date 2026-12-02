@@ -1415,11 +1415,18 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     }
     // A naming phrase qualifies one actual filename in this chat's receipt.
     // By itself it cannot identify a file or select the archive.
-    let qualifier = |w: &str| named.len() == 1 && matches!(w, "single" | "named" | "called" | "existing" | "esistente" | "unico" | "singolo" | "chiamato" | "denominato");
+    let project = named.is_empty() && words.iter().any(|w| matches!(w.as_str(), "project" | "progetto" | "sources" | "sorgenti" | "files"));
+    let qualifier = |w: &str| (project && matches!(w, "existing" | "current" | "esistente" | "attuale")) || named.len() == 1 && matches!(w, "single" | "named" | "called" | "existing" | "esistente" | "unico" | "singolo" | "chiamato" | "denominato");
     let known = |w: &str| HAND_OVER_VERBS.contains(&w) || RESEND_VERBS.contains(&w) || HAND_OVER_OBJECTS.contains(&w) || HAND_OVER_FILLER.contains(&w) || qualifier(w);
     // A repeat modifier qualifies delivery. Keep its words paired: “un nuovo file” and “one more file”
     // ask for another file. Resolve real filenames first so matching a name still selects that file.
     let repeat = |i: usize| match words[i].as_str() {
+        "as" | "come" | "in" | "formato" if project => {
+            let tail = &words[i+1..];
+            let tail = if tail.first().is_some_and(|s| s == "formato") { &tail[1..] } else { tail };
+            let tail = if tail.first().is_some_and(|s| matches!(s.as_str(),"a" | "an" | "un" | "uno")) { &tail[1..] } else { tail };
+            tail.first().is_some_and(|s| matches!(s.as_str(),"zip" | "archivio" | "archive"))
+        }
         "as" if !named.is_empty() => words.get(i+1..i+4).is_some_and(|tail| tail == ["a","downloadable","file"]),
         "come" if !named.is_empty() => words.get(i+1..i+3).is_some_and(|tail| tail == ["file","scaricabile"]),
         "again" => true,
@@ -1471,8 +1478,8 @@ pub(crate) fn original_handover(text: &str, cards: &Value) -> Option<(Option<Str
     Some((file, english))
 }
 
-/// A stopped job can have usable sources before it has a delivery receipt. Only a
-/// request naming one file can read those sources. Ambiguity and absence must not
+/// A stopped job can have usable sources before it has a delivery receipt. An explicit project request can
+/// archive those sources; an individual file request must resolve unambiguously. Ambiguity and absence must not
 /// turn a download into a request to create or edit the project.
 fn stopped_file_handover(text: &str, program: &Value) -> Option<Value> {
     if !matches!(program["unfinished_state"].as_str(), Some("cancelled" | "failed")) || !program["root"].is_string() {
@@ -1492,7 +1499,16 @@ fn stopped_file_handover(text: &str, program: &Value) -> Option<Value> {
         // With no earlier attachment, ask which partial source they mean. Never
         // substitute a whole unfinished project for the requested file.
         let (_, english, archive) = asks_for_the_delivered_file(text, &[])?;
-        if archive || program["cards"].as_array().is_some_and(|cards| !cards.is_empty()) { return None; }
+        if archive {
+            // Prefer a completed archive already attached on this branch unless the
+            // person specifically wants the current project after the interrupted edit.
+            let words = plain_words(text);
+            let current_project = words.windows(2).any(|p| matches!((p[0].as_str(),p[1].as_str()),
+                ("existing" | "current","project") | ("progetto","esistente" | "attuale")));
+            if !current_project && original_handover(text, &program["cards"]).is_some() { return None; }
+            return Some(json!({"english":english,"original":false}));
+        }
+        if program["cards"].as_array().is_some_and(|cards| !cards.is_empty()) { return None; }
         return Some(json!({"english":english,"issue":"need_name"}));
     };
     if names.next().is_some() { return None; }

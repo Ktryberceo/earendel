@@ -213,6 +213,32 @@ pub(crate) fn named_sources(root: &Path, name: &str) -> Vec<String> {
     list_sources(root, Some(name))
 }
 
+/// The chat preview is bounded. An explicitly requested source archive must be
+/// complete or fail, including empty files and source modules below preview depth.
+pub(crate) fn archive_sources(root: &Path) -> Option<Vec<String>> {
+    let mut directories = vec![std::path::PathBuf::new()];
+    let mut files = Vec::new();
+    while let Some(dir) = directories.pop() {
+        for entry in std::fs::read_dir(root.join(&dir)).ok()? {
+            let entry = entry.ok()?;
+            let name = entry.file_name();
+            let piece = name.to_str()?;
+            if earendel_sandbox::paths::restricted_piece(piece) || piece.ends_with(".pyc") { continue; }
+            let relative = dir.join(name);
+            let kind = entry.file_type().ok()?;
+            if kind.is_dir() {
+                directories.push(relative);
+            } else if kind.is_file() {
+                // ZipWriter emits classic ZIP with a 16-bit count.
+                if files.len() == u16::MAX as usize { return None; }
+                files.push(relative.into_os_string().into_string().ok()?);
+            }
+        }
+    }
+    files.sort();
+    Some(files)
+}
+
 fn list_sources(root: &Path, wanted: Option<&str>) -> Vec<String> {
     fn walk(root: &Path, relative: &Path, depth: usize, found: &mut Vec<String>, wanted: Option<&str>) {
         let limit = if wanted.is_some() { 2 } else { DELIVERED_MAX_FILES };

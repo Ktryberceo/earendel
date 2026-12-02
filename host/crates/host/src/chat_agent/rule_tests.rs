@@ -1597,7 +1597,24 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
         assert_eq!(route["hand_over"]["file"], requested);
         assert_eq!(route["hand_over"]["as_saved"], true);
     }
-    for text in ["Fix the existing demo.html and send it.", "Regenerate demo.html, then let me download it.", "Give me only the new demo.html.", "Continue the project."] {
+    for (text, original) in [
+        ("Send the ZIP again.", true),
+        ("Just give me the existing project as a ZIP file.", false),
+        ("Mandami il progetto attuale in formato ZIP.", false),
+    ] {
+        let mut body = after_delivery(text, &["demo.html"], true);
+        body[DELIVERED_KEY]["cards"] = json!([{"id":"previous-zip","name":"progetto.zip"}]);
+        body[DELIVERED_KEY]["unfinished"] = json!(true);
+        body[DELIVERED_KEY]["unfinished_state"] = json!("cancelled");
+        let (route, asked) = routed(&mut body, true, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!(route["rescued"], "hand_over", "{text}");
+        assert_eq!(asked, 0);
+        assert_eq!(route["hand_over"]["original"], original, "{text}");
+    }
+    for text in ["Fix the existing demo.html and send it.", "Regenerate demo.html, then let me download it.", "Give me only the new demo.html.", "Continue the project.",
+        "Add keyboard controls and give me the existing project as a ZIP file.",
+        "Update the existing project, then send me the ZIP.", "Convert the project to a PDF."] {
         let mut body = after_delivery(text, &["demo.html"], true);
         body[DELIVERED_KEY]["unfinished"] = json!(true);
         body[DELIVERED_KEY]["unfinished_state"] = json!("cancelled");

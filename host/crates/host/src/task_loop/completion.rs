@@ -1064,11 +1064,6 @@ fn saved_file_card(card: &Value) -> Option<Value> {
 /// many files it holds and the page to open, if any. None when nothing can be read.
 pub(crate) fn hand_over_payload(root: &std::path::Path, file: Option<&str>, as_saved: bool) -> Option<(String, &'static str, Vec<u8>, usize, Option<String>)> {
     const MAX_BYTES: u64 = 32 * 1024 * 1024;
-    let read = |relative: &str| {
-        let path = root.join(relative);
-        std::fs::symlink_metadata(&path).ok().filter(|m| m.is_file() && m.len() > 0 && m.len() <= MAX_BYTES)?;
-        std::fs::read(&path).ok()
-    };
     let page = |relative: &str| matches!(relative.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref(), Some("html" | "htm"));
     if let Some(relative) = file {
         let name = relative.rsplit('/').next().unwrap_or(relative).to_string();
@@ -1079,16 +1074,13 @@ pub(crate) fn hand_over_payload(root: &std::path::Path, file: Option<&str>, as_s
         };
         return Some((name.clone(), crate::developer_runtime::answer::document_type(&name), data, 1, page(relative).then(|| relative.to_string())));
     }
-    let sources = crate::chat_commands::delivered_sources(root);
+    let sources = crate::chat_commands::archive_sources(root)?;
     let mut archive = crate::runtime_diagnostics::zip::ZipWriter::default();
     let stamp = crate::resident_model::io::local_time(crate::resident_model::io::now());
     let (mut total, mut count) = (0u64, 0usize);
     for relative in &sources {
-        let Some(data) = read(relative) else { continue };
+        let data = super::artifacts::project_source_bytes(root, relative, MAX_BYTES - total)?;
         total += data.len() as u64;
-        if total > MAX_BYTES {
-            return None;
-        }
         archive.writestr(relative, &data, stamp);
         count += 1;
     }
