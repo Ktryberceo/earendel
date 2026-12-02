@@ -5,6 +5,13 @@ measured result, next step. The log is in English from 2026-11-29; it keeps the 
 entries of the earlier Italian log, translated.
 
 
+## 2026-12-02 — qualify bounded line previews against 730a4c650
+
+- Code `57803ed7f` shares a lazy splitter in diagnostics, input variants and job previews. The REA receipt sources keep their original bytes.
+- All 69,875 outputs matched the baseline and Python. On a 1.25 MiB fixture the attachment prefix requested 877 bytes versus 4,195,089 before.
+- Twelve targeted release tests passed. The central integration includes the code through `80ac61d9f`.
+- Next: central qualification and the open R1–R8 gates inventoried in `docs/refactor/BASELINE.md`. Raw comparisons are in `output/r5-lines/`.
+
 ## 2026-12-02 — select the job opening's file listing in Rust
 
 - Private commit `8c67d6d01` ranks paths directly by depth and input position, with a legacy string conversion for malformed or tagged values when depth matters.

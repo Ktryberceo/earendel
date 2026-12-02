@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Text and document previews stop reading at the requested line limit, reducing temporary memory for large attachments.
+
 - Preparing the initial file list for a job uses fewer allocations, including for large projects.
 
 - Command-line projects can use a toolchain outside the built-in profiles. Lua and Ruby projects check their original source, and the delivery records commands run in the project terminal.
