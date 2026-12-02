@@ -577,7 +577,14 @@ fn requested_cli(intent: &str) -> Option<&'static str> {
             None
         }
     };
-    if let Some(runtime) = direct.and_then(|m| lookup(m.name("prefix").or_else(|| m.name("suffix"))?, m.name("prefix").is_some() || m.name("binding").is_some_and(|v| v.eq_ignore_ascii_case("in") || v.eq_ignore_ascii_case("using")))) {
+    if let Some(runtime) = direct.and_then(|m| {
+        let prefix = m.name("prefix");
+        // "a drawing tool" names a purpose. A language the host doesn't recognize
+        // is explicit when bound by "using/in", or named on a script or CLI.
+        let binds_unknown = m.name("binding").is_some_and(|v| v.eq_ignore_ascii_case("in") || v.eq_ignore_ascii_case("using"))
+            || (prefix.is_some() && pyre!(r"\b(?:script|cli|command[- ]line)\b", I).is_search(m.as_str()));
+        lookup(prefix.or_else(|| m.name("suffix"))?, binds_unknown)
+    }) {
         return Some(runtime);
     }
     // A standalone implementation directive, independent of how the preceding task is worded.
@@ -1319,8 +1326,9 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     let visual = named_nothing && visual_without_technology(first, route);
     // A concrete legacy route without an origin retains the visual recipe used when it was saved.
     let legacy_visual = visual && get(route, "source").is_null() && runtime.is_some_and(|r| r != "generic");
-    let browser = pyre!(concat!(r"\b(?:browser[- ](?:game|app|page)|(?:runs?|plays?|opens?|works?)\s+(?:directly\s+)?in\s+(?:(?:the|a|my|your)\s+)?browser|",
-        r"(?:gira|funziona|giocare|aprire|girare|giocabile|apribile|eseguibile)\s+(?:nel|in un)\s+browser|",
+    let browser = pyre!(concat!(r"\b(?:browser[- ](?:game|app|page)|",
+        r"(?:(?:in|for)\s+(?:(?:the|a|an|my|your|any)\s+)?|(?:nel|per il|in un)\s+)browser",
+        r"(?![- ](?:histor(?:y|ies)|bookmarks?|profiles?|caches?|storage|cookies?|logs?|extensions?|settings|tabs?|windows?)\b)|",
         r"(?:make|build|create|design|want|need|fammi|crea(?:mi)?|realizza(?:mi)?|prepara(?:mi)?|vorrei)\s+(?:me\s+)?(?:(?:a|an|un|una)\s+)?",
         r"(?:(?:small|simple|piccolo|semplice)\s+)?(?:website|web\s+site|landing\s+page|sito(?:\s+web)?|pagina\s+di\s+presentazione))\b"), I)
         .is_search(&selection_str(first)) && !asks_for_program_made_file(first);
@@ -1711,6 +1719,19 @@ mod tests {
         assert_eq!(window["window_app"], true);
         let pinned = routed_contract("Build a tool for my Mac.", &json!({"runtime":"rust"}));
         assert_eq!(pinned["runtime"], "rust");
+    }
+
+    #[test]
+    fn browser_as_requested_destination_is_distinct_from_browser_data() {
+        let route = develop(json!("python"), false);
+        for request in ["Build a drawing tool for my browser.", "Make a puzzle so I can play it in a browser.",
+                        "Crea un gioco per il browser.", "A small metronome for the browser."] {
+            assert_eq!(routed_contract(request, &route)["static_format"], "html", "{request}");
+        }
+        for request in ["Make a tool to import browser history.", "Group entries in my browser history by month.",
+                        "Crea uno strumento per la cronologia del browser."] {
+            assert!(routed_contract(request, &route)["static_format"].is_null(), "{request}");
+        }
     }
 
     #[test]
