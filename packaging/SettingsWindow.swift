@@ -78,6 +78,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// The engine's verified catalog of equivalents, one group per level.
     private let downloadsSlot = NSStackView()
     private let offersSlot = NSStackView()
+    private let diskSlot = NSStackView()
+    private lazy var libraryTabs = SettingsControl.pills([L("Catalogo"), L("Su disco")], self, #selector(changeLibraryTab(_:)))
     private(set) var offers: [ModelOffer] = []
     /// Every catalog model for this Mac, most capable first (`choices`, catalog.rs).
     private(set) var choices: [ModelChoice] = []
@@ -706,7 +708,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func modelsPage() -> NSView {
         let page = SettingsPageView(title: L("Modelli locali"), summary: L("I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac."), groups: [])
         page.stack.spacing = 20
-        for slot in [downloadsSlot, localGroupSlot, machineSlot, runtimeSlot, offersSlot] {
+        for slot in [downloadsSlot, localGroupSlot, offersSlot, diskSlot, machineSlot, runtimeSlot] {
+            if slot === offersSlot {
+                libraryTabs.selectedSegment = 0
+                libraryTabs.setAccessibilityLabel(L("Libreria dei modelli"))
+                page.stack.addArrangedSubview(libraryTabs)
+            }
             slot.orientation = .vertical
             slot.alignment = .leading
             slot.spacing = SettingsStyle.groupSpacing
@@ -722,6 +729,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         page.stack.addArrangedSubview(modelSearch.view)
         modelSearch.view.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        diskSlot.isHidden = true
         showMachine(nil)
         showModels(localModelRows(nil))
         showOffers([])
@@ -928,7 +936,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         card.identifier = NSUserInterfaceItemIdentifier("model-" + model.role)
         card.toolTip = [model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         if card.toolTip?.isEmpty == true { card.toolTip = nil }
-        var heading: [NSView] = [SettingsText.label(model.title, font: SettingsStyle.rowTitle, color: SettingsPalette.text)]
+        let roleSymbol = ["light": "bolt.fill", "medium": "square.stack.3d.up.fill", "heavy": "cpu.fill"][model.role] ?? "cpu"
+        let roleIcon = NSImageView(image: NSImage(systemSymbolName: roleSymbol, accessibilityDescription: nil) ?? NSImage())
+        roleIcon.contentTintColor = ["light": NSColor.systemTeal, "medium": .systemIndigo, "heavy": .systemPurple][model.role]
+        var heading: [NSView] = [roleIcon, SettingsText.label(model.title, font: SettingsStyle.rowTitle, color: SettingsPalette.text)]
         if let file = machine?.changed[model.role] {
             let badge = SettingsBadge(L("Cambiato"), tone: .accent)
             badge.toolTip = (file as NSString).lastPathComponent
@@ -945,7 +956,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let facts = SettingsText.label(model.cardFacts, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
         facts.isHidden = model.cardFacts.isEmpty
         let ready = ["loaded", "downloaded"].contains(model.state ?? "")
-        let state = SettingsBadge(model.cardState, tone: model.state == "loaded" ? .good : .neutral,
+        let state = SettingsBadge(model.cardState, tone: model.state == "loaded" ? .good : (model.state == "downloading" ? .accent : .neutral),
                                   symbol: ready ? "checkmark" : model.state == "downloading" ? "arrow.down" : nil)
         let change = SettingsPopUp(frame: .zero, pullsDown: true)
         change.widthAnchor.constraint(equalToConstant: 104).isActive = true
@@ -1026,6 +1037,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc func revealModelRole(_ sender: NSMenuItem) {
         guard let role = sender.representedObject as? String else { return }
+        libraryTabs.selectedSegment = 0
+        changeLibraryTab(libraryTabs)
         let target = find("offers-" + role, in: offersSlot) ?? offersSlot
         (target.enclosingScrollView as? SettingsPageView)?.reveal(target)
     }
@@ -1101,7 +1114,32 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             group.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
         fill(offersSlot, column)
+        let installed = offers.filter { $0.installed || $0.arcLevel != nil }
+        let diskRows = installed.map { offer -> NSView in
+            let owned = offer.arcLevel != nil
+            let badge = owned ? SettingsBadge(L("Gestito da Arc"), tone: .neutral, symbol: "lock") : SettingsBadge(L("Scaricato"), tone: .accent, symbol: "internaldrive")
+            let detail = [L10n.size(offer.size), offer.stateText].filter { !$0.isEmpty }.joined(separator: " · ")
+            let row = SettingsRow(title: offer.name, detail: detail, control: owned || offer.path == nil ? nil : removeButton(offer), below: badge)
+            row.identifier = NSUserInterfaceItemIdentifier("disk-" + offer.file)
+            return row
+        }
+        let empty = offers.isEmpty ? L("Il catalogo arriva dal motore appena è pronto.") : L("Nessun modello scaricato.")
+        fill(diskSlot, SettingsGroup(L("Modelli su disco"), style: .list(symbol: "internaldrive", tag: String(installed.count), accessory: nil),
+                                    diskRows.isEmpty ? [settingsState(empty)] : diskRows))
         showModels(localRows)
+    }
+
+    @objc func changeLibraryTab(_ sender: NSSegmentedControl) {
+        diskSlot.isHidden = sender.selectedSegment != 1
+        offersSlot.isHidden = !diskSlot.isHidden
+    }
+
+    private func removeButton(_ offer: ModelOffer) -> SettingsButton {
+        let button = SettingsControl.button(L("Rimuovi dal Mac"), role: .danger, self, #selector(removeOfferPressed(_:))) as! SettingsButton
+        button.symbol = "trash"
+        button.setAccessibilityLabel(L("Rimuovi \(offer.name)"))
+        button.identifier = NSUserInterfaceItemIdentifier("remove-" + offer.file)
+        return button
     }
 
     /// One model of «Modelli per questo Mac»: its facts here, «Predefinito» or «Serve un Mac più grande», and the
@@ -1109,7 +1147,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func choiceRow(_ choice: ModelChoice) -> NSView {
         var badges: [SettingsBadge] = [SettingsBadge(L("Arc \(levelName(choice.role))"))]
         if choice.isDefault { badges.append(SettingsBadge(L("Predefinito"), tone: .accent)) }
-        if !choice.fits { badges.append(SettingsBadge(L("Serve un Mac più grande"), tone: .neutral)) }
+        if !choice.fits { badges.append(SettingsBadge(L("Serve un Mac più grande"), tone: .warning, symbol: "exclamationmark.triangle")) }
         var control: NSView = NSView()
         if choice.fits, let offer = offers.first(where: { $0.file == choice.file }) {
             if let title = offer.actionTitle {
@@ -1168,13 +1206,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             other.toolTip = L("Usa per un altro livello…")
             other.setAccessibilityLabel(L("Usa \(offer.name) per un altro livello"))
             other.identifier = NSUserInterfaceItemIdentifier("other-" + offer.file)
-            let trash = SettingsControl.button("", self, #selector(removeOfferPressed(_:))) as! SettingsButton
-            trash.symbol = "trash"
-            trash.role = .link
-            trash.toolTip = L("Rimuovi dal Mac")
-            trash.setAccessibilityLabel(L("Rimuovi \(offer.name)"))
-            trash.identifier = NSUserInterfaceItemIdentifier("remove-" + offer.file)
-            extras = [other, trash]
+            extras = [other]
+            if offer.arcLevel == nil, offer.path != nil { extras.append(removeButton(offer)) }
         }
         if let title = offer.actionTitle {
             let ready = offer.installed || offer.arcLevel != nil
@@ -1274,7 +1307,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// model first (after the work in progress, which the answer says).
     @objc func removeOfferPressed(_ sender: NSButton) {
         guard let file = sender.identifier?.rawValue.replacingOccurrences(of: "remove-", with: ""),
-              let offer = offers.first(where: { $0.file == file }), let path = offer.path else { return }
+              let offer = offers.first(where: { $0.file == file }), offer.arcLevel == nil, let path = offer.path else { return }
         let level = machine?.changed.first { $0.value == path }.map { ["light": "Light", "medium": "Medium", "heavy": "Heavy"][$0.key] ?? $0.key }
         let text = L("Si liberano \(MachineInfo.gb(Double(offer.size) / 1e9)) sul disco. Puoi scaricarlo di nuovo quando vuoi.")
             + (level.map { L(" Arc \($0) lo sta usando: torna prima al modello di Arc e, se sta lavorando, la rimozione aspetta che finisca.") } ?? "")

@@ -785,7 +785,7 @@ enum SettingsCheck {
         let badges = all(coder).compactMap { $0 as? SettingsBadge }
         expect(badges.map(\.text) == ["Consigliato", "18,0 GB", "Ci sta sul tuo Mac", "Contesto 256K pieno", "APACHE 2.0".replacingOccurrences(of: "APACHE 2.0", with: "Apache 2.0")]
                && badges.first { $0.text == "Ci sta sul tuo Mac" }?.tone == .good, "badges: \(badges.map(\.text))")
-        expect(all(settings.row("offer-big.gguf")!).compactMap { $0 as? SettingsBadge }.first { $0.text == "Troppo grande per questo Mac" }?.tone == .bad, "too big in red")
+        expect(all(settings.row("offer-big.gguf")!).compactMap { $0 as? SettingsBadge }.first { $0.text == "Troppo grande per questo Mac" }?.tone == .warning, "incompatible model has a warning")
         expect(all(settings.row("runtime")!).compactMap { $0 as? SettingsBadge }.map(\.text) == ["Incluso · b11960"], "the bundled engine, no install")
         let facts = all(page2).first { $0.identifier?.rawValue == "machine-facts" }
         let factTexts = facts.map { all($0).compactMap { ($0 as? NSTextField)?.stringValue } } ?? []
@@ -798,7 +798,7 @@ enum SettingsCheck {
         // «esperti misti». Each model sits under the level the engine's catalog gives it; each level
         // is a block of its own, its heading larger than the models' names, its model in use named
         // in its note and listed first.
-        expect(groups.map(\.title).prefix(8) == ["Download dei modelli", "Arc oggi usa", "Questo Mac", "Motore locale", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
+        expect(groups.map(\.title).prefix(9) == ["Download dei modelli", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy", "Modelli su disco", "Questo Mac", "Motore locale"]
                && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Arc Medium") == ["19,0 GB"] && tag("Arc Heavy") == ["18,0–91,9 GB"],
                "groups: \(groups.map(\.title)), \(tag("Arc Medium") ?? [])")
         expect(groups.first { $0.title == "Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-big.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")
@@ -887,6 +887,18 @@ enum SettingsCheck {
         expect(trash("q27.gguf")?.symbol == "trash" && trash("g8.gguf") != nil && trash("coder.gguf") == nil && trash("glm.gguf") == nil, "a trash on downloaded models only")
         expect(["light", "medium", "heavy"].allSatisfy { role in all(all(page2).first { $0.identifier?.rawValue == "model-" + role }!).compactMap { $0 as? SettingsButton }.allSatisfy { $0.symbol != "trash" } },
                "Arc's own models have no trash")
+        let diskTab = all(page2).compactMap { $0 as? SettingsPills }.first { $0.label(forSegment: 1) == "Su disco" }!
+        diskTab.selectedSegment = 1
+        settings.changeLibraryTab(diskTab)
+        let diskRow = all(page2).first { $0.identifier?.rawValue == "disk-q27.gguf" }!
+        let diskRemove = all(diskRow).compactMap { $0 as? SettingsButton }.first { $0.title == "Rimuovi dal Mac" }!
+        expect(!diskRow.isHiddenOrHasHiddenAncestor && diskRemove.symbol == "trash", "visible removal from the disk library")
+        let priorRemovals = sent.filter { $0.1 == "/earendel/models/remove" }.count
+        SettingsConfirm.answer = { _ in false }
+        diskRemove.performClick(nil)
+        expect(sent.filter { $0.1 == "/earendel/models/remove" }.count == priorRemovals, "cancel leaves the disk unchanged")
+        diskTab.selectedSegment = 0
+        settings.changeLibraryTab(diskTab)
         SettingsConfirm.answer = { _ in true }
         answers["/earendel/models/remove"] = (200, ["removed": false, "waiting": true, "role": "light", "bytes": 5_000_000_000])
         trash("g8.gguf")?.performClick(nil)
