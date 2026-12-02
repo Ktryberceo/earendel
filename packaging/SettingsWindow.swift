@@ -971,18 +971,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         let role = pair(top, SettingsText.label(model.purpose, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true))
         let identity = pair(name, facts)
-        let actions = pair(state, NSStackView(views: buttons))
+        let controls = NSStackView(views: buttons)
+        controls.orientation = .vertical
+        controls.alignment = .leading
+        controls.spacing = 3
+        let actions = pair(state, controls)
         let line = NSStackView(views: [role, identity, actions])
-        line.distribution = .fillProportionally
+        line.distribution = .fill
         line.alignment = .centerY
         line.spacing = 14
         line.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(line)
         NSLayoutConstraint.activate([
+            role.widthAnchor.constraint(equalTo: line.widthAnchor, multiplier: 0.30),
+            actions.widthAnchor.constraint(equalTo: line.widthAnchor, multiplier: 0.29),
             line.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
             line.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
-            line.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
-            line.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            line.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: SettingsStyle.rowInset.left + 12),
+            line.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -SettingsStyle.rowInset.right - 12),
         ])
         card.setAccessibilityElement(true)
         card.setAccessibilityRole(.group)
