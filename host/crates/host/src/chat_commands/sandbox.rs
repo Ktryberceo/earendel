@@ -204,30 +204,43 @@ const DELIVERED_MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// The source files of a delivered project, relative and sorted: regular files only, never
 /// through a link, without dot entries and host folders (`build`, `target`, `node_modules`).
 pub fn delivered_sources(root: &Path) -> Vec<String> {
-    fn walk(root: &Path, relative: &Path, depth: usize, found: &mut Vec<String>) {
+    list_sources(root, None)
+}
+
+/// Find at most two matches: unlike the chat summary, earlier unrelated files
+/// must not hide a second match. A path is relative to the project root.
+pub(crate) fn named_sources(root: &Path, name: &str) -> Vec<String> {
+    list_sources(root, Some(name))
+}
+
+fn list_sources(root: &Path, wanted: Option<&str>) -> Vec<String> {
+    fn walk(root: &Path, relative: &Path, depth: usize, found: &mut Vec<String>, wanted: Option<&str>) {
+        let limit = if wanted.is_some() { 2 } else { DELIVERED_MAX_FILES };
+        let exact = wanted.filter(|name| name.contains('/')).map(|name| Path::new(name.strip_prefix("./").unwrap_or(name)));
         let Ok(entries) = std::fs::read_dir(root.join(relative)) else { return };
         let mut entries: Vec<_> = entries.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
+            if found.len() >= limit { break; }
             let name = entry.file_name();
             let text = name.to_string_lossy();
             // Compiled caches are not sources (owui-native live test 2026-10-30: the router was told
             // the program is `progetto/__pycache__/leggi_dati.cpython-315.pyc`).
             let cache = text == "__pycache__" || text.ends_with(".pyc");
-            if text.starts_with('.') || cache || ["build", "target", "node_modules"].contains(&text.as_ref()) || found.len() >= DELIVERED_MAX_FILES {
+            if text.starts_with('.') || cache || ["build", "target", "node_modules"].contains(&text.as_ref()) {
                 continue;
             }
             let Ok(kind) = entry.file_type() else { continue };
             let path = relative.join(&name);
-            if kind.is_file() {
+            if kind.is_file() && wanted.is_none_or(|name| exact.map_or(text == name, |target| target == path)) {
                 found.push(path.to_string_lossy().into_owned());
-            } else if kind.is_dir() && depth < 4 {
-                walk(root, &path, depth + 1, found);
+            } else if kind.is_dir() && exact.map_or(wanted.is_some() || depth < 4, |target| target.starts_with(&path)) {
+                walk(root, &path, depth + 1, found, wanted);
             }
         }
     }
     let mut found = Vec::new();
-    walk(root, Path::new(""), 0, &mut found);
+    walk(root, Path::new(""), 0, &mut found, wanted);
     found
 }
 

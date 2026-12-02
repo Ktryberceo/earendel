@@ -286,7 +286,7 @@ pub(crate) fn program_for_route(root: &std::path::Path, receipt: &Value) -> Opti
     let files = crate::chat_commands::delivered_sources(root);
     if let Some(request) = receipt["unfinished"]["request"].as_str() {
         let contract = di::typed_contract(request);
-        return Some(json!({"root":root,"files":files,"unfinished":true,"runtime":contract.field(Field::Runtime),
+        return Some(json!({"root":root,"files":files,"unfinished":true,"unfinished_state":receipt["unfinished"]["state"],"runtime":contract.field(Field::Runtime),
             "graphical":di::asks_for_window(request),"desktop":contract.field(Field::ExportDesktop)}));
     }
     (!files.is_empty()).then(|| json!({"root":root,"files":files}))
@@ -1016,7 +1016,7 @@ fn saved_file_card(card: &Value) -> Option<Value> {
 /// from the project folder and never written: its one file `file`, else its sources
 /// ([`crate::chat_commands::delivered_sources`]) as `progetto.zip`, the name a job's ZIP has. Also how
 /// many files it holds and the page to open, if any. None when nothing can be read.
-pub(crate) fn hand_over_payload(root: &std::path::Path, file: Option<&str>) -> Option<(String, &'static str, Vec<u8>, usize, Option<String>)> {
+pub(crate) fn hand_over_payload(root: &std::path::Path, file: Option<&str>, as_saved: bool) -> Option<(String, &'static str, Vec<u8>, usize, Option<String>)> {
     const MAX_BYTES: u64 = 32 * 1024 * 1024;
     let read = |relative: &str| {
         let path = root.join(relative);
@@ -1026,7 +1026,11 @@ pub(crate) fn hand_over_payload(root: &std::path::Path, file: Option<&str>) -> O
     let page = |relative: &str| matches!(relative.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref(), Some("html" | "htm"));
     if let Some(relative) = file {
         let name = relative.rsplit('/').next().unwrap_or(relative).to_string();
-        let data = super::artifacts::project_attachment(root, relative, MAX_BYTES)?;
+        let data = if as_saved {
+            super::artifacts::project_source_bytes(root, relative, MAX_BYTES)?
+        } else {
+            super::artifacts::project_attachment(root, relative, MAX_BYTES)?
+        };
         return Some((name.clone(), crate::developer_runtime::answer::document_type(&name), data, 1, page(relative).then(|| relative.to_string())));
     }
     let sources = crate::chat_commands::delivered_sources(root);
@@ -1076,8 +1080,28 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
     let english = get(get(route, "hand_over"), "english").as_bool()
         .or_else(|| crate::developer_runtime::answer::request_english(&di::current(body)))
         .unwrap_or_else(crate::language::english);
-    let file = get(get(route, "hand_over"), "file").as_str().map(str::to_string);
-    let (text, files) = if route["hand_over"]["original"] == true {
+    let mut file = get(get(route, "hand_over"), "file").as_str().map(str::to_string);
+    let as_saved = route["hand_over"]["as_saved"] == true;
+    let mut issue = route["hand_over"]["issue"].as_str();
+    if as_saved {
+        let Some(name) = file.take() else { return Ok(false) };
+        let folder = root.clone();
+        let paths = tokio::task::spawn_blocking(move || crate::chat_commands::named_sources(&folder, &name))
+            .await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        match paths.as_slice() {
+            [path] => file = Some(path.clone()),
+            [] => issue = Some("missing"),
+            _ => issue = Some("ambiguous"),
+        }
+    }
+    let (text, files) = if let Some(issue) = issue {
+        let text = earendel_i18n::in_language(english, || match issue {
+            "need_name" => tr("Quale file del progetto vuoi scaricare? Indicami il nome o il percorso relativo."),
+            "ambiguous" => tr("Più file in questo progetto hanno quel nome. Indicami il percorso relativo del file che vuoi scaricare."),
+            _ => tr("Non ho trovato il file richiesto nel progetto di questa chat."),
+        });
+        (text.to_owned(), Vec::new())
+    } else if route["hand_over"]["original"] == true {
         let mut files = Vec::new();
         for card in body[crate::chat_agent::DELIVERED_KEY]["cards"].as_array().into_iter().flatten() {
             if file.as_deref().is_some_and(|name| card["name"] != name) { continue; }
@@ -1097,7 +1121,7 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
         (text.to_owned(), files)
     } else {
         let folder = root.clone();
-        let payload = tokio::task::spawn_blocking(move || hand_over_payload(&folder, file.as_deref()))
+        let payload = tokio::task::spawn_blocking(move || hand_over_payload(&folder, file.as_deref(), as_saved))
             .await
             .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
         let card = match &payload {
@@ -1117,6 +1141,7 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
                     None => format!("{what}."),
                 }
             }
+            (None, _) if as_saved => tr("Non ho trovato il file richiesto nel progetto di questa chat.").to_owned(),
             _ => earendel_i18n::trf!("Non riesco ad allegare il file: è nella cartella del progetto, `{}`.", root.display()),
         });
         (text, card.into_iter().collect())

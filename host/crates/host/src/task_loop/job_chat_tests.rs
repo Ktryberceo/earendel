@@ -589,6 +589,95 @@ fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
     }
 }
 
+/// A cancelled job has no attachment yet: retrieve only the named source from the
+/// authenticated receipt on this branch. Other projects may contain the same name.
+#[test]
+fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes() {
+    const TEST: &str = "a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes";
+    if std::env::var("EARENDEL_TEST_STOPPED_FILE").is_err() {
+        let dir = scratch("stopped-handover");
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([TEST,"--nocapture"]).env("EARENDEL_TEST_STOPPED_FILE","1")
+            .env("EARENDEL_PROJECTS_DIR",dir.join("Projects")).env("HOME",&dir).output().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(run.status.success(),"{}{}", String::from_utf8_lossy(&run.stdout),String::from_utf8_lossy(&run.stderr));
+        return;
+    }
+    let initial = "Make an offline game. Deliver one self-contained file named last-light.html.";
+    let owner = super::services::projects_dir().join(&pycompat::text::sha256_hex(b"test-pilot")[..24]);
+    let root = owner.join("progetto-light");
+    let records = owner.join(".earendel-jobs");
+    let page = br#"<!doctype html><title>Last Light</title><script src="vendor/three-r128/three.min.js"></script>"#;
+    std::fs::create_dir_all(&records).unwrap();
+    for (name, bytes) in [("progetto-light/last-light.html",page.as_slice()),("progetto-light/build_check.js",b"setup".as_slice()),
+        ("progetto-light/a/notes.txt",b"first"),("progetto-light/b/notes.txt",b"second"),
+        ("other/last-light.html",b"other chat"),("other/foreign.html",b"other chat")] {
+        let file = owner.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file,bytes).unwrap();
+    }
+    for i in 0..45 {
+        std::fs::write(root.join(format!("00-{i:02}.txt")), b"unrelated").unwrap();
+    }
+    let receipt = json!({"state":"cancelled","workspace_slug":"progetto-light","chat_id":"chat-a","user_message_id":"u1",
+        "assistant_message_id":"a1","user_message_sha256":pycompat::text::sha256_hex(initial.as_bytes()),"user_parent_id":null});
+    std::fs::write(records.join(format!("{}.json", pycompat::text::sha256_hex(b"a1"))), serde_json::to_vec(&receipt).unwrap()).unwrap();
+    let before = folder_state(&owner);
+    for (text, issue) in [("Give me only the existing last-light.html as a downloadable file.",None),
+        ("Send me only the existing notes.txt.",Some("relative path")),
+        ("Just give me the file.",Some("Which project file")),
+        ("Send me only the existing foreign.html.",Some("could not find"))] {
+        let runtime = Taking::default();
+        let dispatched = runtime.dispatched.clone();
+        let asked = Arc::new(Mutex::new(0));
+        let mut services = quiet_services();
+        services.runtime = Box::new(runtime);
+        services.route_model = Box::new(DeliveredRouting { root:None, asked:asked.clone(), archived:false });
+        let chat = json!({"chat":{"history":{"currentId":"a2","messages":{
+            "u1":{"id":"u1","role":"user","parentId":null,"content":initial},
+            "a1":{"id":"a1","role":"assistant","parentId":"u1","done":true,"content":"Stopped."},
+            "u2":{"id":"u2","role":"user","parentId":"a1","content":text},
+            "a2":{"id":"a2","role":"assistant","parentId":"u2","done":false,"content":""}
+        }}}});
+        let (host,calls) = host_with(&owner.parent().unwrap().join("host"),services,Box::new(move |call| match (call.method.as_str(),call.path.as_str()) {
+            ("GET","/api/v1/auths/") => ok(200,br#"{"id":"test-pilot"}"#),
+            ("GET","/api/v1/chats/chat-a") => ok(200,&super::view::dumps(&chat)),
+            ("POST","/api/v1/files/?process=false") => ok(200,br#"{"id":"download-light"}"#),
+            ("GET","/api/v1/files/download-light/content") => ok(200,page),
+            (_,path) if path.ends_with("/event") => ok(200,b"true"),
+            _ => ok(200,b"{}"),
+        }));
+        let headers = Headers::from_iter([("authorization".to_string(),json!("Bearer test")),(crate::chat_agent::PROJECT_HEADER.into(),json!("1"))]);
+        let raw = run(&host,async {
+            let writer = Writer::buffer();
+            handle_completion(&host,&writer,"/api/chat/completions",&headers,follow_up("a2","chat-a",text)).await.unwrap();
+            writer.written().await
+        });
+        assert!(String::from_utf8_lossy(&raw).contains("\"task_ids\": []"));
+        assert_eq!(*asked.lock().unwrap(),0);
+        assert!(dispatched.lock().unwrap().is_empty());
+        let calls = calls.lock().unwrap();
+        let uploads: Vec<_> = calls.iter().filter(|c| c.method=="POST" && c.path.starts_with("/api/v1/files/")).collect();
+        let saved = calls.iter().filter(|c| c.method=="POST" && c.path=="/api/v1/chats/chat-a")
+            .filter_map(|c| serde_json::from_slice::<Value>(c.body.as_deref()?).ok())
+            .map(|chat| chat["chat"]["history"]["messages"]["a2"].clone()).last().unwrap();
+        if let Some(issue) = issue {
+            assert!(uploads.is_empty());
+            assert!(saved["content"].as_str().unwrap().contains(issue),"{saved}");
+        } else {
+            assert_eq!(uploads.len(),1);
+            let body = uploads[0].body.as_deref().unwrap();
+            let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+            assert_eq!(&body[start..end],page);
+            assert_eq!(saved["files"][0]["id"],"download-light");
+            assert_eq!(saved["files"][0]["name"],"last-light.html");
+        }
+        assert_eq!(folder_state(&owner), before);
+        assert_eq!(std::fs::read(root.join("last-light.html")).unwrap(), page);
+    }
+}
+
 #[test]
 fn the_original_attachment_must_be_on_the_same_project_branch() {
     let owned = json!({"workspace_slug":"owned","user_message_id":"u1","assistant_message_id":"a1"});
@@ -620,12 +709,12 @@ fn a_project_of_several_files_is_handed_over_as_its_zip() {
         std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
         std::fs::write(root.join(path), text).unwrap();
     }
-    let (name, kind, data, count, page) = super::completion::hand_over_payload(&root, None).unwrap();
+    let (name, kind, data, count, page) = super::completion::hand_over_payload(&root, None, false).unwrap();
     assert_eq!((name.as_str(), kind, count, page.as_deref()), ("progetto.zip", "application/zip", 2, Some("index.html")));
     let listed = String::from_utf8_lossy(&data).to_string();
     assert!(listed.contains("index.html") && listed.contains("vendor/three.min.js") && !listed.contains("shot.png") && !listed.contains("ARC.md"), "{listed}");
-    let (name, kind, data, _, page) = super::completion::hand_over_payload(&root, Some("index.html")).unwrap();
+    let (name, kind, data, _, page) = super::completion::hand_over_payload(&root, Some("index.html"), false).unwrap();
     assert_eq!((name.as_str(), kind, data.as_slice(), page.as_deref()), ("index.html", "text/html", b"<html></html>".as_slice(), Some("index.html")));
-    assert!(super::completion::hand_over_payload(&root, Some("gone.html")).is_none());
+    assert!(super::completion::hand_over_payload(&root, Some("gone.html"), false).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }

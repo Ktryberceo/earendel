@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- After stopping a job, asking for an existing file by name attaches its saved bytes from the same chat’s project. A duplicate filename prompts for a relative path.
+
 - Preparing file attachments for a job uses less memory. The host and the job now share a single encoder for binary data.
 
 - A named self-contained file requested at handover uses its own format for checks and chat delivery, including when a job was routed to Python.
