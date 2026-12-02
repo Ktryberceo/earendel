@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Queued project replies distinguish the selected model from the model that has started answering. Chat tool menus label their group counts, and managed models only advertise Code Interpreter when available.
+
 - Project replies describe a desktop or command-line interface when the project identifies one. If the interface is unspecified, Arc gives the launch command and calls the delivery a project.
 
 - Asking for the existing file after a successful delivery reuses the attachment from that chat. When several files match, Arc asks which one to send.
