@@ -45,32 +45,14 @@ pub fn prepare_completion(host: &Host, raw: &[u8]) -> Res<Vec<u8>> {
     dumps_utf8(&body)
 }
 
-/// The chat's cloud choice applied to `raw` (the caller's own `cloud-chats/<account>.json`):
-/// (request, names a cloud model). The sign-in is looked up only when some choice exists.
-async fn cloud_choice(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<(Vec<u8>, bool)> {
+/// Use only the selection resolved at routing, before the draft can acquire a permanent chat ID.
+fn cloud_choice(raw: Vec<u8>) -> Res<(Vec<u8>, bool)> {
     let Ok(mut body) = loads_utf8(&raw) else { return Ok((raw, false)) };
-    if !is_dict(&body) {
-        return Ok((raw, false));
-    }
-    let named = crate::cloud_gate::names_cloud(&body);
-    let choices = if named { Default::default() } else { cloud_choices(host, headers).await? };
-    let chosen = !choices.is_empty() && crate::cloud_gate::choose_model(&mut body, &choices);
-    let chosen = if !named && !chosen && body.get("parent_id").is_some_and(Value::is_null) {
-        // Routing resolved the new-chat selection before its permanent ID existed.
-        if let Some(cloud) = body[crate::cloud_projects::JOB_KEY].as_str().filter(|m| m.starts_with("cloud/")).map(str::to_owned) {
-            super::view::set_completion_model(&mut body, &cloud);
-            true
-        } else { false }
-    } else { chosen };
-    if !named && !chosen {
-        return Ok((raw, false));
-    }
-    // A cloud turn never carries the sessions search, whatever the client sent (security review
-    // 2026-11-02, S1).
-    if named {
-        let model = body["model"].as_str().unwrap().to_owned();
-        super::view::set_completion_model(&mut body, &model);
-    }
+    let model = body.get(crate::cloud_projects::JOB_KEY).and_then(Value::as_str)
+        .or_else(|| body.get("model").and_then(Value::as_str))
+        .filter(|model| model.starts_with("cloud/")).map(str::to_owned);
+    let Some(model) = model else { return Ok((raw, false)) };
+    super::view::set_completion_model(&mut body, &model);
     crate::cloud_gate::drop_cloud_tools(&mut body);
     Ok((dumps_utf8(&body)?, true))
 }
@@ -91,7 +73,7 @@ async fn cloud_choices(host: &Host, headers: &Headers) -> Res<std::collections::
 
 /// The cloud model this turn goes to: the one the request names, or the one the person chose for
 /// this chat.
-async fn cloud_model(host: &Host, body: &Value, headers: &Headers) -> Res<Option<String>> {
+pub(super) async fn cloud_model(host: &Host, body: &Value, headers: &Headers) -> Res<Option<String>> {
     if crate::cloud_gate::names_cloud(body) {
         return Ok(get(body, "model").as_str().map(str::to_string));
     }
@@ -433,13 +415,16 @@ pub fn clarification_route(host: &Host, body: &mut Value, receipt: &Value) -> Re
     let request = receipt.get("request").ok_or_else(|| Fail::new("KeyError", "'request'"))?.clone();
     let direct = get(body, "user_message");
     let direct = if truthy(direct) { direct.clone() } else { json!({}) };
-    let route = json!({
+    let mut route = json!({
         "route": "develop", "runtime": runtime, "graphical": truthy(get(receipt, "graphical")),
         "desktop": truthy(get(receipt, "desktop")), "file_format": "", "task": "", "clarifies": request,
         "source": "clarification", "model": "", "text_sha256": crate::chat_agent::text_sha256(Some(&current)),
         "elapsed_ms": 0, "keyword": keyword,
         "parent_id": if is_dict(&direct) { get(&direct, "parentId").clone() } else { return Err(Fail::new("AttributeError", "object has no attribute 'get'")) },
     });
+    if let Some(slug) = receipt["workspace_slug"].as_str() {
+        route["clarification_workspace"] = json!(slug);
+    }
     // Only in this body: never in the text-keyed memo, where another message with the same
     // words ("Sì") could pick up this person's original request (security review).
     body[crate::chat_agent::ROUTE_KEY] = route.clone();
@@ -502,6 +487,10 @@ async fn save_routing_turn(host: &Host, body: &Value, message: &str, chat: &str,
 /// The action travels in the body (chat_agent.ROUTE_KEY). A route sent by the client is
 /// discarded. Exact formats (REA, frontend prototype, literal TXT) keep their own parsers.
 pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>) -> Res<Vec<u8>> {
+    route_entry_for_destination(host, raw, headers, trace, false).await
+}
+
+async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>, project: bool) -> Res<Vec<u8>> {
     let (message_id, chat_id, body) = ids_of(raw);
     let Some(mut body) = body else { return Ok(raw.to_vec()) };
     if let Value::Object(m) = &mut body {
@@ -520,9 +509,13 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
         || frontend_prototype(&body).is_some_and(|v| truthy(&v))
         || fc::text_export(&body).is_some_and(|v| truthy(&v));
-    if !auth_from(headers).is_empty() && !exact {
+    let authenticated = !auth_from(headers).is_empty();
+    let cloud = if authenticated { cloud_model(host, &body, headers).await? } else { None };
+    if let Some(model) = &cloud {
+        body[crate::cloud_projects::JOB_KEY] = json!(model);
+    }
+    if authenticated && !exact {
         let sent = monotonic();
-        let cloud = cloud_model(host, &body, headers).await?;
         let chat_id = save_routing_turn(host, &body, &message_id, &chat_id, headers).await?;
         if !chat_id.is_empty() { body["chat_id"] = json!(chat_id); }
         // "Salva in memoria che …" keeps the rest in this person's Memoria before the chat answers,
@@ -565,9 +558,14 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         );
         let mut references: Option<(Value, String)> = None;
         let routed = async {
-            let pending = host.services.runtime.pending_clarification(host, &body, headers).await?;
-            if let Some(pending) = pending.filter(truthy) {
-                return clarification_route(host, &mut body, &pending).map(Some);
+            // A new or explicitly named project has its own brief. A pending question from
+            // the prior branch must not place that project's request into this contract.
+            let switches_project = project && (di::asks_for_new_program(&current) || !di::named_project_ids(&current).is_empty());
+            if !switches_project {
+                let pending = host.services.runtime.pending_clarification(host, &body, headers).await?;
+                if let Some(pending) = pending.filter(truthy) {
+                    return clarification_route(host, &mut body, &pending).map(Some);
+                }
             }
             let mut history = None;
             let has_turns = items(get(&body, "messages"))?.iter().any(|m| is_dict(m) && matches!(get(m, "role").as_str(), Some("user" | "assistant")));
@@ -597,15 +595,10 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
                     body[crate::chat_agent::TEXT_KEY] = texts;
                 }
             }
-            let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
+            let project_mode = project || crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
                 || names_owned_project(host, &body, headers).await?;
-            if let Some(cloud) = cloud {
-                if !project_mode {
-                    body[crate::chat_agent::CLOUD_KEY] = json!(true);
-                }
-                // A project request in this chat may run on the cloud model, with the project's
-                // consent (cloud_projects.rs); the developer runtime decides.
-                body[crate::cloud_projects::JOB_KEY] = json!(cloud);
+            if cloud.is_some() && !project_mode {
+                body[crate::chat_agent::CLOUD_KEY] = json!(true);
             }
             let moved = std::mem::take(&mut body);
             let host2 = host.clone();
@@ -959,6 +952,13 @@ async fn to_the_running_job(host: &Arc<Host>, writer: &Writer, headers: &Headers
     }
     let until = monotonic() + JOB_START_WAIT_S;
     loop {
+        // A running cloud job's next provider step would include the correction. Legacy
+        // clients must also establish the destination and the scope of each new message.
+        if job.get("developer_job_model").as_str().is_some_and(|model| model.starts_with("cloud/")) {
+            refuse(writer, 409, crate::language::pick("Il lavoro cloud è in corso. Attendine la fine o arrestalo prima di inviare un’altra richiesta.",
+                "The cloud job is running. Wait for it to finish or stop it before sending another request.")).await?;
+            return Ok(true);
+        }
         {
             let mut accepted = lock(&job.correction_ids);
             if accepted.contains(&message_id) { break; }
@@ -1230,21 +1230,38 @@ fn dget(v: &Value, key: &str) -> Res<Value> {
 
 /// The whole completion path once the verification runner let it through.
 pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>, trace: &TraceRef) -> Res<()> {
-    if super::learn_source::handle(host, writer, headers, &raw, trace).await? {
+    let admission_headers = headers;
+    let mut clean = headers.clone();
+    let grant = clean.remove("x-earendel-project-grant");
+    let expected = clean.remove("x-earendel-expected-cloud-model");
+    let headers = &clean;
+    let changed = crate::language::pick("Il modello o la destinazione è cambiato. Controlla il composer e invia di nuovo.", "The model or destination changed. Review the composer and send again.");
+    if let Some(expected) = &expected {
+        let body = loads_utf8(&raw)?;
+        if expected.as_str().is_none() || cloud_model(host, &body, headers).await?.as_deref() != expected.as_str() {
+            return refuse(writer, 409, changed).await;
+        }
+    }
+    if grant.is_none() && super::learn_source::handle(host, writer, headers, &raw, trace).await? {
         return Ok(()); // /learn, /guide, /approva, /dimentica: the host answers (skill_sources)
     }
-    if to_the_running_job(host, writer, headers, &raw, trace).await? {
+    if grant.is_none() && expected.is_none() && to_the_running_job(host, writer, headers, &raw, trace).await? {
         return Ok(()); // the person's message went to the job running in this chat
     }
-    let raw = route_entry(host, &raw, headers, Some(trace)).await?;
+    let raw = route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some()).await?;
     let (message_id, chat_id, initial) = ids_of(&raw);
+    if let Some(expected) = &expected {
+        if initial.as_ref().and_then(|b| b.get(crate::cloud_projects::JOB_KEY)) != Some(expected) {
+            return refuse(writer, 409, changed).await;
+        }
+    }
     let route = initial.as_ref().map(|i| get(i, crate::chat_agent::ROUTE_KEY).clone()).unwrap_or(Value::Null);
-    if is_dict(&route) && get(&route, "route").as_str() == Some("command") {
+    if grant.is_none() && is_dict(&route) && get(&route, "route").as_str() == Some("command") {
         // A tool run on the chat's files (M1.4), never a project job or a model reply.
         host.services.commands.dispatch(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await?;
         return Ok(());
     }
-    if is_dict(&route) && get(&route, "rescued").as_str() == Some("hand_over") {
+    if grant.is_none() && is_dict(&route) && get(&route, "rescued").as_str() == Some("hand_over") {
         if hand_over(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await? {
             return Ok(());
         }
@@ -1254,9 +1271,12 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
         return refuse(writer, 502, text).await;
     }
     if let Some(initial) = &initial {
-        if host.services.runtime.dispatch(host, writer, initial, headers, trace).await? {
+        if host.services.runtime.dispatch(host, writer, initial, admission_headers, trace).await? {
             return Ok(());
         }
+    }
+    if grant.is_some() {
+        return refuse(writer, 409, changed).await;
     }
     // A job blocks only its own chat. Any other chat answers: in turn on the engine, or with Light
     // when the job holds Heavy (final25, register 181: a new chat with a CSV was refused because a
@@ -1293,7 +1313,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     let raw = prepare_completion(host, &raw)?;
     // The person chose a cloud model for this chat: the request names it, and the engine's cloud
     // gate answers (or falls back to the local model and says why). Projects and skills never.
-    let (raw, cloud_turn) = if skill { (raw, false) } else { cloud_choice(host, raw, headers).await? };
+    let (raw, cloud_turn) = if skill { (raw, false) } else { cloud_choice(raw)? };
     if !trace.validation_run() && !skill && !cloud_turn {
         pin_chat_model(host, &raw);
     }
@@ -1447,7 +1467,7 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
         let _ = tokio::task::spawn_blocking(move || crate::lessons::person_spoke(&scripts, &chat_id, &text, idle, lease)).await;
     }
     if let Some(requested) = &requested {
-        if get(requested, "model").as_str() == Some(super::services::heavy_model_name()) {
+        if !headers.contains_key("x-earendel-expected-cloud-model") && get(requested, "model").as_str() == Some(super::services::heavy_model_name()) && cloud_model(host, requested, headers).await?.is_none() {
             // Skipped for this Mac's memory: listed, never downloading (first start, 32 GB Mac).
             let host3 = host.clone();
             let downloads = tokio::task::spawn_blocking(move || host3.services.heavy.downloads()).await.ok().flatten();
@@ -1545,5 +1565,90 @@ mod beside_a_job_tests {
             let other = serde_json::to_vec(&json!({"model": model, "messages": [{"role": "user", "content": "x"}]})).unwrap();
             assert_eq!(beside_a_job(&other), other, "{model} is not held by the job");
         }
+    }
+}
+
+#[cfg(test)]
+mod cloud_composer_tests {
+    use super::*;
+    use crate::task_loop::{services::{DeveloperRuntime, RouteModel}, state::{LocalFuture, TurnRef}, testing};
+
+    struct ProjectOnly;
+    impl RouteModel for ProjectOnly {
+        fn route_request(&self, _: &Host, _: &mut Value, project: bool, _: Option<&Value>) -> Res<Option<Value>> {
+            assert!(project, "a project preview must carry the Project destination through routing");
+            Ok(None)
+        }
+    }
+
+    struct AdmissionFixture { clarify: bool }
+    impl DeveloperRuntime for AdmissionFixture {
+        fn pending_clarification<'a>(&'a self, _: &'a Arc<Host>, body: &'a Value, headers: &'a Headers) -> LocalFuture<'a, Res<Option<Value>>> {
+            assert_eq!(body[crate::cloud_projects::JOB_KEY], "cloud/chatgpt/test");
+            assert!(!headers.contains_key("x-earendel-project-grant"));
+            assert!(!headers.contains_key("x-earendel-expected-cloud-model"));
+            Box::pin(async move { Ok(self.clarify.then(|| json!({"runtime":"python","request":"make a tool","workspace_slug":"prior-project"}))) })
+        }
+        fn dispatch<'a>(&'a self, _: &'a Arc<Host>, _: &'a Writer, body: &'a Value, headers: &'a Headers, _: &'a TraceRef) -> LocalFuture<'a, Res<bool>> {
+            assert_eq!(body[crate::cloud_projects::JOB_KEY], "cloud/chatgpt/test");
+            if self.clarify && body["user_message"]["content"] == "Summarize" {
+                assert_eq!(body[crate::chat_agent::ROUTE_KEY]["source"], "clarification");
+                assert_eq!(body[crate::chat_agent::ROUTE_KEY]["clarification_workspace"], "prior-project");
+            } else {
+                assert!(body[crate::chat_agent::ROUTE_KEY]["clarifies"].is_null());
+            }
+            assert_eq!(headers["x-earendel-project-grant"], "for-this-turn");
+            assert_eq!(headers["x-earendel-expected-cloud-model"], "cloud/chatgpt/test");
+            Box::pin(async { Ok(true) })
+        }
+        fn stop_owned<'a>(&'a self, _: &'a Arc<Host>, _: &'a TurnRef) -> LocalFuture<'a, Res<bool>> { Box::pin(async { Ok(false) }) }
+    }
+
+    #[test]
+    fn only_admission_sees_the_grant_and_clarification_keeps_the_verified_model() {
+        for (clarify, text) in [(false, "Summarize"), (true, "Summarize"), (true, "crea un nuovo gioco")] {
+            let path = testing::scratch("composer-scope");
+            let mut services = testing::quiet_services();
+            services.route_model = Box::new(ProjectOnly);
+            services.runtime = Box::new(AdmissionFixture { clarify });
+            let (host, calls) = testing::host_with(&path, services, Box::new(|_| testing::ok(404, b"{}")));
+            let body = json!({"model":"cloud/chatgpt/test","earendel_cloud_job":"cloud/forged/model","id":"a1","chat_id":"c1",
+                "messages":[{"role":"user","content":text}],"user_message":{"id":"user","role":"user","content":text,"parentId":"prior"}});
+            let headers = view::header_map("POST / HTTP/1.1\r\nAuthorization: Bearer test\r\nX-Earendel-Project-Grant: for-this-turn\r\nX-Earendel-Expected-Cloud-Model: cloud/chatgpt/test\r\n");
+            let trace = host.new_trace(Some(&body));
+            testing::run(&host, complete_traced(&host, &Writer::buffer(), "/api/chat/completions", &headers, dumps(&body), &trace)).unwrap();
+            if !clarify { assert!(!lock(&calls).is_empty(), "exercise the local metadata lookup"); }
+            assert!(lock(&calls).iter().all(|c| !c.headers.contains_key("x-earendel-project-grant") && !c.headers.contains_key("x-earendel-expected-cloud-model")));
+            std::fs::remove_dir_all(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn ongoing_cloud_job_does_not_absorb_a_separate_chat_message() {
+        let path = testing::scratch("composer-ongoing-cloud");
+        let (host, _) = testing::host_with(&path, testing::quiet_services(), Box::new(|_| panic!("no upstream calls")));
+        let job = crate::task_loop::state::Turn::new(json!({"chat_id":"chat","message_id":"job","developer_contract":{"runtime":"python"},
+            "developer_job_model":"cloud/chatgpt/test","pending_forward":true}), true);
+        host.active_set("job", job.clone());
+        let body = json!({"chat_id":"chat","id":"other","user_message":{"role":"user","content":"new message"}});
+        let trace = host.new_trace(Some(&body));
+        let out = Writer::buffer();
+        testing::run(&host, async {
+            assert!(to_the_running_job(&host, &out, &view::header_map("POST / HTTP/1.1\r\nAuthorization: Bearer test\r\n"), &dumps(&body), &trace).await.unwrap());
+            assert!(String::from_utf8_lossy(&out.written().await).contains("409"));
+            assert!(lock(&job.correction_ids).is_empty());
+        });
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn routed_native_model_survives_a_permanent_chat_id_and_a_nonroot_parent() {
+        let body = json!({"model":"arc","chat_id":"permanent","parent_id":"prior","earendel_cloud_job":"cloud/chatgpt/test",
+            "message_ids":[{"model_id":"arc","message_id":"reply"}]});
+        let (raw, cloud) = cloud_choice(dumps(&body)).unwrap();
+        let body = loads_utf8(&raw).unwrap();
+        assert!(cloud);
+        assert_eq!(body["model"], "cloud/chatgpt/test");
+        assert_eq!(body["message_ids"][0]["model_id"], body["model"]);
     }
 }
