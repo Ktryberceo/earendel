@@ -17,7 +17,7 @@ projects. Local chat is designed for offline use after the model download. The 0
 
 ## Release status
 
-Work on 0.4.0 is in progress. [Candidate qualification](docs/releases/0.4.0.md)
+The notarized 0.4.0 ZIP is available for internal handoff. Five native qualification cases are in progress. [Candidate qualification](docs/releases/0.4.0.md)
 
 The 0.3.1 alpha was tried on one 64 GB MacBook Pro M2 Max. A previous candidate returned an existing file through Download, delivered playable video and audio, and answered with each selected local model. A generated HTML guide opened and worked but missed explicit content requirements. Earlier builds were used for the broader 29-case acceptance run and the clean first-start measurements. [Trial results and known limits](docs/releases/0.3.1-alpha.md)
 
@@ -48,7 +48,7 @@ You look at the result, and if something is off you say so in the same chat and 
 
 You need a Mac with Apple Silicon and macOS 14 or later. The alpha was tried on macOS 27.
 
-1. When the 0.4.0 archive is available, verify its SHA-256 against the checksum in the [0.4.0 release notes](docs/releases/0.4.0.md).
+1. For the internal candidate, verify the SHA-256 of `Earendel-0.4.0.zip` against the checksum in the [0.4.0 release notes](docs/releases/0.4.0.md).
 2. Unzip the archive, copy `Earendel.app` to Applications and open it.
 3. On a fresh installation, setup checks the Mac's memory and starts the bundled services. The engine downloads Arc Light first (about 8.1 GB); the chat is ready when it is in, and Arc Light answers until the working model arrives. Then come the working model and the document and image models. On the 64 GB test Mac that was 44.6 GB in about 16 minutes, so allow about 48 GB of free disk with the app. Other model levels download when you choose them; voice downloads only when you choose it, and the package copy only at a fenced terminal level.
 4. When the chat is ready, send a question or attach a file. Ask Arc to build a program to start a project.
