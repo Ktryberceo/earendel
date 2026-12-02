@@ -419,6 +419,10 @@ pub fn selector_record(name: &str, label: &str, provider: &str, arc: &Value) -> 
     }
     meta["toolIds"] = cloud_tool_ids(&arc["toolIds"]);
     meta["builtinTools"] = cloud_builtin_tools(&arc["builtinTools"]);
+    // Open WebUI assumes the composer capability is on when the record omits it.
+    let mut capabilities = arc["capabilities"].as_object().cloned().unwrap_or_default();
+    capabilities.insert("code_interpreter".into(), json!(false));
+    meta["capabilities"] = Value::Object(capabilities);
     json!({
         "id": name,
         "name": label,
@@ -571,7 +575,9 @@ mod arc_tools_tests {
             assert_eq!(meta["toolIds"], json!([]), "Arc's tools as this Mac has them, without the sessions search");
             assert_eq!(meta["defaultFeatureIds"], json!(["web_search"]), "web search on from the first message");
             assert_eq!(meta["builtinTools"], cloud_builtin_tools(&arc["meta"]["builtinTools"]), "not every built-in category");
-            assert_eq!(meta["capabilities"], arc["meta"]["capabilities"]);
+            let mut expected = arc["meta"]["capabilities"].clone();
+            expected["code_interpreter"] = json!(false);
+            assert_eq!(meta["capabilities"], expected, "the selector advertises only the interpreter the cloud record permits");
             assert_eq!(record["params"]["function_calling"], "native", "tools travel in the request");
         }
         assert_eq!(updates[0].1["meta"]["description"], "Nel cloud: i messaggi di questa chat vanno a xAI.", "the notice stays");

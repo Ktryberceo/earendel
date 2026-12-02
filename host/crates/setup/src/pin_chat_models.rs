@@ -561,7 +561,11 @@ impl Pins {
             meta.set("toolIds", Val::List(tools));
         }
         if active {
-            meta.set("capabilities", dict(vec![("web_search", Val::Bool(true)), ("file_upload", Val::Bool(true)), ("vision", Val::Bool(true))]));
+            // The composer's interpreter toggle defaults to visible when this capability is absent.
+            meta.set("capabilities", dict(vec![
+                ("web_search", Val::Bool(true)), ("file_upload", Val::Bool(true)),
+                ("vision", Val::Bool(true)), ("code_interpreter", Val::Bool(false)),
+            ]));
             meta.set("defaultFeatureIds", Val::List(vec![s("web_search")]));
             // The chat only uses these. The others are large schemas the model
             // reread on every message.
@@ -1972,6 +1976,11 @@ mod tests {
         let plan = pins.cloud_model_body("cloud/chatgpt/gpt-test", "GPT Test", "chatgpt", true);
         assert!(tag(&plan).contains("ChatGPT"), "{}", tag(&plan));
         assert_eq!(plan.get("name").and_then(Val::as_str), Some("GPT Test"));
+        for record in [pins.model_body(&s("qwen3.6:35b-coding"), true, true), plan] {
+            let meta = record.get("meta").unwrap();
+            assert!(matches!(meta.get("capabilities").unwrap().get("code_interpreter"), Some(Val::Bool(false))));
+            assert!(matches!(meta.get("builtinTools").unwrap().get("code_interpreter"), Some(Val::Bool(false))));
+        }
         // An Arc model has the session search, with or without the file tool.
         let tools = |with_files: bool| {
             let body = pins.model_body(&s("qwen3.5:9b"), true, with_files);
