@@ -1,5 +1,11 @@
 # Earendel 0.4.0 release candidate qualification
 
+## Notarized f8f3f2ab6 candidate on the M2 Max
+
+The complete check on the frozen production revision exited with status 0. The Rust workspace passed 2,971 tests without a retry. The Python suite reported 910 tests including 30 skips. All 40 Node groups and the Rust SDK check passed.
+
+In the extracted application, a request to read the current main.py as a standalone download produced a clarification in about one second. A request to read src/main.rs also received a clarification. Following the suggested “Attach main.py” instruction returned a single 4,575-byte file. The downloaded bytes matched the original. The workspace and job receipts stayed unchanged and the test observed no cloud call for that transfer.
+
 ## Signed host on the frozen f8f3f2ab6 candidate
 
 The host returned the original 2,739-byte attachment after Stop in Italian and English on the local and cloud paths. The original attachment ID, workspace and job receipts matched. In the cloud Python project, “Could you put the existing main.py in this chat as a separate download?” still selected the project route. “Attach the existing main.py.” returned only its 4,575 original bytes.
