@@ -27,11 +27,11 @@ class AtReferencesWiring(unittest.TestCase):
         completion = (ROOT / 'host/crates/host/src/task_loop/completion.rs').read_text()
         program = completion[completion.index('pub async fn delivered_program'):]
         program = program[:program.index('\n}\n')]
-        # Both go through branch_project (the turn also needs the receipt, eba2e3af).
-        self.assertIn('branch_project(host, chat_id, Some(direct), headers)', program)
+        # Both read the authenticated branch. Only the turn can request its prior inline attachment.
+        self.assertIn('branch_delivery(host, chat_id, Some(direct), headers, inline_request)', program)
         root = completion[completion.index('pub async fn delivered_root'):]
         root = root[:root.index('\n}\n')]
-        self.assertIn('branch_project(host, chat_id, direct, headers)', root)
+        self.assertIn('branch_delivery(host, chat_id, direct, headers, None)', root)
         files = completion[completion.index('pub async fn chat_files'):]
         files = files[:files.index('\n}\n')]
         self.assertIn('delivered_root(host, &json!(chat_id), None, headers)', files)
