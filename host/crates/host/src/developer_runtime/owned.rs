@@ -1240,20 +1240,27 @@ fn unpack_pair(value: &Value) -> R<(Value, Value)> {
     }
 }
 
-/// The runtimes an existing project's top-level sources are written in (`Cargo.toml`/`.rs`,
-/// `package.json`/`.js`, `.py`), ignoring host folders and dot files.
+/// Registered runtimes from the project's top-level files. Standalone pages and Swift
+/// projects use the open profile when there is no package for a registered runtime.
 pub fn project_runtimes(root: &str) -> Vec<&'static str> {
     let mut found = Vec::new();
+    let mut unprofiled = false;
+    let mut page = false;
+    let mut package = false;
     let Ok(entries) = std::fs::read_dir(root) else { return found };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || name == "build" || !entry.file_type().is_ok_and(|t| t.is_file() || t.is_dir()) {
+        let Ok(kind) = entry.file_type() else { continue };
+        let rust_src = kind.is_dir() && name == "src" && entry.path().join("main.rs").is_file();
+        if name.starts_with('.') || (!kind.is_file() && !rust_src) {
             continue;
         }
         let runtime = match std::path::Path::new(&name).extension().and_then(|e| e.to_str()) {
-            _ if name == "Cargo.toml" || (name == "src" && std::path::Path::new(root).join("src/main.rs").is_file()) => Some("rust"),
-            _ if name == "package.json" => Some("node"),
+            _ if name == "Cargo.toml" || rust_src => Some("rust"),
+            _ if name == "package.json" => { package = true; Some("node") }
             Some("rs") => Some("rust"),
+            Some("html" | "htm") => { page = true; None }
+            Some("swift") => { unprofiled = true; None }
             Some("js" | "mjs" | "cjs" | "ts") => Some("node"),
             Some("py") => Some("python"),
             Some("sh" | "bash" | "zsh") => Some("shell"),
@@ -1263,6 +1270,10 @@ pub fn project_runtimes(root: &str) -> Vec<&'static str> {
             found.push(runtime);
         }
     }
+    // A standalone page may include JavaScript beside the HTML. Its presence does not
+    // imply that the existing project is a Node application.
+    if page && !package && found == ["node"] { return vec!["generic"]; }
+    if found.is_empty() && (unprofiled || page) { found.push("generic"); }
     found
 }
 
@@ -1294,12 +1305,7 @@ pub fn continued_contract(mut contract: Value, root: &str) -> Value {
     map.insert(Field::Continues.name().into(), json!(true));
     if let [runtime] = project_runtimes(root)[..] {
         if map.get(Field::Runtime.name()).and_then(Value::as_str) != Some(runtime) {
-            let prerequisites = match runtime {
-                "rust" => json!(["cargo", "rustc"]),
-                "node" => json!(["node"]),
-                "shell" => json!(["bash"]),
-                _ => json!(["python3"]),
-            };
+            let prerequisites = di::prerequisites(Some(runtime));
             map.insert(Field::Runtime.name().into(), json!(runtime));
             map.insert(Field::Prerequisites.name().into(), prerequisites);
         }
