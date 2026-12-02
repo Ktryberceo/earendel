@@ -218,7 +218,7 @@ fn a_page_job_answer_has_one_open_control_for_its_page() {
 fn a_program_job_answers_with_its_one_command_and_what_failed() {
     for english in [false, true] {
         earendel_i18n::in_language(english, || {
-            let (what, how) = delivery_parts(&json!({"runtime": "shell"}), None, &Value::Null, Some(DIR)).unwrap();
+            let (what, how) = delivery_parts(&json!({"runtime": "shell", "request":"Write a shell script that backs up my Documents folder."}), None, &Value::Null, Some(DIR)).unwrap();
             let accepted = acceptance(vec![ran("bash tests/backup_test.sh", true, 0, "PASS"), ran("bash main.sh", false, -9, "")], vec![tr(OPEN_NOTE).to_string()]);
             let d = Delivered {
                 headline: delivery_headline(&json!("x"), &Value::Null, &accepted).unwrap(), what, how, made: vec![], file_asked: false,

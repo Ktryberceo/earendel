@@ -1668,7 +1668,8 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
             Some("backend") => tr("un servizio"),
             _ if example.get("service") == Some(&json!(true)) => tr("un servizio"),
             Some("frontend") => tr("un sito"),
-            _ => tr("un programma da riga di comando"),
+            _ if contract[Field::Request.name()].as_str().is_some_and(earendel_core::developer_intent::requests_cli) => tr("un programma da riga di comando"),
+            _ => tr("un progetto"),
         }
     };
     let language = match runtime.as_str() {
@@ -2678,7 +2679,7 @@ impl<'e> Rt<'e> {
     /// `cargo_run`: the job built a Cargo package with cargo at the open level.
     pub fn delivery_parts(&self, contract: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, cargo_run: bool, open: bool) -> R<(String, Vec<String>)> {
         let mut plain = Map::new();
-        for field in [Field::Runtime, Field::NeedsLaunch, Field::Role, Field::WindowApp] {
+        for field in [Field::Runtime, Field::NeedsLaunch, Field::Role, Field::WindowApp, Field::Request] {
             let key = field.name();
             plain.insert(key.into(), self.get(contract, key)?);
         }

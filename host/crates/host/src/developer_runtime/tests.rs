@@ -687,11 +687,11 @@ fn a_cargo_package_built_at_the_open_level_is_run_with_cargo_run() {
 
 #[test]
 fn test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted() {
-    let cli = json!({"runtime": "rust", "needs_launch": false});
+    let cli = json!({"runtime": "rust", "needs_launch": false, "request": "Build a Rust CLI"});
     let text = delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();
     // The answer says the one command; the `cd` into the project folder and the run are details.
     assert_eq!(text, format!("Fatto. È un programma da riga di comando in Rust. Per usarlo: `./build/app 120` nella cartella del progetto.\n\nPer usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`."));
-    let text = delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"}), Some(DIR), &Value::Null).unwrap();
+    let text = delivery_text(&json!({"runtime": "python", "request": "Build a Python CLI"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"}), Some(DIR), &Value::Null).unwrap();
     assert!(text.contains("È un programma da riga di comando in Python.") && text.contains(&format!("```\ncd {DIR}\npython3 main.py a'b\n```")) && text.contains("ha stampato `ok 'x'`."));
     assert!(delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap().contains("È un servizio in Node."));
 }
@@ -921,7 +921,7 @@ fn a_delivery_nobody_saw_run_says_so_and_claims_nothing() {
     let missing = json!({"state": "reserved", "reason": "missing_command", "detail": "manca main.py; nel progetto ci sono: fiscal_code_validator.py, temp_converter.py"});
     let head = delivery_text(&json!({"runtime": "python", "needs_launch": false}), &json!("controlli sui sorgenti e test superati"),
         &Value::Null, None, &Value::Null, Some(DIR), &missing).unwrap();
-    assert!(head.starts_with("Fatto. È un programma") && !head.contains("verificat") && !head.contains("riserve"), "{head}");
+    assert!(head.starts_with("Fatto. È un progetto in Python.") && !head.contains("verificat") && !head.contains("riserve"), "{head}");
     let summary = json!("Creati tre strumenti con i loro test. Il validatore è verificato con le tabelle ufficiali. Tutti i 31 test passano.");
     let text = super::with_summary_checked("Consegnato con riserve.\n\nSe vuoi una copia, usa Scarica.", &summary, &missing);
     assert_eq!(text, "Consegnato con riserve.\n\nCosa ho fatto: Creati tre strumenti con i loro test. Tutti i 31 test passano.\n\nSe vuoi una copia, usa Scarica.");
@@ -2744,5 +2744,20 @@ fn assistant_notes_split_step_groups_and_stay_in_the_delivery_record() {
             assert!(state.job_line().contains(if english { "2 steps" } else { "2 passi" }));
         };
         earendel_i18n::in_language(english, check);
+    }
+}
+
+#[test]
+fn cargo_launcher_does_not_determine_the_delivered_interface() {
+    for (request, window, kind) in [
+        ("Build me a small native game for my Mac in Rust with Bevy.", false, "a project"),
+        ("Create a Rust command-line utility to sum numbers.", false, "a command-line program"),
+        ("Build a game that opens in its own window.", true, "an app with a window"),
+        ("Prepare a Rust project.", false, "a project"),
+    ] {
+        let contract = json!({"runtime":"rust","open_terminal":true,"cargo_run":true,"request":request,"window_app":window});
+        let (what, _) = earendel_i18n::in_english(|| super::delivery_parts(&contract, None, &Value::Null, Some(DIR)).unwrap());
+        assert!(what.starts_with(&format!("It is {kind} in Rust.")), "{request}: {what}");
+        assert!(what.contains("`cargo run`"), "{what}");
     }
 }
