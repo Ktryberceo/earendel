@@ -156,7 +156,7 @@ Importing a folder creates a project copy for Arc to work in. With the default O
 commands run with your account’s file permissions and network access. Settings › Security offers
 the fenced Protected and Ask modes.
 
-If you want one downloadable page, specify its name and how it should work. For example, “Make an offline timer. Deliver the finished page as one file named timer.html.” To get a file Arc already wrote, give its existing name and ask for the download in the same chat.
+If you want one downloadable page, specify its name and how it should work. For example, “Make an offline timer. Deliver the finished page as one file named timer.html.” To get a file Arc already wrote, give its existing name and ask for the download in the same chat. If the current delivery has one attachment, “send the existing file” selects it. If the reference is ambiguous, Arc asks for the filename.
 
 **Start a project**
 - Ask for a program in the chat («write a script that…»): Arc makes a new project.
