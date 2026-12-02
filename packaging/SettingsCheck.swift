@@ -22,6 +22,35 @@ enum SettingsCheck {
         try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
     }
 
+    /// Reopen on a download started elsewhere; a later successful read owns the displayed state.
+    static func checkCatalogPolling(_ settings: SettingsWindowController) {
+        var pending: [(Int, [String: Any]?) -> Void] = []
+        settings.fetch = { path, done in
+            if path == "/earendel/models/catalog" { pending.append(done) } else { done(200, [:]) }
+        }
+        let file: [String: Any] = ["role": "heavy", "name": "Test", "file": "test.gguf"]
+        var active = file
+        active["download"] = ["state": "downloading", "done": 60, "total": 100]
+        var finished = file
+        finished["installed"] = true
+        settings.close()
+        settings.show(.models, pane: 0)
+        pending.removeFirst()(200, ["offers": [active]])
+        expect(settings.downloadsTimer?.isValid == true, "an active download found on reopening arms the poll")
+        settings.downloadsTimer?.fire()
+        pending.removeFirst()(503, nil)
+        expect(settings.offers.first?.downloading == true, "an unavailable catalog preserves the active transfer")
+        settings.downloadsTimer?.fire()
+        settings.refreshModels()
+        let older = pending.removeFirst()
+        pending.removeFirst()(200, ["offers": [finished]])
+        older(200, ["offers": [active]])
+        settings.downloadsTimer?.fire()
+        expect(settings.offers.first?.installed == true && settings.downloadsTimer == nil && pending.isEmpty,
+               "a verified download stays terminal when an older percent arrives late")
+        settings.close()
+    }
+
     static func main() {
         let badOffer = ModelOffer(["role": "medium", "name": "test", "file": "test", "download": ["state": "downloading", "done": Int64.max, "total": 1]])!
         expect(!badOffer.stateText.contains("%") && badOffer.actionTitle == L("Annulla"), "inconsistent offer counters have no percentage")
@@ -386,6 +415,7 @@ enum SettingsCheck {
                 settings.searchChanged("")
             }
         }
+        checkCatalogPolling(settings)
         print("PASS")
     }
 
@@ -743,6 +773,10 @@ enum SettingsCheck {
         let page2 = settings.pages[.models]![0]
         let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
         expect(settings.offers.map(\.stateText) == ["Ci sta", "Troppo grande", "Scarico… 50%", "Scaricato e verificato", "In uso come Light"], "states: \(settings.offers.map(\.stateText))")
+        let transfer = settings.row("transfer-glm.gguf")
+        expect(transfer?.detailLabel.stringValue.contains("50%") == true &&
+               transfer?.detailLabel.stringValue.contains("18") == true &&
+               (transfer?.below as? NSProgressIndicator)?.doubleValue == 50, "visible download totals and progress")
         expect(button("coder.gguf")?.title == "Scarica e usa come Heavy" && button("glm.gguf")?.title == "Annulla · 50 %" && button("q27.gguf")?.title == "Usa come Medium"
                && button("g8.gguf") == nil && button("big.gguf")?.isEnabled == false, "one action per offer: \(all(page2).compactMap { ($0 as? NSButton)?.title })")
         // The catalog's grammar: badges coloured under the description, «Consigliato» beside the name,
@@ -764,7 +798,7 @@ enum SettingsCheck {
         // «esperti misti». Each model sits under the level the engine's catalog gives it; each level
         // is a block of its own, its heading larger than the models' names, its model in use named
         // in its note and listed first.
-        expect(groups.map(\.title).prefix(7) == ["Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
+        expect(groups.map(\.title).prefix(8) == ["Download dei modelli", "Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
                && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Arc Medium") == ["19,0 GB"] && tag("Arc Heavy") == ["18,0–91,9 GB"],
                "groups: \(groups.map(\.title)), \(tag("Arc Medium") ?? [])")
         expect(groups.first { $0.title == "Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-big.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")
@@ -779,7 +813,11 @@ enum SettingsCheck {
         // «Cambia» on a card: the page goes to that level's models.
         let arcPage = page2 as! SettingsPageView
         arcPage.reveal(arcPage.stack)
-        button("change-heavy")?.performClick(nil)
+        let picker = button("change-heavy") as! NSPopUpButton
+        let items = picker.menu!.items
+        expect(items.contains { ($0.representedObject as? String) == "coder.gguf" && $0.isEnabled }, "the Heavy picker offers compatible models")
+        expect(items.contains { ($0.representedObject as? String) == "big.gguf" && !$0.isEnabled }, "the Heavy picker identifies models outside the memory budget")
+        settings.revealModelRole(items.last!)
         let heavyGroup = groups.first { $0.title == "Arc Heavy" }!
         let heavyTop = heavyGroup.convert(heavyGroup.bounds, to: arcPage.documentView!).minY - 12
         let lastTop = arcPage.documentView!.bounds.height - arcPage.contentView.bounds.height
@@ -791,7 +829,8 @@ enum SettingsCheck {
         expect(SettingsConfirm.lastText.contains("18,0 GB") && SettingsConfirm.lastText.contains("Arc Heavy usa questo modello")
                && !sent.contains { $0.1 == "/earendel/models/download" }, "asks before downloading: \(SettingsConfirm.lastText)")
         SettingsConfirm.answer = { _ in true }
-        button("coder.gguf")?.performClick(nil)
+        let coderIndex = items.firstIndex { ($0.representedObject as? String) == "coder.gguf" }!
+        picker.menu!.performActionForItem(at: coderIndex)
         SettingsConfirm.answer = nil
         expect(sent.contains { $0.1 == "/earendel/models/download" && $0.2?["file"] as? String == "coder.gguf" }, "Scarica")
         // Downloaded and verified: Arc Heavy uses it, once.

@@ -128,27 +128,31 @@ fn hash_existing(mut file: std::fs::File, progress: &mut dyn FnMut(u64), stop: &
 
 /// A projector may fail after the much larger model was verified. On retry the receipt names
 /// the expected download; check the current bytes too before counting that part as complete.
-fn fetch_offer_part(url: &str, path: &Path, size: u64, sha: &str, progress: &mut dyn FnMut(u64), stop: &AtomicBool) -> Result<(), String> {
+fn fetch_offer_part(url: &str, path: &Path, size: u64, sha: &str, progress: &mut dyn FnMut(&'static str, u64), stop: &AtomicBool) -> Result<(), String> {
     if receipt_matches(path, size, sha) {
         if let Ok(file) = std::fs::File::open(path) {
-            let (hasher, bytes) = hash_existing(file, progress, stop)?;
+            let (hasher, bytes) = hash_existing(file, &mut |n| progress("verifying", n), stop)?;
             if bytes == size && hex(&hasher.finalize()) == sha { return Ok(()); }
             std::fs::remove_file(path.with_extension("gguf.sha256")).map_err(|e| e.to_string())?;
-            progress(0);
+            progress("downloading", 0);
         }
     }
-    fetch(url, path, size, sha, progress, stop)
+    fetch_with_phase(url, path, size, sha, progress, stop)
 }
 
 /// One file: resumed from `<path>.part`, hashed as it arrives, renamed into place only when its
 /// size and SHA-256 are the catalog's. `progress(done)` after each piece; `stop` ends it.
 pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn FnMut(u64), stop: &AtomicBool) -> Result<(), String> {
+    fetch_with_phase(url, path, size, sha256, &mut |_, n| progress(n), stop)
+}
+
+fn fetch_with_phase(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn FnMut(&'static str, u64), stop: &AtomicBool) -> Result<(), String> {
     let part = path.with_extension("gguf.part");
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let (mut hasher, mut have) = match std::fs::File::open(&part) {
-        Ok(file) => hash_existing(file, progress, stop)?,
+        Ok(file) => hash_existing(file, &mut |n| progress("verifying", n), stop)?,
         Err(_) => (Sha256::new(), 0),
     };
     if have > size {
@@ -156,6 +160,7 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
         return Err(earendel_i18n::tr("il file parziale è più grande di quello vero: riparto da zero").into());
     }
     if have < size {
+        progress("downloading", have);
         let mut headers = vec![("User-Agent".to_string(), format!("Earendel/{}", env!("CARGO_PKG_VERSION")))];
         if have > 0 {
             headers.push(("Range".into(), format!("bytes={have}-")));
@@ -183,12 +188,13 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
             out.write_all(&chunk).map_err(|e| e.to_string())?;
             hasher.update(&chunk);
             have += chunk.len() as u64;
-            progress(have);
+            progress("downloading", have);
         }
     }
     if have != size {
         return Err(earendel_i18n::trf!("arrivati {} byte su {}: riprova, il download riparte da qui", have, size));
     }
+    progress("verifying", have);
     let got = hex(&hasher.finalize());
     if got != sha256 {
         let _ = std::fs::remove_file(&part);
@@ -274,7 +280,10 @@ impl OfferDownloads {
             let mut before = 0u64;
             for (url, name, size, sha) in parts {
                 let local = dir.join(Path::new(&name).file_name().unwrap_or_default());
-                let result = fetch_offer_part(&url, &local, size, &sha, &mut |done| me.set(&file, |p| p.done = before + done), &stop);
+                let result = fetch_offer_part(&url, &local, size, &sha, &mut |phase, done| me.set(&file, |p| {
+                    if p.state != phase { p.state = phase.into(); }
+                    p.done = before + done;
+                }), &stop);
                 if let Err(why) = result {
                     let cancelled = stop.load(Ordering::SeqCst);
                     me.set(&file, |p| {
