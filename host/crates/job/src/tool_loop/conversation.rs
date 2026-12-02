@@ -5,11 +5,17 @@ impl Job {
     pub fn opening(&self, h: &Host<'_>) -> JR<Value> {
         let support = self.with_state(|st| st.support.clone());
         let rows = h.workspace.list_files()?;
-        let listed: Vec<String> = py::list(&rows).iter().map(|row| py::str_of(get(row, "path"))).collect();
-        let mask = listed_mask(&listed.iter().map(String::as_str).collect::<Vec<_>>());
+        let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+        let mask = listed_mask_by_depth(rows.iter().map(|row| {
+            let path = get(row, "path");
+            match path.as_str() {
+                Some(path) => path.matches('/').count(),
+                None => py::str_of(path).matches('/').count(),
+            }
+        }));
         let mut files = Vec::new();
         let mut more = 0;
-        for (row, keep) in py::list(&rows).iter().zip(mask) {
+        for (row, keep) in rows.iter().zip(mask) {
             let read_only = py::truthy(&support) && py::eq(get(row, "path"), &support["path"]);
             if !keep && !read_only {
                 more += 1;

@@ -363,6 +363,9 @@ fn the_opening_and_try_input_variants_cut_a_long_listing_keeping_top_level_files
     let block_text = &text[start..text[start..].find("</files>").unwrap() + start];
     assert_eq!(block_text.matches("\"path\"").count(), 256, "{block_text}");
     assert!(block_text.contains("\"main.py\""), "{block_text}");
+    let paths: Vec<Value> = serde_json::from_str(&block_text[block_text.find('>').unwrap() + 1..]).unwrap();
+    let expected: Vec<String> = (0..255).map(|i| format!("data/f{i:03}.txt")).chain(std::iter::once("main.py".to_owned())).collect();
+    assert_eq!(paths.iter().map(|row| row["path"].as_str().unwrap()).collect::<Vec<_>>(), expected);
     assert!(block_text.contains("45 more files") && block_text.contains("search_files"), "{block_text}");
     let arguments = job.tool_arguments("try_input_variants", &json!({"command": "python3 main.py nope.txt", "input": "nope.txt"})).unwrap();
     let missing = block(job.call_tool(&h, "try_input_variants", &arguments, 1)).unwrap().0.unwrap();
