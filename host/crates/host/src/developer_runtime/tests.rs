@@ -927,6 +927,23 @@ fn the_project_card_says_when_a_stand_in_did_the_work() {
     assert_eq!(super::stand_in_notice(heavy, &rows(true, None), 1000.0), "");
     assert_eq!(super::stand_in_notice("qwen3.5:9b", &rows(false, None), 1000.0), "", "Light itself answered");
     assert_eq!(super::stand_in_notice(heavy, &json!(null), 1000.0), "", "Ollama: no downloads");
+
+    // A cloud job still carries Heavy as its local admission alias. The download
+    // state is true of this Mac, but says nothing about who ran the cloud job.
+    let env = ChatFollowupEnv::default();
+    let turn = obj_ref("turn");
+    let body = json!({"model": heavy, crate::cloud_projects::JOB_KEY: "cloud/chatgpt/example"});
+    env.turn.borrow_mut().insert("engine_downloads".into(), rows(false, None));
+    let rt = Rt::new(&env);
+    assert!(rt.stand_in_line(&turn, &body).unwrap().contains("Arc Light"), "legacy turn without an actor");
+    env.turn.borrow_mut().insert("developer_job_model".into(), body[crate::cloud_projects::JOB_KEY].clone());
+    assert_eq!(rt.stand_in_line(&turn, &body).unwrap(), "", "a cloud job has no local stand-in");
+    env.turn.borrow_mut().insert("developer_job_model".into(), json!(heavy));
+    assert_eq!(rt.stand_in_line(&turn, &body).unwrap(), "", "later downloads cannot retroactively replace the actor");
+    // A cloud selection may genuinely have fallen back to Light at admission.
+    env.turn.borrow_mut().insert("developer_job_model".into(), json!("qwen3.5:9b"));
+    env.turn.borrow_mut().insert("developer_stand_in".into(), json!("Arc Light ran this job"));
+    assert_eq!(rt.stand_in_line(&turn, &body).unwrap(), "Arc Light ran this job");
 }
 
 /// First start from zero, 2026-12-01 (tester's Z7): a project request sent while the working model

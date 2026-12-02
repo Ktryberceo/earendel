@@ -302,13 +302,13 @@ fn projects_arc_made_are_listed_next_to_imported_ones() {
     std::fs::create_dir_all(made.join(".earendel")).unwrap();
     std::fs::write(made.join("main.rs"), "fn main() {}").unwrap();
     std::fs::write(made.join(".earendel/ARC.md"), "# ARC.md").unwrap();
-    // A folder with no sources (a job that never wrote one) and another account's project are not listed.
+    // An owned project can be selected for cloud consent before its first source is written.
     std::fs::create_dir_all(owner.join("progetto-ba9876543210/build")).unwrap();
     let projects = f.controller.list_projects(&s("account")).unwrap()["projects"].as_array().unwrap().clone();
     let ids: Vec<&str> = projects.iter().map(|p| p["project_id"].as_str().unwrap()).collect();
     assert!(ids.contains(&f.project_id.as_str().unwrap()), "{ids:?}");
     assert!(ids.contains(&"progetto-0123456789ab"), "{ids:?}");
-    assert!(!ids.contains(&"progetto-ba9876543210"), "{ids:?}");
+    assert!(ids.contains(&"progetto-ba9876543210"), "{ids:?}");
     let arc = projects.iter().find(|p| p["project_id"] == json!("progetto-0123456789ab")).unwrap();
     assert_eq!((&arc["file_count"], &arc["excluded_count"]), (&json!(1), &json!(0)));
     let name = arc["name"].as_str().unwrap();
