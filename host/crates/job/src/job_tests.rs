@@ -579,3 +579,6 @@ mod terminal_history_bytes;
 
 #[path = "tests/job_stop_bytes.rs"]
 mod job_stop_bytes;
+
+#[path = "tests/check_feedback_status.rs"]
+mod check_feedback_status;

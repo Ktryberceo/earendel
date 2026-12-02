@@ -4,10 +4,14 @@ impl Job {
     pub fn check_feedback(&self, h: &Host<'_>, check: &Value, result: &Value) -> JR<Value> {
         let root = self.root_prefix(h)?;
         let clean = |v: &Value| py::str_or_empty(v).replace(&root, "");
+        let ok = match get(result, "ok") {
+            Value::Bool(ok) => *ok,
+            legacy => py::truthy(legacy),
+        };
         let mut feedback = Value::from_iter([
             ("profile", py::idx(check, "profile")?.clone()),
             ("path", py::idx(check, "path")?.clone()),
-            ("ok", json!(py::truthy(get(result, "ok")))),
+            ("ok", json!(ok)),
             ("exit_code", get(result, "exit_code").clone()),
             ("timed_out", json!(py::truthy(get(result, "timed_out")))),
         ]);
@@ -51,7 +55,7 @@ impl Job {
         }
         let mut cap = self.tcfg().output_excerpt_bytes;
         let profile = py::str_of(py::idx(check, "profile")?);
-        if (profile.starts_with("rust_") || profile.starts_with("cargo_")) && !py::truthy(get(result, "ok")) {
+        if (profile.starts_with("rust_") || profile.starts_with("cargo_")) && !ok {
             // The errors before the warnings: a link error sat after 10 KB of warnings and the model
             // tried seven pipelines blind (collaudo-app, build 23, progetto-35866f4c7b5f).
             let stderr = clean(get(result, "stderr"));
@@ -79,7 +83,7 @@ impl Job {
                 let t = clean(get(result, stream));
                 // A failed check: passing lines out, the part that names the error, at the excerpt's size
                 // (audit 2026-11-29: a fixed 6 KiB head and tail, under what a passing check showed).
-                let shown = if py::truthy(get(result, "ok")) || py::has(&feedback, "compiler_errors") {
+                let shown = if ok || py::has(&feedback, "compiler_errors") {
                     dt::excerpt(&t, cap)
                 } else {
                     dt::error_excerpt(&dt::without_passing(&t), cap.max(dt::FAILURE_FOCUS_BYTES))
@@ -87,7 +91,7 @@ impl Job {
                 feedback[stream] = s(&shown);
             }
         }
-        if profile == CheckProfile::RustBuild.as_str() && py::truthy(get(result, "ok")) {
+        if profile == CheckProfile::RustBuild.as_str() && ok {
             // Run 2: an empty result could not tell "no warnings" from "output not shown".
             let stderr = py::str_or_empty(get(result, "stderr"));
             let warnings = pycompat::pyre!(r"^warning(\[\w+\])?: (?!\d+ warnings? emitted)", pycompat::re::M).finditer(&stderr).len();
@@ -97,16 +101,16 @@ impl Job {
             } else if text::strip(&stderr).is_empty() {
                 feedback["compiler_output"] = s("none: no errors and no warnings");
             }
-        } else if py::truthy(get(result, "ok")) && !py::truthy(get(result, "stdout")) && !py::truthy(get(result, "stderr")) {
+        } else if ok && !py::truthy(get(result, "stdout")) && !py::truthy(get(result, "stderr")) {
             feedback["output"] = s("none");
         }
         // Said in words (live test 2026-11-30, item 7: a python_check that passed with «output: none» was
         // followed by py_compile of the same file, to see whether it compiled).
-        if py::truthy(get(result, "ok")) && !py::truthy(get(result, "timed_out")) {
+        if ok && !py::truthy(get(result, "timed_out")) {
             feedback["passed"] = s("yes: this check passed. When the program also ran as the person will run it, call finish.");
         }
         let out = py::str_or_empty(get(result, "stdout"));
-        if !py::truthy(get(result, "ok"))
+        if !ok
             && profile == CheckProfile::RustTest.as_str()
             && pycompat::pyre!(r"running \d+ tests?").is_search(&out)
             && !out.contains("test result:")

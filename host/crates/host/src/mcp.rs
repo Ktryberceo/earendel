@@ -36,6 +36,7 @@
 
 use crate::resident_model::io as rio;
 use earendel_core::developer_context::pyobj;
+use earendel_core::developer_contract::Contract;
 use earendel_job::jobs_py as py;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -763,17 +764,22 @@ impl Runner for JobRunner {
     }
 }
 
+fn rejected_request(contract: Option<Contract>) -> Option<Value> {
+    let reason = match contract {
+        Some(contract) if py::truthy(contract.as_value()) => contract.skill_error()?.clone(),
+        _ => json!("request_not_selected"),
+    };
+    Some(json!({"ok": false, "reason": reason}))
+}
+
 impl JobRunner {
     fn job(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress, stop: Option<earendel_sandbox::exec::Event>) -> JobOutcome {
         use earendel_job::job_runner::{self as jr, Outcome};
         let task = json!({"language": language, "graphical": false, "desktop": false});
         // developer_request(body) with the route source 'mcp': the contract does not keep the
         // source (measured: same contract as source 'bench'), so job_runner's contract is this one.
-        let contract = jr::contract_for(&task, request);
-        let skill_error = contract.as_ref().map(|c| py::get(c, "skill_error").clone()).unwrap_or(Value::Null);
-        if contract.as_ref().is_none_or(|c| !py::truthy(c)) || py::truthy(&skill_error) {
-            let reason = if py::truthy(&skill_error) { skill_error } else { json!("request_not_selected") };
-            return Ok(json!({"ok": false, "reason": reason}));
+        if let Some(reply) = rejected_request(jr::contract_for(&task, request).map(Contract::from)) {
+            return Ok(reply);
         }
         let loop_name = Self::loop_name()?;
         let endpoint = jr::Endpoint::parse(&crate::chat_agent::ollama_url()).map_err(|e| ("ValueError".to_string(), e))?;
@@ -1001,6 +1007,22 @@ mod tests {
         let mut out = Vec::new();
         let done = server.serve(&mut input.as_bytes(), &mut out);
         (String::from_utf8(out).unwrap(), done)
+    }
+
+    #[test]
+    fn contract_rejections_keep_the_original_reason_and_default() {
+        let missing = Some(json!({"ok": false, "reason": "request_not_selected"}));
+        assert_eq!(rejected_request(None), missing);
+        for wire in [Value::Null, json!({}), json!([]), json!({(pyobj::PY): "tuple", "items": []})] {
+            assert_eq!(rejected_request(Some(Contract::from(wire))), missing);
+        }
+        for error in [Value::Null, json!(false), json!(""), json!([]), json!({(pyobj::PY): "bytes", "hex": ""})] {
+            assert_eq!(rejected_request(Some(Contract::from(json!({"skill_error": error})))), None);
+        }
+        for error in [json!("reason"), json!([1]), json!({(pyobj::PY): "bytes", "hex": "01"})] {
+            assert_eq!(rejected_request(Some(Contract::from(json!({"skill_error": error})))), Some(json!({"ok": false, "reason": error})));
+        }
+        assert_eq!(rejected_request(Some(Contract::from(json!({(pyobj::PY): "dict", "items": [["k", 1]], "skill_error": true})))), None);
     }
 
     #[test]

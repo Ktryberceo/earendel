@@ -294,7 +294,7 @@ impl<'e> Rt<'e> {
         // for a new program; the host receipt on the branch, not the router's memory, says which.
         let previous = if !rea
             && (self.project_continuation(&content)?
-                || py::truthy(&self.get(&current, "project_slug")?)
+                || py::truthy(&self.get(&current, Field::ProjectSlug.name())?)
                 || py::truthy(&self.get(contract, Field::Continues.name())?)
                 || !content.as_str().is_some_and(di::asks_for_new_program))
         {
@@ -303,7 +303,7 @@ impl<'e> Rt<'e> {
             Value::Null
         };
         let previous_or = if py::truthy(&previous) { previous.clone() } else { json!({}) };
-        let mut slug = self.get(&current, "project_slug")?;
+        let mut slug = self.get(&current, Field::ProjectSlug.name())?;
         if !py::truthy(&slug) {
             slug = self.get(&previous_or, "workspace_slug")?;
         }
@@ -333,22 +333,23 @@ impl<'e> Rt<'e> {
         if !rea { self.set(turn, "developer_project_root", s(&root))?; }
         let reopened = !rea
             && ((py::truthy(&previous) && py::eq(&py::ditem(&previous, "workspace_slug")?, &slug))
-                || (py::truthy(&self.get(&current, "project_slug")?) && !project_runtimes(&root).is_empty()));
-        let mut admitted = if reopened { continued_contract(contract, &root) } else { contract.clone() };
+                || (py::truthy(&self.get(&current, Field::ProjectSlug.name())?) && !project_runtimes(&root).is_empty()));
+        let mut admitted = contract.clone();
+        if reopened { admitted = continued_contract(admitted, &root); }
         if reopened && previous["workspace_slug"] == slug && previous["unfinished"].is_object() {
             let unfinished = &previous["unfinished"];
             let path = std::path::Path::new(&root);
             let (brief, plan) = interrupted_notes(path, chat_id, &previous)
                 .unwrap_or_else(|| (unfinished["request"].as_str().unwrap_or("").to_owned(), Value::Null));
-            let request = admitted["request"].as_str().unwrap_or("");
+            let request = admitted[Field::Request.name()].as_str().unwrap_or("");
             if !brief.is_empty() && !request.starts_with(&brief) {
                 let request = format!("{brief}{}{request}", di::follow_label());
                 let mut resumed = di::routed_contract(&request, &body[crate::chat_agent::ROUTE_KEY]);
-                if let Some(thinking) = contract.get(Field::Thinking.name()) { resumed["thinking"] = thinking.clone(); }
-                admitted = continued_contract(&resumed, &root);
+                if let Some(thinking) = contract.get(Field::Thinking.name()) { resumed[Field::Thinking.name()] = thinking.clone(); }
+                admitted = continued_contract(resumed, &root);
             }
             let ending = crate::task_loop::recall::project_ending(unfinished["state"].as_str().unwrap_or(""), unfinished["reason"].as_str().unwrap_or(""));
-            admitted["resume_context"] = json!({"ending":ending,"files":crate::task_loop::recall::project_entries(path),"last_plan":plan});
+            admitted[Field::ResumeContext.name()] = json!({"ending":ending,"files":crate::task_loop::recall::project_entries(path),"last_plan":plan});
         }
         // Both the admission check and the worker construct a job. Give both the same contract.
         admitted["assistant_message_id"] = message_id.clone();

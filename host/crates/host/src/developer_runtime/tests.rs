@@ -469,15 +469,26 @@ fn a_reopened_project_continues_in_the_language_of_its_sources() {
     std::fs::write(format!("{dir}/build/helper.py"), "").unwrap();
     std::fs::create_dir_all(format!("{dir}/.earendel")).unwrap();
     let contract = json!({"runtime": "python", "prerequisites": ["python3"], "request": "rifiuta i negativi"});
-    let continued = super::owned::continued_contract(&contract, &dir);
+    let continued = super::owned::continued_contract(contract.clone(), &dir);
     assert_eq!((&continued["runtime"], &continued["prerequisites"], &continued["continues"]),
                (&json!("rust"), &json!(["cargo", "rustc"]), &json!(true)));
     assert_eq!(continued["request"], contract["request"]);
     // Sources in two languages, or none: the contract's language stays.
     std::fs::write(format!("{dir}/tool.py"), "").unwrap();
-    assert_eq!(super::owned::continued_contract(&contract, &dir)["runtime"], json!("python"));
+    assert_eq!(super::owned::continued_contract(contract, &dir)["runtime"], json!("python"));
     assert!(super::owned::project_runtimes(&format!("{dir}/missing")).is_empty());
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_reopened_contract_preserves_extensions_and_wire_order() {
+    let dir = scratch("contract-order");
+    std::fs::write(format!("{dir}/main.rs"), "").unwrap();
+    let input = r#"{"extra":[null,{"k":7}],"runtime":"python","request":"è"}"#;
+    let contract = serde_json::from_str(input).unwrap();
+    let continued = super::owned::continued_contract(contract, &dir);
+    assert_eq!(continued.to_string(), r#"{"extra":[null,{"k":7}],"runtime":"rust","request":"è","continues":true,"prerequisites":["cargo","rustc"]}"#);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

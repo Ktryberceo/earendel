@@ -20,6 +20,22 @@ entries of the earlier Italian log, translated.
 
 - Reproduced the Heavy/Light mismatch from the native counter trial with an HTTP router fixture and a strict job reader. The fixed path selects Light before the stream, shows its identity, and keeps Heavy when it fits. The integrated app trial is next.
 
+## 2026-12-02 — qualify the six remaining audited R3 sites
+
+- Private code `86a831a0e` uses shared fields at admission, reopening and delivery. A resumed contract moves into the reopening function.
+- Paired outputs matched for 136 reopened contracts, five scripted admission traces and 2,688 calls to the compiled delivery bridge in English and Italian.
+- Across the reopening corpus the consumed-input path requested 50,581 bytes versus 1,150,821 before. All 136 retained-input cases kept their previous costs.
+- Ten host tests passed on each revision, plus the new wire-order regression on the candidate. Evidence and limits are in `docs/refactor/BASELINE.md` and `output/r3-reopen/`.
+- Next: central integration, complete gate, affected bench and native qualification.
+
+## 2026-12-02 — qualify runner contract and check feedback after the frozen RC
+
+- On `e763dd212`, the runner now moves its contract into the job and projects four ordered fields from immutable job inputs. MCP reads the selection error through the same contract type.
+- All 179 paired result and rejection examples preserved 25,185 bytes. Moving 130 prepared inputs removed 3,454 allocations totalling 328,763 bytes at that call site.
+- Check feedback reads the success field once. All 20 serialized examples retained their 3,207 bytes, including legacy values and Rust diagnostics.
+- The combined code `71b0638ee` passed 29 targeted tests (6 core, 8 host, 15 job) with one offline Cargo worker. Evidence is in `output/r3-rc/`.
+- Next: qualify the combined branch in the next integration window. Six audited production reads remain in admission, reopening and delivery. Persisted replay values remain an R5 dependency.
+
 ## 2026-12-02 — qualify the private Rust integration on the alpha base
 
 - Code `6baf97930` contains the refactor, both model and generation labels, the small-context reserve, named handover checks, HTTPS retry and verified Qwen MTP downloads.

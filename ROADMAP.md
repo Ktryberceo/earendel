@@ -91,9 +91,11 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-The isolated Bevy handover fix is qualified separately from the signed app. The coordinator owns integration and the native first-finish trial. See the 2 December Cargo entry in [the session log](docs/PROGRESS.md).
+The 0.4.0 integration includes the Bevy handover fix. The native first-finish trial is pending. See the 2 December Cargo entry in [the session log](docs/PROGRESS.md).
 
 The private hybrid fallback fix has replay coverage for HTTP 429 and a changed answering model on the same message. Verify the notices and heading on the integrated app.
+
+The six audited R3 admission, reopening and delivery sites now use the shared contract fields on the 0.4.0 integration branch. Combined tests, affected benchmarks and native qualification are pending. [Measurements and callback constraints](docs/refactor/BASELINE.md).
 
 The private Rust integration `6baf97930` on the 2 December alpha base passed the complete local gate and built the six release binaries. [Refactor milestones and paired measurements](docs/refactor/BASELINE.md). The coordinator owns the signed-app trial and merge.
 
