@@ -135,6 +135,11 @@ impl Contract {
         Value::Object(summary)
     }
 
+    /// The selection error keeps its wire value when it is truthy, including tagged values.
+    pub fn skill_error(&self) -> Option<&Value> {
+        self.optional(Field::SkillError).filter(|error| pyobj::truthy(error))
+    }
+
     /// Missing and tagged non-dictionary inputs have no field, as in the job's dictionary lookup.
     pub fn optional(&self, field: Field) -> Option<&Value> {
         if !self.dictionary {
