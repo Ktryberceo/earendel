@@ -304,6 +304,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     func windowWillClose(_ notification: Notification) {
         connectors.hide()
         memory.hide()
+        downloadsTimer?.invalidate()
+        downloadsTimer = nil
+        lastAppliedCatalogRead = catalogRead
     }
 
     // MARK: - Layout
@@ -1285,7 +1288,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     /// While a download runs, the page reads the catalog every 2 s; it stops when none runs or the
     /// window closes.
-    private var downloadsTimer: Timer?
+    private(set) var downloadsTimer: Timer?
+    private var catalogRead = 0
+    private var lastAppliedCatalogRead = 0
     private func followDownloads() {
         refreshModels()
         watchDownloads()
@@ -1367,9 +1372,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         fetch("/earendel/machine") { [weak self] code, value in
             self?.showMachine(code == 200 ? MachineInfo(value) : nil)
         }
+        catalogRead += 1
+        let thisRead = catalogRead
         fetch("/earendel/models/catalog") { [weak self] code, value in
-            self?.choices = code == 200 ? ModelChoice.list(value) : []
-            self?.showOffers(code == 200 ? ModelOffer.list(value) : [])
+            guard let self, code == 200, value?["offers"] is [[String: Any]],
+                  thisRead > self.lastAppliedCatalogRead else { return }
+            self.lastAppliedCatalogRead = thisRead
+            self.choices = ModelChoice.list(value)
+            self.showOffers(ModelOffer.list(value))
+            if self.offers.contains(where: \.downloading) { self.watchDownloads() }
         }
         modelSearch.refresh()
     }

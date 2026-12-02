@@ -22,6 +22,35 @@ enum SettingsCheck {
         try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
     }
 
+    /// Reopen on a download started elsewhere; a later successful read owns the displayed state.
+    static func checkCatalogPolling(_ settings: SettingsWindowController) {
+        var pending: [(Int, [String: Any]?) -> Void] = []
+        settings.fetch = { path, done in
+            if path == "/earendel/models/catalog" { pending.append(done) } else { done(200, [:]) }
+        }
+        let file: [String: Any] = ["role": "heavy", "name": "Test", "file": "test.gguf"]
+        var active = file
+        active["download"] = ["state": "downloading", "done": 60, "total": 100]
+        var finished = file
+        finished["installed"] = true
+        settings.close()
+        settings.show(.models, pane: 0)
+        pending.removeFirst()(200, ["offers": [active]])
+        expect(settings.downloadsTimer?.isValid == true, "an active download found on reopening arms the poll")
+        settings.downloadsTimer?.fire()
+        pending.removeFirst()(503, nil)
+        expect(settings.offers.first?.downloading == true, "an unavailable catalog preserves the active transfer")
+        settings.downloadsTimer?.fire()
+        settings.refreshModels()
+        let older = pending.removeFirst()
+        pending.removeFirst()(200, ["offers": [finished]])
+        older(200, ["offers": [active]])
+        settings.downloadsTimer?.fire()
+        expect(settings.offers.first?.installed == true && settings.downloadsTimer == nil && pending.isEmpty,
+               "a verified download stays terminal when an older percent arrives late")
+        settings.close()
+    }
+
     static func main() {
         let badOffer = ModelOffer(["role": "medium", "name": "test", "file": "test", "download": ["state": "downloading", "done": Int64.max, "total": 1]])!
         expect(!badOffer.stateText.contains("%") && badOffer.actionTitle == L("Annulla"), "inconsistent offer counters have no percentage")
@@ -386,6 +415,7 @@ enum SettingsCheck {
                 settings.searchChanged("")
             }
         }
+        checkCatalogPolling(settings)
         print("PASS")
     }
 
