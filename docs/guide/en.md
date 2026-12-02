@@ -156,6 +156,8 @@ Importing a folder creates a project copy for Arc to work in. With the default O
 commands run with your account’s file permissions and network access. Settings › Security offers
 the fenced Protected and Ask modes.
 
+If you want one downloadable page, specify its name and how it should work. For example, “Make an offline timer. Deliver the finished page as one file named timer.html.” To get a file Arc already wrote, give its existing name and ask for the download in the same chat.
+
 **Start a project**
 - Ask for a program in the chat («write a script that…»): Arc makes a new project.
 - Or import a folder: Settings › Projects › Open…, then Import folder…. Earendel copies it and reads
@@ -241,8 +243,7 @@ leaves the Mac.
 **Costs and the budget**
 - Measured: a short answer from Claude Haiku 5.5 about $0.0003; a web search answer $0.0012; a whole
   project job $0.0095.
-- When the budget is spent, the key is missing or the provider fails before answering, Arc answers
-  on the Mac and says why.
+- When Arc falls back to a local model, read the notice to see whether it held the cloud request before sending, attempted to send it without confirmation, or received a response from the provider. A provider that returned an error such as HTTP 429 already received the request, even if the answer came from the Mac.
 - A call whose provider reports no usage is estimated at the highest known price.
 
 ## Cloud consent per project

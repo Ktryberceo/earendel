@@ -34,11 +34,14 @@ La riga da 64 GB è stata provata sul Mac fisico. Le altre descrivono le scelte 
 
 - Scrivi la richiesta e premi Invio. Per lavorare su un documento trascinalo in chat e specifica il risultato che vuoi ottenere.
 - Per creare un file puoi indicare formato, nome e comportamento atteso. Per un progetto esistente importa la cartella da Impostazioni › Progetti e associala alla chat. Earendel crea una copia di lavoro.
+- Per una pagina autonoma, indica il file da consegnare e il comportamento atteso. Per esempio, «Crea un timer offline. Consegnami la pagina come un solo file chiamato timer.html». Se Arc ha già scritto il file, puoi chiederne il download nella stessa chat indicando il nome esistente.
 - Il terminale dei lavori usa per impostazione predefinita la modalità Open, con file, comandi e rete accessibili al tuo account macOS. In Impostazioni › Sicurezza puoi scegliere Protected oppure Ask.
 - Alla consegna Arc mostra i file prodotti e gli esiti dei comandi eseguiti. Scarica il file dalla chat, aprilo e provalo con un esempio di cui conosci il risultato. Puoi chiedere una modifica nella stessa conversazione.
 - Se vuoi recuperare un file già consegnato, usa il pulsante di download del relativo messaggio.
 
 ## Privacy e diagnosi
+
+Se hai scelto un modello cloud e poi risponde un modello locale, leggi l’avviso. Distingue una richiesta trattenuta prima dell’invio, un invio senza conferma di ricezione e una risposta del provider. Un errore come HTTP 429 conferma che il provider ha già ricevuto la richiesta. Con i modelli cloud disabilitati, l’inferenza rimane sul Mac.
 
 I modelli di chat locali arrivano da Hugging Face, quelli per immagini e documenti dal registro Ollama. L’inferenza locale avviene sul Mac. La ricerca web invia la richiesta al servizio di ricerca. I modelli cloud si abilitano separatamente.
 
