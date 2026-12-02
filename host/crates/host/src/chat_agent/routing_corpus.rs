@@ -93,7 +93,7 @@ impl Got {
             && c.get("static_format").and_then(Value::as_str) == want.fmt.as_deref()
             && c["run_only"] == json!(want.kind == "run")
             && c["role"].as_str() == Some(want.role.as_str())
-            && c["needs_launch"] == json!(want.launch || want.window)
+            && c["needs_launch"] == json!(want.launch)
             && (!want.window || c["window_app"] == true)
             && (want.rt.as_deref() != Some("generic") || truthy(&c["window_app"]) == want.window)
             && want.cont.is_none_or(|cont| truthy(c.get("continues").unwrap_or(&Value::Null)) == cont)
@@ -200,7 +200,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "", "a React frontend and a Python FastAPI backend for a notes app", "job err"),
     ("en", "", "Make a website for my bakery with a menu page and a contact page", "job rt=python fmt=html role=frontend"),
     ("en", "", "Create a single HTML page with an interactive periodic table", "job rt=python fmt=html"),
-    ("en", "", "Write a C++ program that sorts numbers", "job err"),
+    ("en", "", "Write a C++ program that sorts numbers", "job rt=generic"),
     ("en", "", "Could you write a program that simulates a bouncing ball with gravity?", "job rt=generic"),
     ("en", "", "Write a python program that draws a fractal tree", "job rt=python"),
     ("en", "", "create a typescript library for parsing dates, with unit tests", "job rt=node"),
@@ -318,7 +318,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "", "un frontend in React e un backend in Python per le note", "job err"),
     ("it", "", "fammi un sito per la mia pizzeria con il menù e i contatti", "job rt=python fmt=html role=frontend"),
     ("it", "", "crea una pagina HTML con una tavola periodica interattiva", "job rt=python fmt=html"),
-    ("it", "", "scrivi un programma in C++ che ordina dei numeri", "job err"),
+    ("it", "", "scrivi un programma in C++ che ordina dei numeri", "job rt=generic"),
     ("it", "", "potresti scrivere un programma che simula una palla che rimbalza con la gravità?", "job rt=generic"),
     ("it", "", "scrivi un programma python che disegna un albero frattale", "job rt=python"),
     ("it", "", "crea una libreria typescript per leggere le date, con i test", "job rt=node"),
@@ -427,6 +427,10 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
         }
         messages.push(user(text));
         let got = route_turn(&messages, &wants[0], &mut routes);
+        if prior.is_empty() && spec == "job rt=generic" {
+            let contract = got.contract.as_ref().expect("generic job contract");
+            assert_eq!(contract["request"].as_str(), Some(text), "the job must receive the original brief");
+        }
         if !got.by_rule {
             deferred += 1;
         }
