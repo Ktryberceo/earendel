@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-02 — Hold actor actions constant when testing a mixed-language job.** On the same saved Python project, the signed host admitted the Lua helper as Python or Lua depending on the request. Replaying identical write and finish calls isolated the host decision. The first handoff uploaded five files and the second uploaded only the requested script. Inspect the runtime, actual finish command and downloaded members together. [Controlled replay](releases/qualification-0.4.0.md#signed-host-on-the-frozen-f8f3f2ab6-candidate)
+
 - **2026-12-02 — Confirm both conversation IDs before timing two actors.** The notarized app showed a fresh composer and a GPT selection while two distinct root messages were persisted in the same conversation. Capture the focused chat, response ID, project folder and first inference event for each actor. A tab title or two different workspace folders alone cannot establish parallel execution. [Mac trial](releases/qualification-0.4.0.md)
 
 - **2026-12-02 — Bind the project folder before admitting a cloud turn.** The 333-byte Signal Memory request in trial 011bd52b selected GPT, then acquired a new folder and appeared under Qwen. Consent on an earlier folder could not authorize that destination. The composer and admission must use the same account, reply ID, model and folder.
