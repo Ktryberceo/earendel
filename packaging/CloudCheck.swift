@@ -50,8 +50,8 @@ enum CloudCheck {
         expect(cloudChipText(CloudState(leavingOff)!, chat: nil) == "Dati in uscita dal Mac", "even with the gate just turned off")
 
         let menu = cloudMenuItems(s)
-        expect(menu.count == 2 && menu[0].name == nil && menu[0].title.hasPrefix("Sul Mac"), "local first")
-        expect(menu[1].name == "cloud/anthropic/claude-sonnet-5-5" && menu[1].title.contains("esce dal Mac"), "cloud items say so")
+        expect(menu.count == 3 && menu[0].name == nil && menu[0].title.hasPrefix("Sul Mac"), "local first")
+        expect(menu[1].header && menu[1].title.contains("solo per quel lavoro") && menu[2].name == "cloud/anthropic/claude-sonnet-5-5" && menu[2].title.contains("esce dal Mac"), "cloud items say so")
 
         expect(s.providers.map(\.id) == ["anthropic", "openai", "xai"], "providers in order")
         expect(cloudPriceText(s.providers[2].models[0]) == "1,25 $ / 2,50 $ per milione di token", "xAI price")
@@ -109,10 +109,10 @@ enum CloudCheck {
         expect(cloudChipText(ps, chat: "p") == "ChatGPT: GPT Test · Usa il tuo piano", "plan chip: \(cloudChipText(ps, chat: "p") ?? "nil")")
         expect(cloudChipHelp(ps, chat: "p").contains("Utilizzo") && !cloudChipHelp(ps, chat: "p").contains("$"), "the plan's limit, not dollars")
         let pm = cloudMenuItems(ps)
-        expect(pm.map(\.title) == ["Sul Mac (Arc, niente esce dal Mac)", "Claude Sonnet 5.5 · Anthropic (cloud, esce dal Mac)", "Nel cloud · ChatGPT", "GPT Test (con il tuo piano, esce dal Mac)"],
+        expect(pm.map(\.title) == ["Sul Mac (Arc, niente esce dal Mac)", "Nuovo progetto vuoto: con Invia autorizzi la richiesta e i file che il modello produrrà solo per quel lavoro.", "Claude Sonnet 5.5 · Anthropic (cloud, esce dal Mac)", "Nel cloud · ChatGPT", "GPT Test (con il tuo piano, esce dal Mac)"],
                "menu: \(pm.map(\.title))")
-        expect(pm[2].header && pm[2].name == nil && !pm[3].header && pm[3].name == "cloud/chatgpt/gpt-test", "heading, then the plan's model")
-        expect(!cloudMenuItems(s).contains { $0.header }, "no ChatGPT heading without its models")
+        expect(pm[3].header && pm[3].name == nil && !pm[4].header && pm[4].name == "cloud/chatgpt/gpt-test", "heading, then the plan's model")
+        expect(!cloudMenuItems(s).contains { $0.title == "Nel cloud · ChatGPT" }, "no ChatGPT heading without its models")
         expect(chatgptButtonTitle(ps.chatgpt) == "Ricollega" && chatgptButtonTitle(nil) == "Continua con ChatGPT", "button")
         expect(chatgptRowText(ps.chatgpt, cloudOn: true).hasPrefix("Collegato come persona@example.com"), "row: \(chatgptRowText(ps.chatgpt, cloudOn: true))")
         expect(chatgptRowText(ps.chatgpt, cloudOn: false).contains("Usa i modelli cloud"), "says the switch is off")

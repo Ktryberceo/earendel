@@ -4637,7 +4637,8 @@
   var t = window.__earendelText || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var original = window.fetch;
   var panel, notice, choice, checkbox, yes, no, approved = null;
-  var previewKey = "", previewVersion = 0, shown = null, sendGesture = null, waiting = null;
+  var nativeChoice = null;
+  var previewKey = "", previewVersion = 0, shown = null, renderedFields = null, sendGesture = null, waiting = null;
 
   function chat() {
     var m = /^\/c\/([A-Za-z0-9-]{1,64})(?:\/|$)/.exec(location.pathname);
@@ -4748,9 +4749,19 @@
     if (!force && key === previewKey) return;
     previewKey = key;
     var version = ++previewVersion;
-    if (window.__earendelComposerProjectDestination) window.__earendelComposerProjectDestination(false);
+    // Keep the text steady while rechecking edits. Invalidate the previous consent immediately.
+    var previous = renderedFields;
     shown = null;
-    display("", false);
+    approved = null;
+    checkbox.checked = false;
+    choice.hidden = true;
+    if (!fields.text.trim() || !localStorage.getItem("token") || !previous ||
+        previous.chat_id !== fields.chat_id || previous.model !== fields.model ||
+        previous.project_mode !== fields.project_mode) {
+      if (window.__earendelComposerProjectDestination) window.__earendelComposerProjectDestination(false);
+      display("", false);
+      renderedFields = null;
+    }
     if (!fields.text.trim() || !localStorage.getItem("token")) return;
     return ask(fields, "preview").then(function (view) {
       if (version !== previewVersion || waiting || key !== JSON.stringify(draft())) return;
@@ -4758,6 +4769,7 @@
         window.__earendelComposerProjectDestination(["new","existing","persistent"].includes(view.mode));
       }
       var text = description(view);
+      renderedFields = fields;
       if (display(text, false, view.mode === "existing" && !!view.path) && text) shown = {fields:fields, view:view};
     }).catch(function (e) {
       if (version === previewVersion && !waiting) display(e.message, false);
@@ -4777,7 +4789,10 @@
     var send = event.type === "click" ? target.closest("#send-message-button") :
       event.key === "Enter" && !event.shiftKey && !event.isComposing && target.closest("#chat-input");
     if (send) {
-      sendGesture = shown && panel && !panel.hidden ? {shown:shown, confirmed:approved === shown, at:Date.now()} : null;
+      var fields = draft();
+      var informed = nativeChoice && nativeChoice.chat === fields.chat_id ? nativeChoice : null;
+      var visible = shown && panel && !panel.hidden ? shown : null;
+      sendGesture = (visible || informed) ? {shown:visible, native:informed, fields:fields, confirmed:!!visible && approved === visible, at:Date.now()} : null;
       approved = null;
       if (checkbox) checkbox.checked = false;
     }
@@ -4803,7 +4818,7 @@
     });
   }
   function sameScope(fields, view, gesture) {
-    if (!gesture || Date.now() - gesture.at > 30000) return false;
+    if (!gesture || !gesture.shown || Date.now() - gesture.at > 30000) return false;
     var prior = gesture.shown;
     // The host allocates the fresh chat ID between Send and the first completion in some clients.
     var sameChat = prior.fields.chat_id === fields.chat_id || (!prior.fields.chat_id && fields.parent_id === null);
@@ -4839,16 +4854,27 @@
         parent_id:Object.prototype.hasOwnProperty.call(user, "parentId") ? user.parentId : body.parent_id, project_mode:projectMode() || request.headers.get("X-Earendel-Project") === "1",
         text:content(typeof user === "string" ? user : user.content),
         has_files:!!(inputs(body) || inputs(user) || messages.some(inputs))};
+      var informed = gesture && gesture.native;
+      var first = informed && !informed.chat && fields.parent_id === null && Date.now() - gesture.at <= 30000 &&
+        gesture.fields.text.trim() === fields.text.trim() && gesture.fields.project_mode === fields.project_mode;
+      function sameScreen() { return chat() === screen || (first && !screen && chat() === fields.chat_id); }
       var view = await ask(fields, "preview", request.signal);
-      if (view.mode === "local" && ((gesture && gesture.shown.view.mode !== "local") || fields.model.startsWith("cloud/"))) {
+      // The window moves its saved selection from the draft to the new chat asynchronously.
+      // Wait only for this informed root turn and always verify the definitive account/chat choice.
+      for (var attempt = 0; first && fields.chat_id && view.mode === "local" && attempt < 8; attempt++) {
+        if (request.signal.aborted || !sameScreen() || nativeChoice !== informed) throw new Error(t("Invio cloud annullato."));
+        await new Promise(function (resolve) { setTimeout(resolve, 125); });
+        view = await ask(fields, "preview", request.signal);
+      }
+      if (view.mode === "local" && ((gesture && (gesture.shown || informed)) || fields.model.startsWith("cloud/"))) {
         throw new Error(t("La scelta del modello cloud è cambiata. Controlla il modello e invia di nuovo."));
       }
-      if (view.mode === "chat" && gesture && gesture.shown.view.model !== view.model) {
+      if (view.mode === "chat" && gesture && (informed ? informed.model !== view.model : gesture.shown.view.model !== view.model)) {
         throw new Error(t("La scelta del modello cloud è cambiata. Controlla il modello e invia di nuovo."));
       }
       if (view.mode === "new" || view.mode === "existing" || view.mode === "persistent") {
-        if (chat() !== screen || request.signal.aborted) throw new Error(t("Invio cloud annullato."));
-        var matches = sameScope(fields, view, gesture);
+        if (!sameScreen() || request.signal.aborted) throw new Error(t("Invio cloud annullato."));
+        var matches = sameScope(fields, view, gesture) || !!(first && view.mode === "new" && !fields.has_files && view.model === informed.model && nativeChoice === informed);
         var confirmed = !!(view.mode === "existing" && matches && gesture.confirmed);
         if (!confirmed && (view.mode === "existing" || (!matches && (view.mode === "new" || gesture)))) {
           confirmed = await confirmView(view, request.signal);
@@ -4861,7 +4887,7 @@
           throw new Error(t("Impossibile verificare il permesso per il lavoro cloud."));
         }
       }
-      if (request.signal.aborted || chat() !== screen) throw new Error(t("Invio cloud annullato."));
+      if (request.signal.aborted || !sameScreen()) throw new Error(t("Invio cloud annullato."));
       var headers = new Headers(request.headers);
       headers.delete("X-Earendel-Project-Grant");
       headers.delete("X-Earendel-Expected-Cloud-Model");
@@ -4888,6 +4914,10 @@
     sendGesture = null;
     var request = new Request(input instanceof Request ? input.clone() : url, init);
     return complete(this, input, init, request, gesture);
+  };
+  window.__earendelCloudSelected = function (model, selectedChat) {
+    nativeChoice = typeof model === "string" && model.startsWith("cloud/") ? {model:model, chat:selectedChat} : null;
+    return window.__earendelCloudProjectRefresh();
   };
   window.__earendelCloudProjectRefresh = function () {
     if (waiting) waiting.finish(false);

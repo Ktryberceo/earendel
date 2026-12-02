@@ -55,7 +55,8 @@ function page() {
   const action = text => all(composer).find(n => !n.hidden && n.textContent === text);
   async function ready() { await env.__earendelCloudProjectRefresh?.(); await flush(); }
   function send(id='a1', opts={}, gesture=true, headers={}) {
-    if (gesture) events.click?.({type:'click', isTrusted:true, target:{closest:q=>q==='#send-message-button'}});
+    if (gesture === 'enter') events.keydown?.({type:'keydown',key:'Enter',isTrusted:true,target:{closest:q=>q==='#chat-input'}});
+    else if (gesture) events.click?.({type:'click', isTrusted:true, target:{closest:q=>q==='#send-message-button'}});
     return env.fetch('http://localhost/api/chat/completions', {method:'POST',
       headers:{authorization:'Bearer login','content-type':'application/json',...headers}, body:JSON.stringify({
         chat_id:'chat1', id, model:'local-default', user_message:{role:'user', content:input.innerText}, ...opts})});
@@ -170,6 +171,33 @@ const timeout = setTimeout(() => { throw new Error('an unanswered confirmation l
     const res=await p.send(); assert.equal(res.ok,false);
     assert.match((await res.json()).detail,/modello cloud è cambiata/);
     assert.equal(p.forwarded().length,0,'losing the native cloud choice must not dispatch locally');
+  }
+  {
+    const p=page(); p.env.location.pathname='/';
+    p.env.__earendelCloudSelected?.('cloud/chatgpt/gpt-test','');
+    p.input.innerText='crea un nuovo gioco';
+    const result=p.send('fresh', {parent_id:null}, 'enter');
+    await flush(); await flush();
+    assert.equal(p.forwarded().length,1,'informed native selection and immediate send need only one gesture for an empty project');
+    assert.ok((await result).ok);
+    assert.ok(p.calls.every(c=>c.path.endsWith('/project-turn') || c.path.endsWith('/completions')));
+  }
+  {
+    const p=page(); p.env.location.pathname='/';
+    p.env.__earendelCloudSelected('cloud/chatgpt/gpt-test','');
+    p.input.innerText='crea un nuovo progetto';
+    let tries=0;
+    p.resolveWith(q => q.message_id && tries++ === 0 ? {mode:'local'} : p.host);
+    assert.ok((await p.send('first', {parent_id:null}, 'enter')).ok);
+    assert.ok(tries >= 2);
+    assert.equal(p.forwarded()[0].headers.get('X-Earendel-Expected-Cloud-Model'),p.host.model);
+  }
+  {
+    const p=page(); await p.ready(); p.input.innerText += ' più grande';
+    const pending=p.env.__earendelCloudProjectRefresh();
+    assert.match(p.shown(), /file che produrrà/, 'the disclosure stays visible while rechecking edits');
+    await pending;
+    assert.ok(p.calls.every(c=>c.path==='/earendel/cloud/project-turn'),'typing uses only the local preview');
   }
   console.log('ok');
 })().catch(err=>{ console.error(err); process.exitCode=1; }).finally(()=>clearTimeout(timeout));

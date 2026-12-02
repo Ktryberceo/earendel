@@ -2360,11 +2360,15 @@ extension ChatWindow: NSMenuItemValidation {
     /// The status bar's choice for the shown chat (nil: on the Mac).
     private func chooseCloud(_ name: String?) {
         let chat = shownChat ?? CloudState.newChat
+        webView?.evaluateJavaScript("window.__earendelCloudSelected?.('\(jsString(name ?? ""))','\(jsString(shownChat ?? ""))')")
         if shownChat == nil {
             pendingCloud = name.map { ($0, Set(sidebar.rows.map(\.chatID))) }
         }
         client.send("POST", "/earendel/cloud/chat", body: ["chat_id": chat, "model": name ?? NSNull()]) { [weak self] code, _ in
-            if code != 200 { self?.showCloudError(code) }
+            if code != 200 {
+                self?.webView?.evaluateJavaScript("window.__earendelCloudSelected?.(null,'')")
+                self?.showCloudError(code)
+            }
             self?.webView?.evaluateJavaScript("window.__earendelCloudProjectRefresh?.()")
             self?.refreshStatus()
         }
