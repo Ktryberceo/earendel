@@ -46,6 +46,7 @@ pub async fn fetch_message(host: &Host, chat_id: &str, message_id: &str, headers
 /// Options of `declare_message`.
 #[derive(Default, Clone)]
 pub struct Declare<'a> {
+    pub stopped_before_answer: bool,
     pub files: Option<Vec<Value>>,
     pub preserve_output: bool,
     pub guard: Option<&'a TurnRef>,
@@ -151,6 +152,9 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
     let target = &mut chat["history"]["messages"][message_id];
     if let Some(actor) = actor {
         target["model"] = json!(actor);
+    }
+    if opts.stopped_before_answer || target.get(super::completion::STOP_BEFORE_ANSWER).is_some() {
+        target[super::completion::STOP_BEFORE_ANSWER] = json!(opts.stopped_before_answer);
     }
     target["content"] = json!(text);
     target["done"] = json!(true);
@@ -336,7 +340,7 @@ pub async fn apply_decision(host: &Arc<Host>, turn: &TurnRef, headers: &Headers,
                     files: if skill_failure { Some(Vec::new()) } else { None },
                     file_event: skill_failure,
                     guard: None,
-                    terminal: false,
+                    ..Default::default()
                 },
             )
             .await?;
@@ -702,7 +706,7 @@ pub async fn finish_file(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, ch
             message_id,
             headers,
             &text,
-            Declare { files: Some(cards.clone()), guard: if skill { Some(turn) } else { None }, file_event: skill, preserve_output: false, terminal: false },
+            Declare { files: Some(cards.clone()), guard: if skill { Some(turn) } else { None }, file_event: skill, ..Default::default() },
         )
         .await?;
     if turn.truthy("cancelled") {

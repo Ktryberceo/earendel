@@ -37,6 +37,30 @@ struct ProjectBinding {
     contract: Value,
 }
 
+/// Remove stopped instructions from the executable branch. The saved chat still contains
+/// every message and other branches. Keep the assistant ID, which is the child's parent.
+fn context_after_stops(body: &Value, chat: &AdmissionChat) -> Option<Value> {
+    let rows = body["messages"].as_array()?;
+    let saved = &chat.saved["history"]["messages"];
+    let mut filtered: Option<Value> = None;
+    for (index, row) in rows.iter().enumerate() {
+        let Some(id) = row["id"].as_str().filter(|_| row["role"] == "assistant") else { continue };
+        let reply = &saved[id];
+        let unanswered = reply["role"] == "assistant" && reply["content"].as_str().is_some_and(|s| s.trim().is_empty())
+            && reply["files"].as_array().is_none_or(Vec::is_empty) && reply["output"].as_array().is_none_or(Vec::is_empty);
+        // Open WebUI can save the empty answer before the delayed Stop notice is written.
+        if !unanswered && !crate::task_loop::completion::stopped_before_answer(reply) { continue; }
+        let Some(parent) = reply["parentId"].as_str() else { continue };
+        if saved[parent]["role"] != "user" || row["parentId"] != parent { continue; }
+        if chat.user["parentId"] == id && chat.user["content"].as_str().is_some_and(crate::chat_agent::explicitly_resumes_work) {
+            continue;
+        }
+        let out = filtered.get_or_insert_with(|| body.clone());
+        out["messages"][index]["parentId"] = saved[parent]["parentId"].clone();
+    }
+    filtered
+}
+
 /// Chat history is updated in place only for ordinary JSON objects. A bridge tag
 /// (also a tagged dictionary) retains the legacy setdefault error at this boundary.
 fn saved_chat_object(value: &mut Value) -> R<&mut Map<String, Value>> {
@@ -195,7 +219,13 @@ impl<'e> Rt<'e> {
             && body[crate::chat_agent::ROUTE_KEY]["clarification_workspace"].as_str() != slug {
             return refuse(crate::language::pick("Il chiarimento appartiene a un altro progetto. Ricontrolla la cartella.", "The clarification belongs to another project. Review the folder."));
         }
-        let project = self.bind_admission_project(&request, contract, &owner, &records, &chat, rea, slug)?;
+        // A Stop can finish after active_context loaded the branch. Reconcile under
+        // the admission lock, preserving the send's original identity for idempotent retries.
+        let filtered_body = if rea { None } else { context_after_stops(body, &chat) };
+        let filtered = filtered_body.as_ref().map(|b| self.project_request(b)).transpose()?;
+        if filtered.as_ref().is_some_and(Value::is_null) { return Ok(false); }
+        let project = self.bind_admission_project(&request, filtered.as_ref().unwrap_or(contract), &owner, &records, &chat, rea, slug)?;
+        self.set(turn, "developer_request_contract", contract.clone())?;
         let mut reservation = None;
         if let Some(model) = cloud {
             let root = Path::new(&project.root);
@@ -414,7 +444,6 @@ impl<'e> Rt<'e> {
         }
         // Both the admission check and the worker construct a job. Give both the same contract.
         admitted["assistant_message_id"] = message_id.clone();
-        self.set(turn, "developer_request_contract", contract.clone())?;
         self.set(turn, "developer_contract", admitted.clone())?;
         Ok(ProjectBinding { slug, root, contract: admitted })
     }

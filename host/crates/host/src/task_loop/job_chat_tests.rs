@@ -249,6 +249,8 @@ fn scoped_stop_notice_fills_only_the_requested_empty_answer_after_a_branch_chang
     assert_eq!(stored["history"]["currentId"], "sibling");
     assert_eq!(stored["history"]["messages"]["sibling"]["content"], "");
     assert_eq!(stored["history"]["messages"]["stopped"]["done"], true);
+    assert_eq!(stored["history"]["messages"]["stopped"][super::completion::STOP_BEFORE_ANSWER], true);
+    assert!(stored["history"]["messages"]["sibling"].get(super::completion::STOP_BEFORE_ANSWER).is_none());
 }
 
 /// Prova guidata 2026-11-28 (chat 6aa8291b): a message sent by accident, then Stop before Arc's first
