@@ -1087,6 +1087,12 @@ fn chatgpt_forwards_supported_reasoning_to_the_responses_endpoint() {
     connect(&w, &fake);
     let model = "cloud/chatgpt/gpt-test";
     assert!(listed(&w, model));
+    let table = request(w.port, "GET", "/earendel/reasoning", None, &[]);
+    let models = serde_json::from_slice::<Value>(&table.1).unwrap()["models"].clone();
+    let ids = |slug: &str| models[format!("cloud/chatgpt/{slug}")]["levels"].as_array().unwrap().iter().map(|r| r["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids("gpt-test"), vec![json!("spento"), json!("medium"), json!("high")]);
+    assert_eq!(ids("always-thinks"), vec![json!("high")]);
+    assert!(ids("unspecified").is_empty());
     for (think, expected) in [(Value::Null, None), (json!(false), Some("none")),
                               (json!(true), Some("medium")), (json!("high"), Some("high")), (json!("xhigh"), None)] {
         let mut turn = chat(model);

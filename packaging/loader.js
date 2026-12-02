@@ -625,11 +625,17 @@
     } catch (error) { return ""; }
   }
   // The selected model's levels in words, off left to the switch; the old four when it is not known.
+  var MANAGED = { id: "auto", name: t("Gestito dal modello"), hint: t("usa il livello predefinito del provider") };
+  function planModel(model) { return typeof model === "string" && model.indexOf("cloud/chatgpt/") === 0; }
+  function canTurnOff(model) {
+    var row = table && table[model];
+    return !!(row && Array.isArray(row.levels) && row.levels.some(function (l) { return l && l.id === "spento"; }));
+  }
   function levelsOf(model) {
     var row = table && table[model];
-    if (!row || !Array.isArray(row.levels)) return FALLBACK;
+    if (!row || !Array.isArray(row.levels)) return planModel(model) ? [MANAGED] : FALLBACK;
     var en = english();
-    return [AUTO].concat(row.levels.filter(function (l) { return l && l.id && l.id !== "spento"; }).map(function (l) {
+    return [planModel(model) ? MANAGED : AUTO].concat(row.levels.filter(function (l) { return l && l.id && l.id !== "spento"; }).map(function (l) {
       return { id: String(l.id), name: en ? l.en : l.it, hint: en ? l.hint_en : l.hint_it };
     }));
   }
@@ -682,7 +688,14 @@
     if (level === "spento") return { on: false, level: "auto" };
     return { on: true, level: known(level) ? level : "auto" };
   }
-  function current() {
+  function planChoiceKey(model, id) { return "earendel-thinking-plan:" + model + ":" + (id || "next"); }
+  function current(model) {
+    model = model || selectedModel();
+    if (planModel(model)) {
+      var choice = read(planChoiceKey(model, chatId())) || read(planChoiceKey(model));
+      if (choice && (!choice.on ? canTurnOff(model) : levelsOf(model).some(function (l) { return l.id === choice.level; }))) return choice;
+      return { on: true, level: "auto" };
+    }
     var id = chatId();
     return (id && read(PREFIX + id)) || read(NEXT) || fallback();
   }
@@ -691,6 +704,12 @@
   }
   function choose(value) {
     value = { on: value.on, level: value.level, picked: true };
+    if (planModel(selectedModel())) {
+      if (chatId()) write(planChoiceKey(selectedModel(), chatId()), value);
+      write(planChoiceKey(selectedModel()), value);
+      paint();
+      return;
+    }
     var id = chatId();
     if (id) write(PREFIX + id, value);
     write(NEXT, value);
@@ -706,7 +725,8 @@
   // On. Without the table (the engine never answered) only the rows the menu shows can be chosen:
   // Automatico, On and Off, which the engine maps for every model (thinking.rs `apply`).
   function header(model) {
-    var value = current();
+    var value = current(model);
+    if (planModel(model) && value.on && value.level === "auto") return null;
     var row = table && table[model];
     var levels = row && Array.isArray(row.levels) ? row.levels.map(function (l) { return l && l.id; }) : null;
     if (!value.on) return !levels || levels.indexOf("spento") >= 0 ? "spento" : "acceso";
@@ -800,7 +820,9 @@
       var request = new Request(input, init);
       return Promise.all([ready(), modelOf(request)]).then(function (got) {
         var headers = new Headers(request.headers);
-        headers.set("X-Earendel-Thinking", header(got[1]));
+        var chosen = header(got[1]);
+        if (chosen) headers.set("X-Earendel-Thinking", chosen);
+        else headers.delete("X-Earendel-Thinking");
         return original.call(self, new Request(request, { headers: headers }));
       });
     }
@@ -968,9 +990,15 @@
     var chosen = level(value.level);
     trigger.textContent = value.on ? chosen.name : t("Spento");
     trigger.appendChild(node("span", "", "⌄"));
-    trigger.title = value.on ? t("Ragionamento: {{name}} ({{hint}})", {name: chosen.name, hint: chosen.hint}) : t("Ragionamento spento: Arc risponde subito");
+    trigger.title = value.on ? t("Ragionamento: {{name}} ({{hint}})", {name: chosen.name, hint: chosen.hint}) : t("Richiede il livello di ragionamento più basso del modello");
     trigger.setAttribute("aria-label", trigger.title);
-    toggle.setAttribute("aria-checked", value.on ? "true" : "false");
+    if (planModel(selectedModel()) && !canTurnOff(selectedModel())) {
+      toggle.setAttribute("disabled", "");
+      toggle.setAttribute("aria-checked", "mixed");
+    } else {
+      toggle.removeAttribute("disabled");
+      toggle.setAttribute("aria-checked", value.on ? "true" : "false");
+    }
     rows.forEach(function (row, index) {
       var picked = value.on && LEVELS[index].id === value.level;
       row.setAttribute("aria-checked", picked ? "true" : "false");
@@ -1007,7 +1035,7 @@
     if (!root) build();
     var id = chatId();
     // A chat's stored choice is never replaced while the table that may know it is still loading.
-    if (id && !read(PREFIX + id) && (table || stored(PREFIX + id) === null)) write(PREFIX + id, current());
+    if (id && !planModel(selectedModel()) && !read(PREFIX + id) && (table || stored(PREFIX + id) === null)) write(PREFIX + id, current());
     if (model) {
       misses = 0;
       if (root.parentElement !== group || root.previousElementSibling !== model) group.insertBefore(root, model.nextSibling);

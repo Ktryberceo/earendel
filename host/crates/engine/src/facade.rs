@@ -1949,6 +1949,9 @@ fn reasoning_table(inner: &Inner) -> Value {
         row["title"] = json!(e.title());
         models.insert(e.name.clone(), row);
     }
+    if let Some(cloud) = inner.cfg.cloud.as_ref().filter(|c| c.config().enabled) {
+        cloud.chatgpt().add_reasoning_rows(&mut models);
+    }
     json!({"models": models})
 }
 

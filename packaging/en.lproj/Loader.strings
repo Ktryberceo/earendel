@@ -23,7 +23,7 @@
 "OPZIONI" = "OPTIONS";
 "Spento" = "Off";
 "Ragionamento: {{name}} ({{hint}})" = "Reasoning: {{name}} ({{hint}})";
-"Ragionamento spento: Arc risponde subito" = "Reasoning off: Arc answers at once";
+"Richiede il livello di ragionamento più basso del modello" = "Requests the model’s lowest reasoning level";
 
 /* Progetto mode */
 "Progetto" = "Project";
@@ -126,3 +126,6 @@
 "1 scritto" = "1 written";
 
 "Pensiero per almeno {{n}} secondi" = "Thought for at least {{n}} seconds";
+
+"Gestito dal modello" = "Model default";
+"usa il livello predefinito del provider" = "uses the provider’s default reasoning level";
