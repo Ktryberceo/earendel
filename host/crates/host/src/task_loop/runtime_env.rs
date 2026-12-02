@@ -523,6 +523,7 @@ impl NativeEnv {
                     guard: guard.as_ref(),
                     terminal: py::truthy(&get("terminal")),
                     file_event: py::truthy(&get("file_event")),
+                    ..Default::default()
                 };
                 let (chat, message, text) = (py::str_of(&arg(0)), py::str_of(&arg(1)), py::str_of(&arg(3)));
                 let auth = arg(2).as_object().cloned().unwrap_or_default();

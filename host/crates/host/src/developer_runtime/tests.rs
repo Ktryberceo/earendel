@@ -2894,3 +2894,53 @@ fn cargo_launcher_does_not_determine_the_delivered_interface() {
 mod owned_runner_concurrency;
 #[path = "tests/cloud_admission.rs"]
 mod cloud_admission;
+
+#[test]
+fn edit_after_stop_before_job_start_keeps_only_completed_briefs() {
+    let seed = "Create a Python app for inventory";
+    let stopped = "Replace its labels with numbers and erase the comments";
+    let english = "Stopped before the answer: Arc had not written anything yet.";
+    let italian = crate::task_loop::completion::STOPPED_EMPTY;
+    for (current, reply, marker, inherit) in [
+        ("Add a test for empty input", english, None, false),
+        ("Add a test for empty input", italian, None, false),
+        ("Add a test for empty input", "", None, false), // Stop notice still publishing
+        ("Add a test for empty input", "Terminated", Some(true), false),
+        ("Add a test for empty input", "Delivered.", None, true),
+        ("Continue", english, None, true),
+    ] {
+        let root = std::fs::canonicalize(scratch("before-job-stop")).unwrap();
+        let projects = root.join("projects").to_str().unwrap().to_string();
+        let env = ChatFollowupEnv { projects: Some(projects), ..Default::default() };
+        env.chats.replace(json!({"chat":{"history":{"currentId":null,"messages":{}}}}));
+        let headers = json!({"authorization":"Bearer t", "x-earendel-window":WINDOW});
+        let route = json!({"route":"develop","runtime":"python","source":"rule"});
+        for (i, request, parent) in [(0, seed, None), (2, current, Some("stopped"))] {
+            let uid = format!("u{i}");
+            let aid = format!("a{i}");
+            let user = json!({"id":uid,"parentId":parent,"role":"user","content":request});
+            let body = json!({"id":aid,"chat_id":"chat","model":"qwen3.6:35b-coding","user_message":user,"messages":[user]});
+            env.routes.borrow_mut().remember(request, route.clone());
+            env.turn.borrow_mut().clear();
+            assert!(Rt::new(&env).dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap());
+            if i == 0 {
+                let mut chats = env.chats.borrow_mut();
+                let history = &mut chats["chat"]["history"];
+                history["messages"]["u1"] = json!({"id":"u1","role":"user","content":stopped,"parentId":"a0"});
+                history["messages"]["stopped"] = json!({"id":"stopped","role":"assistant","content":reply,"done":true,"parentId":"u1"});
+                if let Some(value) = marker {
+                    history["messages"]["stopped"][crate::task_loop::completion::STOP_BEFORE_ANSWER] = json!(value);
+                }
+                history["currentId"] = json!("stopped");
+                env.routes.borrow_mut().remember(stopped, route.clone());
+            } else {
+                let turn = env.turn.borrow();
+                assert_eq!(turn["developer_receipt"]["workspace_slug"], format!("progetto-{}", &pycompat::text::sha256_hex(b"a0")[..12]));
+                let brief = turn["developer_contract"]["request"].as_str().unwrap();
+                assert!(brief.contains(seed) && brief.contains(current), "{brief}");
+                assert_eq!(brief.contains(stopped), inherit, "{brief}");
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

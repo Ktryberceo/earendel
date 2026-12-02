@@ -894,6 +894,15 @@ pub async fn persist_skill_rejection(host: &Arc<Host>, body: &Value, headers: &H
 /// What an answer stopped before its first word says (prova guidata 2026-11-28: an empty bubble).
 pub const STOPPED_EMPTY: &str = "Fermata prima della risposta: Arc non aveva ancora scritto niente.";
 
+pub(crate) const STOP_BEFORE_ANSWER: &str = "earendel_stopped_before_answer";
+
+pub(crate) fn stopped_before_answer(reply: &Value) -> bool {
+    if reply["role"] != "assistant" || reply["done"] != true { return false; }
+    if let Some(marker) = reply.get(STOP_BEFORE_ANSWER) { return marker == true; }
+    // Older chats saved only the terminal notice, in the language of that turn.
+    reply["content"].as_str().is_some_and(|text| text == STOPPED_EMPTY || earendel_i18n::english_of(STOPPED_EMPTY) == Some(text))
+}
+
 /// After a chat's Stop that matched no job: the answer at the chat's end, when Open WebUI saved it
 /// empty and without an error, says it was stopped before Arc wrote anything. Under the admission
 /// lock, as every whole-chat write. True when it wrote.
@@ -915,7 +924,7 @@ pub async fn fill_stopped_answer(host: &Host, chat_id: &str, headers: &Headers, 
     if get(message, "role").as_str() != Some("assistant") || !empty || truthy(get(message, "error")) {
         return Ok(false);
     }
-    declare_message(host, chat_id, &id, headers, tr(STOPPED_EMPTY), Declare::default()).await
+    declare_message(host, chat_id, &id, headers, tr(STOPPED_EMPTY), Declare { stopped_before_answer: true, ..Default::default() }).await
 }
 
 /// What the chat answers when the person's message went to the job running in it.
