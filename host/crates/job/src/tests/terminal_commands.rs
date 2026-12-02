@@ -801,7 +801,7 @@ fn explicit_server_uses_a_managed_run_without_waiting_for_its_exit() {
         assert_eq!(ws.start_limits.lock().unwrap().last().unwrap().1, None,
                    "an intentional server waits for visitors without the foreground idle stop");
         assert!(reply["detail"].as_str().unwrap().contains("command_status"));
-        job.stop_background();
+        job.stop_background(&h);
         assert!(run.stopped.load(Ordering::SeqCst));
     }
     for command in ["python3 -m http.server --help", "python3 -m unittest", "python3 train.py",
@@ -829,14 +829,14 @@ fn managed_python_preview_serves_project_and_releases_port_at_finish() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
     job.with_state(|st| st.tl.cfg.command_wait_s = 2.0);
-    struct Cleanup<'a>(&'a Job, &'a std::path::Path);
+    struct Cleanup<'a>(&'a Job, &'a std::path::Path, &'a Host<'a>);
     impl Drop for Cleanup<'_> {
         fn drop(&mut self) {
-            self.0.stop_background();
+            self.0.stop_background(self.2);
             let _ = std::fs::remove_dir_all(self.1);
         }
     }
-    let _cleanup = Cleanup(&job, &temp);
+    let _cleanup = Cleanup(&job, &temp, &h);
     ws.write_file(&json!("known.txt"), &json!("tracked-server-answer")).unwrap();
     let reserved = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = reserved.local_addr().unwrap();
@@ -855,7 +855,7 @@ fn managed_python_preview_serves_project_and_releases_port_at_finish() {
     socket.write_all(b"GET /known.txt HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
     let mut response = String::new();
     socket.read_to_string(&mut response).unwrap();
-    job.stop_background();
+    job.stop_background(&h);
     assert!(response.starts_with("HTTP/1.0 200") && response.ends_with("tracked-server-answer"), "{response}");
     assert!(TcpStream::connect(address).is_err(), "the job left its server running");
 }

@@ -1,0 +1,121 @@
+{
+  "candidate": "730a4c650c14d520b9739f0adb5f8b33b9c215e1",
+  "cases": [
+    {
+      "case": "success",
+      "process": {
+        "exit_code": 0,
+        "cancelled": false,
+        "timed_out": false
+      },
+      "live_row": {
+        "name": "✓ guarda il comando in sottofondo 1 (uscita 0) · 0 s",
+        "ok": true,
+        "output": "total=42"
+      },
+      "retry_exit": null,
+      "stop_fact_exits": [
+        0
+      ],
+      "chat_message": "Hai fermato il lavoro.\n\nNella cartella del progetto: probe.py.\n\nScrivimi cosa fare e continuo dallo stesso progetto.\n\n<details>\n<summary>Cosa ha fatto Arc</summary>\n\nRichiesta annullata.\n\nPrima dello Stop ho eseguito:\n\n- `/usr/bin/python3 probe.py success`: uscita 0 — «total=42»\n\nDa guardare quando lo provi:\n- parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto\n- mi hai scritto «Keep the April totals» quando avevo già finito: non l’ho applicato. Rimandamelo e continuo dallo stesso progetto\n</details>"
+    },
+    {
+      "case": "failure",
+      "process": {
+        "exit_code": 1,
+        "cancelled": false,
+        "timed_out": false
+      },
+      "live_row": {
+        "name": "✗ guarda il comando in sottofondo 1 (uscita 1) · 0 s",
+        "ok": false,
+        "output": "Traceback (most recent call last):\n  File \"probe.py\", line 13, in <module>\n    raise ValueError(\"invalid row 7 in '…'\")\nValueError: invalid row 7 in '…'"
+      },
+      "retry_exit": null,
+      "stop_fact_exits": [
+        1
+      ],
+      "chat_message": "Hai fermato il lavoro.\n\nNella cartella del progetto: probe.py.\n\nScrivimi cosa fare e continuo dallo stesso progetto.\n\n<details>\n<summary>Cosa ha fatto Arc</summary>\n\nRichiesta annullata.\n\nPrima dello Stop ho eseguito:\n\n- `/usr/bin/python3 probe.py failure`: uscita 1 — «ValueError: invalid row 7 in '…\n\nDa guardare quando lo provi:\n- parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto\n- mi hai scritto «Keep the April totals» quando avevo già finito: non l’ho applicato. Rimandamelo e continuo dallo stesso progetto\n</details>"
+    },
+    {
+      "case": "signal",
+      "process": {
+        "exit_code": -15,
+        "cancelled": false,
+        "timed_out": false
+      },
+      "live_row": {
+        "name": "✗ guarda il comando in sottofondo 1 (uscita -15) · 0 s",
+        "ok": false,
+        "output": ""
+      },
+      "retry_exit": null,
+      "stop_fact_exits": [
+        -15
+      ],
+      "chat_message": "Hai fermato il lavoro.\n\nNella cartella del progetto: probe.py.\n\nScrivimi cosa fare e continuo dallo stesso progetto.\n\n<details>\n<summary>Cosa ha fatto Arc</summary>\n\nRichiesta annullata.\n\nPrima dello Stop ho eseguito:\n\n- `/usr/bin/python3 probe.py signal`: uscita -15\n\nDa guardare quando lo provi:\n- parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto\n- mi hai scritto «Keep the April totals» quando avevo già finito: non l’ho applicato. Rimandamelo e continuo dallo stesso progetto\n</details>"
+    },
+    {
+      "case": "running_stop",
+      "process": {
+        "exit_code": -9,
+        "cancelled": true,
+        "timed_out": false
+      },
+      "live_row": {
+        "name": "✓ guarda il comando in sottofondo 1 (fermato su richiesta, uscita -9) · 0 s",
+        "ok": true,
+        "output": ""
+      },
+      "retry_exit": null,
+      "stop_fact_exits": [],
+      "chat_message": "Hai fermato il lavoro. Prima dello Stop non avevo ancora registrato esecuzioni.\n\nNella cartella del progetto: probe.py.\n\nScrivimi cosa fare e continuo dallo stesso progetto.\n\n<details>\n<summary>Cosa ha fatto Arc</summary>\n\nRichiesta annullata.\n\nDa guardare quando lo provi:\n- parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto\n- mi hai scritto «Keep the April totals» quando avevo già finito: non l’ho applicato. Rimandamelo e continuo dallo stesso progetto\n</details>"
+    },
+    {
+      "case": "late_stop",
+      "process": {
+        "exit_code": 1,
+        "cancelled": false,
+        "timed_out": false
+      },
+      "live_row": {
+        "name": "✗ guarda il comando in sottofondo 1 (uscita 1) · 0 s",
+        "ok": false,
+        "output": "Traceback (most recent call last):\n  File \"probe.py\", line 13, in <module>\n    raise ValueError(\"invalid row 7 in '…'\")\nValueError: invalid row 7 in '…'"
+      },
+      "retry_exit": null,
+      "stop_fact_exits": [],
+      "chat_message": "Hai fermato il lavoro. Prima dello Stop non avevo ancora registrato esecuzioni.\n\nNella cartella del progetto: probe.py.\n\nScrivimi cosa fare e continuo dallo stesso progetto.\n\n<details>\n<summary>Cosa ha fatto Arc</summary>\n\nRichiesta annullata.\n\nDa guardare quando lo provi:\n- parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto\n- mi hai scritto «Keep the April totals» quando avevo già finito: non l’ho applicato. Rimandamelo e continuo dallo stesso progetto\n</details>"
+    },
+    {
+      "case": "unpolled_failure",
+      "process": {
+        "exit_code": 1,
+        "cancelled": false,
+        "timed_out": false
+      },
+      "live_row": null,
+      "retry_exit": null,
+      "stop_fact_exits": [],
+      "chat_message": "Hai fermato il lavoro. Prima dello Stop non avevo ancora registrato esecuzioni.\n\nNella cartella del progetto: probe.py.\n\nScrivimi cosa fare e continuo dallo stesso progetto.\n\n<details>\n<summary>Cosa ha fatto Arc</summary>\n\nRichiesta annullata.\n\nDa guardare quando lo provi:\n- parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto\n- mi hai scritto «Keep the April totals» quando avevo già finito: non l’ho applicato. Rimandamelo e continuo dallo stesso progetto\n</details>"
+    },
+    {
+      "case": "recovery",
+      "process": {
+        "exit_code": 1,
+        "cancelled": false,
+        "timed_out": false
+      },
+      "live_row": {
+        "name": "✗ guarda il comando in sottofondo 1 (uscita 1) · 0 s",
+        "ok": false,
+        "output": "Traceback (most recent call last):\n  File \"probe.py\", line 13, in <module>\n    raise ValueError(\"invalid row 7 in '…'\")\nValueError: invalid row 7 in '…'"
+      },
+      "retry_exit": 0,
+      "stop_fact_exits": [
+        0
+      ],
+      "chat_message": "Hai fermato il lavoro.\n\nNella cartella del progetto: probe.py.\n\nScrivimi cosa fare e continuo dallo stesso progetto.\n\n<details>\n<summary>Cosa ha fatto Arc</summary>\n\nRichiesta annullata.\n\nPrima dello Stop ho eseguito:\n\n- `/usr/bin/python3 probe.py success`: uscita 0 — «total=42»\n\nDa guardare quando lo provi:\n- parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto\n- mi hai scritto «Keep the April totals» quando avevo già finito: non l’ho applicato. Rimandamelo e continuo dallo stesso progetto\n</details>"
+    }
+  ]
+}

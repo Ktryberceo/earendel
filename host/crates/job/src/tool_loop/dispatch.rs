@@ -157,6 +157,9 @@ impl Job {
                 ));
             }
         }
+        if name == "run_command" {
+            self.note_finished_background(h);
+        }
         match name {
             "write_file" => {
                 let (path, content) = (arg("path"), arg("content"));
@@ -442,7 +445,7 @@ impl Job {
                     ])), None));
                 }
                 // The final checks need the sandbox: a command still running in the background stops.
-                self.stop_background();
+                self.stop_background(h);
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
                 let summary = self.with_web_sources(&arg("summary"));
                 // What Arc did not run and why: a fact of the delivery, the latest finish's only.

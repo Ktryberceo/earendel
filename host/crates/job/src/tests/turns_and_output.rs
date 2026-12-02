@@ -371,7 +371,7 @@ fn a_failed_command_shows_its_error_and_all_its_output_can_be_read() {
     let server_id = job.with_state(|st| {
         st.tl.background_ids += 1;
         let id = st.tl.background_ids;
-        st.tl.background.push(crate::tool_loop::BackgroundRun { id, command: "python3 serve.py".into(), handle: server.clone(), read: 0, tail_shown: false, kept: false, moved: false, noted: false });
+        st.tl.background.push(crate::tool_loop::BackgroundRun { id, command: "python3 serve.py".into(), handle: server.clone(), read: 0, tail_shown: false, kept: false, noted: false });
         id
     });
     let ids: Vec<u64> = (0..4).map(|_| {
@@ -484,3 +484,31 @@ fn output_that_is_not_utf8_is_read_to_its_end() {
 }
 
 // -- The open terminal is the Mac's own (founder decision 2026-11-30) ---------------------------
+
+#[test]
+fn reading_an_older_background_failure_after_a_retry_keeps_the_latest_exit() {
+    let ws = MemWs::with(&[("main.py", "print(42)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let command = "python3 main.py";
+    let args = json!({"command":command,"background":"true"});
+    let first = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(first.clone());
+    let old = guarded(&job, &h, "run_command", args.clone(), 1);
+    *first.result.lock().unwrap() = Some(json!({"ok":false,"exit_code":1}));
+    let second = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(second.clone());
+    let new = guarded(&job, &h, "run_command", args, 2);
+    *second.result.lock().unwrap() = Some(json!({"ok":true,"exit_code":0}));
+    let poll = |id: &Value| guarded(&job, &h, "command_status", json!({"id":id.to_string(),"stop":"true"}), 3);
+    assert_eq!(poll(&new["id"])["exit_code"], 0);
+    assert_eq!(poll(&old["id"])["exit_code"], 1);
+    job.stop_background(&h);
+    let facts = job.facts();
+    let exits: Vec<_> = facts.iter().filter(|f| f["what"] == command).map(|f| &f["exit_code"]).collect();
+    assert_eq!(exits, [&json!(0)]);
+    assert!(!first.stopped.load(Ordering::SeqCst) && !second.stopped.load(Ordering::SeqCst));
+}
