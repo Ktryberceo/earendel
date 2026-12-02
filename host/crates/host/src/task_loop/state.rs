@@ -654,11 +654,20 @@ impl Host {
             None => routing.push((key, value)),
         }
     }
-    pub fn routing_pop(&self, key: &RouteKey) {
+    pub fn routing_pop(&self, key: &RouteKey) -> Option<Value> {
         let mut routing = lock(&self.routing);
-        if let Some(at) = routing.iter().position(|(k, _)| k == key) {
-            routing.remove(at);
-        }
+        let at = routing.iter().position(|(k, _)| k == key)?;
+        Some(routing.remove(at).1)
+    }
+    /// Stop the selected request before its routing result can start a job or ordinary reply.
+    pub fn cancel_routing_response(&self, chat: &str, message: &str, auth: &Value, window: &Value) -> i64 {
+        let mut routes = lock(&self.routing);
+        let Some((_, route)) = routes.iter_mut().find(|(_, r)| r["chat_id"] == chat && r["message_id"] == message) else {
+            return 409;
+        };
+        if &route["auth"] != auth || &route["window_id"] != window { return 403; }
+        route["cancelled"] = json!(true);
+        200
     }
     /// Remember when `message_id` was sent (the first time the host saw it).
     pub fn sent_set(&self, message_id: &str, at: f64) {

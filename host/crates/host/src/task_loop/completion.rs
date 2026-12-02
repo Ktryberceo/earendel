@@ -553,7 +553,7 @@ async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Hea
             key.clone(),
             json!({"kind": "routing", "phase": "instradamento", "started_at": pycompat::json::float(sent),
                    "limit_s": crate::chat_agent::agent_timeout_s().trunc() as i64, "chat_id": chat_id,
-                   "message_id": message_id, "english": crate::developer_runtime::answer::request_english(&current).unwrap_or_else(crate::language::english),
+                   "message_id": message_id, "window_id": view::window_of(headers), "english": crate::developer_runtime::answer::request_english(&current).unwrap_or_else(crate::language::english),
                    "auth": Value::Object(auth_from(headers))}),
         );
         let mut references: Option<(Value, String)> = None;
@@ -615,7 +615,9 @@ async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Hea
             route
         };
         let route = routed.await;
-        host.routing_pop(&key);
+        if host.routing_pop(&key).is_some_and(|route| route["cancelled"] == true) {
+            return Err(Fail::new("RoutingCancelled", chat_id));
+        }
         let route = route?;
         if let (Some(route), Some(trace)) = (route.filter(truthy), trace) {
             trace.emit("route", &[("route", get(&route, "route").clone()), ("route_source", get(&route, "source").clone()), ("keyword_route", get(&route, "keyword").clone())]);
@@ -888,7 +890,7 @@ pub const STOPPED_EMPTY: &str = "Fermata prima della risposta: Arc non aveva anc
 /// After a chat's Stop that matched no job: the answer at the chat's end, when Open WebUI saved it
 /// empty and without an error, says it was stopped before Arc wrote anything. Under the admission
 /// lock, as every whole-chat write. True when it wrote.
-pub async fn fill_stopped_answer(host: &Host, chat_id: &str, headers: &Headers) -> Res<bool> {
+pub async fn fill_stopped_answer(host: &Host, chat_id: &str, headers: &Headers, response: Option<&str>) -> Res<bool> {
     if chat_id.is_empty() {
         return Ok(false);
     }
@@ -900,7 +902,7 @@ pub async fn fill_stopped_answer(host: &Host, chat_id: &str, headers: &Headers) 
         return Ok(false);
     }
     let history = get(get(&parsed, "chat"), "history");
-    let Some(id) = get(history, "currentId").as_str().map(str::to_string) else { return Ok(false) };
+    let Some(id) = response.or_else(|| get(history, "currentId").as_str()) else { return Ok(false) };
     let message = get(get(history, "messages"), &id);
     let empty = get(message, "content").as_str().is_none_or(|c| c.trim().is_empty());
     if get(message, "role").as_str() != Some("assistant") || !empty || truthy(get(message, "error")) {
@@ -1273,7 +1275,17 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     if grant.is_none() && expected.is_none() && to_the_running_job(host, writer, headers, &raw, trace).await? {
         return Ok(()); // the person's message went to the job running in this chat
     }
-    let raw = route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some(), approved_project.as_ref().map(|(model, _, _)| model.as_str())).await?;
+    let approved_model = approved_project.as_ref().map(|(model, _, _)| model.as_str());
+    let raw = match route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some(), approved_model).await {
+        Err(err) if err.kind == "RoutingCancelled" => {
+            if let (Some((_, _, account)), Some(token)) = (&approved_project, grant.as_ref().and_then(Value::as_str)) {
+                crate::cloud_projects::turn::cancel(account, token);
+            }
+            trace.finish("cancelled");
+            return writer.write(&reply_json(200, &json!({"status":true,"chat_id":err.msg,"task_ids":[]}).to_string())).await;
+        }
+        result => result?,
+    };
     let (message_id, chat_id, initial) = ids_of(&raw);
     if let Some(expected) = &expected {
         if initial.as_ref().and_then(|b| b.get(crate::cloud_projects::JOB_KEY)) != Some(expected) {

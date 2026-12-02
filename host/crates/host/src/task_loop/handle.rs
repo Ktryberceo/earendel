@@ -1305,6 +1305,35 @@ impl RoutedRequest<'_> {
         if let Some((kind, value)) = view::stop_target(&method, &path)? {
             let response = header(&headers, "x-earendel-stop-response");
             let scoped = kind == "chat" && !response.is_empty() && response != "*";
+            if scoped {
+                let auth = Value::Object(auth_from(&headers));
+                let window = json!(header(&headers, WINDOW_HEADER));
+                let mut fill = false;
+                let status = if let Some(turn) = host.active_get(response).filter(|t| t.str("chat_id") == value) {
+                    if turn.get("auth") != auth || turn.get("window_id") != window {
+                        403
+                    } else {
+                        turn.set("stop_response_only", json!(true));
+                        super::turns::cancel_turn(host, &turn);
+                        let ordinary = !turn.truthy("developer_contract") && !turn.truthy("chat_command");
+                        // The forward will stop only its own task IDs as soon as its provider replies.
+                        if ordinary && turn.truthy("pending_forward") {
+                            fill = true;
+                            202
+                        } else if stop_provider(host, &turn).await? {
+                            fill = ordinary;
+                            200
+                        } else { 503 }
+                    }
+                } else {
+                    let status = host.cancel_routing_response(&value, response, &auth, &window);
+                    fill = status == 200;
+                    status
+                };
+                if fill { schedule_stop_notice(host, &value, &headers, Some(response.to_owned())); }
+                writer.write(&reply_json(status, &text(&json!({"status": status < 300})))).await?;
+                return Ok(());
+            }
             let owned: Vec<_> = host
                 .active_values()
                 .into_iter()
@@ -1316,22 +1345,13 @@ impl RoutedRequest<'_> {
             // Every Stop is written to the host's log with what it matched (collaudo-app, build 23: a
             // development job went on for 2 min 48 s after the chat's Stop, and nothing showed why).
             eprintln!("[earendel-host] stop {kind} {value}: {} running job(s) matched", owned.len());
-            if scoped && !owned.is_empty() && !owned.iter().any(|t| t.str("message_id") == response) {
-                writer.write(&reply_json(409, &text(&json!({"status": false})))).await?;
-                return Ok(());
-            }
-            let owned: Vec<_> = owned.into_iter().filter(|t| !scoped || t.str("message_id") == response).collect();
             if !owned.is_empty() {
                 let auth = Value::Object(auth_from(&headers));
                 let window = json!(header(&headers, WINDOW_HEADER));
                 if owned.iter().any(|t| t.get("auth") != auth || t.get("window_id") != window) {
                     writer.write(&reply_json(403, &text(&json!({"detail": crate::language::tr("Il progetto appartiene a un\u{2019}altra finestra.")})))).await?;
                 } else {
-                    if scoped {
-                        for turn in &owned { super::turns::cancel_turn(host, turn); }
-                    } else {
-                        cancel_turns(host, kind, &value);
-                    }
+                    cancel_turns(host, kind, &value);
                     let results = super::turns::gather(owned.iter().map(|t| stop_provider(host, t)).collect()).await?;
                     let all = results.iter().all(|r| *r);
                     writer.write(&reply_json(if all { 200 } else { 503 }, &text(&json!({"status": all})))).await?;
@@ -1349,13 +1369,7 @@ impl RoutedRequest<'_> {
             if kind == "chat" {
                 // Open WebUI stops its own answer and saves it as it is: one stopped before its first
                 // word was an empty bubble (prova guidata 2026-11-28). Once it has saved, say so.
-                let (host, chat, auth) = (host.clone(), value.clone(), auth_from(&headers));
-                tokio::task::spawn_local(async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                    if let Err(e) = super::completion::fill_stopped_answer(&host, &chat, &auth).await {
-                        eprintln!("[earendel-host] stopped answer of chat {chat} not filled: {e:?}");
-                    }
-                });
+                schedule_stop_notice(host, &value, &headers, None);
             }
         }
         if method == "POST" && view::completion_path(&path)? {
@@ -1450,6 +1464,16 @@ impl tokio::io::AsyncWrite for Joined<'_> {
     fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
         std::pin::Pin::new(&mut *self.write).poll_shutdown(cx)
     }
+}
+
+fn schedule_stop_notice(host: &Arc<Host>, chat: &str, headers: &Headers, response: Option<String>) {
+    let (host, chat, auth) = (host.clone(), chat.to_owned(), auth_from(headers));
+    tokio::task::spawn_local(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        if let Err(e) = super::completion::fill_stopped_answer(&host, &chat, &auth, response.as_deref()).await {
+            eprintln!("[earendel-host] stopped answer of chat {chat} not filled: {e:?}");
+        }
+    });
 }
 
 /// Serve one accepted connection, then close it as `writer.close()` does (no half-close: the

@@ -1742,24 +1742,25 @@ fn native(host: &Arc<Host>, method: &str, route: &str, token: Option<&str>, wind
 }
 
 fn native_scoped(host: &Arc<Host>, method: &str, route: &str, token: Option<&str>, window: &str, response: &str) -> String {
+    run(host, native_async(host, method, route, token, window, response))
+}
+
+async fn native_async(host: &Arc<Host>, method: &str, route: &str, token: Option<&str>, window: &str, response: &str) -> String {
     let login = token.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
     let request = format!("{method} {route} HTTP/1.1\r\n{login}X-Earendel-Window: {window}\r\nX-Earendel-Stop-Response: {response}\r\nContent-Length: 0\r\n\r\n").into_bytes();
-    let answer = run(host, async {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let h = host.clone();
-        tokio::task::spawn_local(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            super::handle::connection(h, stream).await;
-        });
-        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        client.write_all(&request).await.unwrap();
-        let mut out = Vec::new();
-        client.read_to_end(&mut out).await.unwrap();
-        out
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let h = host.clone();
+    tokio::task::spawn_local(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        super::handle::connection(h, stream).await;
     });
-    String::from_utf8_lossy(&answer).into_owned()
+    let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    client.write_all(&request).await.unwrap();
+    let mut out = Vec::new();
+    client.read_to_end(&mut out).await.unwrap();
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn verification_host(stops: &Arc<Mutex<Vec<String>>>) -> Arc<Host> {
@@ -2300,6 +2301,76 @@ fn the_composer_stop_is_bound_to_the_displayed_reply_across_branches() {
     assert_eq!(lock(&stopped).len(), 1);
     assert!(stop("*").starts_with("HTTP/1.1 200"));
     assert!(local.truthy("cancelled"));
+}
+
+#[test]
+fn scoped_stop_before_first_text_leaves_the_other_ordinary_reply_running() {
+    let (host, calls) = host_with(&scratch("ordinary-stop"), quiet_services(), Box::new(|call| {
+        if call.path.starts_with("/api/tasks/stop/") { ok(200, br#"{"status":true}"#) } else { two_accounts(call) }
+    }));
+    let auth = headers(&[("authorization","Bearer alice"),("x-earendel-window", WINDOW_A)]);
+    let a = begin_turn(&host, "a", "chat", Some(&auth)).1.unwrap();
+    let b = begin_turn(&host, "b", "chat", Some(&auth)).1.unwrap();
+    b.add_provider_tasks(["provider-b".into()]);
+    b.set("pending_forward", json!(false));
+    let answer = native_scoped(&host,"POST","/api/tasks/chat/chat/stop",Some("alice"),WINDOW_A,"b");
+    assert!(!a.truthy("cancelled"), "sibling was cancelled");
+    assert!(answer.starts_with("HTTP/1.1 200") && b.truthy("cancelled"), "{answer}");
+    let paths = paths(&calls);
+    assert!(paths.iter().any(|p| p == "/api/tasks/stop/provider-b"));
+    assert!(!paths.iter().any(|p| p == "/api/tasks/chat/chat/stop"));
+}
+
+#[test]
+fn scoped_stop_before_provider_ack_waits_for_the_exact_task_id() {
+    let (host, calls, _) = fixture(|_| ok(200, br#"{"status":true}"#));
+    let auth = headers(&[("authorization","Bearer alice"),("x-earendel-window",WINDOW_A)]);
+    let sibling = begin_turn(&host, "a", "chat", Some(&auth)).1.unwrap();
+    run(&host, async {
+        single_forward(&host, br#"{"id":"b","chat_id":"chat"}"#, || async {
+            let answer = native_async(&host,"POST","/api/tasks/chat/chat/stop",Some("alice"),WINDOW_A,"b").await;
+            assert!(answer.starts_with("HTTP/1.1 202"), "{answer}");
+            assert!(paths(&calls).is_empty(), "no upstream cancellation before its task ID exists");
+            ok(200, br#"{"task_ids":["late-b"],"chat_id":"chat"}"#)
+        }, Some(&auth), true, None).await.unwrap();
+    });
+    assert_eq!(paths(&calls), vec!["/api/tasks/stop/late-b"]);
+    assert!(!sibling.truthy("cancelled"));
+}
+
+#[test]
+fn scoped_stop_during_routing_discards_only_its_own_route_before_admission() {
+    struct Waiting(tokio::sync::Notify, Mutex<std::sync::mpsc::Receiver<()>>);
+    impl RouteModel for Arc<Waiting> {
+        fn route_request(&self, _: &Host, _: &mut Value, _: bool, _: Option<&Value>) -> Res<Option<Value>> {
+            self.0.notify_one();
+            lock(&self.1).recv_timeout(std::time::Duration::from_secs(8)).unwrap();
+            Ok(Some(json!({"route":"project"})))
+        }
+    }
+    let (release, wait) = std::sync::mpsc::channel();
+    let router = Arc::new(Waiting(tokio::sync::Notify::new(), Mutex::new(wait)));
+    let mut services = quiet_services();
+    services.route_model = Box::new(router.clone());
+    let (host, _) = host_with(&scratch("route-stop"), services, Box::new(two_accounts));
+    let auth = headers(&[("authorization","Bearer alice"),("x-earendel-window",WINDOW_A)]);
+    let sibling = host.routing_key("a");
+    host.routing_set(sibling.clone(), json!({"chat_id":"chat","message_id":"a","auth":{"authorization":"Bearer alice"},"window_id":WINDOW_A}));
+    let raw = super::view::dumps(&json!({"id":"b","chat_id":"chat","model":"qwen3.5:9b","messages":[{"role":"user","content":"Build a clock"}]}));
+    run(&host, async {
+        let stop = async {
+            router.0.notified().await;
+            for (who, window, status) in [("bob",WINDOW_A,403),("alice",WINDOW_B,403),("alice",WINDOW_A,200)] {
+                let answer = native_async(&host,"POST","/api/tasks/chat/chat/stop",Some(who),window,"b").await;
+                assert!(answer.starts_with(&format!("HTTP/1.1 {status}")), "{answer}");
+            }
+            release.send(()).unwrap();
+        };
+        let (routed, _) = tokio::join!(route_entry(&host, &raw, &auth, None), stop);
+        assert_eq!(routed.unwrap_err().kind, "RoutingCancelled");
+        assert_eq!(host.routing_values().len(), 1);
+        assert!(host.routing_pop(&sibling).unwrap()["cancelled"].is_null());
+    });
 }
 
 #[test]

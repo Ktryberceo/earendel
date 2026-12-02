@@ -121,7 +121,7 @@ pub async fn stop_provider(host: &Arc<Host>, turn: &TurnRef) -> Res<bool> {
     let auth = turn.auth();
     let tasks = turn.provider_tasks();
     let chat_id = turn.str("chat_id");
-    let paths: Vec<String> = if !chat_id.is_empty() {
+    let paths: Vec<String> = if !turn.truthy("stop_response_only") && !chat_id.is_empty() {
         vec![format!("/api/tasks/chat/{}/stop", web::quote(&chat_id))]
     } else {
         tasks.iter().map(|t| format!("/api/tasks/stop/{}", web::quote(t))).collect()

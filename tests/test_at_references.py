@@ -17,7 +17,7 @@ class AtReferencesWiring(unittest.TestCase):
             return source[start:source.index('\n}\n', start)]
 
         self.assertIn('route_entry_for_destination(host, raw, headers, trace, false).await', body('route_entry'))
-        self.assertIn('route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some()).await?',
+        self.assertIn('route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some()).await',
                       body('complete_traced'))
         entry = body('route_entry_for_destination')
         dropped = entry.index('m.shift_remove(crate::at_references::KEY);')

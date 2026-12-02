@@ -233,6 +233,24 @@ fn a_correction_during_the_jobs_admission_keeps_the_jobs_message() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn scoped_stop_notice_fills_only_the_requested_empty_answer_after_a_branch_change() {
+    let saved = Arc::new(Mutex::new(json!({"history":{"currentId":"sibling","messages":{
+        "sibling":{"id":"sibling","role":"assistant","content":""},
+        "stopped":{"id":"stopped","role":"assistant","content":""}
+    }}})));
+    let (host, _) = host_with(&scratch("fill-stopped-branch"), quiet_services(), Box::new(saved_chat(saved.clone())));
+    run(&host, async {
+        for (target, ok) in [("absent",false),("stopped",true),("stopped",false)] {
+            assert_eq!(super::completion::fill_stopped_answer(&host,"chat-a",&Headers::new(),Some(target)).await.unwrap(),ok);
+        }
+    });
+    let stored = saved.lock().unwrap();
+    assert_eq!(stored["history"]["currentId"], "sibling");
+    assert_eq!(stored["history"]["messages"]["sibling"]["content"], "");
+    assert_eq!(stored["history"]["messages"]["stopped"]["done"], true);
+}
+
 /// Prova guidata 2026-11-28 (chat 6aa8291b): a message sent by accident, then Stop before Arc's first
 /// word (Light was being loaded back beside Medium): Open WebUI saved the answer empty, and the chat
 /// showed an empty bubble. After a chat's Stop that matched no job, an empty answer at the chat's
@@ -248,7 +266,7 @@ fn an_answer_stopped_before_its_first_word_says_so() {
     for (content, error, filled) in [("", Value::Null, true), ("Ciao!", Value::Null, false), ("", json!({"content": "boom"}), false)] {
         let saved = Arc::new(Mutex::new(chat(content, error.clone())));
         let (host, _calls) = host_with(&dir, services_again(), Box::new(saved_chat(saved.clone())));
-        run(&host, async { super::completion::fill_stopped_answer(&host, "chat-a", &Headers::new()).await.unwrap() });
+        run(&host, async { super::completion::fill_stopped_answer(&host, "chat-a", &Headers::new(), None).await.unwrap() });
         let after = saved.lock().unwrap()["history"]["messages"]["a2"]["content"].clone();
         if filled {
             assert_eq!(after, json!("Fermata prima della risposta: Arc non aveva ancora scritto niente."), "{after}");
