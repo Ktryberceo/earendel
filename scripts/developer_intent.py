@@ -12,9 +12,8 @@ DEVELOPER_VERSION = '1.0.0'
 # takes ~7 minutes and each repair round several more. Fifteen minutes allowed
 # only one repair; an hour lets the compile/fix loop actually converge.
 DEVELOPER_LIMIT_S = 3600
-DEVELOPER_INPUT_HELP = ('Indica il progetto da creare o modificare e il runtime '
-                        '(Rust, Python o Node). Usa un nome progetto ASCII con lettere, '
-                        'numeri, trattini o underscore; Earendel sceglie una workspace locale controllata.')
+DEVELOPER_INPUT_HELP = ('Descrivi il progetto da creare o modificare. Se vuoi usare un linguaggio specifico, indicane il nome. '
+                        'Se dai un nome al progetto, usa lettere ASCII, cifre, trattini o underscore. Earendel sceglie la cartella di lavoro locale.')
 
 _DEV_ACTION = re.compile(r'\b(?:costruisc\w*|costruire|realizz\w*|implement\w*|svilupp\w*|'
                      r'crea\w*|genera\w*|modific\w*|aggiorn\w*|corregg\w*|ripara\w*|'
@@ -488,8 +487,8 @@ def developer_request(body, use_routes=True):
 # What a project or REA request answers or tells the model, keyed by its Italian (the host's
 # earendel_i18n has the same English for the Rust port).
 DEVELOPER_ENGLISH = {
-    DEVELOPER_INPUT_HELP: 'Say which project to create or change and its runtime (Rust, Python or Node). Use an ASCII '
-                          'project name with letters, digits, hyphens or underscores; Earendel chooses a controlled local workspace.',
+    DEVELOPER_INPUT_HELP: 'Describe the project you want to create or change. If you want a specific language, name it. '
+                          'If you name the project, use ASCII letters, digits, hyphens or underscores. Earendel chooses the local working folder.',
     'Seleziona una copia in Progetti locali e usa Analizza staticamente…; incolla e invia in chat la richiesta con la caratteristica da spiegare.':
         'Select a copy in Local projects and use Analyze statically…; paste and send in the chat the request with the feature to explain.',
     'Chiedi solo l’analisi statica di una caratteristica; avvio, compilazione e modifica del progetto richiedono una richiesta separata.':

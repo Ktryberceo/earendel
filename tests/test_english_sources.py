@@ -323,7 +323,11 @@ class EnglishBehaviour(unittest.TestCase):
         system = body['messages'][0]['content']
         self.assertTrue(system.startswith(reasoning.MARKER_EN) and 'Write only that value' in system, system)
         self.assertTrue(developer_intent.developer_instruction({'runtime': 'rust'}, True).startswith('Work on the requested local project'))
-        self.assertTrue(developer_intent.developer_instruction({'skill_error': 'input_invalid'}, True).startswith('Say which project'))
+        invalid = {'skill_error': 'input_invalid'}
+        self.assertIn('Se vuoi usare un linguaggio specifico', developer_intent.developer_instruction(invalid, False))
+        help_text = developer_intent.developer_instruction(invalid, True)
+        self.assertIn('Describe the project', help_text)
+        self.assertIn('If you want a specific language, name it.', help_text)
         self.assertTrue(file_contract.file_instruction({'suffix': '.pdf'}).startswith('This request needs a real attachment'))
         for text in (system, developer_intent.developer_instruction({'runtime': 'rust'}, True), file_contract.file_instruction({'suffix': '.pdf'})):
             self.assertFalse(italian(text), text)

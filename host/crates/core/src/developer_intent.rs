@@ -18,9 +18,8 @@ pub const DEVELOPER_VERSION: &str = "1.0.0";
 // hour). It ends at finish, at the person's Stop or at its turn count; an hour (1.5 for a model under 15
 // tokens/s) stopped Qwen3.8 27B at 10-12 tokens/s. A week stays only so the arithmetic of a deadline holds.
 pub const DEVELOPER_LIMIT_S: u64 = 7 * 24 * 3600;
-pub const DEVELOPER_INPUT_HELP: &str = "Indica il progetto da creare o modificare e il runtime \
-(Rust, Python o Node). Usa un nome progetto ASCII con lettere, numeri, trattini o underscore; \
-Earendel sceglie una workspace locale controllata.";
+pub const DEVELOPER_INPUT_HELP: &str = "Descrivi il progetto da creare o modificare. Se vuoi usare un linguaggio specifico, indicane il nome. \
+Se dai un nome al progetto, usa lettere ASCII, cifre, trattini o underscore. Earendel sceglie la cartella di lavoro locale.";
 
 pub const CLARIFIED_LABEL: &str = "\n\nRisposte dell’utente alle domande:\n";
 pub const FOLLOW_LABEL: &str = "\n\nRichiesta successiva dell’utente:\n";

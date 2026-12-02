@@ -82,8 +82,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Prototipo frontend non disponibile: verifica modello locale e strumenti Earendel aggiornati.",
      "Frontend prototype not available: check the local model and that Earendel's tools are up to date."),
     // core/developer_intent.rs, core/rea_intent.rs
-    ("Indica il progetto da creare o modificare e il runtime (Rust, Python o Node). Usa un nome progetto ASCII con lettere, numeri, trattini o underscore; Earendel sceglie una workspace locale controllata.",
-     "Say which project to create or change and its runtime (Rust, Python or Node). Use an ASCII project name with letters, digits, hyphens or underscores; Earendel chooses a controlled local workspace."),
+    ("Descrivi il progetto da creare o modificare. Se vuoi usare un linguaggio specifico, indicane il nome. Se dai un nome al progetto, usa lettere ASCII, cifre, trattini o underscore. Earendel sceglie la cartella di lavoro locale.",
+     "Describe the project you want to create or change. If you want a specific language, name it. If you name the project, use ASCII letters, digits, hyphens or underscores. Earendel chooses the local working folder."),
     ("Seleziona una copia in Progetti locali e usa Analizza staticamente…; incolla e invia in chat la richiesta con la caratteristica da spiegare.",
      "Select a copy in Local projects and use Analyze statically…; paste and send in the chat the request with the feature to explain."),
     ("Chiedi solo l’analisi statica di una caratteristica; avvio, compilazione e modifica del progetto richiedono una richiesta separata.",

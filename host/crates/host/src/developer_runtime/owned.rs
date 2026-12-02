@@ -962,7 +962,7 @@ impl<'e> Rt<'e> {
                 let help = self.get(&contract, Field::Help.name())?;
                 if py::truthy(&help) { help } else { s(tr("Seleziona il progetto in Progetti locali e indica la caratteristica dopo i due punti.")) }
             } else {
-                s(di::DEVELOPER_INPUT_HELP)
+                s(tr(di::DEVELOPER_INPUT_HELP))
             };
             return self.respond(lp, writer, 400, &json!({"reason": self.item(&contract, Field::SkillError.name())?, "detail": detail}));
         }
