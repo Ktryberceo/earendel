@@ -579,7 +579,7 @@ fn transposed_stack(intent: &str) -> Option<&'static str> {
     ["python", "node", "rust", "shell"].into_iter().find(|name| transposed(language, name))
 }
 
-const CLI_ACTION: &str = r"(?:write|create|make|build|generate|i\s+(?:need|want)|scrivi(?:mi)?|crea(?:mi)?|prepara(?:mi)?|realizza(?:mi)?|fammi|mi\s+serve|vorrei)";
+const CLI_ACTION: &str = r"(?:write|create|make|build|generate|add|i\s+(?:also\s+)?(?:need|want)|aggiungi|scrivi(?:mi)?|crea(?:mi)?|prepara(?:mi)?|realizza(?:mi)?|fammi|mi\s+serve|vorrei)";
 const LANGUAGE_NAME: &str = r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?:\+\+|#)?";
 
 /// Ignore a leading workspace address only when it introduces an instruction. This changes
@@ -601,7 +601,7 @@ fn implementation_clause(intent: &str) -> &str {
 /// Only an explicit implementation instruction can override a reopened project's source language.
 pub fn declared_cli_runtime(request: &str) -> Option<&'static str> {
     let intent = selection_str(after_follow(request));
-    declared_cli(implementation_clause(&intent)).ok().flatten()
+    declared_cli(implementation_clause(&intent)).ok()?.or_else(|| handoff_runtime(request))
 }
 
 #[derive(Debug)]
@@ -664,9 +664,27 @@ fn declared_cli(intent: &str) -> Result<Option<&'static str>, MultipleImplementa
     Ok(directive.and_then(|m| lookup(m.group(1)?, true)).or(declared))
 }
 
+/// A named standalone source constrains the implementation even when the workspace uses
+/// another language. Unregistered extensions keep the open project profile.
+fn handoff_runtime(request: &str) -> Option<&'static str> {
+    let path = named_source_handoff(request)?;
+    let ext = std::path::Path::new(&path).extension()?.to_str()?;
+    Some(source_runtime(ext).unwrap_or("generic"))
+}
+
+pub fn source_runtime(extension: &str) -> Option<&'static str> {
+    match extension {
+        "rs" => Some("rust"),
+        "js" | "mjs" | "cjs" | "ts" => Some("node"),
+        "py" => Some("python"),
+        "sh" | "bash" | "zsh" => Some("shell"),
+        ext => cli_for_extension(ext).map(|cli| cli.runtime),
+    }
+}
+
 fn cli_selection(intent: &str) -> Result<Option<&'static str>, MultipleImplementations> {
     let intent = implementation_clause(intent);
-    Ok(declared_cli(intent)?.or_else(|| (named_runtimes(intent).is_empty() && unsupported().is_search(intent)).then_some("generic")))
+    Ok(declared_cli(intent)?.or_else(|| handoff_runtime(intent)).or_else(|| (named_runtimes(intent).is_empty() && unsupported().is_search(intent)).then_some("generic")))
 }
 
 fn requested_cli(intent: &str) -> Option<&'static str> {
@@ -1103,12 +1121,13 @@ pub fn named_source_handoff(request: &str) -> Option<String> {
         r"(?:(?:only|just|solo)\s+)?(?:(?:the|il|lo)\s+)?(?P<object>[\w.+#/-]+(?:\s+[\w.+#/-]+)?)\s*[.!]?\s*$"
     ), I).search(&text);
     let creation = handoff.as_ref().map_or(text.as_str(), |m| &text[..m.start()]);
-    let named = pyre!(concat!(
-        r"(?:^|[,;.!?]\s+)(?:(?:please|per favore)\s+)?(?:write|make|build|create|generate|scrivi(?:mi)?|crea(?:mi)?|realizza(?:mi)?)\s+",
+    let creation = implementation_clause(creation);
+    let named = pyre!(&format!(concat!(
+        r"(?:^|[,;.!?]\s+)(?:(?:please|per favore)\s+)?{action}\s+",
         r"(?P<qualifiers>(?:(?:a|an|one|un|una|uno|single|standalone|small|simple|singolo|unico)\s+)*)",
         r"(?P<object>(?:[\w.+#-]+\s+)?(?:command[- ]line\s+)?(?:program|script|tool|file|programma|utility|cli)(?:\s+(?:in\s+)?[\w.+#-]+)?)\s+",
         r"(?:named|called|chiamat[oa]|denominat[oa])\s+(?P<path>[\w-]+(?:[./][\w-]+)*\.[a-z][\w-]*)(?=[\s,;.!?]|$)"
-    ), I).search(creation)?;
+    ), action = CLI_ACTION), I).search(creation)?;
     let path = named.name("path")?;
     let explicit_single = named.name("qualifiers").is_some_and(|q| q.split_whitespace().any(|w|
         ["single", "standalone", "one", "singolo", "unico"].iter().any(|word| w.eq_ignore_ascii_case(word))));
@@ -1122,6 +1141,8 @@ pub fn named_source_handoff(request: &str) -> Option<String> {
             [lang, noun] if noun.eq_ignore_ascii_case("file") => Some(*lang),
             [noun, lang] if noun.eq_ignore_ascii_case("file") => Some(*lang),
             [noun] if noun.eq_ignore_ascii_case("file") || noun.eq_ignore_ascii_case("script") => None,
+            [noun] if ["tool", "utility", "cli", "program", "programma"].iter().any(|v| v.eq_ignore_ascii_case(noun))
+                && named.name("object")?.split_whitespace().any(|w| w.eq_ignore_ascii_case(noun)) => None,
             _ => return None,
         };
         if language.is_some_and(|lang| !named.name("object").unwrap_or_default().split_whitespace().any(|w| w.eq_ignore_ascii_case(lang))) {
@@ -2077,6 +2098,27 @@ mod tests {
         }
         let open = routed_contract("Create a command-line utility to count lines.", &json!({"source":"model","runtime":"python"}));
         assert_eq!(open["runtime"], "generic");
+    }
+
+    #[test]
+    fn named_source_in_a_workspace_binds_implementation_and_attachment() {
+        for (request, runtime, path) in [
+            ("Inside this project I also need a Lua utility called shift.lua. Give it a whole number followed by one or more whole numbers. Print the remaining numbers with the first number added to each. Send me the utility.", "lua", "shift.lua"),
+            ("In my folder, add a Ruby tool named dates.rb. Give me the tool.", "ruby", "dates.rb"),
+            ("Inside this project, add a utility named table.raku that reads counts.py. Send me the utility.", "generic", "table.raku"),
+            ("I need a tool called count.rb that reads input.lua. Return the tool.", "ruby", "count.rb"),
+        ] {
+            assert_eq!(declared_cli_runtime(request), Some(runtime), "{request}");
+            assert_eq!(named_source_handoff(request).as_deref(), Some(path), "{request}");
+        }
+        for request in [
+            "I also need a document about the Lua utility named shift.lua. Send me the document.",
+            "Add a running total by reading the Ruby tool named dates.rb. Send me the tool.",
+            "In this project add a tool that processes shift.lua. Send me the tool.",
+        ] {
+            assert_eq!(declared_cli_runtime(request), None, "{request}");
+            assert_eq!(named_source_handoff(request), None, "{request}");
+        }
     }
 
     #[test]

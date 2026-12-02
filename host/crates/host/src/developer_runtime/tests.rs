@@ -499,6 +499,9 @@ fn an_existing_project_can_gain_a_script_in_another_language() {
     let route = json!({"source":"model","runtime":"python"});
     for (request, expected) in [
         ("In project progetto-1aae8d437228. Write a Lua script called initials.lua.", "lua"),
+        ("Inside this project I also need a Lua utility called shift.lua. Send me the utility.", "lua"),
+        ("Add a utility named table.raku that reads counts.py. Send me the utility.", "generic"),
+        ("Add a utility that counts unique rows.", "python"),
         ("Create a Raku script that processes our data.", "generic"),
         ("Add a running total while reading a Ruby script as input.", "python"),
     ] {

@@ -1318,13 +1318,9 @@ pub fn project_runtimes(root: &str) -> Vec<&'static str> {
         let runtime = match std::path::Path::new(&name).extension().and_then(|e| e.to_str()) {
             _ if name == "Cargo.toml" || rust_src => Some("rust"),
             _ if name == "package.json" => { package = true; Some("node") }
-            Some("rs") => Some("rust"),
             Some("html" | "htm") => { page = true; None }
             Some("swift") => { unprofiled = true; None }
-            Some("js" | "mjs" | "cjs" | "ts") => Some("node"),
-            Some("py") => Some("python"),
-            Some("sh" | "bash" | "zsh") => Some("shell"),
-            ext => ext.and_then(di::cli_for_extension).map(|cli| cli.runtime),
+            ext => ext.and_then(di::source_runtime),
         };
         if let Some(runtime) = runtime.filter(|r| !found.contains(r)) {
             found.push(runtime);
