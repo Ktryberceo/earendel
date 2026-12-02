@@ -118,8 +118,14 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
     ));
     let mut found = false;
     let mut understood = true;
+    let mut actionable = Vec::new();
     for clause in wording.split(['.', '!', '?', ';', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
         let clause = clause.trim_matches(',').trim();
+        if let Some(complete) = historical_stop(clause) {
+            understood &= complete;
+            continue;
+        }
+        actionable.push(clause);
         if let Some(head) = transfer.search(clause) {
             found = true;
             let rest = &clause[head.end()..];
@@ -129,8 +135,6 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
             let wish = pycompat::pyre!(r"^(?:i\s+(?:(?:only|just)\s+)?(?:need|want|would\s+like)|i'd\s+like|vorrei|voglio|desidero)\b");
             if let Some(head) = wish.search(clause) {
                 understood &= source_description(&clause[head.end()..], true);
-            } else if historical_stop(clause) {
-                continue;
             } else {
                 // Preserve requests for an explanation alongside a file, as well as a
                 // request explicitly resuming work. Other unknown clauses need a decision.
@@ -145,12 +149,13 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
     // Preserve explicit or compound actions (including "edit, then attach"). Unknown
     // descriptions, conditions or operations may not silently turn a transfer into a job.
     // A requested new output is handled by the project even if a file with that name exists.
+    let wording = actionable.join(". ");
     let new_output = pycompat::pyre!(concat!(r"\b(?:new|nuov[oa])\s+(?:(?:source\s+)?file\s+)?§",
         r"|\b(?:new|another)\s+(?:version|file|archive|attachment|export|project)\b",
         r"|\b(?:nuov[oa]\s+(?:versione|file|archivio|allegato|progetto)|file\s+nuovo)\b"));
-    if new_output.search(wording).is_some() { return Some(TransferIntent::Other); }
+    if new_output.search(&wording).is_some() { return Some(TransferIntent::Other); }
     let dependent_edit = pycompat::pyre!(r"\b(?:after|before)\s+(?:fixing|changing|updating|editing|adjusting|replacing|adding|removing)\b");
-    if dependent_edit.search(wording).is_some() { return Some(TransferIntent::Other); }
+    if dependent_edit.search(&wording).is_some() { return Some(TransferIntent::Other); }
     let explicit_action = wording.split(['.', '!', '?', ';', ',', '\n']).any(|clause| {
         let words = super::plain_words(clause);
         if words.iter().any(|w| matches!(w.as_str(), "not" | "don" | "never" | "without" | "senza" | "non")) {
@@ -169,13 +174,15 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
 
 /// Completed first-person actions describe the past. Bound the object so an
 /// additional instruction in the same clause is still evaluated as a new action.
-fn historical_stop(clause: &str) -> bool {
-    pycompat::pyre!(concat!(
-        r"(?:(?:i|we)\s+(?:(?:have|had|already|just)\s+)*(?:stopped|cancelled|canceled|aborted|interrupted)",
-        r"|(?:io\s+)?(?:ho|abbiamo)\s+(?:(?:già|appena)\s+)?(?:fermato|interrotto|annullato))",
-        r"(?:\s+(?:(?:the|my|our|that|this|new|latest|last|current|previous|il|la|quel|quella|nuov[oa]|ultim[oa])\s+)*",
-        r"(?:change|changes|edit|edits|job|task|run|work|it|update|modifica|modifiche|lavoro|esecuzione|operazione|aggiornamento))?"
-    )).fullmatch(clause).is_some()
+fn historical_stop(clause: &str) -> Option<bool> {
+    let past = pycompat::pyre!(concat!(
+        r"^(?:(?:i|we)\s+(?:(?:have|had|already|just)\s+)*(?:stopped|cancelled|canceled|aborted|interrupted)",
+        r"|(?:io\s+)?(?:ho|abbiamo)\s+(?:(?:già|appena)\s+)?(?:fermato|interrotto|annullato))\b"
+    )).search(clause)?;
+    let object = pycompat::pyre!(concat!(r"(?:(?:the|my|our|that|this|new|latest|last|current|previous|il|la|quel|quella|nuov[oa]|ultim[oa])\s+)*",
+        r"(?:change|changes|edit|edits|job|task|run|work|it|update|modifica|modifiche|lavoro|esecuzione|operazione|aggiornamento)"));
+    let rest = clause[past.end()..].trim();
+    Some(rest.is_empty() || object.fullmatch(rest).is_some())
 }
 
 /// These are independent grammatical roles around a single object, accepted in any
