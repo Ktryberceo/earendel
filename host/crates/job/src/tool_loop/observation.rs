@@ -155,7 +155,7 @@ impl Job {
 
     pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
         if !self.inputs.needs_launch() || !h.workspace.has("observe_app") {
-            if h.workspace.terminal() == "open" && self.inputs.field(Field::WindowApp) == &json!(true) {
+            if h.workspace.terminal() == "open" && self.inputs.window_app() {
                 return Ok(Reason::ObservationUnavailable.with_detail("observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."));
             }
             return Ok(Reason::NotAWindowApp.with_detail("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."));

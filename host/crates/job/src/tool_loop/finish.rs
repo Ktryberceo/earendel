@@ -480,7 +480,7 @@ impl Job {
     /// request can only be to make something (collaudo-f72833bb 2026-11-26: eighty turns of refused
     /// writes in an empty project).
     pub fn run_only(&self) -> bool {
-        self.with_state(|st| self.inputs.field(Field::RunOnly) == &json!(true) && !(st.tl.start_state.is_some() && st.tl.start_files.is_empty()) && !st.tl.run_only_lifted)
+        self.with_state(|st| self.inputs.run_only() && !(st.tl.start_state.is_some() && st.tl.start_files.is_empty()) && !st.tl.run_only_lifted)
     }
 
     /// A Python or Node command-line program: verified by running it, not by tests it wrote
