@@ -126,8 +126,7 @@ fn clock(ms: i64) -> String {
 /// model text, path or id is read, except the short subject of the tool call in flight ([`tool_text`]:
 /// the package, command or file the person asked about).
 pub fn status_line(live: &Value) -> String {
-    // In English the same words (crate::language); the Italian phase names stay the matched values.
-    // A job's turn says them in its request's language (progress_of's `english`).
+    // A job's turn uses its request's language (progress_of's `english`).
     let en = get(live, "english").as_bool().unwrap_or_else(crate::language::english);
     let say = |italian: &'static str, english: &'static str| if en { english } else { italian };
     let mut detail = Vec::new();
@@ -142,32 +141,20 @@ pub fn status_line(live: &Value) -> String {
     let fallback = if truthy(notice) { notice } else { label };
     let mut text = if truthy(fallback) { fallback.as_str().map(str::to_string).unwrap_or_else(|| earendel_core::py::py_str(fallback)) } else { String::new() };
     let progress = get(live, "developer_progress");
-    let job_phase = match get(progress, "phase").as_str() {
-        Some("preparing") => Some("Progetto: preparo gli strumenti"),
-        Some("generation") => Some("Progetto: genero le modifiche"),
-        Some("generating_content") => Some("Genero il contenuto…"),
-        Some("check") => Some("Progetto: eseguo build e test"),
-        Some("review") => Some("Progetto: eseguo la review statica"),
-        Some("export") => Some("Progetto: verifico gli artefatti"),
+    let job_phase = get(progress, "phase").as_str();
+    let phase_label = match job_phase {
+        Some("preparing") => Some(say("Progetto: preparo gli strumenti", "Project: preparing the tools")),
+        Some("generation") => Some(say("Progetto: genero le modifiche", "Project: generating the changes")),
+        Some("generating_content") => Some(say("Genero il contenuto…", "Generating content…")),
+        Some("check") => Some(say("Progetto: eseguo build e test", "Project: running build and tests")),
+        Some("review") => Some(say("Progetto: eseguo la review statica", "Project: running the static review")),
+        Some("export") => Some(say("Progetto: verifico gli artefatti", "Project: checking the artifacts")),
         _ => None,
     };
     let terminal = truthy(get(live, "outcome"))
         || matches!(get(live, "phase").as_str(), Some("annullata" | "fallita" | "scaduta" | "risposta"));
-    if let (false, true, Some(phase_text)) = (terminal, progress.is_object(), job_phase) {
-        let mut parts = vec![if en {
-            match phase_text {
-                "Progetto: preparo gli strumenti" => "Project: preparing the tools",
-                "Progetto: genero le modifiche" => "Project: generating the changes",
-                "Genero il contenuto…" => "Generating content…",
-                "Progetto: eseguo build e test" => "Project: running build and tests",
-                "Progetto: eseguo la review statica" => "Project: running the static review",
-                "Progetto: verifico gli artefatti" => "Project: checking the artifacts",
-                other => other,
-            }
-        } else {
-            phase_text
-        }
-        .to_string()];
+    if let (false, true, Some(label)) = (terminal, progress.is_object(), phase_label) {
+        let mut parts = vec![label.to_string()];
         let (round, limit) = (count(get(progress, "round"), 1000), count(get(progress, "round_limit"), 1000));
         if let (Some(round), Some(limit)) = (round, limit) {
             if round != 0 && limit != 0 && round <= limit {
@@ -204,7 +191,7 @@ pub fn status_line(live: &Value) -> String {
                 detail.push(format!("{} {grouped} B", say("Dati ricevuti", "Data received")));
             }
         }
-        if matches!(job_phase, Some("Progetto: genero le modifiche" | "Genero il contenuto…" | "Progetto: eseguo la review statica")) && !get(live, "tool").is_object() {
+        if matches!(job_phase, Some("generation" | "generating_content" | "review")) && !get(live, "tool").is_object() {
             let raw = progress.get("last_fragment_age_ms");
             if raw.is_some_and(Value::is_null) {
                 detail.push(say("Attendo i primi dati dal modello", "Waiting for the model’s first data").into());

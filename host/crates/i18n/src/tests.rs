@@ -597,12 +597,6 @@ const KEEP: &[(&str, &str)] = &[
     // translated where it is written); never shown.
     ("engine/src/facade.rs", " non raggiungibile ("),
     ("host/src/at_references.rs", "checked non-empty"),
-    // The English preposition in an internal English package instruction.
-    // handle.rs: the job phase's Italian names, matched to their English beside them (`if en`).
-    ("host/src/task_loop/handle.rs", "Progetto: preparo gli strumenti"),
-    ("host/src/task_loop/handle.rs", "Progetto: genero le modifiche"),
-    ("host/src/task_loop/handle.rs", "Progetto: eseguo la review statica"),
-    ("host/src/task_loop/handle.rs", "Progetto: verifico gli artefatti"),
     ("host/src/task_loop/handle.rs", "passo {round} di {limit}"),
     ("host/src/task_loop/handle.rs", "verifiche totali concluse"),
     ("host/src/task_loop/handle.rs", "Ultimo dato dal modello"),
