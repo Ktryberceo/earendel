@@ -781,3 +781,81 @@ fn managed_browser_dependencies_are_visible_before_any_source_is_written() {
     let plain = tool_job(contract_for("Write a Python program to total integers."));
     assert!(guarded(&plain, &h, "list_files", json!({}), 1).get("managed_dependencies").is_none());
 }
+
+#[test]
+fn explicit_server_uses_a_managed_run_without_waiting_for_its_exit() {
+    let ws = MemWs::with(&[]);
+    ws.handover.store(true, Ordering::SeqCst);
+    *ws.level.lock().unwrap() = "open".into();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.with_state(|st| st.tl.cfg.command_wait_s = 0.0);
+    for command in ["python3 -m http.server 8000", "php -S 127.0.0.1:8080"] {
+        let run = Arc::new(FakeRun::default());
+        *ws.background.lock().unwrap() = Some(run.clone());
+        let reply = guarded(&job, &h, "run_command", json!({"command": command}), 1);
+        assert_eq!(reply["running"], true, "{reply}");
+        assert_eq!(ws.start_limits.lock().unwrap().last().unwrap().1, None,
+                   "an intentional server waits for visitors without the foreground idle stop");
+        assert!(reply["detail"].as_str().unwrap().contains("command_status"));
+        job.stop_background();
+        assert!(run.stopped.load(Ordering::SeqCst));
+    }
+    for command in ["python3 -m http.server --help", "python3 -m unittest", "python3 train.py",
+                    "echo python3 -m http.server 8000", "python3 -m http.server 8000 | head -1"] {
+        let done = Arc::new(FakeRun::default());
+        *done.result.lock().unwrap() = Some(json!({"ok":true, "exit_code":0, "stdout":"done", "stderr":""}));
+        *ws.background.lock().unwrap() = Some(done);
+        let reply = guarded(&job, &h, "run_command", json!({"command":command}), 2);
+        assert_eq!(reply["stdout"], "done", "{command}: {reply}");
+    }
+}
+
+/// A real localhost preview keeps answering while the job can continue, and disappears at finish.
+#[test]
+fn managed_python_preview_serves_project_and_releases_port_at_finish() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::{Duration, Instant};
+    let temp = std::env::temp_dir().join(format!("earendel-managed-preview-{}", std::process::id()));
+    let config = earendel_sandbox::workspace::HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let ws = crate::job_runner::RustWs::open_at(&temp, &config, None, Default::default(), "open").unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.with_state(|st| st.tl.cfg.command_wait_s = 2.0);
+    struct Cleanup<'a>(&'a Job, &'a std::path::Path);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            self.0.stop_background();
+            let _ = std::fs::remove_dir_all(self.1);
+        }
+    }
+    let _cleanup = Cleanup(&job, &temp);
+    ws.write_file(&json!("known.txt"), &json!("tracked-server-answer")).unwrap();
+    let reserved = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = reserved.local_addr().unwrap();
+    drop(reserved);
+    let command = format!("python3 -m http.server --bind 127.0.0.1 {}", address.port());
+    let start = Instant::now();
+    let reply = guarded(&job, &h, "run_command", json!({"command":command}), 1);
+    assert_eq!(reply["running"], true, "{reply}");
+    assert!(reply.get("moved_to_background").is_none(), "{reply}");
+    let mut socket = loop {
+        if let Ok(stream) = TcpStream::connect(address) { break stream }
+        assert!(start.elapsed() < Duration::from_secs(12), "server never started: {reply}");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    socket.write_all(b"GET /known.txt HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
+    let mut response = String::new();
+    socket.read_to_string(&mut response).unwrap();
+    job.stop_background();
+    assert!(response.starts_with("HTTP/1.0 200") && response.ends_with("tracked-server-answer"), "{response}");
+    assert!(TcpStream::connect(address).is_err(), "the job left its server running");
+}

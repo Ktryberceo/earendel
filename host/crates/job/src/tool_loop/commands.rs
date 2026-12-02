@@ -77,6 +77,25 @@ impl<'a> CommandInput<'a> {
     }
 }
 
+/// Standalone service entry points whose normal completion requires someone to stop the server.
+/// Shell programs, project-defined scripts, tests and informational invocations keep their caller's wait.
+fn starts_dedicated_server(command: &str) -> bool {
+    if dt::shell_syntax(command) {
+        return false;
+    }
+    let Ok(args) = pycompat::shlex::split(command, false) else { return false };
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["python" | "python3", "-m", "http.server", options @ ..] => {
+            !options.iter().any(|arg| matches!(*arg, "-h" | "--help"))
+        }
+        ["php", "-S", address] | ["php", "-S", address, "-t", _] => {
+            address.rsplit_once(':').is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+        }
+        _ => false,
+    }
+}
+
 impl Job {
     /// A recorded run: ['/bin/sh', '-c', line] goes through the shell, anything else is one
     /// program.
@@ -572,6 +591,14 @@ impl Job {
                 return Ok(failure);
             }
             rebuilt = note;
+        }
+        // A server started without a background flag would occupy this model turn until somebody
+        // stopped it. Use the same approval, status handle and teardown as an explicit background run.
+        // Ask retains its separate outside-project approval and strict runs direct programs as usual.
+        if handover && self.a().shell && h.workspace.has(dt::HANDOVER)
+            && matches!(level.as_str(), "open" | "protected") && starts_dedicated_server(command)
+        {
+            return self.start_background(h, command, turn, stdin).await;
         }
         // Impostazioni › Sicurezza › Approvazione dei comandi: the job waits for the person's yes
         // (never past its deadline); a no is a result the model reads, and nothing runs.
