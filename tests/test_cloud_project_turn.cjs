@@ -204,6 +204,11 @@ const timeout = setTimeout(() => { throw new Error('an unanswered confirmation l
     p.env.__earendelWebCloudSelected('cloud/chatgpt/gpt-test');
     p.input.innerText='crea un nuovo progetto';
     assert.ok((await p.send('web', {parent_id:null,model:'cloud/chatgpt/gpt-test'}, 'enter')).ok);
+    p.input.innerText='crea un altro gioco';
+    const later=p.send('web2', {parent_id:null,model:'cloud/chatgpt/gpt-test'}, 'enter');
+    await flush(); await flush();
+    assert.equal(p.forwarded().length,1,'an earlier menu choice cannot grant two unseen project drafts');
+    p.action('Annulla').click(); await later;
   }
   {
     const p=page(); p.host.mode='chat'; await p.ready();

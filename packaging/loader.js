@@ -4800,7 +4800,8 @@
       event.key === "Enter" && !event.shiftKey && !event.isComposing && target.closest("#chat-input");
     if (send) {
       var fields = draft();
-      var informed = selectorChoice && selectorChoice.chat === fields.chat_id ? selectorChoice : null;
+      var informed = selectorChoice && !selectorChoice.used && selectorChoice.chat === fields.chat_id ? selectorChoice : null;
+      if (informed) informed.used = true;
       var visible = shown && panel && !panel.hidden ? shown : null;
       sendGesture = (visible || informed) ? {shown:visible, native:informed, fields:fields, confirmed:!!visible && approved === visible, at:Date.now()} : null;
       approved = null;
