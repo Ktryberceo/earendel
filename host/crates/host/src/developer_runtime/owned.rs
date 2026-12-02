@@ -1201,16 +1201,18 @@ pub fn stop_facts_text(facts: Option<&Value>) -> String {
     let Some(facts) = facts else {
         return tr("Sui file scritti finora i controlli non sono finiti in tempo: provali tu, o scrivimi cosa fare e continuo dallo stesso progetto.").to_string();
     };
-    if facts["written"] == json!(false) {
-        // With what to do next, as after the runs (tester 2026-11-30: none after an early Stop).
-        return tr("Prima dello Stop non avevo ancora scritto nessun file.\n\nScrivimi cosa fare e continuo dallo stesso progetto.").to_string();
-    }
     let rows = jp::items(&facts["facts"]).map(Vec::as_slice).unwrap_or_default();
-    let lines = earendel_job::developer_checker::facts_lines(rows);
-    let mut text = if lines.is_empty() {
+    let lines = earendel_job::developer_tools::redact_diagnostic_paths(&earendel_job::developer_checker::facts_lines(rows).join("\n"));
+    let mut text = if !lines.is_empty() && (facts["run_only"] == true || facts["written"] == false) {
+        trf!("Prima dello Stop ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.", lines)
+    } else if facts["written"] == false {
+        tr("Prima dello Stop non avevo ancora scritto nessun file.\n\nScrivimi cosa fare e continuo dallo stesso progetto.").to_string()
+    } else if facts["run_only"] == true {
+        tr("Prima dello Stop non avevo ancora registrato esecuzioni.\n\nScrivimi cosa fare e continuo dallo stesso progetto.").to_string()
+    } else if lines.is_empty() {
         tr("Sui file scritti finora non c\u{2019}era niente da compilare o provare. Scrivimi cosa fare e continuo dallo stesso progetto.").to_string()
     } else {
-        trf!("Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.", lines.join("\n"))
+        trf!("Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.", lines)
     };
     let notes: Vec<String> = jp::items(&facts["notes"]).into_iter().flatten().map(|n| format!("- {}", py::str_of(n))).collect();
     if !notes.is_empty() {

@@ -157,6 +157,9 @@ pub static EN: &[(&str, &str)] = &[
     ("Messaggio non valido.", "Invalid message."),
     ("Chat non disponibile.", "Chat not available."),
     ("Preparo il comando.", "Preparing the command."),
+    ("Prima dello Stop ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.",
+     "Before the Stop I ran:\n\n{}\n\nTell me what to do and I continue from the same project."),
+    ("Prima dello Stop non avevo ancora registrato esecuzioni.\n\nScrivimi cosa fare e continuo dallo stesso progetto.", "I had not recorded any runs before the Stop.\n\nTell me what to do and I continue from the same project."),
     // host/task_loop
     ("Sui file scritti finora i controlli non sono finiti in tempo: provali tu, o scrivimi cosa fare e continuo dallo stesso progetto.",
      "The checks on the files written so far did not finish in time: try them yourself, or tell me what to do and I continue from the same project."),

@@ -656,3 +656,79 @@ fn actor_records_offered_tool_names_even_when_the_generation_fails() {
         assert_eq!(offers[0]["tools"], json!(names));
     }
 }
+
+#[test]
+fn stop_preserves_run_only_evidence_and_unread_correction() {
+    let source = "print(42)\n";
+    let ws = MemWs::with(&[("main.py", source)]);
+    let fresh = Flag::default();
+    let h = host(&ws, &fresh, None, None, None);
+    let mut request = contract("python");
+    request["run_only"] = json!(true);
+    let job = tool_job(request);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let check = guarded(&job, &h, "run_check", json!({"profile":"python_check","path":"main.py"}), 1);
+    assert_eq!(check["ok"], true, "{check}");
+    let before = job.facts();
+    assert!(before.iter().any(|f| f["what"].as_str().is_some_and(|what| what.contains("python_check"))), "{before:?}");
+    job.add_correction("Keep the original units");
+    let runs = ws.runs.lock().unwrap().len();
+    let stopped = block(job.facts_at_stop(&h)).unwrap();
+    assert_eq!(ws.runs.lock().unwrap().len(), runs, "Stop must not rerun checks");
+    assert_eq!(ws.files.lock().unwrap()["main.py"], source);
+    assert_eq!(stopped["facts"], json!(before), "{stopped}");
+    assert!(stopped["notes"].to_string().contains("Keep the original units"), "{stopped}");
+}
+
+#[test]
+fn live_status_reports_a_real_failed_command_and_a_requested_stop() {
+    let dir = std::env::temp_dir().join(format!("earendel-live-exit-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&dir).unwrap();
+    let config = earendel_sandbox::HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let ws = crate::job_runner::RustWs::open(&dir, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let flag = Flag::default();
+    let sink = Replaced { value: Value::Null, seen: Mutex::default() };
+    let mut h = host(&ws, &flag, None, None, None);
+    h.live_sink = Some(&sink);
+    let status_row = || {
+        sink.seen.lock().unwrap().iter().rev()
+            .find(|event| event[0] == "call" && event[1]["tool"] == "command_status")
+            .expect("live status row")[1].clone()
+    };
+    let mut request = contract("python");
+    request["run_only"] = json!(true);
+    let job = tool_job(request);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let start = |cmd, turn| {
+        let reply = guarded(&job, &h, "run_command", json!({"command":cmd,"background":"true"}), turn);
+        assert!(reply["id"].is_number(), "{reply}");
+        reply["id"].to_string()
+    };
+    let cmd = "echo 'invalid record in /private/tmp/customer/ledger.csv' >&2; exit 2";
+    let id = start(cmd, 1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while job.background_running().is_some() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let args = json!({"id":id});
+    let report = guarded(&job, &h, "command_status", args, 2);
+    let row = status_row();
+    assert_eq!(report["exit_code"], 2, "{report}");
+    assert_eq!(row["ok"], false);
+    assert!(row["output"].as_str().unwrap().contains("invalid record"));
+    assert!(!row.to_string().contains("ledger.csv"), "{row}");
+    let id = start("sleep 30", 3);
+    let args = json!({"id":id,"stop":"true"});
+    let report = guarded(&job, &h, "command_status", args, 4);
+    assert_eq!(report["cancelled"], true, "{report}");
+    let row = status_row();
+    assert_eq!(row["ok"], true);
+    assert!(row["name"].as_str().unwrap().contains("fermato su richiesta"), "{row}");
+    job.add_correction("Use the April totals");
+    let facts = block(job.facts_at_stop(&h)).unwrap();
+    assert!(facts["facts"].as_array().unwrap().iter().any(|f| f["exit_code"] == 2), "{facts}");
+    assert!(facts["notes"].to_string().contains("Use the April totals"), "{facts}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
