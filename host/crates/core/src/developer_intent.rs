@@ -889,7 +889,10 @@ pub fn named_static_output(request: &str) -> Option<String> {
         r"|(?:^|[.!?;]\s+)(?:save\s+(?:it\s+)?as|salva(?:lo|la)?\s+come)\s+$"
     ), file = DESCRIPTION, single = SINGLE), I);
     let create = pyre!(r"(?:^|[.!?;]\s+)(?:(?:please|per favore)\s+)?(?:create|make|build|write|prepare|generate|crea(?:mi)?|realizza(?:mi)?|scrivi(?:mi)?|prepara(?:mi)?|genera(?:mi)?)\b", I);
-    let input = pyre!(r"\b(?:from|using|read|load|open|import|on|da|dal|leggi|carica|importa)\s+(?:(?:the|il|a|un|single|input|source|file|named|called|chiamato)\s+)*$", I);
+    let input = pyre!(concat!(
+        r"\b(?:from|using|read|load|open|import|on|da|dal|leggi|carica|importa)\s+(?:(?:the|il|a|un|single|input|source|file|named|called|chiamato)\s+)*$|",
+        r"\b(?:using|with)\s+(?:the\s+)?bundled\s+$"
+    ), I);
     let mut output = None;
     let mut previous_end = 0;
     let creating = create.is_search(&text);
@@ -2032,6 +2035,8 @@ mod tests {
             ("Generate a table I can download as a single standalone file named totals.csv.", "totals.csv"),
             ("Create a CSV file named out/totals.csv from input.csv.", "out/totals.csv"),
             ("Create a downloadable offline HTML file named bell.html. Put one button labeled Ring on the page. Clicking it should show Bell rang. Give me just that file.", "bell.html"),
+            ("Create a standalone HTML file named vector.html. Show vector length with bundled Three.js.", "vector.html"),
+            ("Create usage.md using the bundled toolkit.js.", "usage.md"),
             ("Generate summary.md using findings.txt.", "summary.md"),
             ("Create a single HTML file named map.html. Also include a button to zoom.", "map.html"),
             ("Create report.json. Example: Write dummy.csv.", "report.json"),
@@ -2058,6 +2063,8 @@ mod tests {
             "Return the finished page as a single file named results.csv.",
             "Deliver the page as one file named index.html and a separate README.",
             "Make an app that exports a chart I can download as a single file called chart.html.",
+            "Create a standalone HTML file named guide.html with notes.txt.",
+            "Create a standalone HTML file named guide.html with bundled widget.js and notes.txt.",
             "Create totals.csv and errors.csv.", "Create report.csv or report.json.",
             "Create totals.csv. Also deliver an image.",
             "Create a CSV file named totals.csv and an MP3.",
