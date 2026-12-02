@@ -558,7 +558,29 @@ pub fn cli_for_extension(extension: &str) -> Option<&'static InterpretedCli> {
     INTERPRETED_CLI.iter().find(|cli| cli.extension == extension)
 }
 
+/// Recognize a single swapped pair of ASCII letters, without fuzzy matching ordinary prose.
+fn transposed(word: &str, expected: &str) -> bool {
+    let (a, b) = (word.as_bytes(), expected.as_bytes());
+    if a.len() != b.len() { return false; }
+    let Some(i) = a.iter().zip(b).position(|(a, b)| a != b) else { return false; };
+    i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && a[i + 2..] == b[i + 2..]
+}
+
+/// Limit spelling recovery to the requested object's name ("a LANGUAGE script", "un programma
+/// in LANGUAGE"). An input file or quoted example later in the request cannot select a stack.
+fn transposed_stack(intent: &str) -> Option<&'static str> {
+    let head = pyre!(concat!(r"^\s*(?:(?:please|per favore)\s+)?(?:[a-z]+\s+){0,2}?(?:a|an|un|una|uno)\s+",
+        r"(?:(?:small|simple|tiny|piccol[oa]|semplice)\s+)?([a-z]+)\s+(?:(?:in|using|con)\s+)?([a-z]+)\b"), I).search(intent)?;
+    let left = head.group(1)?.to_ascii_lowercase();
+    let right = head.group(2)?.to_ascii_lowercase();
+    let artifact = |word: &str| ["script", "program", "programma", "tool", "utility", "cli", "project", "progetto", "app"]
+        .iter().any(|name| word == *name || transposed(word, name));
+    let language = if artifact(&right) { &left } else if artifact(&left) { &right } else { return None };
+    ["python", "node", "rust", "shell"].into_iter().find(|name| transposed(language, name))
+}
+
 fn requested_cli(intent: &str) -> Option<&'static str> {
+    if let Some(language) = transposed_stack(intent) { return Some(language); }
     // Bind the object the person asks to create. An input script, a filename in a quoted
     // example, or the language of a tool invoked by a Python program doesn't change its runtime.
     let direct = pyre!(concat!(
@@ -1719,6 +1741,20 @@ mod tests {
         assert_eq!(window["window_app"], true);
         let pinned = routed_contract("Build a tool for my Mac.", &json!({"runtime":"rust"}));
         assert_eq!(pinned["runtime"], "rust");
+    }
+
+    #[test]
+    fn an_adjacent_transposition_in_the_requested_stack_keeps_the_named_language() {
+        let route = develop(Value::Null, false);
+        for (request, runtime) in [("Write a Pythno utility to sort these values.", "python"),
+                                  ("Scrivi un programma in Ndoe che conta le righe.", "node"),
+                                  ("Make a Rsut scritp to group samples.", "rust")] {
+            assert_eq!(routed_contract(request, &route)["runtime"], runtime, "{request}");
+        }
+        for request in ["Build a tool to read a Pythno script.", "Make a roster for our club.",
+                        "Create a tool to sort the word Ndoe."] {
+            assert_eq!(routed_contract(request, &route)["runtime"], "generic", "{request}");
+        }
     }
 
     #[test]
