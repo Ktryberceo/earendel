@@ -1,0 +1,24 @@
+{
+  "source": "730a4c650c14d520b9739f0adb5f8b33b9c215e1",
+  "distribution": "signed preflight app on macOS, before notarization",
+  "model": "Inkling 2 Mini Q8",
+  "request": "I’m planning the music for a short film. Make me a little tool for my Mac where I can add track names and their durations in minutes and seconds, remove a track, and immediately see the total running time. I need to use it offline.",
+  "delivery_seconds": 646.46,
+  "download": {
+    "name": "main.py",
+    "bytes": 5705,
+    "sha256": "4469704b8409ff473ec5115ceb551594a50e236f7390cb00697248c78f03cf73"
+  },
+  "runtime_recorded_before_generation": "python",
+  "actual_implementation": "interactive Python CLI, standard library",
+  "interpreter": "Python 3.15.2",
+  "network_at_playback": "denied",
+  "tested_totals": [
+    "1:55",
+    "2:22",
+    "3:21",
+    "2:54"
+  ],
+  "seconds_from_submission_to_tested_use": 709.4627339839935,
+  "intervention": "Tester reactivated the native window to save the attachment and executed the downloaded file."
+}
