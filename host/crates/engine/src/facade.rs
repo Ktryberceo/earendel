@@ -4204,7 +4204,7 @@ fn apply_pending(inner: &Inner) {
         if level_using(inner, &path).is_some() {
             continue;
         }
-        match crate::offer_downloads::remove(&inner.cfg.store.own, &path) {
+        match crate::offer_downloads::remove(&inner.cfg.store.own, &path, &protected_model_files(inner)) {
             Ok(freed) => eprintln!("[earendel-engine] removed {} ({:.1} GB)", path.display(), freed as f64 / 1e9),
             Err(why) => eprintln!("[earendel-engine] {} not removed: {why}", path.display()),
         }
@@ -4218,11 +4218,32 @@ fn level_using(inner: &Inner, path: &std::path::Path) -> Option<Role> {
     catalog_now(inner).entries.iter().find(|e| e.file.as_ref().is_some_and(|f| same(&f.gguf))).map(|e| e.role)
 }
 
+/// Files needed after resetting a slot and companions still assigned to a live or pending role.
+/// Compute their identities from the declared paths, even when a download lacks its receipt.
+fn protected_model_files(inner: &Inner) -> std::collections::HashSet<std::path::PathBuf> {
+    let mut paths = Vec::new();
+    for entry in &inner.base.entries {
+        for part in entry.hf.iter().chain(&entry.draft) {
+            paths.push(part.path(&inner.cfg.store.own));
+        }
+        if let Some(file) = &entry.file {
+            paths.push(file.gguf.clone());
+            paths.extend(file.mmproj.iter().chain(&file.draft).cloned());
+        }
+    }
+    let catalog = catalog_now(inner);
+    let pending = inner.pending_roles.lock().unwrap_or_else(|p| p.into_inner());
+    for file in catalog.entries.iter().chain(pending.iter()).filter_map(|e| e.file.as_ref()) {
+        paths.extend(file.mmproj.iter().chain(&file.draft).cloned());
+    }
+    paths.into_iter().filter_map(|p| p.canonicalize().ok()).collect()
+}
+
 /// «Rimuovi» on a downloaded model: a level that uses it goes back to Arc's own model first (at once
 /// when free, after the work in progress otherwise), then the file is deleted.
 fn remove_model(inner: &Inner, body: &Value) -> Result<Value, String> {
     let gguf = std::path::PathBuf::from(body["gguf"].as_str().ok_or(tr("serve il percorso del modello"))?);
-    let file = crate::offer_downloads::removable(&inner.cfg.store.own, &gguf)?;
+    let file = crate::offer_downloads::removable(&inner.cfg.store.own, &gguf, &protected_model_files(inner))?;
     let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
     let mut role = None;
     if let Some(r) = level_using(inner, &file) {
@@ -4236,7 +4257,7 @@ fn remove_model(inner: &Inner, body: &Value) -> Result<Value, String> {
             return Ok(json!({"removed": false, "waiting": true, "role": role, "bytes": bytes}));
         }
     }
-    let freed = crate::offer_downloads::remove(&inner.cfg.store.own, &file)?;
+    let freed = crate::offer_downloads::remove(&inner.cfg.store.own, &file, &protected_model_files(inner))?;
     Ok(json!({"removed": true, "freed_bytes": freed, "role": role}))
 }
 

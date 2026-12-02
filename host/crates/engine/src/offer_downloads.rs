@@ -6,7 +6,7 @@
 use crate::offers::{Offer, Origin, OFFERS};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,7 +58,7 @@ pub fn found(models: &Path) -> Vec<Value> {
 
 /// The file «Rimuovi» may delete: a model `.gguf` Earendel downloaded, inside a repository's folder
 /// under `<models>/offers/`. A file anywhere else (one added from the Mac, Arc's own models) is refused.
-pub fn removable(models: &Path, gguf: &Path) -> Result<PathBuf, String> {
+pub fn removable(models: &Path, gguf: &Path, protected: &HashSet<PathBuf>) -> Result<PathBuf, String> {
     let root = models.join("offers").canonicalize().map_err(|_| earendel_i18n::tr("nessun modello scaricato da Earendel").to_string())?;
     let file = gguf.canonicalize().map_err(|_| earendel_i18n::tr("il file non c'è più").to_string())?;
     let name = file.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -66,13 +66,16 @@ pub fn removable(models: &Path, gguf: &Path) -> Result<PathBuf, String> {
     if !inside || !name.ends_with(".gguf") || name.contains("mmproj") {
         return Err(earendel_i18n::tr("Earendel rimuove solo i modelli che ha scaricato nella sua cartella").into());
     }
+    if protected.contains(&file) {
+        return Err(earendel_i18n::pick("Questo file serve a un modello di Arc.", "An Arc model requires this file.").into());
+    }
     Ok(file)
 }
 
 /// Removes a downloaded model ([`removable`]): the file, its recorded SHA-256, the folder's
 /// projector when no other model is left beside it, the folder when empty. The bytes freed.
-pub fn remove(models: &Path, gguf: &Path) -> Result<u64, String> {
-    let file = removable(models, gguf)?;
+pub fn remove(models: &Path, gguf: &Path, protected: &HashSet<PathBuf>) -> Result<u64, String> {
+    let file = removable(models, gguf, protected)?;
     let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let mut freed = size(&file);
@@ -85,8 +88,14 @@ pub fn remove(models: &Path, gguf: &Path) -> Result<u64, String> {
     });
     if !model_left {
         for p in left {
-            freed += if p.extension().is_some_and(|e| e == "gguf") { size(&p) } else { 0 };
-            let _ = std::fs::remove_file(&p);
+            let name = p.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            if name.contains("mmproj") && name.ends_with(".gguf") && p.canonicalize().is_ok_and(|f| !protected.contains(&f)) {
+                let bytes = size(&p);
+                if std::fs::remove_file(&p).is_ok() {
+                    freed += bytes;
+                    let _ = std::fs::remove_file(p.with_extension("gguf.sha256"));
+                }
+            }
         }
         let _ = std::fs::remove_dir(&dir);
     }

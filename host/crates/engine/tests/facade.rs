@@ -2992,6 +2992,50 @@ fn tiny_gguf(path: &std::path::Path) {
     std::fs::write(path, b).unwrap();
 }
 
+#[test]
+fn removal_protects_base_weights_and_companions_even_under_offers() {
+    use earendel_engine::catalog::HfFile;
+    let settings = scratch("base-model-removal").join("settings.json");
+    let own = Arc::new(Mutex::new(std::path::PathBuf::new()));
+    let (own2, settings2) = (own.clone(), settings.clone());
+    let w = world_with(vec![], move |cfg| {
+        *own2.lock().unwrap() = cfg.store.own.clone();
+        let mut base = cfg.catalog.clone();
+        let entry = base.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap();
+        entry.hf = Some(HfFile::new("org/base", "fixture", "base.gguf", 12, "invalid-fixture"));
+        entry.draft = Some(HfFile::new("org/shared", "fixture", "next.gguf", 12, "invalid-fixture"));
+        cfg.catalog_base = Some(base);
+        let light = cfg.catalog.entries.iter_mut().find(|e| e.role == Role::Light).unwrap();
+        light.file = Some(earendel_engine::role_files::RoleFile {
+            gguf: cfg.store.own.join("elsewhere.gguf"), mmproj: Some(cfg.store.own.join("offers/org--other/mmproj-shared.gguf")), draft: None, mtp: false
+        });
+        cfg.cloud = Some(Arc::new(earendel_engine::cloud::Cloud::new(settings2.parent().unwrap(),
+            Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), "admin-0123456789abcdef".into())));
+        cfg.settings_file = Some(settings2);
+    });
+    let offers = own.lock().unwrap().join("offers");
+    let remove = |path: &std::path::Path| request_with(w.port, "POST", "/earendel/models/remove",
+        Some(json!({"gguf":path})), &[("X-Earendel-Admin", "admin-0123456789abcdef")]).0;
+    for name in ["org--base/base.gguf", "org--shared/next.gguf"] {
+        let path = offers.join(name);
+        tiny_gguf(&path);
+        assert_eq!(remove(&path), 400, "even an incomplete base model or draft is owned by the role");
+        assert!(path.exists());
+    }
+    let folder = offers.join("org--other");
+    let optional = folder.join("alternative.gguf");
+    let shared = folder.join("mmproj-shared.gguf");
+    tiny_gguf(&optional);
+    tiny_gguf(&shared);
+    std::fs::write(shared.with_extension("gguf.sha256"), "receipt").unwrap();
+    let extra = folder.join("unrelated.txt");
+    std::fs::write(&extra, "unrelated").unwrap();
+    assert_eq!(remove(&optional), 200);
+    assert!(!optional.exists());
+    assert!(shared.exists() && shared.with_extension("gguf.sha256").exists() && extra.exists());
+    assert!(!settings.exists(), "refusals never change the role assignment");
+}
+
 /// «Rimuovi» (Fornitori › Arc): a downloaded model is deleted with its SHA-256 and its folder; one in
 /// use sends its level back to Arc's own model first, at once when free and after the job otherwise;
 /// a file Earendel did not download (added from the Mac, Arc's own blobs) is never deleted.
