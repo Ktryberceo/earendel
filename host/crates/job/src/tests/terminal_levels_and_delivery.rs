@@ -1186,3 +1186,44 @@ fn the_generic_terminal_actor_receives_the_exact_request_and_language_choice() {
         assert!(opening.contains("<mandatory_checks></mandatory_checks>"), "{opening}");
     }
 }
+
+#[test]
+fn explicit_named_source_handoff_separates_the_requested_file_from_project_inputs() {
+    for (request, source, expected) in [
+        ("In project progetto-01f8121c3bb7, make a Lua command-line tool named unique.lua that reads a text file and prints its distinct nonempty lines in alphabetical order. Deliver the Lua file.", "unique.lua", Some("unique.lua")),
+        ("Write a Haskell script named Rank.hs that reads cities.txt. Return the Haskell file.", "Rank.hs", Some("Rank.hs")),
+        ("Crea uno script Perl chiamato ordine.pl che legge cities.txt. Consegnami il file Perl.", "ordine.pl", Some("ordine.pl")),
+        ("Write a single Node.js script named Rank.js that reads cities.txt.", "Rank.js", Some("Rank.js")),
+        ("Write a small Swift program named Score.swift. Deliver Score.swift.", "Score.swift", Some("Score.swift")),
+        ("Write a Python script named rank.py that reads cities.txt. Deliver the entire project with the fixtures.", "rank.py", None),
+        ("Write a Python script named rank.py and a helper named clean.py. Deliver the Python file.", "rank.py", None),
+        ("Write a Swift tool named rank.swift. Deliver the Swift file and its package manifest.", "rank.swift", None),
+        ("Write a single Ruby script named rank.rb and its tests. Deliver the complete project.", "rank.rb", None),
+        ("Document the existing script named rank.py. Deliver the Python file.", "rank.py", None),
+    ] {
+        let contract = crate::job_runner::contract_for(&json!({}), request).unwrap();
+        let mut ws = MemWs::with(&[("cities.txt", "Bern\nLima\n")]);
+        ws.zip_exports = true;
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        job.note_start_files(&h).unwrap();
+        ws.write_file(&s(source), &s("source bytes\n")).unwrap();
+        if expected.is_none() {
+            ws.write_file(&s("manifest.toml"), &s("name='project'")).unwrap();
+        }
+        let (_, receipt) = block(job.deliver(&h, 1)).unwrap();
+        let receipt = receipt.unwrap();
+        if let Some(name) = expected {
+            assert_eq!(receipt["name"], name, "{request}");
+            assert_eq!(receipt["delivered_files"], json!([name]));
+            assert_eq!(py::bytes_of(&receipt["payload"]).unwrap(), b"source bytes\n");
+        } else {
+            assert_eq!(receipt["name"], "progetto.zip", "{request}");
+            assert!(receipt["delivered_files"].as_array().unwrap().contains(&s("manifest.toml")));
+        }
+        assert_eq!(ws.read_file(&s("cities.txt")).unwrap(), "Bern\nLima\n");
+    }
+}

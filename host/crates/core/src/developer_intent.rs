@@ -1011,6 +1011,61 @@ pub fn named_static_output(request: &str) -> Option<String> {
     output.map(str::to_owned)
 }
 
+/// A source file may be the requested attachment even though its job uses a compiler or
+/// interpreter. Bind the created object to the singular handoff; keep the project if either
+/// its filename or its role is ambiguous. This choice never selects the execution runtime.
+pub fn named_source_handoff(request: &str) -> Option<String> {
+    if !request.contains('.') || last_follow(request).is_some() {
+        return None;
+    }
+    let filename = pyre!(r#"(['"`])([\w-]+(?:[./][\w-]+)*\.[\w-]+)\1"#).sub(r"\2", request, 0);
+    let text = normalize_developer_intent(&py::s(&filename));
+    let handoff = pyre!(concat!(
+        r"(?:^|[.!?;]\s+)(?:please\s+|per favore\s+)?(?:deliver|return|give me|send me|consegna(?:mi)?|dammi|inviami)\s+",
+        r"(?:(?:only|just|solo)\s+)?(?:(?:the|il|lo)\s+)?(?P<object>[\w.+#/-]+(?:\s+[\w.+#/-]+)?)\s*[.!]?\s*$"
+    ), I).search(&text);
+    let creation = handoff.as_ref().map_or(text.as_str(), |m| &text[..m.start()]);
+    let named = pyre!(concat!(
+        r"(?:^|[,;.!?]\s+)(?:(?:please|per favore)\s+)?(?:write|make|build|create|generate|scrivi(?:mi)?|crea(?:mi)?|realizza(?:mi)?)\s+",
+        r"(?P<qualifiers>(?:(?:a|an|one|un|una|uno|single|standalone|small|simple|singolo|unico)\s+)*)",
+        r"(?P<object>(?:[\w.+#-]+\s+)?(?:command[- ]line\s+)?(?:program|script|tool|file|programma|utility|cli)(?:\s+(?:in\s+)?[\w.+#-]+)?)\s+",
+        r"(?:named|called|chiamat[oa]|denominat[oa])\s+(?P<path>[\w-]+(?:[./][\w-]+)*\.[a-z][\w-]*)(?=[\s,;.!?]|$)"
+    ), I).search(creation)?;
+    let path = named.name("path")?;
+    let explicit_single = named.name("qualifiers").is_some_and(|q| q.split_whitespace().any(|w|
+        ["single", "standalone", "one", "singolo", "unico"].iter().any(|word| w.eq_ignore_ascii_case(word))));
+    let object = handoff.as_ref().and_then(|m| m.name("object")).map(|v| v.trim_end_matches(['.', '!']));
+    if object.is_none() && (!explicit_single || pyre!(r"\b(?:deliver|return|give me|send me|consegna(?:mi)?|dammi|inviami)\b", I).is_search(creation)) {
+        return None;
+    }
+    if let Some(object) = object.filter(|v| *v != path) {
+        let words: Vec<_> = object.split_whitespace().collect();
+        let language = match words.as_slice() {
+            [lang, noun] if noun.eq_ignore_ascii_case("file") => Some(*lang),
+            [noun, lang] if noun.eq_ignore_ascii_case("file") => Some(*lang),
+            [noun] if noun.eq_ignore_ascii_case("file") || noun.eq_ignore_ascii_case("script") => None,
+            _ => return None,
+        };
+        if language.is_some_and(|lang| !named.name("object").unwrap_or_default().split_whitespace().any(|w| w.eq_ignore_ascii_case(lang))) {
+            return None;
+        }
+    }
+    // A second name can be an input if its role is explicit, never guess which of two
+    // requested sources (or an accompanying manifest) should be silently omitted.
+    let input = pyre!(r"\b(?:reads?|from|using|load(?:s)?|legge|leggi|da|dal)\s+(?:(?:the|file|input|il)\s+)*$", I);
+    let paths = pyre!(r"[\w-]+(?:[./][\w-]+)*\.[a-z][\w-]*", I);
+    if paths.finditer(creation).into_iter().any(|m| {
+        let in_declaration = m.start() >= named.start() && m.end() <= named.end();
+        !in_declaration && m.as_str() != path && !input.is_search(&creation[..m.start()])
+    }) {
+        return None;
+    }
+    if pyre!(r"\b(?:(?:whole|entire|full|complete)\s+project|progetto\s+completo|intero\s+progetto|(?:also|and|with|e|con)\s+(?:(?:an?|the|its|a|il|i|un|una)\s+)?(?:manifest|readme|tests?|fixtures?|documentation)\b)", I).is_search(creation) {
+        return None;
+    }
+    Some(path.to_owned())
+}
+
 pub fn named_single_html_output(request: &str) -> Option<String> {
     // The chat router uses this as evidence that the person wants new work.
     // Once a job exists, its delivery clause alone can name the output.
