@@ -589,6 +589,69 @@ fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
     }
 }
 
+/// A chat-only tool stores files on the assistant message without a project receipt.
+#[test]
+fn inline_chat_attachment_is_downloadable_on_the_same_branch_without_inference() {
+    let dir = scratch("inline-attachment");
+    let asked = Arc::new(Mutex::new(0));
+    let runtime = Taking::default();
+    let dispatched = runtime.dispatched.clone();
+    let mut services = quiet_services();
+    services.runtime = Box::new(runtime);
+    services.route_model = Box::new(DeliveredRouting { root: None, asked: asked.clone(), archived: false });
+    let text = "dammi solo il file";
+    let card = json!({"type":"file","name":"lantern.html","id":"inline-original","size":9,"content_type":"text/html"});
+    let chat = json!({"chat":{"history":{"currentId":"a2","messages":{
+        "u0":{"id":"u0","role":"user","parentId":null,"content":"Make a lantern page."},
+        "a0":{"id":"a0","role":"assistant","parentId":"u0","done":true,"files":[card]},
+        "u1":{"id":"u1","role":"user","parentId":"a0","content":"Thanks"},
+        "a1":{"id":"a1","role":"assistant","parentId":"u1","done":true,"content":"You're welcome."},
+        "sibling":{"id":"sibling","role":"assistant","parentId":"u1","files":[{"type":"file","id":"wrong","name":"wrong.html"}]},
+        "u2":{"id":"u2","role":"user","parentId":"a1","content":text},
+        "a2":{"id":"a2","role":"assistant","parentId":"u2","done":false,"content":""}
+    }}}});
+    let (host,calls) = host_with(&dir, services, Box::new(move |call| match (call.method.as_str(),call.path.as_str()) {
+        ("GET","/api/v1/auths/") => ok(200,br#"{"id":"inline-user"}"#),
+        ("GET","/api/v1/chats/chat-a") => ok(200,&super::view::dumps(&chat)),
+        ("GET","/api/v1/files/inline-original/content") => ok(200,b"same file"),
+        _ => ok(200,b"{}"),
+    }));
+    let headers = Headers::from_iter([("authorization".to_string(),json!("Bearer test"))]);
+    run(&host,async {
+        let writer = Writer::buffer();
+        handle_completion(&host,&writer,"/api/chat/completions",&headers,follow_up("a2","chat-a",text)).await.unwrap();
+    });
+    assert_eq!(*asked.lock().unwrap(),0,"the saved attachment must bypass the classifier");
+    assert!(dispatched.lock().unwrap().is_empty());
+    let calls = calls.lock().unwrap();
+    let published = calls.iter().filter(|c| c.method=="POST" && c.path=="/api/v1/chats/chat-a")
+        .filter_map(|c| serde_json::from_slice::<Value>(c.body.as_deref()?).ok())
+        .find_map(|c| c["chat"]["history"]["messages"]["a2"]["files"].as_array().cloned());
+    assert_eq!(published,Some(vec![card]));
+    assert!(calls.iter().any(|c| c.method=="GET" && c.path=="/api/v1/files/inline-original/content"));
+    assert!(!calls.iter().any(|c| c.path.contains("/wrong/") || c.method=="POST" && c.path.starts_with("/api/v1/files/")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn inline_handover_respects_project_boundaries_and_newer_user_uploads() {
+    let card = json!({"type":"file","name":"report.pdf","id":"original","size":9});
+    let direct = json!({"id":"u2","role":"user","parentId":"a1"});
+    let mut messages = json!({"a1":{"role":"assistant","parentId":"u1","content":"OK"},
+        "u1":{"role":"user","parentId":"a0","content":"Thanks"},
+        "a0":{"role":"assistant","parentId":null,"files":[card]},"u2":direct});
+    let pick = |body: &Value, request, project| super::completion::inline_delivery(request, body, &direct, project);
+    assert!(pick(&messages,"Send me report.pdf",None).is_some());
+    assert!(pick(&messages,"Update report.pdf",None).is_none());
+    assert!(pick(&messages,"Send me wrong.pdf",None).is_none());
+    assert!(pick(&messages,"dammi solo il file",Some("a1")).is_none());
+    messages["u1"]["files"] = json!([card]);
+    assert!(pick(&messages,"dammi solo il file",None).is_none());
+    messages["u1"]["files"] = json!([]);
+    messages["u2"]["parentId"] = json!("sibling");
+    assert!(pick(&messages,"dammi solo il file",None).is_none());
+}
+
 /// A cancelled job has no attachment yet: retrieve only the named source from the
 /// authenticated receipt on this branch. Other projects may contain the same name.
 #[test]

@@ -273,7 +273,13 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
     if !is_dict(direct) || !truthy(chat_id) || !truthy(get(direct, "parentId")) || !truthy(get(direct, "id")) {
         return Ok(None);
     }
-    let Some((root, receipt)) = branch_project(host, chat_id, Some(direct), headers).await? else { return Ok(None) };
+    let request = di::current(body);
+    let inline_request = crate::chat_commands::attachments(body).is_ok_and(|files| files.is_empty()).then_some(request.as_str());
+    let (root, receipt) = match branch_delivery(host, chat_id, Some(direct), headers, inline_request).await? {
+        Some(BranchDelivery::Inline(cards)) => return Ok(Some(json!({"cards":cards}))),
+        Some(BranchDelivery::Project(root, receipt)) => (root, receipt),
+        None => return Ok(None),
+    };
     let cards = &receipt["cards"];
     let mut program = program_for_route(&root, &receipt);
     if cards.as_array().is_some_and(|cards| !cards.is_empty()) {
@@ -297,10 +303,18 @@ pub(crate) fn program_for_route(root: &std::path::Path, receipt: &Value) -> Opti
 /// follows the chat's current message (the composer's "@" picker, `/earendel/chat-files`). One rule
 /// for the turn and the picker, so the files offered are the files read (at_references).
 pub async fn delivered_root(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers) -> Res<Option<std::path::PathBuf>> {
-    Ok(branch_project(host, chat_id, direct, headers).await?.map(|(root, _)| root))
+    Ok(match branch_delivery(host, chat_id, direct, headers, None).await? {
+        Some(BranchDelivery::Project(root, _)) => Some(root),
+        _ => None,
+    })
 }
 
-async fn branch_project(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers) -> Res<Option<(std::path::PathBuf, Value)>> {
+enum BranchDelivery {
+    Project(std::path::PathBuf, Value),
+    Inline(Value),
+}
+
+async fn branch_delivery(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers, inline_request: Option<&str>) -> Res<Option<BranchDelivery>> {
     let attempt = async {
         let who = host.exchange("GET", "/api/v1/auths/", headers, None, 3.0).await?;
         let user = if who.status == 200 { loads_bytes(&who.payload)? } else { return Ok(None) };
@@ -335,13 +349,45 @@ async fn branch_project(host: &Host, chat_id: &Value, direct: Option<&Value>, he
     let Ok(mut found) = crate::developer_runtime::ancestor_project(&records, chat_id, &messages, direct, &host.routes(), &support) else {
         return Ok(None);
     };
+    if let Some(request) = inline_request {
+        if let Some(cards) = inline_delivery(request, &messages, direct, found["assistant_message_id"].as_str()) {
+            return Ok(Some(BranchDelivery::Inline(cards)));
+        }
+    }
     let Some(slug) = get(&found, "workspace_slug").as_str() else { return Ok(None) };
     let root = owner.join(slug);
     let cards = original_cards(&found, &messages, |user| {
         crate::developer_runtime::ancestor_project(&records, chat_id, &messages, user, &host.routes(), &support).ok()
     });
     if !cards.is_empty() { found["cards"] = json!(cards); }
-    Ok(Some((root, found)))
+    Ok(Some(BranchDelivery::Project(root, found)))
+}
+
+/// The nearest assistant attachment on the authenticated branch, up to the latest
+/// project receipt. Only explicit handovers may use this context without a workspace.
+pub(super) fn inline_delivery(request: &str, messages: &Value, direct: &Value, project_message: Option<&str>) -> Option<Value> {
+    if let Some(saved) = direct["id"].as_str().and_then(|id| messages.get(id)) {
+        if saved["role"] != "user" || saved["parentId"] != direct["parentId"] { return None; }
+    }
+    let mut parent = direct["parentId"].as_str();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = parent {
+        if Some(id) == project_message || !seen.insert(id) { return None; }
+        let message = messages.get(id)?;
+        if message["id"].as_str().is_some_and(|actual| actual != id) { return None; }
+        if message["role"] == "user" && (message["content"].as_str().is_some_and(di::ends_project)
+            || message["files"].as_array().is_some_and(|files| !files.is_empty())) { return None; }
+        if message["role"] == "assistant" {
+            let cards: Vec<_> = message["files"].as_array().into_iter().flatten().filter_map(saved_file_card).collect();
+            if !cards.is_empty() {
+                let cards = Value::Array(cards);
+                crate::chat_agent::original_handover(request, &cards)?;
+                return Some(cards);
+            }
+        }
+        parent = message["parentId"].as_str();
+    }
+    None
 }
 
 /// An interrupted edit still has the preceding successful delivery on this branch. Each lookup
@@ -1073,7 +1119,7 @@ async fn store_file(host: &Host, headers: &Headers, name: &str, content_type: &s
 /// project folder is only read. False when the answer could not be saved.
 async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &Headers, trace: &TraceRef, route: &Value) -> Res<bool> {
     let (message_id, chat_id, _) = ids_of(&dumps(body));
-    let Some(root) = get(get(body, crate::chat_agent::DELIVERED_KEY), "root").as_str().map(std::path::PathBuf::from) else { return Ok(false) };
+    let root = get(get(body, crate::chat_agent::DELIVERED_KEY), "root").as_str().map(std::path::PathBuf::from);
     if message_id.is_empty() || chat_id.is_empty() {
         return Ok(false);
     }
@@ -1085,7 +1131,7 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
     let mut issue = route["hand_over"]["issue"].as_str();
     if as_saved {
         let Some(name) = file.take() else { return Ok(false) };
-        let folder = root.clone();
+        let Some(folder) = root.clone() else { return Ok(false) };
         let paths = tokio::task::spawn_blocking(move || crate::chat_commands::named_sources(&folder, &name))
             .await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
         match paths.as_slice() {
@@ -1120,6 +1166,7 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
         });
         (text.to_owned(), files)
     } else {
+        let Some(root) = root else { return Ok(false) };
         let folder = root.clone();
         let payload = tokio::task::spawn_blocking(move || hand_over_payload(&folder, file.as_deref(), as_saved))
             .await

@@ -1462,6 +1462,15 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     Some((file, if italian == english { None } else { Some(english) }, zip))
 }
 
+/// A handover can reuse an existing file ID only when the request selects the saved attachments.
+pub(crate) fn original_handover(text: &str, cards: &Value) -> Option<(Option<String>, Option<bool>)> {
+    let names: Vec<String> = cards.as_array()?.iter().filter_map(|card| card["name"].as_str().map(str::to_owned)).collect();
+    if names.is_empty() { return None; }
+    let (file, english, zip) = asks_for_the_delivered_file(text, &names)?;
+    let file = if zip { Some(names.into_iter().find(|name| name == "progetto.zip")?) } else { file };
+    Some((file, english))
+}
+
 /// A stopped job can have usable sources before it has a delivery receipt. Only a
 /// request naming one file can read those sources. Ambiguity and absence must not
 /// turn a download into a request to create or edit the project.
@@ -1955,17 +1964,7 @@ pub fn route_request(
         // develop, and a job reopened the project for 8 minutes. The host hands the file over itself
         // (task_loop::completion::hand_over): a chat route, so the project is not reopened.
         let delivered = &body[DELIVERED_KEY];
-        let cards: Vec<String> = delivered["cards"].as_array().into_iter().flatten()
-            .filter_map(|card| card["name"].as_str().map(str::to_owned)).collect();
-        let original = (!cards.is_empty()).then(|| asks_for_the_delivered_file(&current, &cards)).flatten()
-            .and_then(|(file, english, zip)| {
-                if zip {
-                    let archive = cards.iter().find(|name| name.as_str() == "progetto.zip")?;
-                    Some((Some(archive.clone()), english, true))
-                } else {
-                    Some((file, english, true))
-                }
-            });
+        let original = original_handover(&current, &delivered["cards"]).map(|(file, english)| (file, english, true));
         let wanted = original.or_else(|| {
             if delivered["unfinished"] == true || !delivered["root"].is_string() {
                 return None;
