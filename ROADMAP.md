@@ -91,7 +91,7 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-The private post-RC R5 batch reduces allocations when selecting the files shown to the job. See the [paired listing measurements](docs/refactor/BASELINE.md). The central session owns the combined gate.
+Candidate `730a4c650` includes the five previous R3 and R5 code commits. The follow-up `57803ed7f` bounds line processing in previews and is included in the later integration at `80ac61d9f`. See the [reconciled R0–R8 inventory and measurements](docs/refactor/BASELINE.md#reconciliation-against-730a4c650-and-bounded-line-previews). The central session owns integration and live qualification.
 
 The 0.4.0 integration includes the Bevy handover fix. The native first-finish trial is pending. See the 2 December Cargo entry in [the session log](docs/PROGRESS.md).
 

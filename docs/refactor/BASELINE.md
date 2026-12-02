@@ -601,3 +601,45 @@ Fixtures covered 0, 1, 255, 256, 257, 301 and 1,024 files. Seven targeted
 release tests passed on each revision. The integration branch includes
 the production commit by ancestry through `9e9d1f9a2`; its full gate
 is tracked by the central session.
+
+### Reconciliation against 730a4c650 and bounded line previews
+
+At this snapshot `d04d134f2` (main) is an ancestor, 32 commits behind the
+candidate. The five previously pending product commits (`cf109725b`,
+`5612c6d7f`, `71b0638ee`, `86a831a0e`, `8c67d6d01`) and their final
+report `a3dd853e4` are all ancestors of `730a4c650`. The last full local
+refactor gate reported above ran on `6baf97930`.
+
+| Stage | Status on the candidate and outstanding work |
+| --- | --- |
+| R0 | Integrated on main at `104bae492`. |
+| R1 | 101 fixed JSON outcomes, four field/transition checks, one defensive fallback. Universal per-row retry and live comparison remain open. |
+| R2 | Typed dispatch implemented. The candidate adds ScriptSyntax, bringing the enum to 19 profiles. The historical compile-negative check used the earlier 18-profile enum. |
+| R3 | All eight literal-key sites from the audit are covered. Complete original wire objects remain unavailable for part of the archive. |
+| R4 | Zero direct `self.st()` calls in the job crate. |
+| R5 | On the candidate, the production lexical count is 1,114 qualified py/pyv/pyobj/jp calls across the audited modules versus 1,441 at baseline. Dynamic callbacks and persisted receipt replay remain open. |
+| R6 | Router at 28 branch tokens. Two in-scope job files exceed 1,500 lines again, developer_job.rs (1,511) and developer_tools.rs (1,529). The plan excludes rea_job.rs (2,370). Live series pending. |
+| R7 | Unused reviewer wiring removed. Five historical journals contain 286 actor and zero reviewer calls. Matched live deliveries remain pending. |
+| R8 | The engine facade split remains conditional. |
+
+Independent follow-up `57803ed7f` (parent `730a4c650`) shares one lazy
+line iterator across three formerly separate scanners. The first lines of a
+text attachment, a document and a command's variant excerpt can be read
+without walking the remaining lines. The REA source is included in receipt
+hashes and retains its exact bytes. Existing collecting APIs retain their
+return types.
+
+A standalone replay on 5,375 strings compared 69,875 outputs. Both source
+versions and the Python oracle gave the same 1,015,397 serialized bytes,
+SHA-256 `7db53667a4b8189ce5b06c30f116b3150dd5c514db8bca6712107519be629731`.
+On a 1,310,720-byte UTF-8 input, the attachment prefix went from 32 allocator
+requests to six (4,195,089 to 877 requested bytes). The document prefix used
+734 bytes and the command prefix 103. Full scans retained their previous
+allocation cost. On a 10 KiB fixture the three full scans had slightly higher
+median timings under heavy system load. A long first line still requires
+scanning to its end. These measurements cover the line operations in isolation.
+Paired sources, inputs, outputs and raw costs are in `output/r5-lines/`.
+
+Twelve targeted release tests passed (6 core, 5 job and 1 pycompat).
+Commit `80ac61d9f` brought the code into the central integration; verified
+by ancestry through `fc8da52c2`. This gate covers the isolated code batch.
