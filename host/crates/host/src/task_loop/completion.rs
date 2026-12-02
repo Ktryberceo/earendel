@@ -487,10 +487,10 @@ async fn save_routing_turn(host: &Host, body: &Value, message: &str, chat: &str,
 /// The action travels in the body (chat_agent.ROUTE_KEY). A route sent by the client is
 /// discarded. Exact formats (REA, frontend prototype, literal TXT) keep their own parsers.
 pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>) -> Res<Vec<u8>> {
-    route_entry_for_destination(host, raw, headers, trace, false, None).await
+    route_entry_for_destination(host, raw, headers, trace, false, None, false).await
 }
 
-async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>, project: bool, approved_model: Option<&str>) -> Res<Vec<u8>> {
+async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>, project: bool, approved_model: Option<&str>, local_handover_only: bool) -> Res<Vec<u8>> {
     let (message_id, chat_id, body) = ids_of(raw);
     let Some(mut body) = body else { return Ok(raw.to_vec()) };
     if let Value::Object(m) = &mut body {
@@ -561,7 +561,7 @@ async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Hea
             // A new or explicitly named project has its own brief. A pending question from
             // the prior branch must not place that project's request into this contract.
             let switches_project = project && (di::asks_for_new_program(&current) || !di::named_project_ids(&current).is_empty());
-            if !switches_project {
+            if !switches_project && !local_handover_only {
                 let pending = host.services.runtime.pending_clarification(host, &body, headers).await?;
                 if let Some(pending) = pending.filter(truthy) {
                     return clarification_route(host, &mut body, &pending).map(Some);
@@ -574,6 +574,13 @@ async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Hea
             }
             if let Some(delivered) = delivered_program(host, &body, headers).await? {
                 body[crate::chat_agent::DELIVERED_KEY] = delivered;
+            }
+            if local_handover_only {
+                // A local preview authorizes only delivery on this exact branch. A stale
+                // request must never reach the router, the cloud or project admission.
+                let current = di::current(&body);
+                return crate::chat_agent::local_handover(&mut body, &current, &host.routes())
+                    .map_err(|e| Fail::new(kind_static(&e.kind), e.message));
             }
             // "@path" names files of the project this chat delivered (at_references); a cloud chat's
             // answer gets their text only with the project's cloud consent.
@@ -1236,9 +1243,15 @@ fn dget(v: &Value, key: &str) -> Res<Value> {
 pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>, trace: &TraceRef) -> Res<()> {
     let admission_headers = headers;
     let mut clean = headers.clone();
+    let local_handover_only = clean.remove("x-earendel-local-handover").is_some();
     let grant = clean.remove("x-earendel-project-grant");
     let expected = clean.remove("x-earendel-expected-cloud-model");
     let headers = &clean;
+    let changed = crate::language::pick("Il modello o la destinazione è cambiato. Controlla il composer e invia di nuovo.", "The model or destination changed. Review the composer and send again.");
+    if local_handover_only && (expected.is_none() || grant.is_some() ||
+        ids_of(&raw).2.as_ref().and_then(|b| crate::chat_agent::requested_copy(&di::current(b))).is_none()) {
+        return refuse(writer, 409, changed).await;
+    }
     // Native commands stay on this Mac even when the composer also sent a cloud selection.
     // Revoke the signed-in owner's unused grant before the command can complete or fail.
     if let Some(token) = grant.as_ref().and_then(Value::as_str) {
@@ -1253,7 +1266,6 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     if super::learn_source::handle(host, writer, headers, &raw, trace).await? {
         return Ok(());
     }
-    let changed = crate::language::pick("Il modello o la destinazione è cambiato. Controlla il composer e invia di nuovo.", "The model or destination changed. Review the composer and send again.");
     let mut approved_project = None;
     if expected.is_some() || grant.is_some() {
         let (message, _, body) = ids_of(&raw);
@@ -1276,7 +1288,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
         return Ok(()); // the person's message went to the job running in this chat
     }
     let approved_model = approved_project.as_ref().map(|(model, _, _)| model.as_str());
-    let raw = match route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some(), approved_model).await {
+    let raw = match route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some(), approved_model, local_handover_only).await {
         Err(err) if err.kind == "RoutingCancelled" => {
             if let (Some((_, _, account)), Some(token)) = (&approved_project, grant.as_ref().and_then(Value::as_str)) {
                 crate::cloud_projects::turn::cancel(account, token);
@@ -1293,6 +1305,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
         }
     }
     let route = initial.as_ref().map(|i| get(i, crate::chat_agent::ROUTE_KEY).clone()).unwrap_or(Value::Null);
+    if local_handover_only && route["rescued"] != "hand_over" { return refuse(writer, 409, changed).await; }
     if grant.is_none() && is_dict(&route) && get(&route, "route").as_str() == Some("command") {
         // A tool run on the chat's files (M1.4), never a project job or a model reply.
         host.services.commands.dispatch(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await?;
@@ -1705,6 +1718,36 @@ mod cloud_composer_tests {
         }
         assert!(crate::cloud_projects::turn::target(&account, "reply", model, &token, text).is_ok(), "routing never consumes the grant");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn local_handover_preview_cannot_fall_back_to_a_cloud_or_project_turn() {
+        let dir = testing::scratch("local-only-destination");
+        for text in ["Edit game.py and attach it.", "I want to inspect game.py. Please attach it unchanged."] {
+            let model = "cloud/chatgpt/test";
+            let mut services = testing::quiet_services();
+            // The classifier and project dispatch would panic on this grant-less request.
+            services.route_model = Box::new(ProjectOnly { approved: true });
+            services.runtime = Box::new(AdmissionFixture { clarify: false, token: String::new() });
+            let (host, calls) = testing::host_with(&dir, services, Box::new(|call| match call.path.as_str() {
+                "/api/v1/auths/" => testing::ok(200, br#"{"id":"owner"}"#),
+                _ => testing::ok(404, b"{}"),
+            }));
+            let body = json!({"model":model, "id":"a","chat_id":"gone",
+                "messages":[{"role":"user","content":text}],"user_message":{"role":"user","id":"u","content":text,"parentId":"p"}});
+            let mut headers = view::header_map("POST / HTTP/1.1\r\nAuthorization: Bearer test\r\n");
+            headers.insert("x-earendel-expected-cloud-model".into(), json!(model));
+            headers.insert("x-earendel-local-handover".into(), json!("1"));
+            let trace = host.new_trace(Some(&body));
+            let writer = Writer::buffer();
+            let response = testing::run(&host, async {
+                complete_traced(&host, &writer, "/api/chat/completions", &headers, dumps(&body), &trace).await.unwrap();
+                writer.written().await
+            });
+            assert!(String::from_utf8_lossy(&response).contains("409"), "{text}");
+            assert!(lock(&calls).iter().all(|c| !c.path.contains("completions") && !c.headers.contains_key("x-earendel-local-handover")));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

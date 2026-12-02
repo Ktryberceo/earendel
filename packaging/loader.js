@@ -4791,7 +4791,7 @@
     return true;
   }
   function description(view) {
-    if (view.mode === "local") return "";
+    if (view.mode === "local" || view.mode === "handover") return "";
     var values = {provider: view.provider, model: view.model.replace(/^cloud\/[^/]+\//, ""), path: view.path};
     if (view.mode === "chat") return t("Questa richiesta va a {{model}} ({{provider}}).", values);
     if (view.mode === "new") return t("Con Invia autorizzi {{model}} ({{provider}}) a ricevere la richiesta e i file che produrrà, solo per questo lavoro.", values);
@@ -4810,7 +4810,7 @@
     if (token) headers.Authorization = "Bearer " + token;
     var response = await original.call(window, "/earendel/cloud/project-turn", {
       method:"POST", headers:headers, credentials:"same-origin", signal:signal,
-      body:JSON.stringify(Object.assign({}, fields, {action:action}))
+      body:JSON.stringify(Object.assign({}, fields, {action:action, supports_local_handover:true}))
     });
     var data = await response.json();
     if (!response.ok) {
@@ -4818,7 +4818,7 @@
       failure.status = response.status;
       throw failure;
     }
-    if (action !== "cancel" && (!data || !["local","chat","new","existing","persistent"].includes(data.mode) ||
+    if (action !== "cancel" && (!data || !["local","handover","chat","new","existing","persistent"].includes(data.mode) ||
         (data.mode !== "local" && (typeof data.model !== "string" || !data.model.startsWith("cloud/") || !data.provider)))) {
       throw new Error(t("Impossibile verificare il permesso per il lavoro cloud."));
     }
@@ -4945,7 +4945,7 @@
       var fields = {chat_id:body.chat_id || "", message_id:body.assistant_message_id || body.id || "", model:body.model || "",
         parent_id:Object.prototype.hasOwnProperty.call(user, "parentId") ? user.parentId : body.parent_id, project_mode:projectMode() || request.headers.get("X-Earendel-Project") === "1",
         text:content(typeof user === "string" ? user : user.content),
-        has_files:!!(inputs(body) || inputs(body.metadata) || inputs(user) || messages.some(inputs))};
+        current_inputs:!!(inputs(body) || inputs(user)), has_files:!!(inputs(body) || inputs(body.metadata) || inputs(user) || messages.some(inputs))};
       var informed = gesture && gesture.native;
       var first = informed && !informed.chat && fields.parent_id === null && Date.now() - gesture.at <= 30000 &&
         gesture.fields.text.trim() === fields.text.trim() && gesture.fields.project_mode === fields.project_mode;
@@ -4981,6 +4981,8 @@
       }
       if (request.signal.aborted || !sameScreen()) throw new Error(t("Invio cloud annullato."));
       var headers = new Headers(request.headers);
+      headers.delete("X-Earendel-Local-Handover");
+      if (view.mode === "handover") headers.set("X-Earendel-Local-Handover", "1");
       headers.delete("X-Earendel-Project-Grant");
       headers.delete("X-Earendel-Expected-Cloud-Model");
       if (typeof view.model === "string" && view.model.startsWith("cloud/")) headers.set("X-Earendel-Expected-Cloud-Model", view.model);

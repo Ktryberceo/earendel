@@ -1625,6 +1625,8 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
     }
     for (text, original) in [
         ("Send the ZIP again.", true),
+        ("Please attach the last finished version again so I can download it here.", true),
+        ("Rimandami l’ultima versione completata.", true),
         ("Just give me the existing project as a ZIP file.", false),
         ("Mandami il progetto attuale in formato ZIP.", false),
     ] {
@@ -1640,6 +1642,7 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
     }
     for text in ["Fix the existing demo.html and send it.", "Regenerate demo.html, then let me download it.", "Give me only the new demo.html.", "Continue the project.",
         "Add keyboard controls and give me the existing project as a ZIP file.",
+        "Resume work on the last finished version and attach it.", "Attach the last version after fixing its controls.",
         "Update the existing project, then send me the ZIP.", "Convert the project to a PDF."] {
         let mut body = after_delivery(text, &["demo.html"], true);
         body[DELIVERED_KEY]["unfinished"] = json!(true);
@@ -1672,5 +1675,36 @@ fn existing_file_resolves_within_the_delivery_or_asks_to_disambiguate() {
         let mut body = after_delivery(text, &["a.lua"], same_branch);
         let (route, _) = routed(&mut body, true, &mut Routes::new());
         assert_ne!(route.unwrap()["rescued"], "hand_over", "{text}");
+    }
+}
+
+#[test]
+fn a_read_only_explanation_can_request_one_source_from_the_completed_project() {
+    for (request, source) in [
+        ("I want to read the current main.py on its own. Attach that existing source file exactly as it is.", "main.py"),
+        ("I would like to inspect `tools/a.lua`. Please send it unchanged.", "tools/a.lua"),
+        ("Voglio leggere `src/lib.rs`. Allegami quel file così com’è.", "src/lib.rs"),
+    ] {
+        let mut body = after_delivery(request, &["main.py","README.md","tools/a.lua","src/lib.rs"], true);
+        body[DELIVERED_KEY]["cards"] = json!([{"id":"archive","name":"progetto.zip"}]);
+        body[CLOUD_KEY] = json!(APPROVED_PROJECT);
+        let (route, asked) = routed(&mut body, true, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!(route["rescued"], "hand_over", "{request}");
+        assert_eq!(route["hand_over"]["file"], source);
+        assert_eq!(route["hand_over"]["as_saved"], true);
+        assert_eq!(asked, 0);
+    }
+    for request in [
+        "Fix main.py. Attach that existing source file exactly as it is.",
+        "I want to read main.py and README.md. Attach those files.",
+        "I want to inspect ../main.py. Please send it unchanged.",
+        "I want to inspect main.py. Do not send it.",
+        "Explain main.py. Attach it unchanged.",
+        "I want to inspect main.py. Please send it and then update it.",
+    ] {
+        let mut body = after_delivery(request,&["main.py","README.md"],true);
+        let (route, _) = routed(&mut body,true,&mut Routes::new());
+        assert_ne!(route.unwrap()["rescued"], "hand_over", "{request}");
     }
 }

@@ -1332,6 +1332,11 @@ fn resume_request(words: &[String]) -> bool {
         "finiscilo" | "finiscila" | "riprova" | "completa il lavoro" | "continua il progetto"))
 }
 
+/// The message asks to resume earlier work on this branch.
+pub(crate) fn explicitly_resumes_work(text: &str) -> bool {
+    resume_request(&plain_words(text))
+}
+
 /// Openings of a question that asks how to do something.
 const HOW_TO_LEADS: [&str; 10] = ["how do i", "how can i", "how should i", "how do you", "how to", "come faccio", "come posso",
                                   "come si", "come devo", "come lo"];
@@ -1478,10 +1483,71 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
     Some((file, if italian == english { None } else { Some(english) }, zip))
 }
 
+mod source_request;
+pub(crate) use source_request::{requested_copy, RequestedCopy};
+
+/// Resolve a copy against the active branch without inference or a project dispatch.
+pub(crate) fn local_handover(body: &mut Value, current: &str, routes: &Routes) -> Result<Option<Value>, Raise> {
+    if body[DELIVERED_KEY].is_object() && crate::chat_commands::attachments(body)?.is_empty() {
+        // «no dammi il file da scaricare soltanto e lo provo grazie» (live 2026-12-01, SPACE X): a request
+        // for what this chat's project already delivered waited 42 s for the classifier, which chose
+        // develop, and a job reopened the project for 8 minutes. The host hands the file over itself
+        // (task_loop::completion::hand_over): a chat route, so the project is not reopened.
+        let delivered = &body[DELIVERED_KEY];
+        let original = original_handover(current, &delivered["cards"]).map(|(file, english)| (file, english, true));
+        let wanted = original.or_else(|| {
+            if delivered["unfinished"] == true || !delivered["root"].is_string() {
+                return None;
+            }
+            let files: Vec<String> = delivered["files"].as_array()?.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+            if files.is_empty() { return None; }
+            asks_for_the_delivered_file(current, &files).map(|(file, english, _)| (file, english, false))
+        });
+        let requested = requested_copy(current);
+        let explicit_copy = match requested {
+            Some(RequestedCopy::Source(name)) if delivered["root"].is_string()
+                && wanted.as_ref().is_none_or(|(file, _, _)| file.is_none()) =>
+                Some(json!({"file":name,"original":false,"as_saved":true})),
+            Some(RequestedCopy::LastDelivery) if delivered["root"].is_string() || delivered["cards"].is_array() => {
+                let has_card = delivered["cards"].as_array().is_some_and(|cards| !cards.is_empty());
+                Some(if has_card { json!({"original":true}) } else { json!({"issue":"missing"}) })
+            }
+            _ => None,
+        };
+        let handover = stopped_file_handover(current, delivered).or(explicit_copy).or_else(|| {
+            wanted.map(|(file, english, original)| {
+                if file.is_none() && existing_file_reference(&plain_words(current)) {
+                    return json!({"english":english,"issue":"need_name"});
+                }
+                json!({"file":file,"english":english,"original":original})
+            })
+        });
+        if let Some(handover) = handover {
+            let mut route = empty_action("chat");
+            route.insert("reply".into(), json!("answer"));
+            route.insert("rescued".into(), json!("hand_over"));
+            route.insert("hand_over".into(), handover);
+            route.insert("source".into(), json!("rule"));
+            route.insert("model".into(), json!(""));
+            route.insert("text_sha256".into(), json!(text_sha256(Some(current))));
+            route.insert("elapsed_ms".into(), json!(0));
+            route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
+            // The chosen file belongs only to this turn's authenticated project.
+            let route = Value::Object(route);
+            body[ROUTE_KEY] = route.clone();
+            return Ok(Some(route));
+        }
+    }
+    Ok(None)
+}
+
 /// A handover can reuse an existing file ID only when the request selects the saved attachments.
 pub(crate) fn original_handover(text: &str, cards: &Value) -> Option<(Option<String>, Option<bool>)> {
     let names: Vec<String> = cards.as_array()?.iter().filter_map(|card| card["name"].as_str().map(str::to_owned)).collect();
     if names.is_empty() { return None; }
+    if matches!(requested_copy(text), Some(RequestedCopy::LastDelivery)) {
+        return Some((None, crate::developer_runtime::answer::request_english(text)));
+    }
     let (file, english, zip) = asks_for_the_delivered_file(text, &names)?;
     let file = if zip { Some(names.into_iter().find(|name| name == "progetto.zip")?) } else { file };
     Some((file, english))
@@ -1984,45 +2050,8 @@ pub fn route_request(
     if di::normalize_developer_intent(&Value::String(current.clone())).is_empty() {
         return Ok(None);
     }
-    let no_attachments = crate::chat_commands::attachments(body)?.is_empty();
-    if no_attachments {
-        // «no dammi il file da scaricare soltanto e lo provo grazie» (live 2026-12-01, SPACE X): a request
-        // for what this chat's project already delivered waited 42 s for the classifier, which chose
-        // develop, and a job reopened the project for 8 minutes. The host hands the file over itself
-        // (task_loop::completion::hand_over): a chat route, so the project is not reopened.
-        let delivered = &body[DELIVERED_KEY];
-        let original = original_handover(&current, &delivered["cards"]).map(|(file, english)| (file, english, true));
-        let wanted = original.or_else(|| {
-            if delivered["unfinished"] == true || !delivered["root"].is_string() {
-                return None;
-            }
-            let files: Vec<String> = delivered["files"].as_array()?.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-            if files.is_empty() { return None; }
-            asks_for_the_delivered_file(&current, &files).map(|(file, english, _)| (file, english, false))
-        });
-        let handover = stopped_file_handover(&current, delivered).or_else(|| {
-            wanted.map(|(file, english, original)| {
-                if file.is_none() && existing_file_reference(&plain_words(&current)) {
-                    return json!({"english":english,"issue":"need_name"});
-                }
-                json!({"file":file,"english":english,"original":original})
-            })
-        });
-        if let Some(handover) = handover {
-            let mut route = empty_action("chat");
-            route.insert("reply".into(), json!("answer"));
-            route.insert("rescued".into(), json!("hand_over"));
-            route.insert("hand_over".into(), handover);
-            route.insert("source".into(), json!("rule"));
-            route.insert("model".into(), json!(""));
-            route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
-            route.insert("elapsed_ms".into(), json!(0));
-            route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
-            // The chosen file belongs only to this turn's authenticated project.
-            let route = Value::Object(route);
-            body[ROUTE_KEY] = route.clone();
-            return Ok(Some(route));
-        }
+    if let Some(route) = local_handover(body, &current, routes)? {
+        return Ok(Some(route));
     }
     // The person already chose a project and authorized its cloud actor. Leave the runtime
     // to the normal contract, which reads any explicit requirements from the request.
@@ -2043,7 +2072,7 @@ pub fn route_request(
         // 2026-11-25: builds 21-22 answered «preparami un gioco…» and «scrivi uno script…» with code
         // to copy, and a follow-up «non funziona…» changed a copy the person never saw).
         // With attachments the classifier still decides (a script on the person's file may be a command).
-        if no_attachments && !carries_images(body, history) {
+        if crate::chat_commands::attachments(body)?.is_empty() && !carries_images(body, history) {
             // A picture, chart, GIF, sound or video, a database, an archive or a binary file to make is a short
             // script run once: the project job (live test 2026-11-30, item 8: a one-off command could only print
             // a library's version; item 19: a SQLite database ended «The command succeeded and printed nothing»).

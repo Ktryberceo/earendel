@@ -148,7 +148,9 @@ async fn answer_in(host: &Host, method: &str, headers: &Headers, raw: &[u8], bas
         && (crate::developer_runtime::project_continuation(&body["text"])
             || crate::chat_agent::asks_to_change_files(text)
             || crate::chat_agent::asks_to_run_in_project(text));
-    let project = if requested || may_continue {
+    let copy = body["supports_local_handover"] == true && body["current_inputs"] != true
+        && !chat_id.is_empty() && crate::chat_agent::requested_copy(text).is_some();
+    let project = if requested || may_continue || copy {
         let saved = match saved_chat(host, chat_id, user_id, &auth).await? {
             Ok(saved) => saved,
             Err(reply) => return Ok(reply),
@@ -160,6 +162,11 @@ async fn answer_in(host: &Host, method: &str, headers: &Headers, raw: &[u8], bas
     } else {
         None
     };
+    if copy && project.is_some() {
+        if action == "authorize" { return Ok(refusal(409, "changed", pick("La consegna locale non richiede un permesso cloud.", "Local delivery does not require cloud permission."))); }
+        preview["mode"] = json!("handover");
+        return Ok((200, preview));
+    }
     if !requested && project.is_none() {
         if action == "authorize" {
             return Ok(refusal(
@@ -391,6 +398,11 @@ mod tests {
         let mut b =
             json!({"action":"preview","text":"Modifica il progetto","model":"cloud/chatgpt/gpt-test","chat_id":"old-chat","project_mode":true});
         assert_eq!(send(&b).1["mode"], "persistent", "the branch receipt resolves the previous project");
+        b["supports_local_handover"] = json!(true);
+        b["text"] = json!("I want to inspect src/lib.rs. Please attach it unchanged.");
+        assert_eq!(send(&b).1["mode"], "handover");
+        b["text"] = json!("Edit src/lib.rs and attach it.");
+        assert_eq!(send(&b).1["mode"], "persistent");
         b["project_mode"] = json!(false);
         b["text"] = json!("Aggiungi un pulsante");
         assert_eq!(send(&b).1["mode"], "persistent", "an edit on this branch continues its project");

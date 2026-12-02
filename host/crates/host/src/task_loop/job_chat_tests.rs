@@ -740,7 +740,8 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
         ("Just give me the file.",Some("Which project file")),
         ("Send me only the existing foreign.html.",Some("could not find"))];
     for (text, issue, cloud) in cases.into_iter().map(|(t, i)| (t, i, false))
-        .chain([("Give me only the existing last-light.html as a downloadable file.", None, true)]) {
+        .chain([("Give me only the existing last-light.html as a downloadable file.", None, true),
+            ("I would like to inspect last-light.html. Please attach it unchanged.", None, true)]) {
         let runtime = Taking::default();
         let dispatched = runtime.dispatched.clone();
         let asked = Arc::new(Mutex::new(0));
@@ -774,7 +775,13 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
             let model = "cloud/chatgpt/test";
             let account = crate::cloud_gate::account_key("test-pilot");
             let grant = crate::cloud_projects::turn::issue(&account, "a2", &root, model, crate::cloud_projects::turn::Scope::Existing, false, text).unwrap();
-            headers.insert("x-earendel-project-grant".into(), json!(grant));
+            let local_preview = text.starts_with("I would like");
+            if local_preview {
+                crate::cloud_projects::turn::cancel(&account, &grant);
+                headers.insert("x-earendel-local-handover".into(), json!("1"));
+            } else {
+                headers.insert("x-earendel-project-grant".into(), json!(grant));
+            }
             headers.insert("x-earendel-expected-cloud-model".into(), json!(model));
             let mut body: Value = serde_json::from_slice(&request).unwrap();
             body["model"] = json!(model);

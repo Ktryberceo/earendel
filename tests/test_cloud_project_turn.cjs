@@ -71,6 +71,14 @@ function page() {
 const timeout = setTimeout(() => { throw new Error('an unanswered confirmation left the test pending'); }, 5000);
 (async () => {
   {
+    const p = page(); p.host.mode = 'handover'; await p.ready();
+    assert.equal(p.shown().trim(), '');
+    assert.ok((await p.send()).ok);
+    assert.ok(!p.calls.some(c => c.body.action === 'authorize'));
+    assert.equal(p.forwarded()[0].headers.get('X-Earendel-Local-Handover'), '1');
+    assert.equal(p.forwarded()[0].headers.get('X-Earendel-Project-Grant'), null);
+  }
+  {
     const p = page(); await p.ready();
     assert.match(p.shown(), /ChatGPT/);
     assert.match(p.shown(), /file/);
