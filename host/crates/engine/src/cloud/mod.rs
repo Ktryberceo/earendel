@@ -350,6 +350,10 @@ impl Cloud {
         self.usage.prune(open, JOB_OPEN_GRACE_SECONDS);
     }
 
+    pub fn declare_turn_holds(&self, owner: &str, ids: &[String]) {
+        self.usage.declare_turns(owner, ids, JOB_OPEN_GRACE_SECONDS);
+    }
+
     /// Today's figures and holds, for the engine's own tests.
     #[doc(hidden)]
     pub fn usage_for_tests(&self) -> &usage::Usage {
@@ -809,7 +813,11 @@ impl Cloud {
 fn bind_to_job(usage: &usage::Usage, id: &str, v: &Value) {
     let name = |k: &str| v[k].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control)).map(str::to_string);
     if let (Some(owner), Some(host)) = (name("owner"), name("host")) {
-        usage.bind(id, &owner, &host);
+        if v["declare_hold"] == true {
+            usage.bind_turn(id, &owner, JOB_OPEN_GRACE_SECONDS);
+        } else {
+            usage.bind(id, &owner, &host);
+        }
     }
 }
 

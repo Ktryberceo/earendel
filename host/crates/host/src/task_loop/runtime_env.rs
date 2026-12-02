@@ -66,16 +66,6 @@ pub struct NativeWs {
     pub cancel: earendel_sandbox::exec::Event,
 }
 
-/// While it lives, the job on this project may hold part of today's cloud budget
-/// (cloud_projects.rs); dropped when the job ends.
-struct CloudHold(PathBuf);
-
-impl Drop for CloudHold {
-    fn drop(&mut self) {
-        crate::cloud_projects::release(&self.0);
-    }
-}
-
 /// A Rust job with the attributes the app sets on the Python object.
 pub struct NativeJob {
     pub job: Job,
@@ -711,17 +701,15 @@ impl NativeEnv {
         // the slots Light's memory held; its slots are read again after (final22).
         let engine_job = job.job.kind.tool_loop.then(|| {
             let model = job.job.with_state(|st| earendel_job::jobs_py::str_of(&st.model));
-            let (engine_job, reply) = EngineJob::open();
+            let (engine_job, reply) = EngineJob::open(&model)?;
             if reply.is_some() {
                 job.job.with_state(|st| {
                     st.tl.parallel = slots_in(reply.as_deref(), &model).min(crate::arc_settings::ArcSettings::current().max_helpers.max(1));
                     st.tl.memory_limited = memory_limited_in(reply.as_deref(), &model);
                 })
             }
-            engine_job
-        });
-        // A cloud job's hold in today's budget is released when the job ends, however it ended.
-        let _hold = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten().map(|root| CloudHold(PathBuf::from(root)));
+            Some(engine_job)
+        }).flatten();
         let engine_job_id = engine_job.as_ref().map(|job| job.id.clone());
         let job2 = job.clone();
         let env = self.clone();
@@ -1029,6 +1017,21 @@ impl Callable for Hopped {
 }
 
 impl Env for NativeEnv {
+    fn attach_cloud_hold(&self, turn: &Value, hold: crate::cloud_projects::CloudHold) -> R<()> {
+        let turn = self.turn_of(turn).ok_or_else(|| RtErr::value("cloud job requires a native turn"))?;
+        if turn.attach_cloud_hold(hold) {
+            Ok(())
+        } else {
+            Err(RtErr::value("turn already reserved or closed"))
+        }
+    }
+
+    fn release_cloud_hold(&self, turn: &Value) {
+        if let Some(turn) = self.turn_of(turn) {
+            turn.release_cloud_hold();
+        }
+    }
+
     fn call(&self, target: &Value, method: Option<&str>, args: Vec<Value>, kwargs: Map<String, Value>, mode: Mode, timeout: Option<f64>) -> R<Value> {
         if mode == Mode::Await {
             self.checkpoint()?;
@@ -1777,7 +1780,7 @@ pub(crate) fn engine_jobs_open() -> usize {
 /// None.
 fn declare_engine_jobs(base: &str, owner: &str, admin: Option<&str>) -> Option<Vec<u8>> {
     let jobs = engine_jobs();
-    engine_post(base, "/earendel/jobs/declare", &json!({"owner": owner, "ids": *jobs}), 5.0, admin)
+    engine_post(base, "/earendel/jobs/declare", &json!({"owner": owner, "ids": *jobs, "cloud_holds": crate::cloud_projects::active_holds()}), 5.0, admin)
 }
 
 /// From the host's start, as the host on `port`: its jobs declared now (none, after a crash: the
@@ -1803,13 +1806,16 @@ struct EngineJob {
 
 impl EngineJob {
     /// The job registered and opened in the engine, with the engine's reply (its slots).
-    fn open() -> (EngineJob, Option<Vec<u8>>) {
+    fn open(model: &str) -> Option<(EngineJob, Option<Vec<u8>>)> {
+        if model.starts_with("cloud/") {
+            return None;
+        }
         let id = format!("{}-{}", std::process::id(), earendel_sandbox::exec::uuid4_hex());
         let mut jobs = engine_jobs();
         jobs.push(id.clone());
         let reply = engine_job("open", &id);
         drop(jobs);
-        (EngineJob { id }, reply)
+        Some((EngineJob { id }, reply))
     }
 }
 
@@ -1967,8 +1973,9 @@ mod engine_job_tests {
             seen
         });
         let base = format!("http://127.0.0.1:{port}");
-        let (a, _) = EngineJob::open();
-        let (b, _) = EngineJob::open();
+        assert!(EngineJob::open("cloud/provider/model").is_none());
+        let (a, _) = EngineJob::open("local").unwrap();
+        let (b, _) = EngineJob::open("local").unwrap();
         assert_ne!(a.id, b.id, "every job has its own id");
         assert!(a.id.starts_with(&format!("{}-", std::process::id())), "{}", a.id);
         let token = "ad".repeat(32);

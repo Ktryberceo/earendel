@@ -237,7 +237,8 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
                 return;
             }
             // Keep the connection open without advancing, until the watcher disconnects.
-            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let limit = if body["messages"].to_string().contains("job queue") { 30 } else { 3 };
+            stream.set_read_timeout(Some(Duration::from_secs(limit))).unwrap();
             let _ = stream.read(&mut [0]);
         }
         // "pensiero lungo": one piece of reasoning, then nothing streams for 1.5 s (reasoning or a long
@@ -4613,4 +4614,48 @@ fn an_openai_question_and_an_ollama_job_can_return_to_their_saved_prompts() {
     assert_ne!(actions[0].1, actions[1].1);
     assert_eq!(actions[0].1, actions[2].1);
     assert_eq!(actions[1].1, actions[3].1);
+}
+
+#[test]
+fn local_job_calls_share_one_permit_across_cloud_fallback_and_release_it_on_disconnect() {
+    fn send(port: u16, body: Value, pass: &str) -> TcpStream {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        let data = body.to_string();
+        write!(s, "POST /api/chat HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nX-Earendel-Cloud: {pass}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
+        s
+    }
+    let dir = scratch("queue-cloud-pass");
+    let pass = earendel_address::cloud_pass_in(&dir.join("cloud")).unwrap();
+    let w = world_with(vec![], |cfg| cfg.cloud = host_gate(&dir));
+    assert_eq!(host_request(w.port, "POST", "/earendel/job/open", Some(json!({"id":"local-job","owner":"host-test"}))).0, 200);
+    let mut active = send(w.port, json!({"model":"qwen3.6:35b-coding","earendel_job":true,"earendel_job_id":"local-job","stream":true,
+        "messages":[{"role":"user","content":"stalled prewarm for job queue"}]}), &pass);
+    let mut status = [0;12];
+    active.read_exact(&mut status).unwrap();
+    assert_eq!(&status, b"HTTP/1.1 200");
+
+    // A second helper of the job reuses its reservation and can take another model slot.
+    let helper = json!({"model":"qwen3.6:35b-coding","earendel_job":true,"earendel_job_id":"local-job",
+        "messages":[{"role":"user","content":"parallel helper"}],"stream":false});
+    assert_eq!(request(w.port,"POST","/api/chat",Some(helper)).0,200);
+
+    // A structured call asked for the cloud; the disabled provider falls back to local Light.
+    let mut queued = send(w.port, json!({"model":"cloud/openai/private","earendel_local_job_call":true,
+        "messages":[{"role":"user","content":"second job"}],"stream":false}), &pass);
+    queued.set_read_timeout(Some(Duration::from_millis(150))).unwrap();
+    let err = queued.read(&mut [0]).expect_err("the local fallback waits for the active job stream");
+    assert!(matches!(err.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock), "{err}");
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model":"qwen3.5:9b",
+        "messages":[{"role":"user","content":"ordinary chat"}],"stream":false})));
+    assert_eq!(status, 200);
+    assert!(!w.seen.lock().unwrap().iter().any(|(_,p,b)| p == "/v1/chat/completions" && b["messages"].to_string().contains("second job")));
+
+    // Stop only the active request. The waiter completes through the local router.
+    drop(active);
+    queued.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+    let mut reply = String::new();
+    queued.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert!(w.seen.lock().unwrap().iter().any(|(_,p,b)| p == "/v1/chat/completions" && b["messages"].to_string().contains("second job")));
 }

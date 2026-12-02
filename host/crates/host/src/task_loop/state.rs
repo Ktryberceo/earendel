@@ -297,8 +297,16 @@ impl Drop for OpenPrefixOnDrop {
 // ---------------------------------------------------------------------------------------------
 // Turns
 
+/// Cleanup can race admission while the latter is waiting for the engine.
+enum TurnHold {
+    Open,
+    Held(crate::cloud_projects::CloudHold),
+    Closed,
+}
+
 /// One turn: Python's turn dict. JSON fields in `data`; objects beside it.
 pub struct Turn {
+    cloud_hold: Mutex<TurnHold>,
     pub data: Mutex<Value>,
     /// Follow-ups already passed to this running job, keyed by the completion id.
     pub correction_ids: Mutex<std::collections::HashSet<String>>,
@@ -323,6 +331,7 @@ pub type TurnRef = Arc<Turn>;
 impl Turn {
     pub fn new(data: Value, stopped_event: bool) -> TurnRef {
         Arc::new(Turn {
+            cloud_hold: Mutex::new(TurnHold::Open),
             data: Mutex::new(data),
             correction_ids: Mutex::new(Default::default()),
             provider_tasks: Mutex::new(Vec::new()),
@@ -336,6 +345,23 @@ impl Turn {
             runtime: Mutex::new(None),
         })
     }
+    pub(crate) fn attach_cloud_hold(&self, hold: crate::cloud_projects::CloudHold) -> bool {
+        let mut slot = lock(&self.cloud_hold);
+        if matches!(*slot, TurnHold::Open) {
+            *slot = TurnHold::Held(hold);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn release_cloud_hold(&self) {
+        let prior = std::mem::replace(&mut *lock(&self.cloud_hold), TurnHold::Closed);
+        if let TurnHold::Held(hold) = prior {
+            drop(hold);
+        }
+    }
+
     /// `turn.get(key)` of a JSON field.
     pub fn get(&self, key: &str) -> Value {
         get(&lock(&self.data), key).clone()

@@ -305,6 +305,7 @@ struct Inner {
     /// every tick, any `/models` look), and when: a load the router started on its own (a `/v1/`
     /// request for a model not loaded) is named too.
     router_loading: Mutex<Option<(Instant, Vec<String>)>>,
+    local_job_calls: Arc<crate::local_job_calls::Queue>,
     /// Developer jobs open now (`POST /earendel/job/open`).
     jobs: Mutex<Vec<JobOpen>>,
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
@@ -388,6 +389,7 @@ impl Facade {
             last_load: Mutex::new(None),
             loads_now: Mutex::new(HashMap::new()),
             router_loading: Mutex::new(None),
+            local_job_calls: Default::default(),
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
             light_leave_retry: Mutex::new(None),
@@ -2674,6 +2676,23 @@ fn prompt_room(ctx: u32, text_bytes: Option<usize>, reply: u32, count: impl FnOn
 
 /// The local engine's answer; `extra` is Earendel's own line put before it.
 fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, extra: Option<String>) -> Response {
+    // Decide after cloud dispatch: the very same call can reach this point through local fallback.
+    let permit = if job_request(&body) || body[earendel_job::ollama::LOCAL_JOB_CALL_MARK] == true {
+        // The helper slots of an open local job stay usable together. A cloud fallback has
+        // no local job reservation. Arbitrary caller-supplied IDs cannot bypass the queue.
+        let owner = body["earendel_job_id"].as_str().filter(|id| extra.is_none()
+            && inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|j| j.owner.is_some() && j.id.as_deref() == Some(*id)));
+        let Some(permit) = inner.local_job_calls.acquire(owner, || !peer.as_deref().is_some_and(http::gone)) else {
+            return Response::error(499, "the caller went away");
+        };
+        Some(permit)
+    } else {
+        None
+    };
+    holding(run_local(inner, body, mode, peer, extra), permit)
+}
+
+fn run_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, extra: Option<String>) -> Response {
     let mut body = body;
     let mut extra = extra;
     if mode == Mode::Chat {
@@ -3378,7 +3397,7 @@ fn slot_work(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> SlotWork
 const PREWARM_WAIT: Duration = Duration::from_secs(300);
 
 /// `response` with `work` held until its stream ends (dropped at once for a whole answer).
-fn holding(response: Response, work: Option<crate::prewarm::WorkGuard>) -> Response {
+fn holding<T: Send + 'static>(response: Response, work: Option<T>) -> Response {
     match (response.body, work) {
         (http::Body::Stream(f), Some(work)) => Response {
             status: response.status,
@@ -4980,6 +4999,14 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             let Some(ids) = body["ids"].as_array().map(|a| a.iter().filter_map(short_name).collect::<Vec<_>>()) else {
                 return Response::error(400, "ids required: the list of the host's open job ids");
             };
+            if let Some(holds) = body.get("cloud_holds") {
+                let Some(ids) = holds.as_array().and_then(|a| a.iter().map(short_name).collect::<Option<Vec<_>>>()) else {
+                    return Response::error(400, "cloud_holds must list reservation ids");
+                };
+                if let Some(cloud) = &inner.cfg.cloud {
+                    cloud.declare_turn_holds(&owner, &ids);
+                }
+            }
             jobs_declare(inner, owner, ids);
             prune_cloud_holds(inner);
             job_reply(inner)

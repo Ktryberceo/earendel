@@ -119,18 +119,17 @@ impl Job {
             return Ok(());
         }
         let path = py::str_of(&path);
-        let stored = crate::jobs_bridge::read_preferences(&path);
         let request = self.inputs.optional(Field::Request).cloned().unwrap_or_else(|| s(""));
         let language = crate::developer_brief::request_language(&request).map(s).unwrap_or(Value::Null);
-        let preferences = earendel_core::developer_memory::derive_preferences(&language, &stored);
-        self.tl(|t| t.preferences = preferences.clone());
-        if py::truthy(&preferences) && !py::eq(&preferences, &stored) {
-            if let Err(error) = crate::jobs_bridge::write_preferences(&path, &preferences) {
-                if error.is("OSError") || error.is("ValueError") {
-                    self.history_push(Value::from_iter([("phase", s("preferences")), ("ok", json!(false)), ("reason", s(error.message()))]));
-                } else {
-                    return Err(error);
-                }
+        let (preferences, written) = crate::jobs_bridge::update_preferences(&path, |stored| {
+            earendel_core::developer_memory::derive_preferences(&language, stored)
+        });
+        self.tl(|t| t.preferences = preferences);
+        if let Err(error) = written {
+            if error.is("OSError") || error.is("ValueError") {
+                self.history_push(Value::from_iter([("phase", s("preferences")), ("ok", json!(false)), ("reason", s(error.message()))]));
+            } else {
+                return Err(error);
             }
         }
         Ok(())
