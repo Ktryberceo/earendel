@@ -387,12 +387,14 @@ impl Job {
     // A named standalone deliverable uses its own snapshot in chat. The project still lives in
     // the workspace for later edits. Imported and read-only jobs retain their project contract.
     fn named_file_delivery(&self, h: &Host<'_>) -> JR<Option<String>> {
-        if self.inputs.static_format().is_none() || self.run_only()
+        if self.run_only()
             || self.with_state(|st| st.source_readonly || !st.migration_binding.is_null())
             || h.workspace.read_recipe()?.is_some() {
             return Ok(None);
         }
-        Ok(self.inputs.named_output().map(str::to_owned))
+        Ok(self.inputs.named_output().map(str::to_owned).or_else(|| {
+            earendel_core::developer_intent::named_source_handoff(self.inputs.request()?)
+        }))
     }
 
     /// Package a window app when the checked executable fits in the download. Otherwise
