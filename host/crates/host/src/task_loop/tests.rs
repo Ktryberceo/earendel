@@ -2374,6 +2374,47 @@ fn scoped_stop_during_routing_discards_only_its_own_route_before_admission() {
 }
 
 #[test]
+fn scoped_stop_during_approved_cloud_routing_revokes_only_that_grant() {
+    use crate::cloud_projects::turn;
+    const MODEL: &str = "cloud/chatgpt/test";
+    const REQUEST: &str = "Build a clock";
+    struct CancelDuringRouting;
+    impl RouteModel for CancelDuringRouting {
+        fn route_request(&self, host: &Host, body: &mut Value, project: bool, _: Option<&Value>) -> Res<Option<Value>> {
+            assert!(project);
+            assert_eq!(body[crate::chat_agent::CLOUD_KEY], crate::chat_agent::APPROVED_PROJECT);
+            assert_eq!(host.cancel_routing_response("chat", "stopped-grant-reply", &json!({"authorization":"Bearer alice"}), &json!(WINDOW_A)), 200);
+            Ok(Some(json!({"route":"project"})))
+        }
+    }
+    let dir = scratch("cloud-stop-grant");
+    let account = crate::cloud_gate::account_key("alice");
+    let project = dir.join(&account).join("clock");
+    let grant = |message| turn::issue(&account, message, &project, MODEL, turn::Scope::New, false, REQUEST).unwrap();
+    let (active, sibling) = (grant("stopped-grant-reply"), grant("sibling-grant-reply"));
+    let mut services = quiet_services();
+    services.route_model = Box::new(CancelDuringRouting);
+    let (host, calls) = host_with(&dir, services, Box::new(two_accounts));
+    let auth = headers(&[("authorization","Bearer alice"),("x-earendel-window",WINDOW_A),
+        ("x-earendel-project-grant", &active),("x-earendel-expected-cloud-model",MODEL)]);
+    let body = json!({"id":"stopped-grant-reply","chat_id":"chat","model":MODEL,"messages":[{"role":"user","content":REQUEST}]});
+    run(&host, async {
+        let writer = Writer::buffer();
+        super::completion::complete_traced(&host, &writer, "/api/chat/completions", &auth,
+            super::view::dumps(&body), &host.new_trace(Some(&body))).await.unwrap();
+        let reply = String::from_utf8(writer.written().await).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200"));
+        let response: Value = serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(response, json!({"chat_id":"chat","status":true,"task_ids":[]}));
+    });
+    assert!(turn::target(&account, "stopped-grant-reply", MODEL, &active, REQUEST).is_err());
+    assert!(turn::target(&account, "sibling-grant-reply", MODEL, &sibling, REQUEST).is_ok());
+    assert!(turn::cancel(&account, &sibling));
+    assert!(!project.exists());
+    assert!(!paths(&calls).iter().any(|p| p.contains("/completions")));
+}
+
+#[test]
 fn test_the_chat_stop_over_tcp_from_another_window_leaves_the_job() {
     let (host, _calls, stopped) = stop_host("stop-tcp-other");
     let job = Turn::new(
