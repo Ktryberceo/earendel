@@ -119,6 +119,8 @@ The existing backlog also includes the missing CLI argument in delivery instruct
 
 **Next task.** Repeat the clean first-start and full native acceptance runs on this candidate. Record content correctness, including requested counts and interactions, separately from delivery. M1 remains active pending its benchmark criteria. [Release notes and verification limits](docs/releases/0.3.1-alpha.md)
 
+The private historical recovery on the 2 December alpha base has headless regressions for local chat admission, named outputs with bundled libraries, preview servers, and advice on restored project versions. The next qualification step is the integrated app trial with unseen requests.
+
 ## Previous roadmap snapshots
 
 **2026-11-30: first public alpha, before the shipping build.** Next task then: repeat outstanding defects on the integrated candidate, run the complete checks, verify the signed archive and record its checksum. Evidence by build in `output/prova-dal-vivo-2026-11-29/RISULTATI.md` and `output/prova-dal-vivo-2026-11-30/RISULTATI.md`.

@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-02 — Use the model tokenizer to resolve uncertain local chat sizes.** A byte estimate rejected an intact conversation before it reached a local endpoint that could count its tokens. Defer only for a single registered local model with preflight support. The inlet regression covers ambiguous and external backends. The facade regression exercises an unavailable tokenizer.
+
 - **2026-12-02 — An HTTP 429 can precede a local answer after the cloud endpoint has received the conversation.** Track dispatch at the inference request, separately from model selection, sign-in and catalog reads. A later tool round can also replace the engine record under the same message ID. Replays: `hybrid_dispatch_context_and_per_message_evidence` and `test_composer_thinking_models.cjs`.
 
 - **2026-12-02 — On disk and admitted for inference are distinct.** In job 20261202T080638810Z-a9dc2775, Heavy was installed while Light answered the brief and three actor requests. The strict stream reader expected Heavy and rejected every frame before recording a byte. Resolve the engine’s memory decision before constructing the job and record that same model in the turn. The HTTP regression `a_project_adopts_the_memory_stand_in_before_opening_its_stream` covers the stream, a late pressure change and recovery.

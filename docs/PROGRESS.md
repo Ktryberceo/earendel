@@ -22,6 +22,12 @@ entries of the earlier Italian log, translated.
 - Built and checksummed six release binaries, type-checked the Swift release entry point, and confirmed known contents and identical CLI replies on five real documents.
 - Next: central signed-app qualification and affected same-model bench. Two later R3 commits stay on their own branch.
 
+## 2026-12-02 — Recover historical fixes on the alpha base
+
+- Compared 137 branch references with the alpha base. In the 41 branches reviewed individually, 35 of the 67 distinct commits already had a matching patch ID.
+- Recovered four runtime fixes with regressions, synchronized the terminal interrupt smoke check and restored the native model controls to both user guides.
+- Integration, the full gate and native trials remain with the release coordinator.
+
 ## 2026-12-01 — Keep literal chat input and in-flight job corrections
 
 - A real chat inlet replay and direct budget checks reproduced six failures on the previous filter. All 53 targeted Python tests passed after the change.
