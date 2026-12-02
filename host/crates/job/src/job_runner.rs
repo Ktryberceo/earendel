@@ -956,8 +956,11 @@ impl Callable for ChatFn<'_> {
             // The person's Stop ends the model turn in progress, not only the next one (motore-difetti,
             // 2026-11-25: job 16cba03b generated 53 s after the Stop before it saw the cancel).
             let cancelled = on_cancel(observers.map(|o| o.cancel));
-            let chat = observers.map(|o| o.job.with_state(|st| st.tl.chat_id.clone()));
-            match crate::ollama::chat_turn_with_budget(&turn, &mut sink, cancelled, budget, chat.as_deref(), self.engine_job_id).await {
+            let (chat, answer) = observers.map(|o| o.job.with_state(|st| {
+                let answer = (st.model == model).then(|| st.tl.assistant_message_id.clone());
+                (Some(st.tl.chat_id.clone()), answer)
+            })).unwrap_or_default();
+            match crate::ollama::chat_turn_with_budget(&turn, &mut sink, cancelled, budget, chat.as_deref(), self.engine_job_id, answer.as_deref()).await {
                 Ok((reply, metrics)) => Ok(py::tuple(vec![reply, Value::Object(metrics)])),
                 Err(crate::ollama::Raised(raised)) => Err(raised_error(&raised)),
             }

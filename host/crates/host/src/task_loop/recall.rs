@@ -75,12 +75,12 @@ fn missing_project_reply(turn: Option<&TurnRef>, chat_id: &str, message_id: &str
     let live = turn.get("developer_last_live_sha256");
     let live = live.as_str().or_else(|| receipt["last_live_sha256"].as_str());
     Some(json!({"last_live_sha256":live,"user_message_id":parent,"user_parent_id":receipt["user_parent_id"],"user_message_sha256":sha,
-                "placeholder":tr("Preparo il progetto locale.")}))
+                "placeholder":receipt["placeholder"].as_str().unwrap_or(tr("Preparo il progetto locale."))}))
 }
 
-fn still_project_status(message: &Value, live_sha: Option<&str>) -> bool {
+fn still_project_status(message: &Value, binding: &Value) -> bool {
     message["content"].as_str().is_some_and(|text| {
-        text.is_empty() || text == tr("Preparo il progetto locale.") || live_sha == Some(&pycompat::text::sha256_hex(text.as_bytes()))
+        text.is_empty() || text == binding["placeholder"].as_str().unwrap_or(tr("Preparo il progetto locale.")) || binding["last_live_sha256"].as_str() == Some(&pycompat::text::sha256_hex(text.as_bytes()))
     })
 }
 
@@ -124,11 +124,14 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
     let actor = opts.guard.filter(|_| binding.is_some()).and_then(|turn| {
         let live = turn.get("developer_job_model");
         let saved = turn.get("developer_receipt");
-        live.as_str().or_else(|| saved["answer_model"].as_str()).filter(|id| !id.is_empty()).map(str::to_owned)
+        // A cloud project stopped in the queue has a selection and an admission decision,
+        // but no answer from either model. Preserve its pending identity in that case.
+        saved["applied_model"].as_str().or_else(|| saved["requested_model"].as_str())
+            .or_else(|| live.as_str()).or_else(|| saved["answer_model"].as_str()).filter(|id| !id.is_empty()).map(str::to_owned)
     });
     let mut repair = None;
     if opts.terminal && binding.is_some() && is_dict(&message) {
-        if message["done"] != false && !still_project_status(&message, binding.as_ref().and_then(|b| b["last_live_sha256"].as_str())) {
+        if message["done"] != false && !still_project_status(&message, binding.as_ref().unwrap()) {
             return Ok(false);
         }
         let mut form = binding.unwrap();
@@ -1143,7 +1146,7 @@ pub(super) async fn recover_project(host: &Host, account: &std::path::Path, chat
         receipt["reason"] = json!("interrupted");
         private_write(&py::path_value(&record.to_string_lossy()), &receipt).map_err(|e| Fail::new("OSError", format!("{e:?}")))?;
     }
-    if reply["done"] == true && !still_project_status(reply, receipt["last_live_sha256"].as_str()) {
+    if reply["done"] == true && !still_project_status(reply, &receipt) {
         return Ok(false);
     }
     let root = account.join(receipt["workspace_slug"].as_str().unwrap());

@@ -70,6 +70,8 @@ pub struct Decision {
     pub estimate_usd: f64,
     /// The line the delivery adds: why the project stayed on the Mac, or what left it.
     pub note: String,
+    /// Why the selected provider could not admit the job, before any project work.
+    pub fallback_reason: Option<String>,
 }
 
 fn label_of(cloud: &str) -> &str {
@@ -80,8 +82,8 @@ fn label_of(cloud: &str) -> &str {
 /// `hold` asks the engine to hold the job's estimate (`POST /earendel/cloud/job`): `Err` is the
 /// engine's reason. Without consent the engine is not asked at all.
 pub fn decide(project: &Path, cloud: Option<&str>, local: &str, turns: u64, hold: &dyn Fn(&Value) -> Result<Value, String>) -> Decision {
-    let stay = |note: String| Decision { model: local.to_string(), hold: String::new(), estimate_usd: 0.0, note };
-    let Some(cloud) = cloud.filter(|c| c.starts_with("cloud/")) else { return stay(String::new()) };
+    let stay = |note: String, fallback_reason| Decision { model: local.to_string(), hold: String::new(), estimate_usd: 0.0, note, fallback_reason };
+    let Some(cloud) = cloud.filter(|c| c.starts_with("cloud/")) else { return stay(String::new(), None) };
     let folder = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
     let name = label_of(cloud);
     if consent(project).is_none() {
@@ -90,7 +92,7 @@ pub fn decide(project: &Path, cloud: Option<&str>, local: &str, turns: u64, hold
              (Progetti › il progetto › «Consenti il cloud»), perché i suoi file uscirebbero dal Mac. L'ha fatto Arc sul Mac._",
             name,
             folder.display()
-        ));
+        ), Some(tr("Manca il consenso cloud per questa cartella.").to_owned()));
     }
     match hold(&json!({"model": cloud, "turns": turns})) {
         Ok(v) => {
@@ -100,10 +102,11 @@ pub fn decide(project: &Path, cloud: Option<&str>, local: &str, turns: u64, hold
                 model: cloud.to_string(),
                 hold: v["id"].as_str().unwrap_or("").to_string(),
                 estimate_usd: estimate,
+                fallback_reason: None,
                 note: trf!("\n\n_Questo progetto l'ha fatto {} nel cloud, con il tuo consenso per {}: i file letti sono usciti dal Mac ({})._", name, folder.display(), cost),
             }
         }
-        Err(why) => stay(trf!("\n\n_Il progetto è rimasto sul Mac: {}. L'ha fatto Arc sul Mac._", why)),
+        Err(why) => stay(trf!("\n\n_Il progetto è rimasto sul Mac: {}. L'ha fatto Arc sul Mac._", why), Some(why)),
     }
 }
 
@@ -219,6 +222,7 @@ mod tests {
         });
         assert_eq!(d.model, "qwen3.6:35b-coding");
         assert!(!asked.get(), "no consent: the cloud is not even asked");
+        assert_eq!(d.fallback_reason.as_deref(), Some("Manca il consenso cloud per questa cartella."));
         assert!(d.note.contains("rimasto sul Mac") && d.note.contains(&project.to_string_lossy().to_string()) && d.note.contains("Consenti il cloud"), "{}", d.note);
         assert_eq!(decide(&project, None, "qwen3.5:9b", 40, &|_| unreachable!()).note, "", "a local chat says nothing");
     }
@@ -265,11 +269,13 @@ mod tests {
         });
         assert_eq!(*seen.borrow(), json!({"model": HAIKU, "turns": 40}));
         assert_eq!((d.model.as_str(), d.hold.as_str()), (HAIKU, "hold-1"));
+        assert_eq!(d.fallback_reason, None);
         assert!(d.note.contains("claude-haiku-5-5") && d.note.contains("$0.10") && d.note.contains("usciti dal Mac"), "{}", d.note);
         // The engine refuses (budget): local, with the engine's reason.
         let d = decide(&project, Some(HAIKU), "qwen3.6:35b-coding", 40, &|_| Err("la stima del lavoro ($3.80) supera il budget rimasto oggi ($2.00 di $2.00)".into()));
         assert_eq!(d.model, "qwen3.6:35b-coding");
         assert!(d.note.contains("supera il budget"), "{}", d.note);
+        assert!(d.fallback_reason.as_deref().unwrap().contains("supera il budget"));
         // Withdrawn: local again.
         set_consent(&project, false, 0).unwrap();
         assert!(consent(&project).is_none() && !file.exists());

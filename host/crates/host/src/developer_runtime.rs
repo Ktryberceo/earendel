@@ -2369,7 +2369,7 @@ impl<'e> Rt<'e> {
         value.insert("state".into(), s(state));
         let live_sha = self.get(turn, "developer_last_live_sha256")?;
         if live_sha.is_string() { value.insert("last_live_sha256".into(), live_sha); }
-        for key in ["workspace_slug", "user_message_id", "assistant_message_id", "user_message_sha256", "user_parent_id", "answer_model"] {
+        for key in ["workspace_slug", "user_message_id", "assistant_message_id", "user_message_sha256", "user_parent_id", "answer_model", "requested_model", "applied_model", "placeholder"] {
             if py::contains(&binding, &s(key))? {
                 value.insert(key.into(), py::ditem(&binding, key)?);
             }
@@ -2516,6 +2516,12 @@ impl<'e> Rt<'e> {
             py::quote(&self.item(turn, "message_id")?)?
         );
         let headers = self.headers_with(&self.item(turn, "auth")?, &[("content-type", "application/json")])?;
+        let note = self.get(turn, "developer_routing_note")?;
+        let annotated;
+        let content = match (note.as_str(), content.as_str()) {
+            (Some(note), Some(text)) => { annotated = json!(format!("{text}\n\n{note}")); &annotated }
+            _ => content,
+        };
         // Stop can flag this exact progress text as done before our closing notice arrives.
         self.set(turn, "developer_last_live_sha256", py::sha_text(content)?.into())?;
         let body = py::dumps(&json!({"type": "chat:completion", "data": {"content": content, "done": false}}), &Dumps::default())?;

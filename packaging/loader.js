@@ -1069,7 +1069,7 @@
     var boxes = document.querySelectorAll ? document.querySelectorAll("[id^='message-']") : [];
     var wanted = [];
     var recheck = [];
-    Array.prototype.forEach.call(boxes, function (box) {
+    Array.prototype.forEach.call(boxes, function (box, index) {
       if (!box.getElementsByClassName || !box.getElementsByClassName("chat-assistant")[0]) return;
       var id = String(box.id).slice("message-".length);
       var saved = null;
@@ -1091,6 +1091,8 @@
       }
       asked[id] = seen;
       if (seen.times < 3 && Date.now() - seen.at > 15000) wanted.push(id);
+      // The newest reply can remain in the project queue longer than the initial probes.
+      else if (index === boxes.length - 1 && Date.now() - seen.at >= 60000) recheck.push(id);
     });
     wanted = wanted.concat(recheck.sort(function (a, b) { return asked[a].at - asked[b].at; })).slice(0, 50);
     if (!wanted.length) return;

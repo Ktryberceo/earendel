@@ -190,15 +190,53 @@ impl<'e> Rt<'e> {
         self.set(turn, "developer_cloud_note", json!(d.note))?;
         let mut model = d.model;
         // Resolve a download or memory stand-in before constructing the job and its stream reader.
+        let mut downloads = None;
         if model == local {
-            if let Some((name, sentence, delivered)) = self.engine_downloads(turn, Some(&local))?.and_then(|d| super::job_stand_in(&local, &d)) {
+            downloads = self.engine_downloads(turn, Some(&local))?;
+            if let Some((name, sentence, delivered)) = downloads.as_ref().and_then(|d| super::job_stand_in(&local, d)) {
                 model = name;
                 self.set(turn, "developer_stand_in", json!(delivered))?;
                 self.set(turn, "developer_stand_in_note", json!(sentence))?;
             }
         }
+        if let Some(requested) = cloud.as_str().filter(|id| id.starts_with("cloud/")) {
+            let name = requested.rsplit('/').next().unwrap_or(requested);
+            let note = match d.fallback_reason {
+                Some(why) => {
+                    let local = crate::task_loop::workspace::model_text(&model, downloads.as_ref());
+                    trf!("Modello richiesto: {}. Modello assegnato sul Mac: {}. {}", name, local, why)
+                }
+                None => trf!("Modello assegnato nel cloud: {}.", name),
+            };
+            self.set(turn, "developer_routing_note", json!(note))?;
+        }
         self.set(turn, "developer_job_model", json!(model))?;
         Ok(json!(model))
+    }
+
+    /// The engine records each accepted main-model request under the assistant message id.
+    /// Keep its last actor in the receipt even when the stream or publication fails afterwards.
+    fn keep_applied_project_model(&self, turn: &Value) -> R<()> {
+        let mut receipt = self.get(turn, "developer_receipt")?;
+        if !receipt["requested_model"].is_string() { return Ok(()) }
+        let Some(id) = receipt["assistant_message_id"].as_str() else { return Ok(()) };
+        let Some(port) = crate::cloud_gate::engine_port_for_jobs() else { return Ok(()) };
+        let path = format!("/earendel/reasoning/applied?turn={}", crate::chat_commands::quote(id));
+        if let Some((200, body)) = crate::cloud_gate::engine_call_within(
+            port, "GET", &path, None, None, std::time::Duration::from_secs(2),
+        ) {
+            let actor = &body["turns"][id];
+            if let Some(model) = actor["id"].as_str().filter(|s| !s.is_empty()) {
+                if receipt["answer_model"] != model {
+                    // A cloud round may have reached its provider before the engine used a local fallback.
+                    let name = actor["model"].as_str().unwrap_or(model);
+                    self.set(turn, "developer_cloud_note", json!(trf!("\n\n_Ultimo modello usato per il progetto: {}._", name)))?;
+                }
+                receipt["applied_model"] = json!(model);
+                self.set(turn, "developer_receipt", receipt)?;
+            }
+        }
+        Ok(())
     }
 
     /// The resolved job actor also identifies the assistant message. The local admission
@@ -517,6 +555,10 @@ impl<'e> Rt<'e> {
             if chat.is_string() {
                 // Only the native developer job knows it; any other job runs without it.
                 let _ = self.set_attr(&job, "chat_id", chat);
+                let message = self.get(turn, "message_id")?;
+                if message.is_string() {
+                    let _ = self.set_attr(&job, "assistant_message_id", message);
+                }
             }
         }
         if self.has_attr(&job, "live_sink")? {
@@ -557,6 +599,7 @@ impl<'e> Rt<'e> {
         self.add_attachments(lp, turn, body, &job)?;
         self.publication_remaining(turn)?;
         let ran = self.awaited_keep(&job, Some("run"));
+        self.keep_applied_project_model(turn)?;
         let closed = (|| -> R<()> {
             let live = self.get(turn, "developer_live")?;
             if !live.is_null() {

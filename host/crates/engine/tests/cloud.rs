@@ -1088,15 +1088,26 @@ fn the_cloud_project_brief_reaches_responses_without_local_fallback() {
     assert_eq!(request(w.port, "POST", "/earendel/cloud/job", Some(hold), &[("X-Earendel-Admin", ADMIN)]).0, 200);
     let mut turn = chat(model);
     turn[earendel_job::ollama::JOB_MARK] = json!(true);
+    turn[earendel_job::ollama::JOB_ANSWER] = json!("brief-reply");
     turn["messages"] = earendel_job::developer_brief::brief_messages(&json!("Write a CLI that counts unique rows."), &json!("generic"), &json!([])).unwrap();
     turn["format"] = earendel_job::developer_brief::brief_schema().clone();
-    let (code, response) = from_earendel(&w, "/api/chat", turn);
+    let (code, response) = from_earendel(&w, "/api/chat", turn.clone());
     assert_eq!(code, 200);
     let returned: Value = serde_json::from_str(&text_of(&lines(&response))).expect("the provider returned a JSON object");
     assert_eq!(returned, brief);
     assert_eq!(earendel_job::developer_brief::validate(&returned).unwrap()["goal"], brief["goal"]);
     assert_eq!(upstream.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), 1);
     assert!(!w.router.lock().unwrap().iter().any(|s| s.path == "/v1/chat/completions"));
+    let actor = || {
+        let (_, data) = request(w.port, "GET", "/earendel/reasoning/applied?turn=brief-reply", None, &[]);
+        serde_json::from_slice::<Value>(&data).unwrap()["turns"]["brief-reply"].clone()
+    };
+    assert_eq!(actor()["id"], model);
+    assert!(!upstream.lock().unwrap().iter().any(|entry| entry.json().to_string().contains("brief-reply")));
+    *fake.responses.lock().unwrap() = Some(Reply::Status(429, json!({"error":{"message":"limit"}}), vec![]));
+    assert_eq!(from_earendel(&w, "/api/chat", turn).0, 200);
+    assert_eq!(actor()["id"], "qwen3.5:9b");
+    assert_eq!(actor()["slot"], "Arc Light");
 }
 
 #[test]

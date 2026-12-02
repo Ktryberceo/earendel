@@ -1258,6 +1258,8 @@ fn diff_cards_stay_bounded_and_fenced() {
 /// with a plain answer as the parent, and a record of what the runtime finished.
 #[derive(Default)]
 struct ChatFollowupEnv {
+    defer_worker: bool,
+    events: RefCell<Vec<Value>>,
     projects: Option<String>,
     chats: RefCell<Value>,
     routes: RefCell<di::Routes>,
@@ -1366,6 +1368,7 @@ impl Env for ChatFollowupEnv {
     }
     fn create_task(&self, _: &Value, args: Vec<Value>, _: Map<String, Value>) -> R<Value> {
         use earendel_sandbox::workspace::{HostConfig, Workspace};
+        if self.defer_worker { return Ok(obj_ref("queued-job")); }
         let body = &args[1];
         let root = std::path::Path::new(args[3].as_str().unwrap());
         let mut workspace = Workspace::new(root, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None }).unwrap();
@@ -1447,12 +1450,20 @@ impl Env for ChatFollowupEnv {
     fn exchange(&self, _: &Value, method: &str, path: &str, _: &Value, body: Option<Vec<u8>>, _: Option<f64>, _: Option<f64>) -> R<(Value, Value)> {
         if self.projects.is_some() {
             let response = match (method, path) {
+                ("POST", "/api/v1/chats/new") if self.defer_worker => {
+                    let submitted: Value = serde_json::from_slice(body.as_ref().unwrap()).unwrap();
+                    self.chats.replace(json!({"chat":submitted["chat"]}));
+                    json!({"id":"chat"})
+                }
                 ("GET", "/api/tasks") => json!({"tasks":[]}),
                 ("GET", "/api/v1/files/fixture-artifact/content") => return Ok((json!(200), py::bytes_value(b"fixture"))),
                 ("GET", "/api/v1/auths/") => json!({"id":"fixture-user"}),
                 _ => {
                     let chat = path.strip_prefix("/api/v1/chats/").unwrap();
-                    if chat.contains('/') { json!({}) }
+                    if chat.ends_with("/event") && self.defer_worker {
+                        self.events.borrow_mut().push(serde_json::from_slice(body.as_ref().unwrap()).unwrap());
+                        json!({})
+                    } else if chat.contains('/') { json!({}) }
                     else if method == "POST" {
                         let value: Value = serde_json::from_slice(body.as_ref().unwrap()).unwrap();
                         self.chats.borrow_mut()[chat] = value["chat"].clone();
@@ -1556,6 +1567,44 @@ fn a_cloud_chats_project_job_runs_locally_without_consent_and_says_why() {
     assert_eq!(Rt::new(&env).cloud_job_model(&obj_ref("turn"), &local, &root).unwrap(), "qwen3.6:35b-coding");
     assert_eq!(env.turn.borrow()["developer_cloud_note"], "", "a local chat's job says nothing");
     let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn queued_cloud_project_persists_selection_and_explains_the_admitted_fallback() {
+    for new_chat in [false, true] {
+        let dir = scratch("queued-cloud-identity");
+        let env = ChatFollowupEnv { projects: Some(dir.clone()), defer_worker: true, ..Default::default() };
+        let cloud = "cloud/chatgpt/gpt-6.2-sol";
+        let local = "qwen3.6:35b-coding";
+        let user = json!({"role":"user","id":"u","parentId":null,"content":"Create a Python app for inventory"});
+        if !new_chat { env.chats.replace(json!({"chat":{"models":[cloud],"history":{"messages":{}}}})); }
+        let body = json!({"id":"a","chat_id":if new_chat {""} else {"chat"},"model":cloud,crate::cloud_projects::JOB_KEY:cloud,
+            crate::chat_agent::ROUTE_KEY:{"route":"develop"},"user_message":user,"messages":[user]});
+        let headers = json!({"authorization":"Bearer t","x-earendel-window":WINDOW});
+        let rt = Rt::new(&env);
+        assert!(rt.dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap());
+        let saved: Value = serde_json::from_slice(&serde_json::to_vec(&*env.chats.borrow()).unwrap()).unwrap();
+        assert_eq!(saved["chat"]["models"], json!([cloud]));
+        let pending = &saved["chat"]["history"]["messages"]["a"];
+        assert_eq!(pending["done"], false);
+        assert_eq!(pending["model"], cloud);
+        assert_eq!(env.turn.borrow()["developer_job_model"], local);
+        let status = pending["content"].as_str().unwrap();
+        assert!(status.contains("gpt-6.2-sol") && status.contains("consenso"), "{status}");
+        let records = std::path::Path::new(&dir).join(&pycompat::text::sha256_hex(b"fixture-user")[..24]).join(".earendel-jobs");
+        let file = records.join(format!("{}.json", pycompat::text::sha256_hex(b"a")));
+        let receipt: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(receipt["answer_model"], local);
+        assert_eq!(receipt["requested_model"], cloud);
+        assert_eq!(receipt["placeholder"], status);
+        rt.post_live(&obj_ref("loop"), &obj_ref("turn"), &json!("In coda: posizione 1")).unwrap();
+        let events = env.events.borrow();
+        let progress = events.iter().find(|e| e["type"] == "chat:completion").unwrap();
+        assert_eq!(progress["data"]["done"], false);
+        let shown = progress["data"]["content"].as_str().unwrap();
+        assert!(shown.contains("posizione 1") && shown.contains("gpt-6.2-sol") && shown.contains("consenso"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
