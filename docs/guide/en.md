@@ -84,6 +84,12 @@ a second chat model. The same model can handle both routing and the job.
 The 64 GB configuration ran on a physical Mac. The other rows describe the engine’s automatic
 plan. Changing model assignments or memory mode in Settings can change what loads.
 
+### Change or remove a local model
+
+1. Open **Settings › Models › On the Mac**. In the Arc Light, Medium or Heavy row, click **Change** beside the current model. Choose **Show in library** for the full list and memory and context figures. Models that exceed this Mac’s memory budget are grouped separately.
+2. Select an installed alternative to assign it to the role. For a new download, check the size in the confirmation and choose **Download and use**. The download section shows progress and file verification. Arc switches the role once the download has been verified.
+3. Open **On disk** to see catalog models and their status. **Remove from the Mac** asks for confirmation before deleting an optional download. If the role is using it, Arc returns to its own model. Removal waits for any ongoing work on that model to finish. Entries marked **Managed by Arc** have no removal action.
+
 ## The window
 
 - **Sidebar**: New session (⌘N), Agents, Artifacts, Capabilities, Routines, then your sessions.
