@@ -2365,6 +2365,7 @@ extension ChatWindow: NSMenuItemValidation {
         }
         client.send("POST", "/earendel/cloud/chat", body: ["chat_id": chat, "model": name ?? NSNull()]) { [weak self] code, _ in
             if code != 200 { self?.showCloudError(code) }
+            self?.webView?.evaluateJavaScript("window.__earendelCloudProjectRefresh?.()")
             self?.refreshStatus()
         }
     }

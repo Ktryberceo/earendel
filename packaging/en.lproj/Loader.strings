@@ -126,3 +126,21 @@
 "1 scritto" = "1 written";
 
 "Pensiero per almeno {{n}} secondi" = "Thought for at least {{n}} seconds";
+
+/* Composer consent for a single cloud project job */
+"Conferma e invia" = "Confirm and send";
+"Annulla" = "Cancel";
+"Con Invia autorizzi {{model}} ({{provider}}) a ricevere la richiesta e i file che produrrà, solo per questo lavoro." = "Send allows {{model}} ({{provider}}) to receive your request and the files it generates for this job only.";
+"Per questo lavoro, {{model}} ({{provider}}) potrà ricevere la richiesta e i file del progetto {{path}}. È richiesta la tua conferma." = "For this job, {{model}} ({{provider}}) can receive your request and files from the project at {{path}}. Your confirmation is required.";
+"Per questo lavoro, {{model}} ({{provider}}) potrà ricevere la richiesta e gli allegati. Prima dell’invio potrai verificare il percorso e confermare." = "For this job, {{model}} ({{provider}}) can receive your request and attachments. You can review the path and confirm before sending.";
+"Il progetto {{path}} consente già a {{model}} ({{provider}}) di ricevere la richiesta e i file del lavoro." = "The project at {{path}} already allows {{model}} ({{provider}}) to receive your request and the job’s files.";
+"Impossibile verificare il permesso per il lavoro cloud." = "Could not verify permission for the cloud job.";
+"Invio cloud annullato." = "Cloud request canceled.";
+"La richiesta cloud non è stata completata." = "The cloud request was not completed.";
+"Autorizzo solo questo lavoro" = "Allow for this job only";
+"Questa richiesta va a {{model}} ({{provider}})." = "This request goes to {{model}} ({{provider}}).";
+"La scelta del modello cloud è cambiata. Controlla il modello e invia di nuovo." = "The cloud model selection changed. Check the model and send again.";
+"Destinazione · Chat" = "Destination · Chat";
+"Destinazione · Progetto" = "Destination · Project";
+"Invia in chat" = "Send to chat";
+"Avvia lavoro sul progetto" = "Start project job";

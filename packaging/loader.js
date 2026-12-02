@@ -1183,7 +1183,27 @@
   var row = null;
   var button = null;
   var hint = null;
+  var cloudProject = false;
+
+  function destination() {
+    var project = on() || cloudProject;
+    var target = project ? t("Destinazione · Progetto") : t("Destinazione · Chat");
+    if (hint && hint.textContent !== target) hint.textContent = target;
+    var send = document.getElementById("send-message-button");
+    if (!send) return;
+    var cta = project ? t("Avvia lavoro sul progetto") : t("Invia in chat");
+    if (send.getAttribute("data-earendel-send-label") !== cta) send.setAttribute("data-earendel-send-label", cta);
+    if (send.getAttribute("aria-label") !== cta) send.setAttribute("aria-label", cta);
+  }
+  window.__earendelComposerProjectDestination = function (isProject) {
+    cloudProject = isProject;
+    destination();
+  };
   function build() {
+    var style = document.createElement("style");
+    style.textContent = "#send-message-button[data-earendel-send-label]{width:auto;max-width:none;display:inline-flex;align-items:center;gap:.3em;padding-inline:.65em}" +
+      "#send-message-button[data-earendel-send-label]::before{content:attr(data-earendel-send-label);font:500 12px/1.2 system-ui;white-space:nowrap}";
+    if (document.head) document.head.appendChild(style);
     row = document.createElement("div");
     row.id = "earendel-project-row";
     row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 10px 0;font:500 13px/1.3 system-ui,sans-serif";
@@ -1217,9 +1237,10 @@
       "font:600 13px/1.2 system-ui,sans-serif",
       "opacity:" + (active ? "1" : ".8"),
     ].join(";");
-    hint.textContent = active
+    hint.title = active
       ? t("Attivo: il messaggio va al lavoro sul progetto (build e test).")
       : "";
+    destination();
   }
   var shown = null;
   function ensure() {
@@ -1232,8 +1253,11 @@
       paint();
     } else if (shown !== on()) {
       paint();
+    } else {
+      destination();
     }
   }
+  window.__earendelProjectMode = on;
   setInterval(ensure, 1000);
   if (document.readyState !== "loading") ensure();
   else document.addEventListener("DOMContentLoaded", ensure);
@@ -4604,4 +4628,272 @@
     setInterval(function () { rewrite(document); }, 500);
   }
   window.__earendelUsage = {summary: summary, rewrite: rewrite};
+})();
+
+// Cloud project consent before sending. The host resolves the model (including the native chip),
+// project and persistent consent again at admission. This page never stores a grant.
+(function () {
+  if (typeof window.fetch !== "function" || typeof Request === "undefined" || typeof Response === "undefined") return;
+  var t = window.__earendelText || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
+  var original = window.fetch;
+  var panel, notice, choice, checkbox, yes, no, approved = null;
+  var previewKey = "", previewVersion = 0, shown = null, sendGesture = null, waiting = null;
+
+  function chat() {
+    var m = /^\/c\/([A-Za-z0-9-]{1,64})(?:\/|$)/.exec(location.pathname);
+    return m ? m[1] : "";
+  }
+  function selected() {
+    try { return JSON.parse(sessionStorage.getItem("selectedModels") || "[]")[0] || ""; }
+    catch (e) { return ""; }
+  }
+  function projectMode() { return !!(window.__earendelProjectMode && window.__earendelProjectMode()); }
+  function references(text) { return /(?:^|[\s(\[{"'])@[^\s]/.test(text); }
+  function draft() {
+    var input = document.getElementById("chat-input");
+    var text = input ? (input.value || input.innerText || input.textContent || "") : "";
+    return {chat_id: chat(), model: selected(), project_mode: projectMode(), text:text, has_files:references(text)};
+  }
+  function mount() {
+    var composer = document.getElementById("message-input-container");
+    if (!composer) return false;
+    if (!panel) {
+      panel = document.createElement("section");
+      panel.id = "earendel-cloud-project-notice";
+      panel.hidden = true;
+      panel.style.cssText = "padding:.5rem .75rem;line-height:1.4;font-size:.875rem;overflow-wrap:anywhere";
+      notice = document.createElement("p");
+      notice.setAttribute("role", "status");
+      panel.appendChild(notice);
+      choice = document.createElement("label");
+      checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      var choiceText = document.createElement("span");
+      choiceText.textContent = t("Autorizzo solo questo lavoro");
+      choiceText.style.cssText = "margin-inline-start:.35rem";
+      choice.appendChild(checkbox);
+      choice.appendChild(choiceText);
+      panel.appendChild(choice);
+      checkbox.addEventListener("change", function (event) {
+        approved = event.isTrusted && checkbox.checked ? shown : null;
+      });
+      yes = document.createElement("button");
+      no = document.createElement("button");
+      [yes, no].forEach(function (b) {
+        b.type = "button";
+        b.hidden = true;
+        b.style.cssText = "margin:.4rem .5rem 0 0;padding:.3rem .65rem;border:1px solid currentColor;border-radius:.45rem";
+        panel.appendChild(b);
+      });
+      yes.textContent = t("Conferma e invia");
+      no.textContent = t("Annulla");
+      yes.addEventListener("click", function (e) { e.preventDefault(); if (e.isTrusted && waiting) waiting.finish(true); });
+      no.addEventListener("click", function (e) { e.preventDefault(); if (waiting) waiting.finish(false); });
+    }
+    if (panel.parentElement !== composer) composer.insertBefore(panel, composer.firstChild);
+    return true;
+  }
+  function display(text, confirm, allowChoice) {
+    if (!mount()) return false;
+    if (notice.textContent !== text) notice.textContent = text;
+    approved = null;
+    checkbox.checked = false;
+    choice.hidden = !allowChoice;
+    yes.hidden = no.hidden = !confirm;
+    panel.hidden = !text;
+    return true;
+  }
+  function description(view) {
+    if (view.mode === "local") return "";
+    var values = {provider: view.provider, model: view.model.replace(/^cloud\/[^/]+\//, ""), path: view.path};
+    if (view.mode === "chat") return t("Questa richiesta va a {{model}} ({{provider}}).", values);
+    if (view.mode === "new") return t("Con Invia autorizzi {{model}} ({{provider}}) a ricevere la richiesta e i file che produrrà, solo per questo lavoro.", values);
+    if (view.mode === "existing") return view.path
+      ? t("Per questo lavoro, {{model}} ({{provider}}) potrà ricevere la richiesta e i file del progetto {{path}}. È richiesta la tua conferma.", values)
+      : t("Per questo lavoro, {{model}} ({{provider}}) potrà ricevere la richiesta e gli allegati. Prima dell’invio potrai verificare il percorso e confermare.", values);
+    if (view.mode === "persistent") return t("Il progetto {{path}} consente già a {{model}} ({{provider}}) di ricevere la richiesta e i file del lavoro.", values);
+    return "";
+  }
+  function failed(text, status) {
+    return new Response(JSON.stringify({detail:text}), {status:status || 409, headers:{"Content-Type":"application/json"}});
+  }
+  async function ask(fields, action, signal) {
+    var headers = {"Content-Type":"application/json"};
+    var token = localStorage.getItem("token");
+    if (token) headers.Authorization = "Bearer " + token;
+    var response = await original.call(window, "/earendel/cloud/project-turn", {
+      method:"POST", headers:headers, credentials:"same-origin", signal:signal,
+      body:JSON.stringify(Object.assign({}, fields, {action:action}))
+    });
+    var data = await response.json();
+    if (!response.ok) {
+      var failure = new Error(data && typeof data.detail === "string" ? data.detail : t("Impossibile verificare il permesso per il lavoro cloud."));
+      failure.status = response.status;
+      throw failure;
+    }
+    if (action !== "cancel" && (!data || !["local","chat","new","existing","persistent"].includes(data.mode) ||
+        (data.mode !== "local" && (typeof data.model !== "string" || !data.model.startsWith("cloud/") || !data.provider)))) {
+      throw new Error(t("Impossibile verificare il permesso per il lavoro cloud."));
+    }
+    return data;
+  }
+  function refresh(force) {
+    if (!mount()) return;
+    if (waiting) {
+      if (!waiting.current()) waiting.finish(false);
+      return;
+    }
+    var fields = draft();
+    var key = JSON.stringify(fields);
+    if (!force && key === previewKey) return;
+    previewKey = key;
+    var version = ++previewVersion;
+    if (window.__earendelComposerProjectDestination) window.__earendelComposerProjectDestination(false);
+    shown = null;
+    display("", false);
+    if (!fields.text.trim() || !localStorage.getItem("token")) return;
+    return ask(fields, "preview").then(function (view) {
+      if (version !== previewVersion || waiting || key !== JSON.stringify(draft())) return;
+      if (window.__earendelComposerProjectDestination) {
+        window.__earendelComposerProjectDestination(["new","existing","persistent"].includes(view.mode));
+      }
+      var text = description(view);
+      if (display(text, false, view.mode === "existing" && !!view.path) && text) shown = {fields:fields, view:view};
+    }).catch(function (e) {
+      if (version === previewVersion && !waiting) display(e.message, false);
+    });
+  }
+  // Capture the notice actually on screen at the person's Send. A programmatic send or a changed
+  // destination needs its own confirmation. Open WebUI may clear the editor before calling fetch.
+  function capture(event) {
+    if (!event.isTrusted) return;
+    if (waiting && event.type === "keydown" && event.key === "Escape") {
+      event.preventDefault();
+      waiting.finish(false);
+      return;
+    }
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var send = event.type === "click" ? target.closest("#send-message-button") :
+      event.key === "Enter" && !event.shiftKey && !event.isComposing && target.closest("#chat-input");
+    if (send) {
+      sendGesture = shown && panel && !panel.hidden ? {shown:shown, confirmed:approved === shown, at:Date.now()} : null;
+      approved = null;
+      if (checkbox) checkbox.checked = false;
+    }
+  }
+  document.addEventListener("click", capture, true);
+  document.addEventListener("keydown", capture, true);
+  function confirmView(view, signal) {
+    return new Promise(function (resolve) {
+      if (waiting || signal.aborted || !display(description(view), true)) return resolve(false);
+      var snapshot = JSON.stringify(draft());
+      function current() { return JSON.stringify(draft()) === snapshot; }
+      var abort = function () { finish(false); };
+      function finish(value) {
+        if (!waiting || waiting.finish !== finish) return;
+        waiting = null;
+        signal.removeEventListener("abort", abort);
+        display("", false);
+        resolve(value && current());
+      }
+      waiting = {finish:finish, current:current};
+      signal.addEventListener("abort", abort, {once:true});
+      no.focus();
+    });
+  }
+  function sameScope(fields, view, gesture) {
+    if (!gesture || Date.now() - gesture.at > 30000) return false;
+    var prior = gesture.shown;
+    // The host allocates the fresh chat ID between Send and the first completion in some clients.
+    var sameChat = prior.fields.chat_id === fields.chat_id || (!prior.fields.chat_id && fields.parent_id === null);
+    return sameChat && prior.fields.text.trim() === fields.text.trim() && prior.fields.project_mode === fields.project_mode &&
+      prior.view.mode === view.mode && prior.view.model === view.model && prior.view.provider === view.provider &&
+      (view.mode === "new" || prior.view.path === view.path);
+  }
+  function content(value) {
+    return typeof value === "string" ? value : Array.isArray(value) ? value.filter(function (p) {
+      return p && typeof p.text === "string";
+    }).map(function (p) { return p.text; }).join("\n") : "";
+  }
+  async function complete(self, input, init, request, gesture) {
+    var grant;
+    function report(text) {
+      if (chat() === screen && !waiting) {
+        ++previewVersion;
+        shown = null;
+        display(text, false);
+      }
+    }
+    var screen = chat();
+    try {
+      var body = await request.json();
+      var messages = Array.isArray(body.messages) ? body.messages : [];
+      var user = body.user_message || messages.slice().reverse().find(function (m) { return m && m.role === "user"; }) || {};
+      function inputs(message) {
+        return message && (["files","file_ids","images"].some(function (key) { return Array.isArray(message[key]) && message[key].length; }) ||
+          (Array.isArray(message.content) && message.content.some(function (part) { return part && part.type !== "text"; })) ||
+          (message.role === "user" && references(content(message.content))));
+      }
+      var fields = {chat_id:body.chat_id || "", message_id:body.assistant_message_id || body.id || "", model:body.model || "",
+        parent_id:Object.prototype.hasOwnProperty.call(user, "parentId") ? user.parentId : body.parent_id, project_mode:projectMode() || request.headers.get("X-Earendel-Project") === "1",
+        text:content(typeof user === "string" ? user : user.content),
+        has_files:!!(inputs(body) || inputs(user) || messages.some(inputs))};
+      var view = await ask(fields, "preview", request.signal);
+      if (view.mode === "local" && ((gesture && gesture.shown.view.mode !== "local") || fields.model.startsWith("cloud/"))) {
+        throw new Error(t("La scelta del modello cloud è cambiata. Controlla il modello e invia di nuovo."));
+      }
+      if (view.mode === "chat" && gesture && gesture.shown.view.model !== view.model) {
+        throw new Error(t("La scelta del modello cloud è cambiata. Controlla il modello e invia di nuovo."));
+      }
+      if (view.mode === "new" || view.mode === "existing" || view.mode === "persistent") {
+        if (chat() !== screen || request.signal.aborted) throw new Error(t("Invio cloud annullato."));
+        var matches = sameScope(fields, view, gesture);
+        var confirmed = !!(view.mode === "existing" && matches && gesture.confirmed);
+        if (!confirmed && (view.mode === "existing" || (!matches && (view.mode === "new" || gesture)))) {
+          confirmed = await confirmView(view, request.signal);
+          if (!confirmed) throw new Error(t("Invio cloud annullato."));
+        }
+        var permit = await ask(Object.assign({}, fields, {expected_model:view.model, expected_mode:view.mode,
+          path:view.path || "", confirmed:confirmed}), "authorize", request.signal);
+        grant = permit.token;
+        if (permit.mode !== view.mode || permit.model !== view.model || typeof grant !== "string" || !grant || permit.path !== view.path) {
+          throw new Error(t("Impossibile verificare il permesso per il lavoro cloud."));
+        }
+      }
+      if (request.signal.aborted || chat() !== screen) throw new Error(t("Invio cloud annullato."));
+      var headers = new Headers(request.headers);
+      headers.delete("X-Earendel-Project-Grant");
+      headers.delete("X-Earendel-Expected-Cloud-Model");
+      if (typeof view.model === "string" && view.model.startsWith("cloud/")) headers.set("X-Earendel-Expected-Cloud-Model", view.model);
+      if (grant) headers.set("X-Earendel-Project-Grant", grant);
+      var response = await original.call(self, input, Object.assign({}, init, {headers:headers}));
+      if (!response.ok && headers.has("X-Earendel-Expected-Cloud-Model")) {
+        var problem = await response.clone().json().catch(function () { return {}; });
+        report(typeof problem.detail === "string" ? problem.detail : t("La richiesta cloud non è stata completata."));
+      }
+      return response;
+    } catch (e) {
+      if (grant) ask({token:grant}, "cancel").catch(function () {});
+      var message = e.message || t("Impossibile verificare il permesso per il lavoro cloud.");
+      report(message);
+      return failed(message, e.status);
+    }
+  }
+  window.fetch = function (input, init) {
+    var url = new URL(input instanceof Request ? input.url : input, location.href);
+    var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (url.origin !== location.origin || url.pathname !== "/api/chat/completions" || method !== "POST") return original.apply(this, arguments);
+    var gesture = sendGesture;
+    sendGesture = null;
+    var request = new Request(input instanceof Request ? input.clone() : url, init);
+    return complete(this, input, init, request, gesture);
+  };
+  window.__earendelCloudProjectRefresh = function () {
+    if (waiting) waiting.finish(false);
+    sendGesture = null;
+    return refresh(true);
+  };
+  setInterval(function () { refresh(false); }, 500);
+  refresh(false);
 })();
