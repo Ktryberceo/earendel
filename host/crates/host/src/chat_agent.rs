@@ -1473,6 +1473,9 @@ fn asks_for_the_delivered_file(text: &str, delivered: &[String]) -> Option<(Opti
         return None;
     }
     let zip = words.iter().zip(&is_name).any(|(w, named)| !named && HAND_OVER_ZIP.contains(&w.as_str()));
+    // Two named sources are not a request for every file in the project archive.
+    // A single quoted/qualified source with duplicate basenames is resolved by named_sources.
+    if named.len() > 1 && !zip { return None; }
     let file = match (zip, named.as_slice(), delivered) {
         (false, [one], _) => Some((*one).clone()),
         (false, [], [one]) => Some(one.clone()),

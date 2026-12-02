@@ -1698,6 +1698,7 @@ fn a_read_only_explanation_can_request_one_source_from_the_completed_project() {
     for request in [
         "Fix main.py. Attach that existing source file exactly as it is.",
         "I want to read main.py and README.md. Attach those files.",
+        "Send main.py and README.md.",
         "I want to inspect ../main.py. Please send it unchanged.",
         "I want to inspect main.py. Do not send it.",
         "Explain main.py. Attach it unchanged.",
