@@ -2858,7 +2858,7 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     let (_, effort) = request(w.port, "GET", "/earendel/reasoning", None);
     let effort: Value = serde_json::from_slice(&effort).unwrap();
     let (status, answer) = request(w.port, "POST", "/api/chat", Some(json!({
-        "model": heavy["name"], "stream": false, "options": {"earendel_turn": "custom-file", "num_predict": 32},
+        "model": heavy["name"], "stream": false, "options": {"earendel_turn": "custom-file"},
         "messages": [{"role": "user", "content": "hello"}]
     })));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&answer));
@@ -2885,6 +2885,38 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     }
     assert_eq!(presets.lock().unwrap().last(), Some(&None), "applied when the job ends: Arc's own model");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The fixture tokenizer counts one token per four bytes. Exercise both sides of each
+/// boundary, including the normal 32K window, through the same HTTP route as a real chat.
+#[test]
+fn the_automatic_answer_reserve_scales_to_the_served_window() {
+    for (ctx, input_tokens) in [(4096, 3072), (8192, 6144), (16384, 12288), (32768, 28672)] {
+        let w = world_with(vec![], |cfg| {
+            cfg.catalog.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap().ctx = ctx;
+        });
+        let ask = |text: &str, options: Value| request(w.port, "POST", "/api/chat", Some(json!({
+            "model": "qwen3.6:35b-coding", "stream": false, "options": options,
+            "messages": [{"role": "user", "content": text}]
+        })));
+        let (status, answer) = ask(&"x".repeat(4 * input_tokens), json!({}));
+        assert_eq!(status, 200, "window {ctx}: {}", String::from_utf8_lossy(&answer));
+        let seen = w.seen.lock().unwrap();
+        let upstream = &seen.iter().rev().find(|(_, path, _)| path == "/v1/chat/completions").unwrap().2;
+        assert_eq!(upstream["max_tokens"], ctx, "the default ceiling still uses the served window");
+        drop(seen);
+        let completions = || w.seen.lock().unwrap().iter().filter(|(_, path, _)| path == "/v1/chat/completions").count();
+        let before_refusals = completions();
+        assert_eq!(ask(&"x".repeat(4 * input_tokens + 1), json!({})).0, 413);
+        assert_eq!(completions(), before_refusals, "refused prompts never start generation");
+        if ctx == 4096 {
+            assert_eq!(ask("hello", json!({"num_predict": 4096})).0, 413, "an explicit reservation still applies");
+            assert_eq!(ask("hello", json!({"num_predict": 32})).0, 200);
+            assert_eq!(request(w.port, "POST", "/api/generate", Some(json!({
+                "model": "qwen3.6:35b-coding", "prompt": "hello", "stream": false
+            }))).0, 200);
+        }
+    }
 }
 
 /// A tiny llama GGUF (4096 tokens of context, a small attention), enough for «Usa per».

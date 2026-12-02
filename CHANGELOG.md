@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A small local model can answer ordinary chat and generation requests with the default output limit. The preflight reserves the same share of its context as the chat.
+
 - Assigning a local GGUF to a role shows the same model title in the picker, job reasoning settings and chat replies.
 
 - Chat keeps literal user data intact when fitting its context. Running jobs keep the person’s corrections visible when earlier tool steps drop out of the model’s window.

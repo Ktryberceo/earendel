@@ -2978,7 +2978,9 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     }
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
     let payload = request.to_string();
-    let reply = request["max_tokens"].as_u64().unwrap_or(4096).min(4096) as u32;
+    // The automatic preflight reserve follows the chat budget (context_budget.py). The
+    // output ceiling sent to llama-server remains the served window, even on a small GGUF.
+    let reply = if bounded_here { r.entry.ctx / 4 } else { request["max_tokens"].as_u64().unwrap_or(4096).min(4096) as u32 };
     // Limit the cheap estimate to the shipped templates and a small number of wrappers.
     // A custom template or a long list of empty messages can expand independently of text size.
     let simple = request["messages"].as_array().is_some_and(|list| list.len() <= 16 && list.iter().all(|m| m["content"].is_string()))
