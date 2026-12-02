@@ -3725,6 +3725,52 @@
 })();
 // End native right panels.
 
+// The wrench counts selected tool groups. The integrations menu counts available groups.
+(function () {
+  var dom = window.__earendelDom;
+  if (!dom || typeof dom.within !== "function" || typeof document === "undefined" || !document.documentElement) return;
+  var t = window.__earendelText;
+  var badge = '#message-input-container button:is([aria-label="Available Tools"],[aria-label="Strumenti disponibili"],[data-earendel-tool-groups])';
+  var totals = '[role="menu"] button span.ml-0\\.5';
+  function nameBadge(button) {
+    var count = button.querySelector('span.text-sm');
+    if (!count || !/^\d+$/.test(count.textContent.trim())) return;
+    var label = button.querySelector('[data-earendel-group-label]');
+    if (!label) {
+      label = document.createElement('span');
+      label.setAttribute('data-earendel-group-label', '');
+      button.insertBefore(label, count);
+      function describeGroups() {
+        var tip = button.parentElement && button.parentElement._tippy;
+        if (tip) tip.setContent(t("Gruppi attivi nella chat"));
+      }
+      button.addEventListener('pointerenter', describeGroups);
+      button.addEventListener('focus', describeGroups);
+    }
+    var text = t("Gruppi attivi");
+    if (label.textContent !== text) label.textContent = text;
+    count.id = 'earendel-chat-tool-group-count';
+    button.setAttribute('data-earendel-tool-groups', '');
+    button.setAttribute('aria-label', t("Gruppi attivi nella chat"));
+    button.setAttribute('aria-describedby', count.id);
+  }
+  function nameTotal(count) {
+    var trigger = document.getElementById('integration-menu-button');
+    var dropdown = trigger && trigger.closest('[aria-haspopup="true"]');
+    if (!dropdown || dropdown.getAttribute('aria-expanded') !== 'true') return;
+    var label = count.previousSibling;
+    while (label && label.nodeType === 3 && !label.nodeValue.trim()) label = label.previousSibling;
+    if (!label || label.nodeType !== 3 || !/^(?:Tools|Strumenti)$/.test(label.nodeValue.trim())) return;
+    label.nodeValue = t("Gruppi disponibili nella chat") + ' ';
+  }
+  function scan(nodes) {
+    dom.within(nodes, badge).forEach(nameBadge);
+    dom.within(nodes, totals).forEach(nameTotal);
+  }
+  dom.on(scan);
+  scan([document.documentElement]);
+})();
+
 // The composer's "+" menu (Open WebUI 0.11.4's InputMenu), checked item by item in its code (final26):
 // - Carica File / Upload Files: the file picker; kept, as "Allega un file dal Mac".
 // - Allega pagina web / Attach Webpage: Open WebUI fetches the address itself; kept, named for it.

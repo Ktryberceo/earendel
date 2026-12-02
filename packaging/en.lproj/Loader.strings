@@ -126,3 +126,7 @@
 "1 scritto" = "1 written";
 
 "Pensiero per almeno {{n}} secondi" = "Thought for at least {{n}} seconds";
+
+"Gruppi attivi" = "Active groups";
+"Gruppi attivi nella chat" = "Active tool groups in chat";
+"Gruppi disponibili nella chat" = "Tool groups available in chat";
