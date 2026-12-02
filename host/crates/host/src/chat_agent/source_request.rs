@@ -12,6 +12,10 @@ pub(crate) enum RequestedCopy {
 
 pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
     if text.contains('§') { return None; }
+    // A filename in the description of yesterday's work cannot select today's
+    // attachment. Isolate that history before resolving *either* kind of target.
+    let (active, history_complete) = active_request(text);
+    let text = active.as_ref();
     let tokens = pycompat::pyre!(r#"`[^`\r\n]+`|"[^"\r\n]+"|«[^»\r\n]+»|\S+"#);
     let mut name = None;
     let mut wording = String::new();
@@ -52,14 +56,44 @@ pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
         }
     };
     match transfer_intent(&wording)? {
-        TransferIntent::Copy => Some(target),
-        TransferIntent::Clarify => match target {
+        TransferIntent::Copy if history_complete => Some(target),
+        TransferIntent::Copy | TransferIntent::Clarify => match target {
             RequestedCopy::Source(name) => Some(RequestedCopy::Clarify(name)),
             RequestedCopy::LastDelivery => Some(RequestedCopy::ClarifyDelivery),
             _ => None,
         },
         _ => None,
     }
+}
+
+/// Keep the original spelling of paths. A dot within a filename is not a
+/// sentence boundary. Usually no history is present and the input is borrowed.
+fn active_request(text: &str) -> (std::borrow::Cow<'_, str>, bool) {
+    let mut previous = 0;
+    let mut removed = Vec::new();
+    let mut complete = true;
+    for end in text.char_indices().filter_map(|(i, c)| {
+        let next = i + c.len_utf8();
+        let boundary = matches!(c, '!' | '?' | ';' | '\n') || (c == '.' && text[next..].chars().next().is_none_or(char::is_whitespace));
+        boundary.then_some(next)
+    }).chain(std::iter::once(text.len())) {
+        let clause = text[previous..end].trim().trim_end_matches(['.', '!', '?', ';']).trim();
+        if let Some(known) = historical_stop(&clause.to_lowercase()) {
+            removed.push(previous..end);
+            complete &= known;
+        }
+        previous = end;
+    }
+    if removed.is_empty() { return (std::borrow::Cow::Borrowed(text), true); }
+    let mut active = String::new();
+    let mut from = 0;
+    for range in removed {
+        active.push_str(&text[from..range.start]);
+        active.push(' ');
+        from = range.end;
+    }
+    active.push_str(&text[from..]);
+    (std::borrow::Cow::Owned(active), complete)
 }
 
 /// A stored attachment is identified by its kind and its position in the chat's
@@ -127,14 +161,8 @@ fn transfer_head_end(clause: &str) -> Option<usize> {
 fn transfer_intent(wording: &str) -> Option<TransferIntent> {
     let mut found = false;
     let mut understood = true;
-    let mut actionable = Vec::new();
     for clause in wording.split(['.', '!', '?', ';', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
         let clause = clause.trim_matches(',').trim();
-        if let Some(complete) = historical_stop(clause) {
-            understood &= complete;
-            continue;
-        }
-        actionable.push(clause);
         if let Some(end) = transfer_head_end(clause) {
             found = true;
             let rest = &clause[end..];
@@ -158,13 +186,12 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
     // Preserve explicit or compound actions (including "edit, then attach"). Unknown
     // descriptions, conditions or operations may not silently turn a transfer into a job.
     // A requested new output is handled by the project even if a file with that name exists.
-    let wording = actionable.join(". ");
     let new_output = pycompat::pyre!(concat!(r"\b(?:new|nuov[oa])\s+(?:(?:source\s+)?file\s+)?§",
         r"|\b(?:new|another)\s+(?:version|file|archive|attachment|export|project)\b",
         r"|\b(?:nuov[oa]\s+(?:versione|file|archivio|allegato|progetto)|file\s+nuovo)\b"));
-    if new_output.search(&wording).is_some() { return Some(TransferIntent::Other); }
+    if new_output.search(wording).is_some() { return Some(TransferIntent::Other); }
     let dependent_edit = pycompat::pyre!(r"\b(?:after|before)\s+(?:fixing|changing|updating|editing|adjusting|replacing|adding|removing)\b");
-    if dependent_edit.search(&wording).is_some() { return Some(TransferIntent::Other); }
+    if dependent_edit.search(wording).is_some() { return Some(TransferIntent::Other); }
     let explicit_action = wording.split(['.', '!', '?', ';', ',', '\n']).any(|clause| {
         let words = super::plain_words(clause);
         if words.iter().any(|w| matches!(w.as_str(), "not" | "don" | "never" | "without" | "senza" | "non")) {

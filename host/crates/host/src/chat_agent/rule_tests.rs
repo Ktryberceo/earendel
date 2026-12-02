@@ -1646,7 +1646,8 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
     }
     for text in ["Send the thing we discussed again, if the demo is ready.", "Rimandami quello di cui parlavamo ieri.",
         "I stopped the edit. Send my previous export if the demo is ready.",
-        "I stopped the edit after changing the theme. Send my previous export."] {
+        "I stopped the edit after changing the theme. Send my previous export.",
+        "I stopped working on demo.html. Send the latest export again."] {
         let mut body = after_delivery(text, &["demo.html"], true);
         body[DELIVERED_KEY]["cards"] = json!([{"id":"previous-zip","name":"progetto.zip"}]);
         let (route, asked) = routed(&mut body, true, &mut Routes::new());
