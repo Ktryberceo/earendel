@@ -38,6 +38,9 @@
 - Developer jobs can search the tools available in the current workspace and open a newly generated HTML report in the built-in browser during the same job. The journal records which tool names the actor actually received before each generation.
 - Chat file delivery embeds supported pinned scripts into standalone HTML attachments. Downloading a page with the bundled Three.js library works outside the project folder. Existing attachment links continue to return their original bytes.
 
+- A request can name an output file and the bundled library it uses. Standalone Python and PHP preview servers in Open and Protected terminals return a background handle so the project can use them immediately.
+- A single local chat backend that validates the final prompt can accept a conversation whose byte estimate exceeds its budget. When a project alternates between two source versions, the job reports a relevant cached check and can continue its repair.
+
 ## 0.3.1-alpha — 2026-12-01
 
 ### Chat delivery and model selection

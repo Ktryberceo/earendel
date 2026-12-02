@@ -985,7 +985,19 @@ def answer_documents_directly(body):
     apply_request(body)
 
 
-def fit_messages(messages, extra_tokens=0, budget=None):
+def has_model_preflight(name, record):
+    """Only defer admission when Open WebUI selected one validating local endpoint."""
+    if (not isinstance(name, str) or name.startswith("cloud/") or not isinstance(record, dict)
+            or record.get("direct") or record.get("connection_type", "local") != "local"
+            or record.get("id") != name or record.get("owned_by") != "ollama"):
+        return False
+    tag = record.get("ollama")
+    return (isinstance(tag, dict) and tag.get("model") == name
+            and tag.get("earendel_prompt_preflight") is True
+            and isinstance(tag.get("urls"), list) and len(tag["urls"]) == 1)
+
+
+def fit_messages(messages, extra_tokens=0, budget=None, *, model_preflight=False):
     budget = PROMPT_BUDGET if budget is None else budget
     if estimate_messages(messages) + extra_tokens <= budget:
         return messages, "ok"
@@ -1000,7 +1012,7 @@ def fit_messages(messages, extra_tokens=0, budget=None):
             fitted.append({**message, "content": content})
         else:
             fitted.append(message)
-    if estimate_messages(fitted) + extra_tokens > budget:
+    if not model_preflight and estimate_messages(fitted) + extra_tokens > budget:
         raise ValueError(say(TOO_LONG))
     return fitted, "ripetizioni" if changed else "ok"
 
@@ -1303,7 +1315,8 @@ class Filter:
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))
         extra += sum(deferred_sizes.values())
         budget = prompt_budget(body.get("model"))
-        fitted, action = fit_messages(messages, extra, budget)
+        fitted, action = fit_messages(messages, extra, budget,
+                                      model_preflight=has_model_preflight(body.get("model"), __model__))
         if action != "ok":
             body["messages"] = fitted
             print(f"earendel-budget action={action} before={estimate_messages(messages)} "

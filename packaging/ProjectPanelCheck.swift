@@ -161,18 +161,17 @@ enum ProjectPanelCheck {
         wait(10) { output.contains("DIR=/") && output.contains("COLS=") }
         let real = folder.resolvingSymlinksInPath().path
         expect(output.contains("DIR=" + real) || output.contains("DIR=/private" + folder.path), "the shell runs in the project folder: \(output.suffix(300))")
-        // Stop interrupts the running command and the shell carries on.
-        // Stop interrupts the running command and the shell carries on: AFTER comes back long
-        // before the 30 s sleep would end. The markers are computed by the shell, so the echoed
-        // command lines never match them.
-        session.write("echo START-$((3+4)); sleep 30\n")
-        wait(10) { output.contains("START-7") }
-        wait(0.3) { false }
-        let stopped = Date()
+        // The foreground command installs its handler before announcing readiness. Its blocking
+        // read returns only through Ctrl-C; wait for the handler before sending the next command.
+        session.write("/bin/sh -c 'trap \"echo STOPPED-$((3+4)); exit 0\" INT; echo START-$((3+4)); read -r pending'\n")
+        wait(60) { output.contains("START-7") }
+        expect(output.contains("START-7"), "foreground command was not ready within 60 s: \(output.suffix(300))")
         session.interrupt()
+        wait(60) { output.contains("STOPPED-7") }
+        expect(output.contains("STOPPED-7"), "foreground command did not receive Ctrl-C within 60 s: \(output.suffix(300))")
         session.write("echo AFTER-$((2+3))\n")
-        wait(10) { output.contains("AFTER-5") }
-        expect(output.contains("AFTER-5") && Date().timeIntervalSince(stopped) < 10, "Stop interrupts the command: \(output.suffix(300))")
+        wait(60) { output.contains("AFTER-5") }
+        expect(output.contains("AFTER-5"), "shell did not accept a command after Stop within 60 s: \(output.suffix(300))")
         session.resize(columns: 100, rows: 30)
         output = ""
         session.write("stty size\n")

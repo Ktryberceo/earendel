@@ -211,6 +211,42 @@ impl Job {
         Some(format!("Same failure as your run in turn {earlier}: the output is identical apart from its numbers, so the changes since then did not reach the cause.{waited}"))
     }
 
+    fn check_background(&self) -> String {
+        let running = if self.background_running().is_some() { "+" } else { "" };
+        self.with_state(|st| format!("{}{running}", st.tl.background_ids))
+    }
+
+    fn check_context(files: &str, outside: u64, background: &str) -> String {
+        format!("{files}:{outside}:{background}")
+    }
+
+    /// Use the actual cache key, after dispatch and argument normalization. A prior check on
+    /// the same files can become stale when an external command or background process ran.
+    pub(super) fn advise_restored_check(&self, cycle: &mut progress::EditCycle, files: &str, turn: i64) {
+        let background = self.check_background();
+        if background.ends_with('+') {
+            return;
+        }
+        let cached = self.tl(|state| {
+            let context = Self::check_context(files, state.outside_changes, &background);
+            state.calls_seen.iter()
+                .filter(|((name, _), (seen, prior, _))| {
+                    matches!(name.as_str(), "run_command" | "run_check" | "check_web")
+                        && seen == &context && *prior < turn
+                })
+                .map(|(key, (_, prior, _))| (*prior, key))
+                .max()
+                .map(|(prior, key)| (prior, key.clone(), context))
+        });
+        if let Some((prior, key, context)) = cached {
+            let name = key.0.clone();
+            if cycle.first_advice(context, key) {
+                self.history_push(json!({"step":turn, "phase":"restored_check_advice", "tool":name, "of_turn":prior}));
+                self.host_note(&format!("You restored a project version you already checked. The result of {name} from turn {prior} is cached for these files. Use that result, check a different behavior, or finish with the facts."));
+            }
+        }
+    }
+
     async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, call_id: Option<&str>) -> JR<(Value, Option<Value>)> {
         if self.run_only() && (crate::journal::effect(name) == "files" || name == "delegate") {
             // Audit 2026-11-29: the word lists that read a request as run-only are a hint, not a gate.
@@ -238,15 +274,9 @@ impl Job {
         // A background command that started, stopped or ended changes what a call meets, like a
         // command that succeeded: the check refused beside it runs once it is over.
         // (Two separate locks: `st()` is not reentrant.)
-        let background = |job: &Job| {
-            let running = if job.background_running().is_some() { "+" } else { "" };
-            let ids = job.with_state(|st| st.tl.background_ids);
-            format!("{ids}{running}")
-        };
-        let met = |files: &str, outside: u64, background: &str| format!("{files}:{outside}:{background}");
-        let background_before = background(self);
+        let background_before = self.check_background();
         let outside_before = self.with_state(|st| st.tl.outside_changes);
-        let state_met = met(&state, outside_before, &background_before);
+        let state_met = Self::check_context(&state, outside_before, &background_before);
         let seen = self.with_state(|st| st.tl.calls_seen.get(&key).cloned());
         // command_status answers with what was printed since the last read: the same call is a new
         // question every time, never a repeat.
@@ -371,7 +401,7 @@ impl Job {
         }
         let earlier = earlier_of(&result);
         let changed_outside = matches!(name, "run_command" | "install_package") && py::truthy(get(&result, "ok"));
-        let background_now = background(self);
+        let background_now = self.check_background();
         // Not kept as «seen», so the same call runs when it comes again: a refusal that asks for the
         // call again or that only a count ends (the model's second word stands), a poll, and a command
         // that failed beside a background command (a server still starting answers the next try).
@@ -392,7 +422,7 @@ impl Job {
                 t.earlier_results.remove(&key);
             } else {
                 t.earlier_results.insert(key.clone(), earlier);
-                t.calls_seen.insert(key, (met(&after, t.outside_changes, &background_now), turn, short));
+                t.calls_seen.insert(key, (Self::check_context(&after, t.outside_changes, &background_now), turn, short));
             }
         });
         if name == "run_check" {

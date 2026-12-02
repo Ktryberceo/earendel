@@ -507,3 +507,35 @@ fn a_limit_pass_whose_checks_run_out_of_time_still_delivers() {
     assert!(first.contains("limite dei turni"), "{first}");
     assert!(result["acceptance"]["notes"].to_string().contains("non sono finiti in tempo"), "{}", result["acceptance"]);
 }
+
+#[test]
+fn restoring_an_alternating_project_warns_before_the_next_probe_and_allows_repair() {
+    let a = "fn main() { println!(\"A\"); }\n";
+    let b = "fn main() { println!(\"B\"); }\n";
+    let c = "fn main() { println!(\"C\"); }\n";
+    let write = |content: &str| turn(vec![call("write_file", json!({"path":"main.rs","content":content}))]);
+    let check = || turn(vec![call("run_check", json!({"profile":"rust_build","path":"main.rs"}))]);
+    let reordered = || turn(vec![call("run_check", json!({"path":"main.rs","profile":"rust_build"}))]);
+    let ws = MemWs::with(&[]);
+    *ws.pass_when.lock().unwrap() = Some(c.to_string());
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        write(a), write(b), check(), write(a), write(b), reordered(), check(),
+        write(a), write(b), write(c), check(), turn(vec![call("finish", json!({"summary":"Built."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(30);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(ws.files.lock().unwrap()["main.rs"], c);
+    let seen = chat.seen.lock().unwrap();
+    let marker = "You restored a project version";
+    assert!(!seen[4].to_string().contains(marker));
+    assert!(seen[5].to_string().contains(marker), "warn before the repeated check is generated");
+    let history = job.history();
+    let notes: Vec<_> = history.iter().filter(|r| r["phase"] == "restored_check_advice").collect();
+    assert_eq!(notes.len(), 1, "same cached probe and alternating pair");
+    assert_eq!(notes[0]["of_turn"], 3);
+}

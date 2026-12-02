@@ -999,6 +999,7 @@ impl Job {
         let mut tried_html = false;
         let mut no_tool_streak = 0;
         let mut cut_streak = 0;
+        let mut cycle = progress::EditCycle::default();
         let max_turns = self.with_state(|st| st.tl.max_turns);
         {
             // Room for the final pass at the time limit ([`Self::finish_at_limit`]).
@@ -1011,7 +1012,9 @@ impl Job {
             self.remaining(h)?;
             self.progress_event(h, Some("generation"), true, vec![("round", json!(turn))]);
             self.phase(h, if turn == 1 { earendel_i18n::tr("Progetto: genero le modifiche.") } else { earendel_i18n::tr("Progetto: correggo e verifico.") }).await?;
-            self.take_corrections();
+            if self.take_corrections() {
+                cycle = progress::EditCycle::default();
+            }
             let mut view = self.view()?;
             self.live(h, "turn", &turn.to_string());
             let left = max_turns - turn + 1;
@@ -1420,6 +1423,9 @@ impl Job {
             // (collaudo-f72833bb e4: 62 identical runs refused; e5: 39 identical plans). After
             // NO_PROGRESS_TURNS of them the job delivers what it has, as at the turn limit.
             let state_after = self.source_state(h)?;
+            if cycle.restored(&state_before, &state_after) {
+                self.advise_restored_check(&mut cycle, &state_after, turn);
+            }
             // The board-games job (2026-11-29, 20261129T221332791Z-fab8adc4): node_check and node_test
             // passed at turns 25-26, then one edit and only different commands that exited 0 (jest again,
             // curl, the port, the server in the foreground). Each counted as progress below, finish was
