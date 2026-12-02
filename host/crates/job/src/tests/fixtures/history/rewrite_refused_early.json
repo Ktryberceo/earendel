@@ -1,0 +1,1 @@
+[{"step":1,"phase":"turn","ok":false,"reason":"rewrite_refused_early","path":"app.js"},{"step":1,"phase":"tool","tool":"write_file","ok":false,"reason":"edit_required","path":"app.js"}]

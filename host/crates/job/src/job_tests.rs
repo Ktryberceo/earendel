@@ -572,3 +572,6 @@ include!("tests/terminal_levels_and_delivery.rs");
 
 #[path = "tests/run_refusal_bytes.rs"]
 mod run_refusal_bytes;
+
+#[path = "tests/terminal_history_bytes.rs"]
+mod terminal_history_bytes;
