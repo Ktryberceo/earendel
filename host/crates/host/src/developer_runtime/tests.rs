@@ -2327,7 +2327,7 @@ fn conversations_after_an_interrupted_job() {
         (None, ["What is the capital of Peru?", "Qual è la capitale del Perù?"]),
         (Some(1), ["Build a Python game about the moon", "Crea un gioco Python sulla Luna"]),
     ];
-    for ending in [("cancelled", ""), ("failed", "developer_failed"), ("failed", "interrupted"), ("failed", "engine_silent")] {
+    for ending in [("cancelled", ""), ("cancelled", "dropped"), ("cancelled", "window_closed"), ("failed", "developer_failed"), ("failed", "interrupted"), ("failed", "engine_silent")] {
         for (project, words) in changes {
             let steps = [("a", Some(0), ["Create a Python app for inventory", "Crea una app Python per il magazzino"]),
                          ("a", project, words)];
@@ -2409,7 +2409,15 @@ fn run_conversation(steps: &[ConversationStep], ending: Option<(&str, &str)>) {
                 assert_eq!(env.turn.borrow()["developer_receipt"]["workspace_slug"], slug, "{text}");
                 let contract = env.turn.borrow()["developer_contract"].clone();
                 let request = contract["request"].as_str().unwrap();
-                assert!(request.contains(steps[first].2[language]), "missing original brief: {contract}");
+                let independent_after_stop = i == 1 && project == Some(0)
+                    && ending.is_some_and(|(state, reason)| state == "cancelled" && reason != "window_closed")
+                    && steps[i].2[0] == "Add a test for empty input";
+                if independent_after_stop {
+                    assert_eq!(request, text, "a new edit must not replay the cancelled brief");
+                    assert!(contract["resume_context"].is_null(), "a cancelled plan must not become the new plan");
+                } else {
+                    assert!(request.contains(steps[first].2[language]), "missing original brief: {contract}");
+                }
                 for (_, other_first, words) in steps.iter().take(i) {
                     if *other_first != project {
                         assert!(!request.contains(words[language]), "foreign context in {contract}");
@@ -2433,7 +2441,7 @@ fn run_conversation(steps: &[ConversationStep], ending: Option<(&str, &str)>) {
                         let call = journal.intent(1, "update_plan", &json!({"steps":plan}));
                         journal.result(&call, &json!({"ok":true,"plan":plan}), None, None);
                         std::fs::write(&path, receipt.to_string()).unwrap();
-                    } else if project == Some(0) {
+                    } else if project == Some(0) && !independent_after_stop {
                         assert_eq!(contract["continues"], true);
                         let context = &contract["resume_context"];
                         assert_eq!(context["last_plan"][0]["step"], "Check inventory totals");
