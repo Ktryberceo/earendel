@@ -394,31 +394,6 @@
   {
     "type": "function",
     "function": {
-      "name": "observe_app",
-      "description": "Observes a running window in jobs that build a window app.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "seconds": {
-            "type": "string"
-          },
-          "keys": {
-            "type": "string"
-          },
-          "screen": {
-            "type": "string"
-          },
-          "screen_after": {
-            "type": "string"
-          }
-        },
-        "required": []
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
       "name": "update_plan",
       "description": "Write or update your plan: the ordered steps to complete the request, each with a status, one step doing at a time. Use it at the start and whenever a step is done or the plan changes.",
       "parameters": {

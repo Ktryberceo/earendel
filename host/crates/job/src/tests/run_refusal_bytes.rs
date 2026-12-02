@@ -105,7 +105,7 @@ fn occupied_background_slot_can_be_released() {
         call("run_command", args).to_string(),
         r#"{"ok":false,"reason":"background_running","detail":"Background command 1 is still running: read it with command_status, or stop it first."}"#
     );
-    for tool in ["run_check", "observe_app", "try_input_variants"] {
+    for tool in ["run_check", "try_input_variants"] {
         assert_eq!(
             call(tool, json!({})).to_string(),
             r#"{"ok":false,"reason":"background_running","id":1,"detail":"Background command 1 is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\"."}"#
@@ -128,20 +128,17 @@ fn observe_prerequisites_and_duration() {
     let ws = MemWs::with(&[]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
-    let mut inputs = contract("python");
+    let mut inputs = contract("rust");
     let cli = initialized(&h, inputs.clone(), ClassAttrs::default());
-    assert_eq!(
-        reply(&cli, &h, "observe_app", json!({})).to_string(),
-        r#"{"ok":false,"reason":"not_a_window_app","detail":"observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."}"#
-    );
+    let refused = reply(&cli, &h, "observe_app", json!({}));
+    assert_eq!(refused["reason"], "observation_unavailable");
+    assert!(refused["detail"].as_str().unwrap().contains("host_support"));
     inputs["needs_launch"] = json!(true);
     inputs["window_app"] = json!(true);
     let job = initialized(&h, inputs, ClassAttrs::default());
+    job.prepare_support(&h, false).unwrap();
     let observe = |seconds| reply(&job, &h, "observe_app", json!({"seconds":seconds,"keys":"","screen":"","screen_after":""}));
-    assert_eq!(
-        observe("6").to_string(),
-        r#"{"ok":false,"reason":"observation_unavailable","detail":"observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."}"#
-    );
+    assert_eq!(observe("6"), refused, "no workspace probe");
     *ws.observed.lock().unwrap() = Some(json!({"ok":true,"frames":[]}));
     assert_eq!(
         observe("six").to_string(),

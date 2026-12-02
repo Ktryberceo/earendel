@@ -177,12 +177,11 @@ pub const TERMINAL_OPEN: &str = "- Paths are relative to the project folder. run
 pub const TERMINAL_PASSAGE: &str = "- Paths are relative to the project workspace. run_check builds and tests the project.\n  run_command is a normal terminal in the project folder: a POSIX shell (pipes, redirects,\n  globs) with the Mac's usual programs (python3, pip, pytest, node, npm, npx, cargo, git, the\n  Unix tools) and your built program. Commands may create and change files anywhere in the project.\n  Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).\n  python3, pip and pytest are one Python, the project's own (build/venv).\n  Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).\n  Programs and tests may call the installed programs as child processes.\n";
 /// The (fenced, open) passages the open terminal's opening swaps ([`instruction_with`]): the terminal
 /// passage, Rust's and Python's libraries, and two of the no-shell instruction (the bench's).
-pub const OPEN_PASSAGES: [(&str, &str); 7] = [
+pub const OPEN_PASSAGES: [(&str, &str); 6] = [
     (TERMINAL_PASSAGE, TERMINAL_OPEN),
     // A Rust program is a Cargo package at the open level (live 2026-11-30: a loose main.rs had no
     // `cargo run`); one main.rs only for a window app on host_support or a request for one main.rs.
     (OPEN_RUST_FENCED, OPEN_RUST),
-    ("For a window app, use observe_app", "For a Rust window app using host_support, use observe_app"),
     ("- Python: standard library, or libraries installed in build/venv. Tests are unittest files in tests/; python_test\n  with an empty path runs them.", "- Python: standard library or libraries in your venv. Use pytest or unittest in tests/."),
     ("Tests use node:test in *.test.js or *.test.mjs files.", "Use the project’s npm test script or node:test."),
     ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
@@ -455,13 +454,14 @@ fn discovery_schemas() -> [Value; 2] {
 static WINDOW_OBSERVATION: OnceLock<Value> = OnceLock::new();
 
 pub(crate) fn restore_window_observation(table: &mut Value, open: bool) {
-    let Some(tool) = table.as_array_mut().and_then(|list| list.iter_mut().find(|t| t["function"]["name"] == "observe_app")) else { return };
-    let Some(full) = WINDOW_OBSERVATION.get() else { return };
-    *tool = full.clone();
+    let Some(list) = table.as_array_mut() else { return };
+    let Some(mut tool) = WINDOW_OBSERVATION.get().cloned() else { return };
     if open {
         let description = tool["function"]["description"].as_str().unwrap_or("");
         tool["function"]["description"] = json!(OPEN_TOOL_WORDS.iter().fold(description.to_string(), |s, (from, to)| s.replace(from, to)));
     }
+    let at = list.iter().position(|t| t["function"]["name"] == "update_plan").unwrap_or(list.len());
+    list.insert(at, tool);
 }
 
 /// The tools added after the port (docs/design/tool-parity.md), each defined once in its own
@@ -474,16 +474,9 @@ fn with_shared_tools(mut table: Value) -> Value {
         list.insert(at + 2, query_table_tool());
         let edit = list.iter().position(|t| t["function"]["name"] == "apply_edit").map_or(list.len(), |i| i + 1);
         list.insert(edit, crate::notebook_edit::tool().clone());
-        if let Some(window) = list.iter_mut().find(|t| t["function"]["name"] == "observe_app") {
-            WINDOW_OBSERVATION.get_or_init(|| window.clone());
-            window["function"]["description"] = json!("Observes a running window in jobs that build a window app.");
-            if let Some(properties) = window["function"]["parameters"]["properties"].as_object_mut() {
-                for parameter in properties.values_mut() {
-                    if let Some(fields) = parameter.as_object_mut() {
-                        fields.remove("description");
-                    }
-                }
-            }
+        if let Some(at) = list.iter().position(|t| t["function"]["name"] == "observe_app") {
+            let probe = list.remove(at);
+            WINDOW_OBSERVATION.get_or_init(|| probe);
         }
         list.extend(discovery_schemas());
     }

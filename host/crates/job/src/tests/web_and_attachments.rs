@@ -535,6 +535,7 @@ fn capability_lookup_preserves_the_full_native_window_schema_for_gui_jobs() {
     request["needs_launch"] = json!(true);
     let job = tool_job(request);
     block(job.init(&h, Value::Null)).unwrap();
+    job.prepare_support(&h, false).unwrap();
     job.init_tool_loop(4);
     for level in ["strict", "open"] {
         *ws.level.lock().unwrap() = level.into();
@@ -603,4 +604,88 @@ fn measure_add_inputs_with_four_128_kib_files() {
             println!("add_inputs_us {elapsed_us}");
         }
     }
+}
+
+#[test]
+fn an_external_window_uses_only_its_jobs_process_or_own_render() {
+    for runtime in ["python", "rust"] {
+        let ws = MemWs::with(&[("README.md", "An existing framework project")]);
+        *ws.observed.lock().unwrap() = Some(json!({"ok":true,"frames":["wrong binary"]}));
+        let background = Arc::new(FakeRun::default());
+        *ws.background.lock().unwrap() = Some(background.clone());
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let mut request = contract(runtime);
+        request["cargo_run"] = json!(runtime == "rust");
+        // A graphical route alone cannot turn an imported framework into the host SDK.
+        request["needs_launch"] = json!(runtime == "rust");
+        let job = tool_job(request);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.prepare_support(&h, false).unwrap();
+        job.init_tool_loop(12);
+        let tools = tool_names_offered(&crate::tool_loop::offered_tools(&job, &h));
+        assert!(!tools.contains(&"observe_app".into()), "{runtime}: SDK-only probe was offered");
+        assert!(tools.contains(&"command_status".into()));
+        let catalog = guarded(&job, &h, "find_tools", json!({"query":"observe_app"}), 1);
+        assert!(catalog["matches"].as_array().unwrap().iter().all(|tool| tool["name"] != "observe_app"));
+        let start = guarded(&job, &h, "run_command", json!({"command":"printf ready","background":"true"}), 2);
+        let stale = guarded(&job, &h, "observe_app", json!({"seconds":"5"}), 3);
+        assert_eq!(stale["reason"], "observation_unavailable", "{runtime}: {stale}");
+        assert_eq!(stale["id"], start["id"]);
+        assert!(stale["detail"].as_str().unwrap().contains("command_status"));
+        assert!(!background.stopped.load(Ordering::SeqCst));
+        *background.printed.lock().unwrap() = "project ready".into();
+        let status = guarded(&job, &h, "command_status", json!({"id":"1"}), 4);
+        assert_eq!(status["output"], "project ready");
+        *background.result.lock().unwrap() = Some(json!({"ok":true,"exit_code":0}));
+        guarded(&job, &h, "command_status", json!({"id":"1"}), 5);
+        let ended = guarded(&job, &h, "observe_app", json!({"seconds":"2"}), 6);
+        assert_eq!(ended["reason"], "observation_unavailable", "{ended}");
+        assert!(ended["id"].is_null());
+    }
+}
+
+#[test]
+fn an_external_window_fallback_reads_only_the_command_started_by_this_job() {
+    let dir = std::env::temp_dir().join(format!("earendel-window-status-{}", earendel_sandbox::exec::uuid4_hex()));
+    let ws = crate::job_runner::RustWs::open_at(&dir,
+        &earendel_sandbox::HostConfig { python: "/usr/bin/python3".into(), support_dir: None },
+        None, earendel_sandbox::exec::Event::default(), "open").unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let start = guarded(&job, &h, "run_command", json!({
+        "command": "echo job-ready; for i in $(seq 1 200); do [ -f release ] && break; sleep 0.1; done; test -f release && echo job-ended",
+        "background": "true"
+    }), 1);
+    assert_eq!(start["running"], true, "{start}");
+    let other = tool_job(contract("rust"));
+    block(other.init(&h, Value::Null)).unwrap();
+    other.init_tool_loop(4);
+    let unseen = guarded(&other, &h, "observe_app", json!({}), 2);
+    assert!(unseen["id"].is_null());
+    assert_eq!(other.command_status(&h, "1", false)["reason"], "unknown_command_id");
+    let refused = guarded(&job, &h, "observe_app", json!({"seconds":"5"}), 2);
+    assert_eq!(refused["id"], start["id"]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let status = job.command_status(&h, "1", false);
+        assert_eq!(status["running"], true, "{status}");
+        if status["output"].as_str().unwrap_or("").contains("job-ready") { break; }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    std::fs::write(dir.join("release"), b"").unwrap();
+    loop {
+        let status = job.command_status(&h, "1", false);
+        if status["running"] == false {
+            assert_eq!(status["exit_code"], 0, "{status}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -49,10 +49,9 @@ real compiler and test output after each step, and fixing what fails.
    rewrite (40 lines or more) costs minutes and is refused at first, as soon as
    write_file names it, unless the person asked for a rewrite. A file you
    created in this job you may rewrite.
-4. For a window app, use observe_app to see what the window actually shows over a few
-   seconds and after the keys the request names; check every number it displays means
-   what the request says. When the app reads its input from the desktop, give
-   observe_app an input you know (see its parameters) and check the answer against it.
+4. When offered, observe_app launches the Rust host_support build/app and reads the frames it draws.
+   For other windows, command_status reports a background run’s output. If the project can save its
+   own rendered frame under build/, inspect it with view_image when offered. Report which checks ran.
 5. Run the program the way the user will: with run_command, on every example the
    request gives, and compare its output with the expected output character by
    character. Your own tests encode your reading of the request; the examples are

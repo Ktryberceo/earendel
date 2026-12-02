@@ -102,7 +102,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { job: &["check_web"], ..entry("check_web", Group::Web, "Provare una pagina del progetto", "Apre la pagina web del progetto in un browser locale e la usa come una persona.") },
     Entry { feature_in_chat: true, check: Check::Vision, ..entry("vision", Group::Media, "Vedere le immagini", "Descrive e legge le immagini allegate alla conversazione.") },
     Entry { job: &["view_image"], check: Check::JobVision, ..entry("view_image", Group::Media, "Guardare un\u{2019}immagine", "Guarda uno screenshot, un grafico o una foto del progetto con il modello visivo del Mac.") },
-    Entry { job: &["observe_app"], ..entry("observe_app", Group::Media, "Osservare l'app", "Avvia l'app del progetto, preme i tasti e legge cosa mostra lo schermo.") },
+    Entry { job: &["observe_app"], ..entry("observe_app", Group::Media, "Osservare l'app", "Avvia l’app Rust che usa il modulo grafico di Earendel e legge i fotogrammi disegnati dall’app.") },
     Entry { feature_in_chat: true, check: Check::Dictation, ..entry("recordings", Group::Media, "Registrazioni e video", "Trascrive sul Mac l\u{2019}audio e i video allegati, con i tempi e la lingua; dei video descrive i fotogrammi chiave.") },
     Entry { feature_in_chat: true, ..entry("scans", Group::Media, "Leggere le scansioni", "Legge il testo dei PDF scansionati e delle foto di documenti con il riconoscimento di macOS, sul Mac.") },
     Entry { feature_in_chat: true, check: Check::Dictation, ..entry("dictation", Group::Media, "Dettatura", "Trascrive la voce in testo sul Mac, senza rete.") },

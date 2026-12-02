@@ -153,12 +153,28 @@ impl Job {
         Ok(feedback)
     }
 
+    pub(super) fn can_probe_window(&self, h: &Host<'_>) -> bool {
+        self.inputs.needs_launch() && h.workspace.has("observe_app") && self.with_state(|st| st.support.is_object())
+    }
+
     pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
-        if !self.inputs.needs_launch() || !h.workspace.has("observe_app") {
-            if h.workspace.terminal() == "open" && self.inputs.window_app() {
-                return Ok(Reason::ObservationUnavailable.with_detail("observe_app uses the host’s Rust window module. Use the project’s own launch command and report what you observed."));
+        let running = self.background_running();
+        if !self.can_probe_window(h) {
+            let mut detail = String::from("observe_app launches build/app with Earendel’s Rust host_support probe. It cannot attach to another window. ");
+            if let Some(id) = running {
+                detail.push_str(&format!("Read this job’s existing process output with command_status id=\"{id}\". "));
             }
-            return Ok(Reason::NotAWindowApp.with_detail("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."));
+            detail.push_str("Use the project's own checks.");
+            if self.a().vision {
+                detail.push_str(" To inspect a frame, have the project save its own render under build/ and open it with view_image.");
+            }
+            let mut refusal = Reason::ObservationUnavailable.with_detail(&detail);
+            if let Some(id) = running { refusal["id"] = json!(id); }
+            return Ok(refusal);
+        }
+        if let Some(id) = running {
+            return Ok(json!({"ok":false, "reason":Reason::BackgroundRunning.value(), "id":id,
+                "detail":format!("observe_app launches a new copy of build/app. Read the current process with command_status id=\"{id}\". Run the probe after that process ends.")}));
         }
         let raw = display_text(seconds);
         let seconds = if text::strip(&raw).is_empty() {

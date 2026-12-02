@@ -235,7 +235,7 @@ impl Job {
                 let stdin = if py::has(arguments, "stdin") { arg("stdin") } else { Value::Null };
                 Ok((Some(self.start_background(h, &py::str_of(&arg("command")), turn, &stdin).await?), None))
             }
-            "run_check" | "run_command" | "try_input_variants" | "observe_app" | "check_web"
+            "run_check" | "run_command" | "try_input_variants" | "check_web"
                 if self.background_running().is_some()
                     && !(name == "run_command" && self.a().shell && !dt::runs_app(&py::str_of(&arg("command"))))
                     // The page the background command serves, on its own port (review 2026-11-29).

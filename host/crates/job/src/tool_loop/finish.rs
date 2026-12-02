@@ -262,7 +262,7 @@ impl Job {
             }
         }
         let observed = self.with_state(|st| st.tl.observed_state.clone());
-        if self.inputs.needs_launch() && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
+        if self.can_probe_window(h) && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
             // Not seeing the window is not an observed defect: said to the person, not refused.
             self.history_push(json!({"step": turn, "phase": "observe_required", "ok": false, "noted": true}));
             self.delivery_note(tr("non ho visto aprirsi la finestra dell\u{2019}app su questo codice").to_string());

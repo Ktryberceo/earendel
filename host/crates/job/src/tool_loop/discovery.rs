@@ -21,9 +21,6 @@ pub(super) fn find(job: &Job, h: &Host<'_>, query: &str) -> Value {
         if matches!(name, "find_tools" | "use_tool") {
             continue;
         }
-        if name == "observe_app" && !(job.inputs.needs_launch() && h.workspace.has("observe_app")) {
-            continue;
-        }
         let description = spec["description"].as_str().unwrap_or("");
         let (score, extra) = rank(&asked, name, description, query.eq_ignore_ascii_case(name));
         names.push(s(name));

@@ -443,7 +443,7 @@ fn catalog_tools(job: &Job, h: &Host<'_>, include_deferred: bool) -> Value {
         (true, false) => dt::tools().clone(),
         (false, _) => dt::no_shell_tools().clone(),
     };
-    if job.inputs.needs_launch() && h.workspace.has("observe_app") {
+    if job.can_probe_window(h) {
         dt::restore_window_observation(&mut tools, h.workspace.terminal() == "open");
     }
     if !attrs.vision {
