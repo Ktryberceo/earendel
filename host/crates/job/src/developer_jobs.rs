@@ -1318,7 +1318,7 @@ pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
             (!files.is_empty()).then_some((files.len() as i128, 0))
         }
         CheckProfile::NodeCheck | CheckProfile::PythonCheck | CheckProfile::RustBuild | CheckProfile::CargoBuild | CheckProfile::ShellCheck | CheckProfile::Diagnose | CheckProfile::LaunchGui | CheckProfile::LaunchCli
-        | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => None,
+        | CheckProfile::ScriptSyntax | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => None,
     }
 }
 

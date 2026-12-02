@@ -182,8 +182,8 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     assert_eq!(text::len(SYSTEM), 1283);
     assert_eq!(sha(PROJECT_SYSTEM), "98849d9fb872129ccee38570611af9f0f0cf65264f9a07045e48af844a5a8c54");
     let dumps = |v: &Value| sha(&pycompat::json::dumps(v));
-    // collaudo-unica, 2026-11-25: «shell» added to the runtime enum and its description.
-    assert_eq!(dumps(&start_project_tool()), "1e77440e7b68aa093812d7a55f7bedaeccc6fd2177813c4e7ce76eff47abf90a");
+    // Runtime schema includes shell and generic terminal projects.
+    assert_eq!(dumps(&start_project_tool()), "6d37f0639cac9267e8fab054820e65b929ca47679cb087e292a17142a3c37da1");
     assert_eq!(dumps(&create_file_tool()), "3d2c681337dc7399e8e8a4b6af300f4ad5f986f10ac17dccd4d136a14b541dc8");
     assert_eq!(dumps(&run_command_tool()), "d049136faa43868211f23d69bfd930fa9691bd9eccf7886ce4970475746d51af");
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
@@ -191,7 +191,7 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     // With ROUTER_THINKING = 384, ROUTER_CLOSE and `earendel_internal` (2026-11-25: the engine never
     // takes the classifier's call for the person's choice of a level in «one»).
     // Audit 2026-11-29: without the 600-token output cap, which was the defect.
-    assert_eq!(dumps(&body), "5e3d945795e16395b138f992959f96eb6f2bd31dd9e7da518c5e82309b2af6ed");
+    assert_eq!(dumps(&body), "0c290586ab5e345d5b12fd7149f5b4e139c9a7f23d9119cc8c3f1a5cb5192bb5");
     assert!(body["options"].get("num_predict").is_none(), "no output cap (audit 2026-11-29)");
     assert_eq!(body["options"]["earendel_internal"], json!(true));
 }
@@ -248,6 +248,16 @@ fn the_router_offers_and_keeps_the_shell_runtime() {
     assert!(runtime["description"].as_str().unwrap().contains("bash"), "{runtime}");
     let shell = json!({"function": {"name": "start_project", "arguments": {"task": "t", "runtime": "shell", "graphical": false}}});
     assert_eq!(action_from_call(&shell).unwrap().unwrap()["runtime"], "shell");
+}
+
+#[test]
+fn the_router_accepts_a_project_without_a_builtin_toolchain() {
+    let action = action_from_call(&json!({"function":{"name":"start_project","arguments":{"runtime":"generic","task":"Write a Raku program"}}})).unwrap().unwrap();
+    assert_eq!(action["runtime"], "generic");
+    let request = "Write a Raku command-line program to count rows.";
+    let contract = earendel_core::developer_intent::routed_contract(request, &action);
+    assert_eq!(contract["runtime"], "generic");
+    assert_eq!(contract["prerequisites"], json!([]));
 }
 
 #[test]

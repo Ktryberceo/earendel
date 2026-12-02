@@ -506,7 +506,9 @@ impl Job {
     /// tests.
     pub fn script_only(&self) -> bool {
         let role = self.inputs.optional(Field::Role).map_or(Some("development"), Value::as_str);
-        matches!(self.inputs.runtime(), Some(Runtime::Python | Runtime::Node))
+        (matches!(self.inputs.runtime(), Some(Runtime::Python | Runtime::Node))
+            || self.inputs.field(Field::Runtime) == "generic"
+            || self.inputs.field(Field::Runtime).as_str().and_then(earendel_core::developer_intent::interpreted_cli).is_some())
             && self.inputs.as_value()[Field::StaticFormat.name()].is_null()
             && role == Some("development")
             && !self.inputs.needs_launch()

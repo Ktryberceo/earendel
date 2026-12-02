@@ -497,6 +497,9 @@ impl ExternalAgentJob {
             (Some("python"), false) => PYTHON_RULES.to_string(),
             (Some("node"), false) => NODE_RULES.to_string(),
             (Some("shell"), _) => SHELL_RULES.to_string(),
+            (Some("generic"), _) => "Use the language requested for the project. Build or run it on representative input with the project terminal.".to_string(),
+            (Some(name), _) if earendel_core::developer_intent::interpreted_cli(name).is_some() =>
+                format!("Use {name} for the requested script. Run it on representative input with the project terminal."),
             _ => return Err(JobError::raise("KeyError", pyobj::repr(runtime))),
         };
         // str.format substitutes each field once, never re-scanning substituted text.

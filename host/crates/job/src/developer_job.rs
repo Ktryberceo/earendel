@@ -449,7 +449,9 @@ impl Job {
             return Err(JobError::value("copied_data_selection_required"));
         }
         let readonly = contract.source_readonly()
-            && matches!(contract.runtime(), Some(Runtime::Node | Runtime::Python));
+            && (matches!(contract.runtime(), Some(Runtime::Node | Runtime::Python))
+                || contract.field(Field::Runtime) == "generic"
+                || contract.field(Field::Runtime).as_str().and_then(earendel_core::developer_intent::interpreted_cli).is_some());
         self.with_state(|st| st.source_readonly = readonly);
         if readonly {
             // Unbounded here: past the plan engine's limits the job's first context says why,
@@ -1144,6 +1146,72 @@ impl Job {
         })
     }
 
+    /// Infer only a newly written, unambiguous script in a language-neutral CLI job.
+    /// Input scripts and actual package manifests cannot stand in for the requested program.
+    fn generated_cli(&self, h: &Host<'_>) -> JR<Option<&'static str>> {
+        use earendel_core::developer_intent as intent;
+        if !self.script_only() || !self.with_state(|st| st.tl.start_state.is_some())
+            || intent::names_runtime(self.inputs.request().unwrap_or_default()) {
+            return Ok(None);
+        }
+        let rows = h.workspace.list_files()?;
+        let mut candidate = None;
+        for row in py::list(&rows) {
+            let Some(path) = row["path"].as_str() else { return Ok(None) };
+            let initial = self.with_state(|st| st.tl.start_files.contains(path));
+            let host_helper = self.with_state(|st| st.tl.data_helper.as_str() == Some(path)
+                && st.tl.start_hashes.get(path).is_some_and(|hash| row["sha256"].as_str() == Some(hash.as_str())));
+            if host_helper {
+                continue;
+            }
+            let name = std::path::Path::new(path);
+            let ext = name.extension().and_then(|e| e.to_str()).unwrap_or_default();
+            if name.file_name().and_then(|n| n.to_str()) == Some("package.json") {
+                return Ok(None);
+            }
+            let runtime = if let Some(cli) = intent::cli_for_extension(ext) {
+                cli.runtime
+            } else if matches!(ext, "md" | "txt" | "rst" | "csv" | "tsv" | "json" | "jsonl") {
+                continue;
+            } else if matches!(ext, "py" | "js" | "mjs" | "cjs" | "ts" | "rs" | "sh" | "bash" | "zsh") {
+                return Ok(None);
+            } else if !initial && self.ran_new_script(h, path)? {
+                "generic"
+            } else {
+                return Ok(None);
+            };
+            if initial || candidate.is_some_and(|previous| previous != runtime) {
+                return Ok(None);
+            }
+            candidate = Some(runtime);
+        }
+        Ok(candidate)
+    }
+
+    /// The observed command directly ran this file or invoked the interpreter in its shebang.
+    /// Used only to select applicable checks. Never execute a command taken from source text.
+    fn ran_new_script(&self, h: &Host<'_>, path: &str) -> JR<bool> {
+        let runs = self.with_state(|st| st.tl.ran.iter().filter(|r| r["ok"] == true)
+            .filter_map(|r| r["what"].as_str().map(str::to_owned)).collect::<Vec<_>>());
+        if runs.is_empty() {
+            return Ok(false);
+        }
+        let content = h.workspace.read_file(&s(path))?;
+        let Some(shebang) = content.as_str().and_then(|v| v.lines().next()).and_then(|v| v.strip_prefix("#!")) else { return Ok(false) };
+        let mut head = shebang.split_ascii_whitespace();
+        let executable = |word: &str| word.rsplit('/').next().unwrap_or("").to_string();
+        let Some(mut interpreter) = head.next().map(executable) else { return Ok(false) };
+        if interpreter == "env" {
+            interpreter = head.next().unwrap_or_default().to_owned();
+        }
+        Ok(runs.iter().any(|command| {
+            let mut argv = command.split_ascii_whitespace();
+            let Some(program) = argv.next() else { return false };
+            program.strip_prefix("./") == Some(path) || (executable(program) == interpreter
+                && argv.next().is_some_and(|arg| arg.strip_prefix("./").unwrap_or(arg) == path))
+        }))
+    }
+
     pub fn mandatory_checks(&self, h: &Host<'_>) -> JR<Vec<Value>> {
         if let Some(f) = h.overrides.get("mandatory_checks") {
             return Ok(py::list(&f.call_sync(vec![], Map::new())?).to_vec());
@@ -1168,6 +1236,23 @@ impl Job {
                 && path.as_ref().is_some_and(|p| !paths.contains(p) && *p == format!("output.{format}"));
             if format == "html" || !invented {
                 checks.push(json!({"profile": profile, "path": path}));
+            }
+        } else if let Some(language) = match runtime.as_str() {
+            Some("generic") if recipe.is_none() => self.generated_cli(h)?.or(Some("generic")),
+            Some("generic") => Some("generic"),
+            Some(name) if earendel_core::developer_intent::interpreted_cli(name).is_some() => Some(name),
+            Some("python" | "node") if recipe.is_none() => self.generated_cli(h)?,
+            _ => None,
+        } {
+            // Other toolchains use the project's recipe and the commands the model actually ran.
+            // There is no built-in parser for them and no synthetic passing check.
+            if let Some(cli) = earendel_core::developer_intent::interpreted_cli(language) {
+                let paths = crate::developer_checker::source_paths(h.workspace);
+                checks.extend(paths.iter().filter(|path| std::path::Path::new(path).extension().and_then(|e| e.to_str()) == Some(cli.extension))
+                    .map(|path| json!({"profile": CheckProfile::ScriptSyntax, "path":path})));
+                if checks.is_empty() {
+                    checks.push(json!({"profile": CheckProfile::ScriptSyntax, "path":null}));
+                }
             }
         } else if runtime.as_str() == Some("rust") {
             let files = h.workspace.list_files()?;
@@ -1266,6 +1351,24 @@ impl Job {
                     result["unobserved"] = json!(true);
                 }
                 return Ok(result);
+            }
+            Some(CheckProfile::ScriptSyntax) => {
+                let configured = self.inputs.field(Field::Runtime).as_str().and_then(earendel_core::developer_intent::interpreted_cli);
+                let Some(path) = check["path"].as_str() else {
+                    return Ok(json!({"ok":false, "reason":"missing_script_source", "detail":configured.map(|cli| cli.extension)}));
+                };
+                let cli = std::path::Path::new(path).extension().and_then(|e| e.to_str())
+                    .and_then(earendel_core::developer_intent::cli_for_extension)
+                    .ok_or_else(|| JobError::value("unknown_script_runtime"))?;
+                let mut argv = cli.syntax.iter().copied().map(s).collect::<Vec<_>>();
+                argv.push(s(&format!("./{path}")));
+                let timeout = py::float(remaining);
+                let mut result = h.workspace.run_command(Value::Array(argv), Some(h.cancel.as_value()), timeout.clone(), None).await?;
+                if result["exit_code"] == 127 {
+                    result["reason"] = s("missing_script_checker");
+                    result["detail"] = s(cli.syntax[0]);
+                }
+                return Ok(with_limit_had(result, &timeout));
             }
             Some(CheckProfile::CheckMedia) => {
                 let path = check["path"].as_str().ok_or_else(|| JobError::value("missing_media_path"))?;

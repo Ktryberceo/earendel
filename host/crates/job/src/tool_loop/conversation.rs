@@ -38,6 +38,15 @@ impl Job {
             format!("<request>\n{}\n</request>", py::fstr(&request)),
             format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(contract.required(Field::Runtime)?), py::fstr(contract.required(Field::Role)?)),
         ];
+        let language_open = self.script_only() && self.with_state(|st| st.tl.start_state.is_some() && st.tl.start_files.is_empty())
+            && !earendel_core::developer_intent::names_runtime(request.as_str().unwrap_or_default());
+        if contract.field(Field::Runtime) == "generic" || language_open {
+            parts.push("<implementation>Use the language the person requested. When they left it open, choose the language that fits their task. Run the appropriate project command in the terminal and report what happened.</implementation>".into());
+        }
+        if let Some(cli) = contract.field(Field::Runtime).as_str().and_then(earendel_core::developer_intent::interpreted_cli) {
+            parts.push(format!("<implementation>The host checks .{} syntax with {}. Run the requested program on representative input via run_command.</implementation>",
+                cli.extension, cli.syntax.join(" ")));
+        }
         if let Some(context) = contract.as_value().get(Field::ResumeContext.name()) {
             parts.push(format!("<previous_job>{context}</previous_job>"));
         }

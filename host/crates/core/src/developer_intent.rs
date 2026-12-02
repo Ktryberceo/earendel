@@ -537,6 +537,67 @@ pub fn small_cli_request(request: &str) -> bool {
     ), I).is_search(request)
 }
 
+/// Interpreters with a syntax-only check for the original source. Terminal execution still
+/// uses the workspace's normal permissions, including its allowlist at fenced levels.
+pub struct InterpretedCli {
+    pub runtime: &'static str,
+    pub title: &'static str,
+    pub extension: &'static str,
+    pub syntax: &'static [&'static str],
+}
+
+const INTERPRETED_CLI: &[InterpretedCli] = &[
+    InterpretedCli { runtime: "lua", title: "Lua", extension: "lua", syntax: &["luac", "-p"] },
+    InterpretedCli { runtime: "ruby", title: "Ruby", extension: "rb", syntax: &["ruby", "--disable-gems", "-c"] },
+];
+
+pub fn interpreted_cli(runtime: &str) -> Option<&'static InterpretedCli> {
+    INTERPRETED_CLI.iter().find(|cli| cli.runtime == runtime)
+}
+
+pub fn cli_for_extension(extension: &str) -> Option<&'static InterpretedCli> {
+    INTERPRETED_CLI.iter().find(|cli| cli.extension == extension)
+}
+
+fn requested_cli(intent: &str) -> Option<&'static str> {
+    // Bind the object the person asks to create. An input script, a filename in a quoted
+    // example, or the language of a tool invoked by a Python program doesn't change its runtime.
+    let direct = pyre!(concat!(
+        r"^\s*(?:(?:please|per favore)\s+)?(?:write|create|make|build|generate|i\s+(?:need|want)|scrivi(?:mi)?|crea(?:mi)?|prepara(?:mi)?|realizza(?:mi)?|fammi|mi\s+serve|vorrei)\s+",
+        r"(?:(?:me|mi)\s+)?(?:(?:a|an|one|un|una|uno)\s+)?(?:(?:small|simple|tiny|piccol[oa]|semplice)\s+)?",
+        r"(?:(?:(?:command[- ]line|cli)\s+)?(?:script|program|tool|utility|cli|programma)\s+(?:(?P<binding>in|using|con)\s+)?(?P<suffix>[a-z0-9]+)\b|",
+        r"(?P<prefix>[a-z0-9]+)\s+(?:(?:command[- ]line|cli)\s+)?(?:script|program|tool|utility|cli)\b)"
+    ), I).search(intent);
+    let lookup = |language: &str, explicit: bool| {
+        let language = language.to_ascii_lowercase();
+        if let Some(cli) = interpreted_cli(&language) {
+            Some(cli.runtime)
+        } else if explicit && named_runtimes(&format!("{language} script")).is_empty() {
+            Some("generic")
+        } else {
+            None
+        }
+    };
+    if let Some(runtime) = direct.and_then(|m| lookup(m.name("prefix").or_else(|| m.name("suffix"))?, m.name("prefix").is_some() || m.name("binding").is_some_and(|v| v.eq_ignore_ascii_case("in") || v.eq_ignore_ascii_case("using")))) {
+        return Some(runtime);
+    }
+    // A standalone implementation directive, independent of how the preceding task is worded.
+    if !named_runtimes(intent).is_empty() {
+        return None;
+    }
+    let directive = pyre!(r"(?:^|[.!?;])\s*(?:use|usa|utilizza)\s+([a-z0-9]+)\s*(?:[.!?]|$)", I).search(intent);
+    directive.and_then(|m| lookup(m.group(1)?, true)).or_else(|| unsupported().is_search(intent).then_some("generic"))
+}
+
+pub fn names_runtime(request: &str) -> bool {
+    let intent = selection_str(request);
+    !named_runtimes(&intent).is_empty() || requested_cli(&intent).is_some() || unsupported().is_search(&intent)
+}
+
+pub fn known_runtime(name: &str) -> bool {
+    matches!(name, "rust" | "python" | "node" | "shell" | "generic") || interpreted_cli(name).is_some()
+}
+
 fn named_runtimes(intent: &str) -> Vec<&'static str> {
     [
         // A project named by its toolchain («a cargo project», «un pacchetto npm»), not a mention («svuota la cache di npm»).
@@ -758,7 +819,7 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
         return false;
     }
     let intent = selection_str(request);
-    if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
+    if requested_cli(&intent).is_some() || !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
         return false;
     }
     let native = pyre!(concat!(
@@ -801,7 +862,7 @@ fn default_runtime(request: &str, role: &Value, route: &Value) -> Option<&'stati
         return None;
     }
     let intent = selection_str(request);
-    if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
+    if requested_cli(&intent).is_some() || !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
         return None;
     }
     Some(if truthy(get(route, "graphical")) { "rust" } else { "python" })
@@ -1015,10 +1076,13 @@ pub fn typed_contract(request: &str) -> Contract {
     } else {
         "development"
     };
+    let explicit_cli = requested_cli(&intent);
     let runtimes = named_runtimes(&intent);
     let format = static_file_format(request);
     let web_page = format == Some("html");
-    let runtime: Option<&str> = if runtimes.len() == 1 {
+    let runtime: Option<&str> = if let Some(runtime) = explicit_cli {
+        Some(runtime)
+    } else if runtimes.len() == 1 {
         Some(runtimes[0])
     } else if !runtimes.is_empty() {
         None
@@ -1074,9 +1138,8 @@ pub fn typed_contract(request: &str) -> Contract {
             set_invalid(&mut result);
         }
     }
-    if runtimes.len() > 1
+    if (explicit_cli.is_none() && (runtimes.len() > 1 || unsupported().is_search(&intent)))
         || runtime.is_none()
-        || unsupported().is_search(&intent)
         || pyre!(r"(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]").is_search(&intent)
     {
         set_invalid(&mut result);
@@ -1232,9 +1295,18 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
         Value::Object(o) => o,
         _ => unreachable!(),
     };
-    let runtime = get(route, "runtime").as_str().filter(|r| ["rust", "python", "node", "shell"].contains(r));
+    let runtime = get(route, "runtime").as_str().filter(|r| known_runtime(r));
     // A shell script named alone is one, whatever language the router guessed.
-    let runtime = if named_runtimes(&selection_str(request)) == ["shell"] { Some("shell") } else { runtime };
+    let intent = selection_str(request);
+    let explicit_cli = requested_cli(&intent);
+    let named = named_runtimes(&intent);
+    let runtime = if let Some(explicit) = explicit_cli {
+        Some(explicit)
+    } else if named == ["shell"] || (runtime == Some("generic") && named.len() == 1) {
+        Some(named[0])
+    } else {
+        runtime
+    };
     // With no language or technology named, the delivery is what the person can open at once and the
     // host can try with the job's tools, with no external dependencies: for something visual or
     // interactive, one offline HTML page (canvas, Web Audio); otherwise a script (coordinator,
@@ -1243,7 +1315,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     // space shooter routed with `runtime: python` became a tkinter program). In a follow-up the first
     // request decides, so a delivered script never turns into a page because a later message draws.
     let first = before_follow(request);
-    let named_nothing = named_runtimes(&selection_str(request)).is_empty() && !unsupported().is_search(&selection_str(request));
+    let named_nothing = explicit_cli.is_none() && named.is_empty() && !unsupported().is_search(&intent);
     let runtime = if named_nothing && !result.contains_key("static_format") && visual_without_technology(first, route) {
         result.insert("static_format".into(), py::s("html"));
         result.insert("needs_build".into(), json!(false));
@@ -1254,6 +1326,18 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     };
     // The router may mark interactive browser content as a native Rust window.
     // Its containing workspace can use the ordinary lightweight runtime.
+    // A new language-neutral CLI may use any installed toolchain. A named stack, existing
+    // project, window, concrete file format, or legacy stored contract keeps its own path.
+    let open_cli = named_nothing && result.get("static_format").is_none() && result["role"] == "development"
+        && !result.get(Field::Continues.name()).is_some_and(truthy) && !result.get(Field::ProjectSlug.name()).is_some_and(truthy)
+        && !truthy(get(route, "graphical"))
+        && pyre!(r"\b(?:cli|command[- ]line|riga\s+di\s+comando)\b", I).is_search(&intent);
+    let inferred_route = get(route, "source").as_str() == Some("model");
+    let runtime = if open_cli && (inferred_route || runtime.is_none() || runtime == Some("generic")) {
+        Some("generic")
+    } else {
+        runtime
+    };
     let web_page = result.get("static_format").and_then(Value::as_str) == Some("html");
     let runtime = if web_page {
         runtime.filter(|r| *r != "rust").or(Some("python"))
@@ -1400,9 +1484,8 @@ pub fn continued_project(body: &Value, current: &str, route: &Value, routes: &Ro
         }
     }
     let first = &priors.last()?.1;
-    let runtimes = ["rust", "python", "node", "shell"];
-    let first_runtime = get(first, "runtime").as_str().filter(|r| runtimes.contains(r));
-    let runtime = match get(route, "runtime").as_str().filter(|r| runtimes.contains(r)) {
+    let first_runtime = get(first, "runtime").as_str().filter(|r| known_runtime(r));
+    let runtime = match get(route, "runtime").as_str().filter(|r| known_runtime(r)) {
         Some(r) => Value::String(r.to_string()),
         None => get(first, "runtime").clone(),
     };
@@ -1738,6 +1821,32 @@ mod tests {
         assert_eq!(static_file_format("Create a JSON file with the planets and their moons"), Some("json"));
     }
 
+    #[test]
+    fn interpreted_cli_names_the_requested_program_and_ignores_input_languages() {
+        for (request, expected) in [
+            ("Write a Lua command-line script for a TSV file.", "lua"),
+            ("For my team, I need a command-line utility. Use Lua.", "lua"),
+            ("Write a Raku command-line script for a TSV file.", "generic"),
+            ("Create a CLI script in Lua to summarize files.", "lua"),
+            ("Scrivimi un piccolo script Lua che somma i valori.", "lua"),
+            ("Mi serve uno script Lua che conta i file.", "lua"),
+            ("I need a Ruby CLI that prints a calendar.", "ruby"),
+            ("Scrivi uno script in Ruby che conta le righe.", "ruby"),
+            ("Write a Python script that reads a Lua script and reports dependencies.", "python"),
+            ("Scrivi uno script Python che legge un file Ruby.", "python"),
+            ("Write a script that counts lines in Lua files.", "python"),
+            ("Make a small command-line program to count vowels.", "generic"),
+        ] {
+            let wire = routed(request, develop(json!("python"), false));
+            assert_eq!(wire["runtime"], expected, "{request}");
+            assert!(wire.get("skill_error").is_none(), "{wire}");
+        }
+        let open = routed("Create a command-line utility to add two numbers.", develop(Value::Null, false));
+        assert_eq!(open["runtime"], "generic");
+        let python = routed("Write a Python script that reads a Lua file.", develop(json!("generic"), false));
+        assert_eq!(python["runtime"], "python");
+    }
+
     /// collaudo-unica, 2026-11-25: «uno script bash» became a Python script, because the router's
     /// runtimes had no shell. A request that names bash, zsh, sh or a shell script gets the shell
     /// runtime, whatever the router guessed; naming Python too keeps the two-language outcome, and a
@@ -1797,17 +1906,17 @@ mod tests {
     #[test]
     fn stream_filters_with_service_fields_keep_the_command_line_role() {
         let requests = [
-            ("Build a Python CLI that reads tickets from stdin and writes their ids to stdout. Each ticket has a field called service.", "development"),
-            ("Write a CLI that reads stdin and copies the service field to stdout.", "development"),
-            ("Crea un programma Python. Legge da stdin record con service (stringa) e peso. Scrive su stdout una riga per ciascun servizio.", "development"),
-            ("Build a Python HTTP server. Its import tool reads the service field from stdin and writes ids to stdout.", "backend"),
-            ("Build a Python service. Its helper reads a field called service from stdin and writes labels to stdout.", "backend"),
-            ("Build a Python tool to inspect the service.", "backend"),
+            ("Build a Python CLI that reads tickets from stdin and writes their ids to stdout. Each ticket has a field called service.", "development", "python"),
+            ("Write a CLI that reads stdin and copies the service field to stdout.", "development", "generic"),
+            ("Crea un programma Python. Legge da stdin record con service (stringa) e peso. Scrive su stdout una riga per ciascun servizio.", "development", "python"),
+            ("Build a Python HTTP server. Its import tool reads the service field from stdin and writes ids to stdout.", "backend", "python"),
+            ("Build a Python service. Its helper reads a field called service from stdin and writes labels to stdout.", "backend", "python"),
+            ("Build a Python tool to inspect the service.", "backend", "python"),
         ];
-        for (request, role) in requests {
+        for (request, role, runtime) in requests {
             let selected = routed(request, develop(json!("python"), false));
             assert_eq!(selected["role"], role, "{request}");
-            assert_eq!(selected["runtime"], "python");
+            assert_eq!(selected["runtime"], runtime, "{request}");
         }
     }
 
@@ -1926,7 +2035,10 @@ mod tests {
             assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("rust"), &json!(["cargo", "rustc"])));
             assert_eq!((&c["needs_launch"], &c["needs_build"]), (&json!(true), &json!(true)));
         }
-        for text in ["Fammi un convertitore in Python e in Rust", "Fammi un convertitore in Go",
+        let go = routed("Fammi un convertitore in Go", develop(Value::Null, false));
+        assert_eq!(go["runtime"], "generic");
+        assert!(go.get("skill_error").is_none());
+        for text in ["Fammi un convertitore in Python e in Rust",
                      "Fammi un convertitore nella cartella /Users/person/Documenti"] {
             let c = routed(text, develop(Value::Null, false));
             assert_eq!(c["skill_error"], json!("input_invalid"), "{text}");

@@ -202,7 +202,7 @@ pub const THINKING_KEY: &str = "earendel_thinking";
 /// The level the person picked in the composer (never Automatico), for a job this message starts:
 /// developer_runtime::project_request copies it into the contract's `thinking`.
 pub const JOB_THINKING_KEY: &str = "earendel_job_thinking";
-pub const RUNTIMES: [&str; 4] = ["rust", "python", "node", "shell"];
+pub const RUNTIMES: [&str; 5] = ["rust", "python", "node", "shell", "generic"];
 pub const FILE_FORMATS: [&str; 18] =
     ["pdf", "csv", "txt", "md", "json", "html", "docx", "xlsx", "py", "js", "ts", "css", "xml", "yaml", "yml", "sh", "swift", "rs"];
 
@@ -237,9 +237,9 @@ pub fn start_project_tool() -> Value {
                                "and not for code examples or explanations shown in the chat."),
         "parameters": {"type": "object", "properties": {
             "task": {"type": "string", "description": "The software to build or change, in at most 15 words."},
-            "runtime": {"type": "string", "enum": ["rust", "python", "node", "shell", "unknown"],
+            "runtime": {"type": "string", "enum": ["rust", "python", "node", "shell", "generic", "unknown"],
                         "description": concat!("Language the user named or clearly implied (node for ",
-                                               "JavaScript/TypeScript, shell for a bash, zsh or sh script); unknown otherwise.")},
+                                               "JavaScript/TypeScript, shell for a bash, zsh or sh script). Use generic for any other language; unknown if unspecified.")},
             "graphical": {"type": "boolean", "description": "The software shows a window or visual interface."},
             "save_to_desktop": {"type": "boolean", "description": "The user wants the result on the Desktop."}
         }, "required": ["task", "runtime", "graphical", "save_to_desktop"]}}})
@@ -1104,7 +1104,7 @@ pub fn project_note(body: &Value, current: &str, history: Option<&Value>, routes
             "[Work on this chat's project was interrupted.]").into());
     }
     let Some(route) = chat_project(body, current, history, routes)? else { return Ok(String::new()) };
-    let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
+    let runtime = get(&route, "runtime").as_str().filter(|r| *r != "generic" && earendel_core::developer_intent::known_runtime(r)).unwrap_or("software");
     // Naming start_project here made Light deliberate past its output cap on plain questions.
     Ok(trf!("[Il progetto {} di questa chat è già scritto, verificato e consegnato.]", runtime))
 }

@@ -1678,7 +1678,7 @@ pub fn delivery_parts(contract: &Value, desktop_name: Option<&str>, example: &Va
         Some("python") => Some("Python"),
         Some("node") => Some("Node"),
         Some("shell") => Some("shell"),
-        _ => None,
+        other => other.and_then(earendel_core::developer_intent::interpreted_cli).map(|cli| cli.title),
     };
     let mut text = trf!("È {}", kind);
     text.push_str(&match language {
@@ -2165,7 +2165,7 @@ impl<'e> Rt<'e> {
             || g("state") != json!("needs_clarification")
             || !py::eq(&g("chat_id"), &py::dget(body, "chat_id")?)
             || !py::is_str(&g("request"))
-            || !py::contains(&json!(["rust", "python", "node", "shell"]), &g("runtime"))?
+            || !g("runtime").as_str().is_some_and(earendel_core::developer_intent::known_runtime)
         {
             return Ok(Value::Null);
         }

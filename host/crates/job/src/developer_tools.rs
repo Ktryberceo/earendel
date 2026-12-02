@@ -993,7 +993,7 @@ pub fn host_problem(reason: &Value) -> bool {
     let tools = ["python", "node", "rustc", "cargo", "clang", "ffmpeg", "ffprobe", "sandbox-exec"];
     reason.ends_with("_requires_isolation_none")
         || tools.iter().any(|t| reason == format!("missing_{t}"))
-        || ["sandbox_unavailable", "sandbox_probe_failed", "project_prerequisite_missing", "web_check_unavailable"].contains(&reason.as_str())
+        || ["sandbox_unavailable", "sandbox_probe_failed", "project_prerequisite_missing", "missing_script_checker", "web_check_unavailable"].contains(&reason.as_str())
 }
 
 /// `float(x)` for a number, a bool or a numeric str.

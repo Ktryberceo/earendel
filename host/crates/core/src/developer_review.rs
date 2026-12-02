@@ -191,7 +191,7 @@ pub fn build_review_messages(input: &ReviewInput, jobs: &JobSpecs, ws: &Workspac
         },
     };
     let request = encoded(input.request)?;
-    let runtime_ok = pycompat_in(input.runtime, &["rust", "python", "node", "shell"]);
+    let runtime_ok = input.runtime.as_str().is_some_and(crate::developer_intent::known_runtime);
     let role_ok = pycompat_in(input.role, &["frontend", "backend", "development"]);
     if text::strip(request).is_empty() || !runtime_ok || !role_ok {
         return err("invalid_review_input");

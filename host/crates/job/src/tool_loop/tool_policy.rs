@@ -327,7 +327,7 @@ pub fn check_runs(profile: &str, open: bool) -> Option<&'static str> {
         CheckProfile::CargoTest => "cargo_test runs cargo test; at least 1 test must run, none fail.",
         CheckProfile::ShellTest => "shell_test runs each script in tests/; every one must exit 0.",
         CheckProfile::NodeCheck | CheckProfile::PythonCheck | CheckProfile::RustBuild | CheckProfile::CargoBuild | CheckProfile::ShellCheck | CheckProfile::Diagnose | CheckProfile::LaunchGui | CheckProfile::LaunchCli
-        | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => return None,
+        | CheckProfile::ScriptSyntax | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => return None,
     })
 }
 

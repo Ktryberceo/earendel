@@ -19,7 +19,6 @@ use earendel_job::jobs_py as jp;
 use pycompat::json::Dumps;
 use serde_json::{json, Map, Value};
 
-const RUNTIMES: [(&str, &[&str]); 4] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"]), ("shell", &[])];
 const BUSY: &str = "Una richiesta è già in corso. Arrestala o attendi il risultato.";
 /// The 409 when the job running is another chat's (build 23: a new chat got [`BUSY`] in 0.4 s while
 /// the earlier job, stopped, still ran elsewhere, and nothing said where).
@@ -381,7 +380,12 @@ impl<'e> Rt<'e> {
     /// `prerequisites.tools`). The missing ones are named (as job_runner.rs does), so the chat says
     /// which and how to get it; an unknown runtime is a `KeyError`.
     pub(super) fn check_prerequisites(&self, runtime: &Value, tools: &Value) -> R<()> {
-        let Some((_, required)) = RUNTIMES.iter().find(|(name, _)| runtime.as_str() == Some(name)) else {
+        let name = runtime.as_str().unwrap_or_default();
+        let required = if name == "generic" || di::interpreted_cli(name).is_some() {
+            &[][..] // Resolved by the syntax check and the project's own terminal.
+        } else if let Some((_, tools)) = earendel_job::job_runner::REQUIRED_TOOLS.iter().find(|(r, _)| *r == name) {
+            *tools
+        } else {
             py::hashable(runtime)?;
             return Err(RtErr::raise("KeyError", pyobj::repr(runtime)));
         };
@@ -1250,7 +1254,7 @@ pub fn project_runtimes(root: &str) -> Vec<&'static str> {
             Some("js" | "mjs" | "cjs" | "ts") => Some("node"),
             Some("py") => Some("python"),
             Some("sh" | "bash" | "zsh") => Some("shell"),
-            _ => None,
+            ext => ext.and_then(di::cli_for_extension).map(|cli| cli.runtime),
         };
         if let Some(runtime) = runtime.filter(|r| !found.contains(r)) {
             found.push(runtime);

@@ -502,7 +502,7 @@ impl Workspace {
             }
             CheckProfile::NodeTest | CheckProfile::NodeCheck | CheckProfile::PythonCheck | CheckProfile::PythonTest | CheckProfile::RustBuild | CheckProfile::RustTest
             | CheckProfile::ShellCheck | CheckProfile::ShellTest | CheckProfile::LaunchGui | CheckProfile::LaunchCli | CheckProfile::Diagnose
-            | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => Ok(None),
+            | CheckProfile::ScriptSyntax | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => Ok(None),
         }
     }
 
@@ -736,7 +736,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                 self.check_artifact("build/app", false)?;
                 Ok((vec![vec![format!("{build}/app")]], vec![]))
             }
-            CheckProfile::ShellCheck | CheckProfile::ShellTest | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => Err(WorkspaceError::UnknownProfile.into()),
+            CheckProfile::ShellCheck | CheckProfile::ShellTest | CheckProfile::ScriptSyntax | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate => Err(WorkspaceError::UnknownProfile.into()),
         }
     }
 
@@ -1001,7 +1001,7 @@ except (SyntaxError, ValueError) as e:
             Some(p @ (CheckProfile::ShellCheck | CheckProfile::ShellTest)) => return self.run_shell_profile(p, path, cancel, timeout),
             Some(p @ (CheckProfile::NodeCheck | CheckProfile::NodeTest | CheckProfile::PythonCheck | CheckProfile::PythonTest | CheckProfile::RustBuild |
                 CheckProfile::RustTest | CheckProfile::CargoBuild | CheckProfile::CargoTest | CheckProfile::LaunchGui | CheckProfile::LaunchCli | CheckProfile::Diagnose)) => p,
-            None | Some(CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate) =>
+            None | Some(CheckProfile::ScriptSyntax | CheckProfile::CheckWeb | CheckProfile::CheckStaticFile | CheckProfile::CheckMedia | CheckProfile::Recipe | CheckProfile::SqliteMigrate) =>
                 return Ok(base.with_reason("invalid_profile_or_timeout")),
         };
         if self.terminal != crate::terminal::Terminal::Open && !self.sandbox_ready() {

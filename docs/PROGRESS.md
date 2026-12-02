@@ -4,6 +4,12 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — Select relevant checks for terminal projects
+
+- The alpha's Lua totals project requested Python at first finish. Its downloaded script passed the unseen TSV with the local Lua interpreter.
+- New terminal projects accept toolchains outside the profile catalog. Recognized script checks use actual source files, and project recipes retain precedence.
+- An isolated job delivered a working Perl project at first finish. The real Lua parser accepted a valid source and rejected a syntax error. Integrated app qualification remains with the release coordinator.
+
 ## 2026-12-02 — Deliver Cargo projects with large local executables
 
 - RC `d04d134f2ead`, Firefly job `20261202T111403779Z-f95c688b`: the first finish hit the archive read limit after compilation. The subsequent clean removed 8.1 GiB. Dependency-local toolchain selection then failed with E0514.

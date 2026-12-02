@@ -1039,3 +1039,125 @@ fn html_delivery_embeds_its_named_dependency_in_the_snapshot_only() {
     assert!(!payload.contains("private project notes"));
     assert_eq!(ws.read_file(&s("vector.html")).unwrap(), source);
 }
+
+#[test]
+fn explicit_interpreted_cli_uses_its_source_language_at_finish() {
+    for (request, runtime, filename, content) in [
+        ("Write a Lua command-line script that reads a tab-separated file with item names and quantities and prints totals by item in alphabetical order. Include how to run it.", "lua", "totals.lua", "print(2+3)"),
+        ("Scrivi uno script in Ruby che conta le righe.", "ruby", "count.rb", "puts 2+3"),
+    ] {
+        let wire = crate::job_runner::contract_for(&json!({"language":"python"}), request).unwrap();
+        assert_eq!(wire["runtime"], runtime, "{request}");
+        let mut ws = MemWs::with(&[]);
+        ws.zip_exports = true;
+        *ws.shell.lock().unwrap() = Some(json!({"ok":true,"exit_code":0,"stdout":"","stderr":"","timed_out":false,"cancelled":false}));
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(wire);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        job.note_start_files(&h).unwrap();
+        let missing = job.mandatory_checks(&h).unwrap();
+        let unavailable = block(job.check(&h, &missing[0], 10.0)).unwrap();
+        assert_eq!(unavailable["reason"], "missing_script_source");
+        ws.write_file(&s(filename), &s(content)).unwrap();
+        let checks = job.mandatory_checks(&h).unwrap();
+        assert_eq!(checks, [json!({"profile":"script_syntax","path":filename})]);
+        let (retry, done) = block(job.finish(&h, &s("Ready"), 1)).unwrap();
+        let done = done.unwrap_or_else(|| panic!("First finish required unrelated work: {retry:?}"));
+        assert_eq!(done["delivered_files"], json!([filename]));
+        let syntax = ws.shells.lock().unwrap();
+        let invocation = syntax.last().unwrap();
+        assert!(invocation.contains(if runtime == "lua" { "luac" } else { "ruby" }), "{invocation}");
+        assert!(invocation.contains(filename), "{invocation}");
+    }
+}
+
+#[test]
+fn explicit_interpreted_cli_checks_real_source_in_the_jobs_terminal() {
+    let dir = std::env::temp_dir().join(format!("earendel-lua-finish-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let ws = crate::job_runner::RustWs::open(&dir, &earendel_sandbox::HostConfig { python:"/usr/bin/python3".into(), support_dir:None },
+        None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Write a Lua command-line script that adds the two quantities in its arguments.";
+    let job = tool_job(crate::job_runner::contract_for(&json!({"language":"python"}), request).unwrap());
+    ws.write_file(&s("sum.lua"), &s("print(tonumber(arg[1]) + tonumber(arg[2]))")).unwrap();
+    let checks = job.mandatory_checks(&h).unwrap();
+    assert_eq!(checks, [json!({"profile":"script_syntax", "path":"sum.lua"})]);
+    let valid = block(job.check(&h, &checks[0], 20.0)).unwrap();
+    if valid["reason"] == "missing_script_checker" {
+        assert_eq!(valid["ok"], false, "{valid}");
+        assert_eq!(valid["detail"], "luac");
+    } else {
+        assert_eq!(valid["ok"], true, "{valid}");
+        ws.write_file(&s("sum.lua"), &s("print(")).unwrap();
+        let invalid = block(job.check(&h, &checks[0], 20.0)).unwrap();
+        assert_eq!(invalid["ok"], false, "{invalid}");
+        assert_ne!(invalid["exit_code"], 0, "{invalid}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn explicit_interpreted_cli_keeps_generic_execution_and_real_python_checks_separate() {
+    let neutral = "Create a command-line utility to add two numbers.";
+    let python = "Write a Python script that reads a Lua input.";
+    for (request, initial, added, command, profile) in [
+        (neutral, None, "sum.lua", None, Some("script_syntax")),
+        (neutral, None, "sum.pl", Some("perl ./sum.pl"), None),
+        (neutral, None, "sum.pl", Some("cat ./sum.pl"), Some("python_check")),
+        (neutral, Some("input.lua"), "summary.txt", None, Some("python_check")),
+        (python, Some("input.lua"), "sum.py", None, Some("python_check")),
+        (python, None, "sum.lua", None, Some("python_check")),
+        ("Write a Perl script that adds two numbers.", None, "sum.pl", Some("perl ./sum.pl"), None),
+    ] {
+        let wire = crate::job_runner::contract_for(&json!({"language":"python"}), request).unwrap();
+        let initial_files = initial.map(|p| vec![(p, "print(1)")]).unwrap_or_default();
+        let ws = MemWs::with(&initial_files);
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(wire);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        job.note_start_files(&h).unwrap();
+        ws.write_file(&s(added), &s(if added.ends_with(".pl") { "#!/usr/bin/env perl\nprint 1+1;" } else { "print(2)" })).unwrap();
+        if let Some(command) = command {
+            job.note_ran(added, command, &json!({"ok":true,"exit_code":0,"stdout":"2\n"}));
+        }
+        let checks = job.mandatory_checks(&h).unwrap();
+        assert_eq!(checks.first().and_then(|c| c["profile"].as_str()), profile, "{request} {added} {command:?} {checks:?}");
+    }
+}
+
+#[test]
+fn explicit_interpreted_cli_delivers_a_real_generic_terminal_project() {
+    // Perl is present on the Mac and has no built-in project check profile.
+    if !Path::new("/usr/bin/perl").is_file() { return; }
+    let dir = std::env::temp_dir().join(format!("earendel-generic-cli-{}", crate::journal::new_job_id()));
+    std::fs::create_dir(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let ws = crate::job_runner::RustWs::open(&dir, &earendel_sandbox::HostConfig { python:"/usr/bin/python3".into(), support_dir:None },
+        None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Write a Perl script that adds two integer arguments.";
+    let wire = crate::job_runner::contract_for(&json!({"language":"generic"}), request).unwrap();
+    assert_eq!(wire["runtime"], "generic");
+    let job = tool_job(wire);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    job.note_start_files(&h).unwrap();
+    ws.write_file(&s("sum.pl"), &s("print $ARGV[0] + $ARGV[1], qq(\\n);")).unwrap();
+    let run = block(ws.run_command(json!(["/usr/bin/perl","./sum.pl","37","58"]), None, json!(20), None)).unwrap();
+    assert_eq!(run["stdout"], "95\n", "{run}");
+    assert_eq!(run["exit_code"], 0, "{run}");
+    job.note_ran("sum.pl", "/usr/bin/perl ./sum.pl 37 58", &run);
+    assert!(job.mandatory_checks(&h).unwrap().is_empty());
+    let (retry, done) = block(job.finish(&h, &s("Ready"), 1)).unwrap();
+    let done = done.unwrap_or_else(|| panic!("Unexpected follow-up work: {retry:?}"));
+    assert_eq!(done["delivered_files"], json!(["sum.pl"]), "{done}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
