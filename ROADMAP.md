@@ -91,7 +91,7 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-The private cloud-project change awaits integrated qualification. Use one fresh GPT chat, paste the game brief and send immediately. Then continue an existing project, cancel its confirmation, and verify both the queue and the per-message actor.
+The 0.4.0 ZIP at 1fc0f3d8f delivered a playable GPT game and a working Lua script. Its concurrent trial put two user messages in the same conversation and stopped the wrong response. The replacement needs an on-device trial with distinct persisted chat IDs, overlapping local and cloud requests, and Stop targeted to the visible reply. Also check the existing-project consent cancellation. [Qualification record](docs/releases/qualification-0.4.0.md)
 
 Candidate `730a4c650` includes the five previous R3 and R5 code commits. The follow-up `57803ed7f` bounds line processing in previews and is included in the later integration at `80ac61d9f`. See the [reconciled R0–R8 inventory and measurements](docs/refactor/BASELINE.md#reconciliation-against-730a4c650-and-bounded-line-previews). The central session owns integration and live qualification.
 The integrated technology-choice fix keeps new jobs open when the person leaves the implementation open. Next qualification step: compare two unseen native chat requests and inspect the delivered files. [Trace and offline checks](docs/research/technology-choice-2026-12-02.md).

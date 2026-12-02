@@ -4,6 +4,10 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — On-device game and script delivery
+
+The notarized 1fc0f3d8f ZIP delivered a playable GPT memory game and a single Lua script. The attempted parallel run stopped the local answer when the cloud answer was selected. Captured both message identities and job times, and reproduced a stale draft selection independently. The next ZIP needs concurrent actors in separate chats and a scoped Stop test. [Mac results](releases/qualification-0.4.0.md)
+
 ## 2026-12-02 — Cloud project consent before sending
 
 - Added a composer preflight and a one-turn grant checked at project admission. Reproduced the 333-byte game request and the provider 429 with isolated fixtures. Integrated app qualification remains with the release coordinator.

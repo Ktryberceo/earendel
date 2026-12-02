@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Opening a new session drops the pending tab selection for an earlier draft. A delayed response from that draft can no longer select the earlier conversation.
+
 - Queued project replies distinguish the selected model from the model that has started answering. Chat tool menus label their group counts, and managed models only advertise Code Interpreter when available.
 
 - Project replies describe a desktop or command-line interface when the project identifies one. If the interface is unspecified, Arc gives the launch command and calls the delivery a project.
