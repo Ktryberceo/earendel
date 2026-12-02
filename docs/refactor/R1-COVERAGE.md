@@ -2,7 +2,7 @@
 
 The 106 spellings follow the declaration order of `Reason::ALL` in
 `host/crates/job/src/refusals.rs`. This inventory includes the job's Rust tests
-through `a89282ade`. The table records the assertion in source. Execution on a
+through the builder retry tests from `e732c1c87`. The table records the assertion in source. Execution on a
 candidate or on the previous host must be recorded separately.
 
 **JSON** means the test contains a fixed compact serialized reply or ordered
@@ -103,9 +103,9 @@ registry and constructor tests are excluded from these counts.
 | `part_path_not_allowed` | Tool | JSON | `refused_parts_keep_their_replies_and_accept_a_corrected_assignment` |
 | `part_check_required` | Tool | JSON | `refused_parts_keep_their_replies_and_accept_a_corrected_assignment` |
 | `outside_part` | Tool | JSON | `r1_file_helper_builder_scope_is_checked_before_writing` |
-| `part_check_failed` | Tool | Field | `a_part_whose_check_fails_leaves_its_files_in_the_project` |
+| `part_check_failed` | Tool | JSON | `failed_check_returns_the_replaced_file_and_retry_merges_the_fix` |
 | `builder_unavailable` | Tool | JSON | `r1_boundaries_a_helper_without_a_project_root_leaves_the_job_available` |
-| `merge_conflict` | Tool | Field | `overlapping_parts_merge_once_and_report_the_conflict` |
+| `merge_conflict` | Tool | JSON | `merge_conflict_returns_both_versions_and_retry_preserves_other_files` |
 | `subagent_failed` | Fallback | Fallback | See fallback analysis below. |
 | `stopped_by_person` | Tool | JSON | `a_subagent_stopped_from_the_panel_ends_at_once_and_arc_goes_on` |
 | `invalid_cell` | Tool | JSON | `r1_file_helper_notebook_refusals_preserve_the_cells_until_correction` |
@@ -122,7 +122,7 @@ registry and constructor tests are excluded from these counts.
 | `no_tool_calls` | Job stop | Field | `replies_without_tool_calls_deliver_the_files_with_the_facts` |
 | `turn_limit` | Job stop | Field | `r1_boundaries_clarification_and_empty_turn_limit_are_job_results` |
 
-Of the 106 rows, 94 have an ordered JSON example, 11 have a behavior or field example, and one is a defensive fallback.
+Of the 106 rows, 96 have an ordered JSON example, nine have a behavior or field example, and one is a defensive fallback.
 
 ## Recovery and limits by family
 
@@ -156,10 +156,10 @@ product gate.
 The two builder failure reports (`part_check_failed`, `merge_conflict`) describe
 the workspace and check that actually ran. Their envelopes may contain checks,
 kept files, the other writer's file list, a retry, conflict paths and excerpts.
-Tests drive real part failures and check the returned fields and project contents.
-A golden assembled from the same result would simply repeat the implementation.
+Fixed inputs and a scripted checker make two complete envelopes reproducible. Both tests
+run the builder a second time on the same job and workspace and assert the resulting files.
 
-The other field-level examples are terminal job results, history or receipt facts.
+The remaining field-level examples cover terminal job results, history or receipt facts.
 A terminal result includes the accumulated history, review state and in some
 paths timing measurements. Freeze the reason, boundary and decision to stop or
 deliver; the measurements vary. The earlier helper and file tests cover
