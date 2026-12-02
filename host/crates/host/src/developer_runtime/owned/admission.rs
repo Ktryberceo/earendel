@@ -3,7 +3,7 @@
 use super::{continued_contract, interrupted_notes, project_runtimes, unpack_pair};
 use crate::chat_agent::support::monotonic;
 use crate::developer_runtime::{job_chat_title, kw, py, s, uuid4, uuid4_hex, Rt, RtErr, PREFERENCES_FILE, R};
-use crate::language::tr;
+use crate::language::{tr, trf};
 use earendel_core::{developer_context::pyobj, developer_contract::Field, developer_intent as di};
 use earendel_job::jobs_py as jp;
 use pycompat::json::Dumps;
