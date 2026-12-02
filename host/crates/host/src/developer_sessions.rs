@@ -637,18 +637,21 @@ impl ProjectSessions {
 
     /// A project Arc made in this account's folder (no import metadata), listed so its name can be
     /// copied into a chat like an imported one (S4 row 23, 2026-10-29). Named by its newest source
-    /// change and its first sources; a folder with no source yet is not listed.
+    /// change and its first sources. Before its first write the owner can already select the
+    /// folder and grant or withdraw cloud consent; the menu shows the project id next to its name.
     fn arc_project(&self, owner: &Path, name: &str) -> Res<Option<Value>> {
         let root = owner.join(name);
         if paths::is_symlink(&root)? || !paths::is_dir(&root)? {
             return Ok(None);
         }
         let rows = match self.workspace(&root).and_then(|workspace| Ok(workspace.list_files()?)) {
-            Ok(rows) if !rows.is_empty() => rows,
-            Ok(_) => return Ok(None),
+            Ok(rows) => rows,
             Err(e) if e.is("ValueError") || e.is("OSError") || e.is("WorkspaceError") => return Ok(None),
             Err(e) => return Err(e),
         };
+        if rows.is_empty() {
+            return Ok(Some(json!({"project_id": name, "name": "Arc", "file_count": 0, "excluded_count": 0, "kind": "other"})));
+        }
         let newest = rows
             .iter()
             .filter_map(|row| std::fs::symlink_metadata(root.join(&row.path)).and_then(|m| m.modified()).ok())
