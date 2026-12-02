@@ -381,9 +381,10 @@ impl Job {
             if let Some(note) = still_open_note(&printed, report.flag("timed_out") && !stop, report.field("reason").as_str()) {
                 out["still_open"] = s(&note);
             }
-            // Arc's own command, moved because it ran long: once it ends it is a fact of what ran, as
-            // a foreground run is (review 2026-11-29: the longest runs were missing from the delivery).
-            if run.moved && !run.noted {
+            // Keep the observed end of an explicitly launched command too. Paging an old
+            // foreground result or stopping a service does not add another completed run.
+            let completed_background = !run.kept && !stop && !report.flag("cancelled");
+            if !run.noted && (run.moved || completed_background) {
                 let ran = dt::without_comments(&run.command);
                 if !ran.is_empty() {
                     let mut fact = Value::from_iter([("ok", json!(report.flag("ok"))), ("exit_code", report.field("exit_code").clone())]);

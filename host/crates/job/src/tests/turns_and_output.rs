@@ -384,6 +384,33 @@ fn a_failed_command_shows_its_error_and_all_its_output_can_be_read() {
     assert!(kept.contains(&server_id) && !kept.contains(&ids[0]) && ids[1..].iter().all(|i| kept.contains(i)), "{kept:?}");
 }
 
+#[test]
+fn stop_keeps_the_observed_failure_of_an_explicit_background_command() {
+    let ws = MemWs::with(&[("main.py", "print(42)\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let command = "python3 main.py";
+    let launched = guarded(&job, &h, "run_command", json!({"command":command,"background":"true"}), 1);
+    assert_eq!(launched["running"], true);
+    let poll = || guarded(&job, &h, "command_status", json!({"id":"1"}), 2);
+    assert_eq!(poll()["running"], true);
+    assert!(job.facts().iter().all(|f| f["what"] != command));
+    *run.printed.lock().unwrap() = "invalid input at row 7\n".to_string();
+    *run.result.lock().unwrap() = Some(json!({"ok":false,"exit_code":2}));
+    assert_eq!(poll()["exit_code"], 2);
+    let stopped = block(job.facts_at_stop(&h)).unwrap();
+    let facts = stopped["facts"].as_array().unwrap();
+    let fact = facts.iter().find(|f| f["what"] == command).expect("observed command retained at Stop");
+    assert_eq!(fact["ok"], false);
+    assert_eq!(fact["exit_code"], 2);
+    assert_eq!(fact["excerpt"], "invalid input at row 7");
+}
+
 /// Review 2026-11-29 (6e8d8242): with paging, the end of a failed build's log (where its error is)
 /// needed up to about 21 calls, one slow model turn each. Once the command has ended, the first part
 /// comes with the last lines as `tail`, once, and the read still goes on from the part shown.
