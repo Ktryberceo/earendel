@@ -1958,6 +1958,7 @@
 "Di Qwen: generazione precedente, testo soltanto." = "By Qwen: previous generation, text only.";
 "Di IBM: testo soltanto, contesto fino a 128K." = "By IBM: text only, context up to 128K.";
 "Generazione precedente del Medium, stessa architettura." = "Previous generation of the Medium, same architecture.";
+"Q8_0 · MTP" = "Q8_0 · MTP";
 "Di Mistral: ragionamento, testo soltanto in GGUF." = "By Mistral: reasoning, text only in GGUF.";
 "Di Qwen, fatto per il codice; testo soltanto." = "By Qwen, made for code; text only.";
 "Di Z.ai: esperti misti, testo soltanto, contesto fino a 198K." = "By Z.ai: mixture of experts, text only, context up to 198K.";
