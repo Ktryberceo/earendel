@@ -1127,11 +1127,12 @@ fn the_cloud_project_brief_reaches_responses_without_local_fallback() {
     assert!(listed(&w, model));
     let hold = json!({"model":model, "turns":2});
     assert_eq!(request(w.port, "POST", "/earendel/cloud/job", Some(hold), &[("X-Earendel-Admin", ADMIN)]).0, 200);
-    let mut turn = chat(model);
+    let mut turn = json!({"model":model, "stream":true, "think":false, "options":{"temperature":0},
+        "messages":earendel_job::developer_brief::brief_messages_for(&json!("Write a CLI that counts unique rows."), &json!("generic"), &json!([]), None, true).unwrap(),
+        "format":earendel_job::developer_brief::brief_schema()});
     turn[earendel_job::ollama::JOB_MARK] = json!(true);
     turn[earendel_job::ollama::JOB_ANSWER] = json!("brief-reply");
-    turn["messages"] = earendel_job::developer_brief::brief_messages(&json!("Write a CLI that counts unique rows."), &json!("generic"), &json!([])).unwrap();
-    turn["format"] = earendel_job::developer_brief::brief_schema().clone();
+    turn[earendel_job::ollama::LOCAL_JOB_CALL_MARK] = json!(true);
     let (code, response) = from_earendel(&w, "/api/chat", turn.clone());
     assert_eq!(code, 200);
     let returned: Value = serde_json::from_str(&text_of(&lines(&response))).expect("the provider returned a JSON object");
