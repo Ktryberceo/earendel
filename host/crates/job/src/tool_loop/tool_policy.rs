@@ -80,14 +80,20 @@ pub fn more_note(more: usize) -> String {
 /// Which of `paths` an answer names: all of them up to LISTED; past it the LISTED shallowest, in
 /// their given order, so a top-level main.py is not hidden behind 300 files under data/.
 pub fn listed_mask(paths: &[&str]) -> Vec<bool> {
-    if paths.len() <= LISTED {
-        return vec![true; paths.len()];
+    listed_mask_by_depth(paths.iter().map(|path| path.matches('/').count()))
+}
+
+pub(super) fn listed_mask_by_depth(depths: impl ExactSizeIterator<Item = usize>) -> Vec<bool> {
+    let count = depths.len();
+    if count <= LISTED {
+        return vec![true; count];
     }
-    let mut order: Vec<usize> = (0..paths.len()).collect();
-    order.sort_by_key(|&i| (paths[i].matches('/').count(), i));
-    let mut mask = vec![false; paths.len()];
-    for &i in order.iter().take(LISTED) {
-        mask[i] = true;
+    // Original position breaks ties. Only membership matters, since the caller emits in input order.
+    let mut ranked: Vec<_> = depths.enumerate().map(|(index, depth)| (depth, index)).collect();
+    let (shown, _, _) = ranked.select_nth_unstable(LISTED);
+    let mut mask = vec![false; count];
+    for &(_, index) in shown.iter() {
+        mask[index] = true;
     }
     mask
 }
