@@ -1161,3 +1161,28 @@ fn explicit_interpreted_cli_delivers_a_real_generic_terminal_project() {
     assert_eq!(done["delivered_files"], json!(["sum.pl"]), "{done}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_generic_terminal_actor_receives_the_exact_request_and_language_choice() {
+    for request in [
+        "Write a C++ program that sorts numbers", "scrivi un programma in C++ che ordina dei numeri",
+        "a command-line calculator, please", "fammi una calcolatrice da riga di comando",
+    ] {
+        let wire = crate::job_runner::contract_for(&json!({}), request).unwrap();
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        let chat = Script::new(vec![turn(vec![])]);
+        let h = host(&ws, &cancel, Some(&chat), None, None);
+        let job = tool_job(wire);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        block(job.run_tool_loop(&h)).unwrap();
+        let seen = chat.seen.lock().unwrap();
+        let opening = seen[0].as_array().unwrap().iter().find(|m| m["role"] == "user").unwrap()["content"].as_str().unwrap();
+        assert!(opening.contains(&format!("<request>\n{request}\n</request>")), "{opening}");
+        assert!(opening.contains("<runtime>generic</runtime>"), "{opening}");
+        assert!(opening.contains("Use the language the person requested."), "{opening}");
+        assert!(opening.contains("When they left it open, choose the language that fits their task."), "{opening}");
+        assert!(opening.contains("<mandatory_checks></mandatory_checks>"), "{opening}");
+    }
+}
