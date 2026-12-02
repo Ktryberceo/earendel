@@ -24,6 +24,13 @@ fn fake_router(loaded: Vec<&'static str>) -> (u16, Seen, SlotDir) {
 }
 
 fn fake_router_on(listener: TcpListener, loaded: Vec<&'static str>) -> (u16, Seen, SlotDir) {
+    fake_router_with_gate(listener, loaded, None)
+}
+
+/// When set, the first upstream chat waits until its test releases it.
+type FirstChatGate = Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>;
+
+fn fake_router_with_gate(listener: TcpListener, loaded: Vec<&'static str>, gate: Option<FirstChatGate>) -> (u16, Seen, SlotDir) {
     let slot_dir: SlotDir = Arc::new(Mutex::new(None));
     let slots = slot_dir.clone();
     let loaded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(loaded.into_iter().map(String::from).collect()));
@@ -36,7 +43,8 @@ fn fake_router_on(listener: TcpListener, loaded: Vec<&'static str>) -> (u16, See
             let log = log.clone();
             let loaded = loaded.clone();
             let slots = slots.clone();
-            std::thread::spawn(move || serve_one(stream, &log, &loaded, &slots));
+            let gate = gate.clone();
+            std::thread::spawn(move || serve_one(stream, &log, &loaded, &slots, gate.as_ref()));
         }
     });
     (port, seen, slot_dir)
@@ -59,7 +67,7 @@ static HEALTH_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// The embedding server refuses one connection while busy ("server occupato"), once per test run.
 static BUSY_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slots: &SlotDir) {
+fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slots: &SlotDir, gate: Option<&FirstChatGate>) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -81,6 +89,11 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
     reader.read_exact(&mut body).unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     log.lock().unwrap().push((method.clone(), path.clone(), body.clone()));
+    if path == "/v1/chat/completions" {
+        if let Some(release) = gate.and_then(|g| g.lock().unwrap().take()) {
+            release.recv_timeout(Duration::from_secs(20)).expect("first upstream chat was not released");
+        }
+    }
     let json_reply = |stream: &mut TcpStream, status: &str, v: Value| {
         let b = v.to_string();
         write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
@@ -479,6 +492,10 @@ fn world(loaded: Vec<&'static str>) -> World {
 }
 
 fn world_with(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) -> World {
+    world_with_gate(loaded, tweak, None)
+}
+
+fn world_with_gate(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig), gate: Option<FirstChatGate>) -> World {
     let dir = scratch("facade");
     let ollama = FakeOllama::new(&dir.join("ollama"));
     let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({"temperature": 0.6, "top_k": 20, "draft_num_predict": 2}));
@@ -491,7 +508,7 @@ fn world_with(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) 
         // Pinned but absent: never listed.
         Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32)),
     ]);
-    let (router, seen, slot_dir) = fake_router(loaded);
+    let (router, seen, slot_dir) = fake_router_with_gate(TcpListener::bind("127.0.0.1:0").unwrap(), loaded, gate);
     let mut catalog = catalog;
     q4_figures(&mut catalog);
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
@@ -4555,13 +4572,16 @@ fn a_chat_routing_request_goes_before_the_next_job_step_and_reports_its_wait() {
         let cache = Arc::new(SlotCache::new(scratch("turn-order"), 1 << 30, 0));
         let model = "qwen3.5:9b";
         let id = "qwen3.5-9b";
-        let w = world_with(vec![id], |cfg| cfg.slots = Some(cache.clone()));
+        let (release, held) = std::sync::mpsc::channel();
+        let w = world_with_gate(vec![id], |cfg| cfg.slots = Some(cache.clone()), Some(Arc::new(Mutex::new(Some(held)))));
+        let registration = json!({"id":"routing-job","owner":"47321"});
+        assert_eq!(host_request(w.port, "POST", "/earendel/job/open", Some(registration.clone())).0, 200);
         let send = |path: &'static str, body: Value| {
             let port = w.port;
             std::thread::spawn(move || request(port, "POST", path, Some(body)).0)
         };
-        let job = |question: &str| json!({"model":model, "messages":[{"role":"user","content":question}], "earendel_job":true,"earendel_job_chat":"chat-X"});
-        let first = send("/api/chat", job("risposta lenta"));
+        let job = |question: &str| json!({"model":model, "messages":[{"role":"user","content":question}], "earendel_job":true,"earendel_job_chat":"chat-X","earendel_job_id":registration["id"]});
+        let first = send("/api/chat", job("first job step"));
         let sent = || w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions")
             .map(|(_, _, b)| b["messages"][0]["content"].clone()).collect::<Vec<_>>();
         assert!(wait_for(|| sent().len() == 1));
@@ -4577,12 +4597,14 @@ fn a_chat_routing_request_goes_before_the_next_job_step_and_reports_its_wait() {
         let reading = || serde_json::from_slice::<Value>(&request(w.port, "GET", "/earendel/reading", None).1).unwrap();
         assert!(wait_for(|| reading()["waiting"].as_array().is_some_and(|rows| rows.iter().any(|r|
             r["turn"] == "turn-Y" && r["reason"] == "job_step" && r["chat"] == "chat-X"))));
-        assert_eq!(sent(), vec![json!("risposta lenta")]);
+        assert_eq!(sent(), vec![json!("first job step")]);
+        release.send(()).unwrap();
         for response in [first, question, next] {
             assert_eq!(response.join().unwrap(), 200);
         }
-        assert_eq!(sent(), vec![json!("risposta lenta"),json!("classify this question"),json!("next step")]);
+        assert_eq!(sent(), vec![json!("first job step"),json!("classify this question"),json!("next step")]);
         assert!(reading()["waiting"].is_null());
+        assert_eq!(host_request(w.port, "POST", "/earendel/job/close", Some(registration)).0, 200);
     }
 }
 

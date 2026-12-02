@@ -1139,6 +1139,13 @@ fn the_cloud_project_brief_reaches_responses_without_local_fallback() {
     assert_eq!(earendel_job::developer_brief::validate(&returned).unwrap()["goal"], brief["goal"]);
     assert_eq!(upstream.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), 1);
     assert!(!w.router.lock().unwrap().iter().any(|s| s.path == "/v1/chat/completions"));
+    let payload = upstream.lock().unwrap().iter().find(|r| r.path == "/v1/responses").unwrap().json();
+    assert_eq!(payload["instructions"], turn["messages"][0]["content"]);
+    assert_eq!(payload["input"][0], turn["messages"][1]);
+    let format = &payload["text"]["format"];
+    assert_eq!(format["type"], "json_schema");
+    assert_eq!(format["strict"], true);
+    assert_eq!(format["schema"]["required"], turn["format"]["required"]);
     let actor = || {
         let (_, data) = request(w.port, "GET", "/earendel/reasoning/applied?turn=brief-reply", None, &[]);
         serde_json::from_slice::<Value>(&data).unwrap()["turns"]["brief-reply"].clone()
@@ -1146,9 +1153,12 @@ fn the_cloud_project_brief_reaches_responses_without_local_fallback() {
     assert_eq!(actor()["id"], model);
     assert!(!upstream.lock().unwrap().iter().any(|entry| entry.json().to_string().contains("brief-reply")));
     *fake.responses.lock().unwrap() = Some(Reply::Status(429, json!({"error":{"message":"limit"}}), vec![]));
-    assert_eq!(from_earendel(&w, "/api/chat", turn).0, 200);
-    assert_eq!(actor()["id"], "qwen3.5:9b");
-    assert_eq!(actor()["slot"], "Arc Light");
+    let (code, response) = from_earendel(&w, "/api/chat", turn);
+    assert_eq!(code, 409);
+    assert!(String::from_utf8_lossy(&response).contains("429"));
+    assert_eq!(actor()["id"], model, "only an accepted generation updates the recorded actor");
+    assert_eq!(upstream.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), 2);
+    assert!(!w.router.lock().unwrap().iter().any(|s| s.path == "/v1/chat/completions"));
 }
 
 #[test]
