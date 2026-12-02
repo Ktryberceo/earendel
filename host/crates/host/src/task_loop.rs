@@ -33,6 +33,7 @@ pub mod app;
 pub mod artifacts;
 pub mod check;
 pub mod completion;
+mod project_turn;
 pub mod handle;
 pub mod http;
 pub mod learn_source;
