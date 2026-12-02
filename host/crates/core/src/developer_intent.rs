@@ -1136,13 +1136,18 @@ fn named_source_declaration(request: &str) -> Option<(String, Option<&'static st
         return None;
     }
     if let Some(object) = object.filter(|v| *v != path) {
+        // A single declared program can be referred to as a script, tool or utility.
+        // Match a language qualifier separately so a request for a different object
+        // does not silently select the first filename in the turn.
+        let declared_program = !named.name("noun")?.eq_ignore_ascii_case("file")
+            || std::path::Path::new(path).extension().and_then(|e| e.to_str()).and_then(source_runtime).is_some();
+        let refers_to_output = |word: &str| word.eq_ignore_ascii_case("file") || (declared_program
+            && ["script", "tool", "utility", "cli", "program", "programma"].iter().any(|noun| word.eq_ignore_ascii_case(noun)));
         let words: Vec<_> = object.split_whitespace().collect();
         let language = match words.as_slice() {
-            [lang, noun] if noun.eq_ignore_ascii_case("file") => Some(*lang),
-            [noun, lang] if noun.eq_ignore_ascii_case("file") => Some(*lang),
-            [noun] if noun.eq_ignore_ascii_case("file") || noun.eq_ignore_ascii_case("script") => None,
-            [noun] if ["tool", "utility", "cli", "program", "programma"].iter().any(|v| v.eq_ignore_ascii_case(noun))
-                && named.name("object")?.split_whitespace().any(|w| w.eq_ignore_ascii_case(noun)) => None,
+            [noun] if refers_to_output(noun) => None,
+            [lang, noun] if refers_to_output(noun) => Some(*lang),
+            [noun, lang] if refers_to_output(noun) => Some(*lang),
             _ => return None,
         };
         if language.is_some_and(|lang| !named.name("object").unwrap_or_default().split_whitespace().any(|w| w.eq_ignore_ascii_case(lang))) {
@@ -2126,6 +2131,20 @@ mod tests {
         ] {
             assert_eq!(declared_cli_runtime(request), None, "{request}");
             assert_eq!(named_source_handoff(request), None, "{request}");
+        }
+    }
+
+    #[test]
+    fn a_single_named_program_can_be_requested_by_language_and_purpose() {
+        for (request, expected) in [
+            ("Add a Lua command-line tool named doubled.lua here. It accepts integers. Give me just the Lua utility.", Some("doubled.lua")),
+            ("Create a Ruby program named check.rb. Return the script.", Some("check.rb")),
+            ("Crea uno script Ruby chiamato lista.rb. Dammi solo il programma Ruby.", Some("lista.rb")),
+            ("Create a Ruby program named check.rb. Return the Lua script.", None),
+            ("Create a file named totals.csv. Return the Python program.", None),
+            ("Create a Lua script named sum.lua and a README. Return the program.", None),
+        ] {
+            assert_eq!(named_source_handoff(request).as_deref(), expected, "{request}");
         }
     }
 

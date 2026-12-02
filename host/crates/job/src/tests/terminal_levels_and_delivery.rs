@@ -1077,6 +1077,7 @@ fn explicit_interpreted_cli_uses_its_source_language_at_finish() {
 #[test]
 fn a_named_utility_in_a_mixed_workspace_checks_and_delivers_the_requested_source() {
     for (request, source, expected) in [
+        ("Add a Lua command-line tool named doubled.lua here. It accepts integers and prints twice each value in the same order. Give me just the Lua utility.", "doubled.lua", vec![json!({"profile":"script_syntax","path":"doubled.lua"})]),
         ("Inside this project I also need a Lua utility called shift.lua. Send me the utility.", "shift.lua", vec![json!({"profile":"script_syntax","path":"shift.lua"})]),
         ("Add a utility named table.raku that reads counts.py. Send me the utility.", "table.raku", vec![]),
     ] {
@@ -1216,6 +1217,7 @@ fn the_generic_terminal_actor_receives_the_exact_request_and_language_choice() {
 #[test]
 fn explicit_named_source_handoff_separates_the_requested_file_from_project_inputs() {
     for (request, source, expected) in [
+        ("Create a Ruby program named check.rb. Return the script.", "check.rb", Some("check.rb")),
         ("In project progetto-01f8121c3bb7, make a Lua command-line tool named unique.lua that reads a text file and prints its distinct nonempty lines in alphabetical order. Deliver the Lua file.", "unique.lua", Some("unique.lua")),
         ("Write a Haskell script named Rank.hs that reads cities.txt. Return the Haskell file.", "Rank.hs", Some("Rank.hs")),
         ("Crea uno script Perl chiamato ordine.pl che legge cities.txt. Consegnami il file Perl.", "ordine.pl", Some("ordine.pl")),
