@@ -1508,7 +1508,9 @@ pub(crate) fn local_handover(body: &mut Value, current: &str, routes: &Routes) -
         });
         let requested = requested_copy(current).filter(|copy| delivered["root"].as_str()
             .is_none_or(|root| copy.applies_in(Path::new(root))));
+        let receipt_copy = matches!(requested, Some(RequestedCopy::LastDelivery | RequestedCopy::ClarifyDelivery));
         let explicit_copy = match requested {
+            Some(RequestedCopy::ClarifyDelivery) => Some(json!({"issue":"receipt_or_change"})),
             Some(RequestedCopy::Clarify(_)) if delivered["root"].is_string()
                 && wanted.as_ref().is_none_or(|(file, _, _)| file.is_none()) => Some(json!({"issue":"copy_or_change"})),
             Some(RequestedCopy::Source(name)) if delivered["root"].is_string()
@@ -1520,7 +1522,10 @@ pub(crate) fn local_handover(body: &mut Value, current: &str, routes: &Routes) -
             }
             _ => None,
         };
-        let handover = stopped_file_handover(current, delivered).or(explicit_copy).or_else(|| {
+        // The current workspace may contain partial writes. A previous delivery
+        // or a question about it always refers to the immutable attachment.
+        let stopped = (!receipt_copy).then(|| stopped_file_handover(current, delivered)).flatten();
+        let handover = stopped.or(explicit_copy).or_else(|| {
             wanted.map(|(file, english, original)| {
                 if file.is_none() && existing_file_reference(&plain_words(current)) {
                     return json!({"english":english,"issue":"need_name"});
