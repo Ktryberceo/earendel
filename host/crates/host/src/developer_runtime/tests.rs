@@ -1512,6 +1512,30 @@ fn a_cloud_chats_project_job_runs_locally_without_consent_and_says_why() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+#[test]
+fn cloud_project_response_uses_the_admitted_actor_while_request_identity_stays_local() {
+    let path = scratch("cloud-job-answer");
+    let project = std::path::Path::new(&path);
+    let cloud = "cloud/chatgpt/gpt-6.2-sol";
+    let local = "qwen3.6:35b-coding";
+    let body = json!({"model":local, crate::cloud_projects::JOB_KEY:cloud});
+    crate::cloud_projects::set_consent(project, true, 1).unwrap();
+    for allowed in [true, false] {
+        let decision = crate::cloud_projects::decide(project, Some(cloud), local, 11, &|request| {
+            assert_eq!(request["model"], cloud);
+            if allowed { Ok(json!({"plan":true,"id":"test"})) } else { Err("budget".into()) }
+        });
+        let env = ChatFollowupEnv::default();
+        env.turn.borrow_mut().insert("developer_job_model".into(), json!(decision.model));
+        let rt = Rt::new(&env);
+        let turn = obj_ref("turn");
+        assert_eq!(rt.cloud_job_model(&turn, &body, &path).unwrap(), if allowed {cloud} else {local});
+        assert_eq!(rt.answering_model(&turn, &body).unwrap(), if allowed {cloud} else {local});
+        assert_eq!(body["model"], local);
+    }
+    std::fs::remove_dir_all(project).unwrap();
+}
+
 /// Live final27t, 2026-11-03: a read-only question ended with «Allego un archivio incompleto…». A
 /// run-only job answers in the chat: the headline and Arc's report, or why it could not, never an archive.
 #[test]

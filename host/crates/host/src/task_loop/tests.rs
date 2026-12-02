@@ -2156,7 +2156,7 @@ fn publication_repairs_only_the_owned_missing_reply() {
     });
     let receipt = json!({"assistant_message_id":"reply","user_message_id":"user","user_parent_id":null,
                           "user_message_sha256":pycompat::text::sha256_hex(b"trial")});
-    let turn = Turn::new(json!({"chat_id":"chat","message_id":"reply","developer_receipt":receipt,"developer_job_model":"qwen"}),true);
+    let turn = Turn::new(json!({"chat_id":"chat","message_id":"reply","developer_receipt":receipt,"developer_job_model":"cloud/chatgpt/gpt-6.2-sol"}),true);
     let card = json!({"id":"file","type":"file","name":"project.zip"});
     run(&host, async {
         let opts = Declare { files: Some(vec![card.clone()]), guard:Some(&turn), file_event:true, ..Default::default() };
@@ -2168,6 +2168,7 @@ fn publication_repairs_only_the_owned_missing_reply() {
     assert!(patch.get("chat").is_none());
     assert_eq!(patch["user_message_sha256"],pycompat::text::sha256_hex(b"trial"));
     assert_eq!(patch["reply"]["role"],"assistant");
+    assert_eq!(patch["reply"]["model"],"cloud/chatgpt/gpt-6.2-sol");
     assert_eq!(patch["reply"]["parentId"],"user");
     assert_eq!(patch["reply"]["files"],json!([card]));
     assert_eq!(patch["reply"]["content"],"done");

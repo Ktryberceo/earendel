@@ -449,6 +449,12 @@ impl<'e> Rt<'e> {
     fn save_admission_chat(&self, request: &Admission, chat: AdmissionChat) -> R<Value> {
         let &Admission { lp, turn, body, message_id, .. } = request;
         let AdmissionChat { chat_id, user, user_key, json_headers, path, mut saved } = chat;
+        let actor = self.answering_model(turn, body)?;
+        if body[crate::cloud_projects::JOB_KEY].is_string() || self.get(turn, "developer_stand_in")?.is_string() {
+            let mut binding = self.get(turn, "developer_receipt")?;
+            binding["answer_model"] = actor.clone();
+            self.set(turn, "developer_receipt", binding)?;
+        }
         let existing_user = &saved["history"]["messages"][&user_key];
         let children = reply_children(existing_user, message_id);
         let mut merged = jp::plain_dict(existing_user).cloned().unwrap_or_default();
@@ -463,7 +469,7 @@ impl<'e> Rt<'e> {
             messages.insert(
                 message_key.clone(),
                 json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
-                       "model": self.answering_model(turn, body)?, "content": tr("Preparo il progetto locale."), "done": false}),
+                       "model": actor, "content": tr("Preparo il progetto locale."), "done": false}),
             );
             saved["history"].as_object_mut().unwrap().insert("currentId".into(), message_id.clone());
         }
