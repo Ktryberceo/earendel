@@ -427,9 +427,9 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
         }
         messages.push(user(text));
         let got = route_turn(&messages, &wants[0], &mut routes);
-        if prior.is_empty() && *spec == "job rt=generic" {
+        if prior.is_empty() && spec == "job rt=generic" {
             let contract = got.contract.as_ref().expect("generic job contract");
-            assert_eq!(contract["request"].as_str(), Some(*text), "the job must receive the original brief");
+            assert_eq!(contract["request"].as_str(), Some(text), "the job must receive the original brief");
         }
         if !got.by_rule {
             deferred += 1;
