@@ -481,6 +481,35 @@ fn a_reopened_project_continues_in_the_language_of_its_sources() {
 }
 
 #[test]
+fn a_reopened_interpreted_project_uses_its_own_prerequisites() {
+    let dir = scratch("reopened-ruby");
+    std::fs::write(format!("{dir}/tool.rb"), "puts 42").unwrap();
+    let request = "Add a running total to the existing tool";
+    let bound = super::owned::continued_contract(json!({"request":request,"runtime":"generic"}), &dir);
+    assert_eq!(bound["runtime"], "ruby");
+    let explicit = earendel_core::developer_intent::routed_contract("Write a Ruby script", &json!({}));
+    assert_eq!(bound["prerequisites"], explicit["prerequisites"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_reopened_page_or_swift_project_keeps_its_existing_implementation() {
+    for name in ["clock.htm", "Clock.swift"] {
+        let dir = scratch("reopened-unprofiled");
+        std::fs::write(format!("{dir}/{name}"), "").unwrap();
+        if name == "clock.htm" {
+            std::fs::write(format!("{dir}/clock.js"), "").unwrap();
+        }
+        let contract = json!({"runtime":"python","prerequisites":["python3"],"request":"Make the clock larger"});
+        let bound = super::owned::continued_contract(contract, &dir);
+        assert_eq!(bound["runtime"], "generic", "{name}");
+        assert_eq!(bound["prerequisites"], json!([]));
+        assert_eq!(bound["continues"], true);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn a_reopened_contract_preserves_extensions_and_wire_order() {
     let dir = scratch("contract-order");
     std::fs::write(format!("{dir}/main.rs"), "").unwrap();
