@@ -43,6 +43,9 @@ impl Job {
         if contract.field(Field::Runtime) == "generic" || language_open {
             parts.push("<implementation>Use the language the person requested. When they left it open, choose the language that fits their task. Run the appropriate project command in the terminal and report what happened.</implementation>".into());
         }
+        if contract.as_value()["visual_interface"] == true {
+            parts.push("<interface>Deliver the requested visual behavior and controls. Choose an implementation that suits the task, then exercise the interface the way the person will use it.</interface>".to_owned());
+        }
         if let Some(cli) = contract.field(Field::Runtime).as_str().and_then(earendel_core::developer_intent::interpreted_cli) {
             parts.push(format!("<implementation>The host checks .{} syntax with {}. Run the requested program on representative input via run_command.</implementation>",
                 cli.extension, cli.syntax.join(" ")));
