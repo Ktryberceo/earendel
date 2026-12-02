@@ -91,6 +91,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
+The private Rust integration on the 2 December alpha base reduces allocation during attachment preparation. [Refactor milestones and paired measurements](docs/refactor/BASELINE.md). The coordinator owns the signed-app trial and merge.
+
 ### First public alpha · 0.3.1-alpha · 2026-12-01
 
 Context preservation now has regression coverage at the chat inlet and the Rust job's bounded model view. The complete candidate gate and signed-app trials are pending.

@@ -454,3 +454,23 @@ Two job tests and one runtime test retain their original ignored status.
 The test-only baseline patch, allocator harnesses and logs are preserved locally
 in `output/refactor-private-2026-12-01/`. The tested source makes no package,
 model, dependency or schema changes beyond the private integration described above.
+
+## 2026-12-02 — attachment preparation on the combined candidate
+
+Private merge `5e2913301` contains both the frozen refactor and the alpha base
+`a3e8dad10`. The two production changes to the attachment path are `1e44e6e3d`
+(borrow input pairs) and `3891b4446` (use the shared encoder from `3b0ee1d0a`).
+The host and job produced identical serialized tagged byte values for 258 inputs.
+Twenty-eight comparisons preserved write order, errors and job state.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Compiled Job::add_inputs with four 128 KiB attachments, median of 21 alternating pairs | 1,524 µs | 1,489 µs |
+| Allocated bytes per call in the isolated preparation routine | 4,742,122 | 2,638,452 |
+| Allocation requests to encode 1 MiB in the job | 1,048,599 | 6 |
+
+Fifteen of the 21 Job pairs were faster. The separate harness that also copied
+each workspace write measured 1,660 and 1,670 µs respectively. These experiments
+exclude inference and UI latency. The component has direct tests for malformed
+and surplus inputs as well as serialized results. Local measurements, machine
+load, raw pairs and harnesses are in `output/refactor-night-2026-12-02/`.
