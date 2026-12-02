@@ -1,5 +1,40 @@
 use super::*;
 
+/// Repeated reads do not add versions. A new pair or an out-of-turn edit starts a new episode.
+#[derive(Default)]
+pub(super) struct EditCycle {
+    versions: std::collections::VecDeque<String>,
+    advised: BTreeSet<(String, (String, String))>,
+}
+
+impl EditCycle {
+    pub(super) fn restored(&mut self, before: &str, after: &str) -> bool {
+        if self.versions.back().is_some_and(|last| last != before) {
+            *self = Self::default();
+        }
+        if before == after {
+            return false;
+        }
+        if self.versions.is_empty() {
+            self.versions.push_back(before.to_owned());
+        }
+        if self.versions.len() == 4 {
+            self.versions.pop_front();
+        }
+        self.versions.push_back(after.to_owned());
+        let alternating = self.versions.len() == 4
+            && self.versions[0] == self.versions[2] && self.versions[1] == self.versions[3];
+        if !alternating {
+            self.advised.clear();
+        }
+        alternating
+    }
+
+    pub(super) fn first_advice(&mut self, state: String, key: (String, String)) -> bool {
+        self.advised.insert((state, key))
+    }
+}
+
 impl Job {
     /// `spent(phase, since)`.
     pub fn spent(&self, phase: &str, since: f64) {
@@ -127,15 +162,18 @@ impl Job {
     }
 
     /// The person's messages not yet seen by the model, as their own words in its context.
-    pub(super) fn take_corrections(&self) {
+    pub(super) fn take_corrections(&self) -> bool {
         self.tl(|state| {
-            for text in std::mem::take(&mut state.corrections) {
+            let corrections = std::mem::take(&mut state.corrections);
+            let received = !corrections.is_empty();
+            for text in corrections {
                 state.quiet_turns = 0;
                 let note = format!("The person wrote in the chat while you work: «{text}». These are the person's own words: follow them from now on; where they differ from the request, they win.");
                 let exchange = append_host_note(state, &note);
                 state.delivered_corrections.push((exchange, note));
             }
-        });
+            received
+        })
     }
 
     /// Keep a stable prefix when adding notes to the current tool result.
@@ -200,5 +238,29 @@ mod tests {
         job.with_state(|st| assert!(st.tl.dropped >= 2));
         job.with_state(|st| st.tl.cfg.tool_context_bytes = 120);
         assert!(job.view().is_err());
+    }
+}
+
+#[cfg(test)]
+mod cycle_tests {
+    use super::*;
+    #[test]
+    fn reads_keep_a_warning_but_an_unrelated_change_starts_a_new_cycle() {
+        let mut cycle = EditCycle::default();
+        let probe = || ("run_check".to_owned(), "canonical arguments".to_owned());
+        for (before, after) in [("A", "B"), ("B", "A")] {
+            assert!(!cycle.restored(before, after));
+        }
+        assert!(cycle.restored("A", "B"));
+        assert!(cycle.first_advice("B:1:0".into(), probe()));
+        assert!(!cycle.restored("B", "B"));
+        assert!(cycle.restored("B", "A"));
+        assert!(cycle.restored("A", "B"));
+        assert!(!cycle.first_advice("B:1:0".into(), probe()));
+        assert!(cycle.first_advice("B:2:0".into(), probe()));
+        assert!(!cycle.restored("C", "B"), "unexpected external edit");
+        assert!(!cycle.restored("B", "C"));
+        assert!(cycle.restored("C", "B"));
+        assert!(cycle.first_advice("B:1:0".into(), probe()));
     }
 }
