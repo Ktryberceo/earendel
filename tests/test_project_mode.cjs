@@ -21,10 +21,12 @@ function element(tag) {
     get firstChild() { return this.children[0] || null; }};
 }
 const container = element('div');
+const send = element('button');
+const head = element('head');
 const context = {
   location: {href: 'http://127.0.0.1:47321/c/1', pathname: '/c/1', origin: 'http://127.0.0.1:47321'},
   localStorage: {getItem: (k) => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); }},
-  document: {readyState: 'complete', createElement: element, getElementById: (id) => (id === 'message-input-container' ? container : null),
+  document: {head, readyState: 'complete', createElement: element, getElementById: (id) => ({'message-input-container':container,'send-message-button':send}[id] || head.children.find(n=>n.id===id)),
     addEventListener() {}},
   setInterval(callback) { timers.push(callback); },
   URL, Request, Headers,
@@ -38,6 +40,8 @@ assert.equal(row.id, 'earendel-project-row');
 const button = row.children[0];
 assert.equal(button.textContent, 'Progetto');
 assert.equal(button.attributes['aria-pressed'], 'false');
+assert.equal(row.children[1].textContent, 'Destinazione · Chat');
+assert.equal(send.attributes['data-earendel-send-label'], 'Invia in chat');
 
 (async () => {
   const chat = 'http://127.0.0.1:47321/api/chat/completions';
@@ -47,7 +51,8 @@ assert.equal(button.attributes['aria-pressed'], 'false');
   button.listeners.click({preventDefault() {}, stopPropagation() {}});
   assert.equal(storage['earendel-project-mode:1'], '1');
   assert.equal(button.attributes['aria-pressed'], 'true');
-  assert.match(row.children[1].textContent, /progetto/);
+  assert.equal(row.children[1].textContent, 'Destinazione · Progetto');
+  assert.equal(send.attributes['aria-label'],'Avvia lavoro sul progetto');
 
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), '1');
@@ -81,8 +86,12 @@ assert.equal(button.attributes['aria-pressed'], 'false');
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), '1', 'the new chat keeps it once its id appears');
   assert.equal(storage['earendel-project-mode:3'], '1');
+  assert.equal(send.attributes['data-earendel-send-label'], 'Avvia lavoro sul progetto', 'the new chat that kept Project keeps the job CTA');
+  await context.window.fetch(chat, {method: 'POST', body: JSON.stringify({user_message:{content:'Summarize'}})});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Project'),'1','mode, not a Summarize keyword, decides');
   go('/');
   assert.equal(button.attributes['aria-pressed'], 'false', 'the next new chat starts off again');
+  assert.equal(send.attributes['aria-label'],'Invia in chat');
   go('/c/2');
   assert.equal(storage['earendel-project-mode:2'], undefined, 'nothing carried into another chat');
   // Turned on in the new-chat screen, then an existing chat opened without sending: it stays off,

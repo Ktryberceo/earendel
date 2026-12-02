@@ -396,9 +396,9 @@
 "Cloud: %@ · %@" = "Cloud: %@ · %@";
 "Sul Mac" = "On the Mac";
 "Una richiesta è in viaggio verso il fornitore cloud scelto." = "A request is on its way to the chosen cloud provider.";
-"Questa chat usa %@ con il tuo piano ChatGPT: i messaggi escono dal Mac verso OpenAI. Conta nel limite del piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo. I progetti restano sempre sul Mac." = "This chat uses %@ with your ChatGPT plan: messages leave the Mac for OpenAI. It counts toward the plan’s limit, which you can see and change in ChatGPT › Settings › Usage. Projects always stay on the Mac.";
+"Questa chat usa %@ con il tuo piano ChatGPT: i messaggi escono dal Mac verso OpenAI. Conta nel limite del piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo. Per un nuovo progetto vuoto, Invia autorizza anche i file che il modello produrrà per quel lavoro." = "This chat uses %@ with your ChatGPT plan: messages leave the Mac for OpenAI. It counts toward the plan’s limit, which you can see and change in ChatGPT › Settings › Usage. For a new empty project, Send also authorizes the files the model will produce for that job.";
 "il fornitore" = "the provider";
-"Questa chat usa %@: i messaggi escono dal Mac verso %@. I progetti restano sempre sul Mac." = "This chat uses %@: messages leave the Mac for %@. Projects always stay on the Mac.";
+"Questa chat usa %@: i messaggi escono dal Mac verso %@. Per un nuovo progetto vuoto, Invia autorizza anche i file che il modello produrrà per quel lavoro." = "This chat uses %@: messages leave the Mac for %@. For a new empty project, Send also authorizes the files the model will produce for that job.";
 "Questa chat resta sul Mac. Scegli un modello cloud solo se vuoi che i messaggi escano dal Mac." = "This chat stays on the Mac. Choose a cloud model only if you want messages to leave the Mac.";
 "Sul Mac (Arc, niente esce dal Mac)" = "On the Mac (Arc, nothing leaves the Mac)";
 "%@ · %@ (cloud, esce dal Mac)" = "%@ · %@ (cloud, leaves the Mac)";
@@ -2213,3 +2213,5 @@
 "Gestito da Arc" = "Managed by Arc";
 "Modelli su disco" = "Models on disk";
 "Nessun modello scaricato." = "No downloaded models.";
+
+"Nuovo progetto vuoto: con Invia autorizzi la richiesta e i file che il modello produrrà solo per quel lavoro." = "New empty project: Send authorizes the request and the files the model will produce for this job only.";

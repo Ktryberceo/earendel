@@ -157,11 +157,11 @@ func cloudChipHelp(_ s: CloudState?, chat: String?) -> String {
     guard let s else { return "" }
     if s.active > 0 { return L("Una richiesta è in viaggio verso il fornitore cloud scelto.") }
     if let c = s.choice(for: chat), c.plan {
-        return L("Questa chat usa \(c.label) con il tuo piano ChatGPT: i messaggi escono dal Mac verso OpenAI. Conta nel limite del piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo. I progetti restano sempre sul Mac.")
+        return L("Questa chat usa \(c.label) con il tuo piano ChatGPT: i messaggi escono dal Mac verso OpenAI. Conta nel limite del piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo. Per un nuovo progetto vuoto, Invia autorizza anche i file che il modello produrrà per quel lavoro.")
     }
     if let c = s.choice(for: chat) {
         let who = c.provider.isEmpty ? L("il fornitore") : c.provider
-        return L("Questa chat usa \(c.label): i messaggi escono dal Mac verso \(who). I progetti restano sempre sul Mac.")
+        return L("Questa chat usa \(c.label): i messaggi escono dal Mac verso \(who). Per un nuovo progetto vuoto, Invia autorizza anche i file che il modello produrrà per quel lavoro.")
     }
     return L("Questa chat resta sul Mac. Scegli un modello cloud solo se vuoi che i messaggi escano dal Mac.")
 }
@@ -173,6 +173,9 @@ typealias CloudMenuItem = (title: String, name: String?, header: Bool)
 /// plan's models under «Nel cloud · ChatGPT».
 func cloudMenuItems(_ s: CloudState) -> [CloudMenuItem] {
     var items: [CloudMenuItem] = [(L("Sul Mac (Arc, niente esce dal Mac)"), nil, false)]
+    if !s.models.isEmpty {
+        items.append((L("Nuovo progetto vuoto: con Invia autorizzi la richiesta e i file che il modello produrrà solo per quel lavoro."), nil, true))
+    }
     for m in s.models where !m.plan {
         items.append((L("\(m.label) · \(m.provider) (cloud, esce dal Mac)"), m.name, false))
     }
