@@ -12,13 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 class AtReferencesWiring(unittest.TestCase):
     def test_the_turn_reads_them_from_the_delivered_project(self):
         source = (ROOT / 'host/crates/host/src/task_loop/completion.rs').read_text()
-        entry = source[source.index('pub async fn route_entry'):]
-        entry = entry[:entry.index('\n}\n')]
-        self.assertIn('m.shift_remove(crate::at_references::KEY);', entry)
+        def body(name):
+            start = source.index(f'async fn {name}(')
+            return source[start:source.index('\n}\n', start)]
+
+        self.assertIn('route_entry_for_destination(host, raw, headers, trace, false).await', body('route_entry'))
+        self.assertIn('route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some()).await?',
+                      body('complete_traced'))
+        entry = body('route_entry_for_destination')
+        dropped = entry.index('m.shift_remove(crate::at_references::KEY);')
         delivered = entry.index('body[crate::chat_agent::DELIVERED_KEY] = delivered;')
         read = entry.index('crate::at_references::resolve(root.as_deref(), &current)')
         routed = entry.index('route_request(&host2, &mut body')
         applied = entry.index('crate::at_references::apply(&mut body, job, &note);')
+        self.assertIn('let in_cloud = cloud.is_some();', entry)
+        self.assertIn('if in_cloud { crate::at_references::for_cloud_chat(root.as_deref(), found) } else { found }', entry)
+        self.assertIn('crate::at_references::chat_note(&shown)', entry)
+        self.assertLess(dropped, delivered)
         self.assertLess(delivered, read)
         self.assertLess(read, routed)
         self.assertLess(routed, applied)
