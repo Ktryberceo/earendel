@@ -2,6 +2,12 @@
 
 Guida rapida per la candidata Earendel 0.4.0. [Guida estesa in inglese](en.md) · [Stato del collaudo 0.4.0](../releases/0.4.0.md)
 
+## Collaudo del gioco Bevy sulla 0.4.0
+
+Il 2 dicembre la prova è partita alle 15:19:42 dall’app estratta dallo ZIP, con Inkling 2 Mini. Il primo ZIP del progetto è arrivato dopo 40 min 56 s. Il gioco compilava e tutti gli otto test passavano, ma all’avvio si interrompeva con il panic Bevy `B0001`.
+
+Dopo un secondo messaggio nella stessa chat, lo ZIP corretto è arrivato in 10 min 52 s. Il collaudatore lo ha scaricato e ha giocato sul Mac. Ha raccolto due batterie, ha raggiunto la vittoria e ha verificato che il reset funzionasse. I collaudi Python e Lua con modello cloud sono in corso.
+
 ## Installazione
 
 Serve un Mac con Apple Silicon e macOS 14 o successivo. Il collaudo dell’alpha 0.3.1 è stato effettuato su macOS 27 con un M2 Max da 64 GB. Su questa configurazione il primo avvio ha scaricato 44,6 GB di modelli. Con l’app servono circa 48 GB liberi. Su altri Mac il totale dipende dai modelli scelti.
