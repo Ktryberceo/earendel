@@ -89,7 +89,8 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-fn package_script<'a>(manifest: &'a Value, name: &str) -> Option<&'a str> {
+/// A declared npm script, excluding the placeholder emitted by npm init.
+pub fn package_script<'a>(manifest: &'a Value, name: &str) -> Option<&'a str> {
     manifest["scripts"][name].as_str().filter(|s| !s.trim().is_empty() && !s.contains("no test specified"))
 }
 

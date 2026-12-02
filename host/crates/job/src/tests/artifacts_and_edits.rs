@@ -1118,3 +1118,166 @@ fn named_single_html_deliveries_write_the_requested_name_and_open_its_bytes() {
         assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
     }
 }
+
+#[test]
+fn an_open_technology_project_checks_the_files_the_actor_chose() {
+    let cancel = Flag::default();
+    for (files, expected) in [
+        (vec![("service.py", "print(1)")], vec!["python_check"]),
+        (vec![("src/service.mjs", "export const active = true")], vec!["node_check"]),
+        (vec![("bin/load.sh", "echo ready")], vec!["shell_check"]),
+        (vec![("Cargo.toml", "[package]"), ("src/main.rs", "fn main() {}")], vec!["cargo_build", "cargo_test"]),
+        (vec![("index.html", "<main>Ready</main>"), ("view.css", "main {}")], vec!["check_web"]),
+        (vec![("package.json", r#"{"scripts":{"test":"npm run smoke"}}"#)], vec!["node_test"]),
+        (vec![("package.json", r#"{"scripts":{"test":"echo no test specified && exit 1"}}"#)], vec![]),
+        (vec![("service.py", "print(1)"), ("tests/test_service.py", "def test_ready(): pass")], vec!["python_check", "python_test"]),
+        (vec![("main.go", "package main"), ("help.htm", "<p>Help</p>")], vec![]),
+        (vec![("guide.HTM", "<p>Help</p>")], vec!["check_web"]),
+        (vec![("Cargo.toml", "[package]"), ("tool.py", ""), ("build.sh", "true"), ("tests/feature.rs", ""), ("assets/helper.cjs", ""), ("tests/fixtures/util.mjs", "")],
+            vec!["cargo_build", "cargo_test", "python_check", "shell_check", "node_check", "node_check"]),
+        (vec![("foo.test.mjs", "export {}")], vec!["node_check", "node_test"]),
+        (vec![("rows.json", "[]")], vec![]),
+    ] {
+        let ws = MemWs::with(&[]);
+        let h = host(&ws, &cancel, None, None, None);
+        let mut wire = contract("generic");
+        wire["request"] = json!("Create a project to display the delivery schedule with unit tests.");
+        let job = tool_job(wire);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        job.note_start_files(&h).unwrap();
+        for (name, body) in &files {
+            ws.write_file(&s(name), &s(body)).unwrap();
+        }
+        let checks = job.mandatory_checks(&h).unwrap();
+        let actual: Vec<_> = checks.iter().map(|c| c["profile"].as_str().unwrap()).collect();
+        assert_eq!(actual, expected, "{files:?}");
+    }
+}
+
+#[test]
+fn an_explicit_runtime_and_an_imported_recipe_keep_their_own_checks() {
+    let ws = MemWs::with(&[("src/widget.js", "export const id=1;")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut python = contract("python");
+    python["request"] = json!("Write a Python service to load a schedule.");
+    assert_eq!(tool_job(python).mandatory_checks(&h).unwrap()[0]["profile"], "python_check");
+
+    let unchanged = tool_job(contract("generic")).mandatory_checks(&h).unwrap();
+    assert_eq!(unchanged, [json!({"profile":"node_check", "path":"src/widget.js"})]);
+    *ws.recipe.lock().unwrap() = Some(json!({"commands":{"build":["make"],"test":["make", "check"]}}));
+    let checks = tool_job(contract("generic")).mandatory_checks(&h).unwrap();
+    assert_eq!(checks, [json!({"profile":"recipe","path":"build"}), json!({"profile":"recipe","path":"test"})]);
+}
+
+#[test]
+fn an_open_technology_project_can_finish_with_an_unprofiled_toolchain() {
+    let mut ws = MemWs::with(&[]);
+    ws.zip_exports = true;
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut wire = contract("generic");
+    wire["request"] = json!("Create a project to summarize a weekly schedule.");
+    let job = tool_job(wire);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    job.note_start_files(&h).unwrap();
+    ws.write_file(&s("Report.swift"), &s("print(7)")).unwrap();
+    job.note_ran("Report.swift", "swift Report.swift", &json!({"ok":true, "exit_code":0, "stdout":"7\n"}));
+    assert!(!job.script_only());
+    let (retry, artifact) = block(job.finish(&h, &s("Report ready."), 1)).unwrap();
+    let artifact = artifact.unwrap_or_else(|| panic!("Unexpected follow-up work: {retry:?}"));
+    assert_eq!(artifact["delivered_files"], json!(["Report.swift"]));
+    assert!(!job.history().iter().any(|r| r["phase"] == "check" && r["profile"] == "python_check"));
+}
+
+#[test]
+fn the_same_graphical_game_brief_delivers_the_stack_each_actor_chose() {
+    let request = "Create a game where the player clicks a moving star to score points.";
+    let contract = earendel_core::developer_intent::routed_contract(request, &json!({"source":"model","runtime":"python","role":"frontend"}));
+    assert_eq!(contract["runtime"], "generic", "{contract}");
+    assert!(contract["static_format"].is_null(), "{contract}");
+    let actors = [
+        ("index.html", "<!doctype html><title>Star</title><style>@keyframes slide{to{transform:translateX(12em)}}button{animation:slide 2s infinite alternate}</style><button onclick='this.textContent=++score'>★</button><script>let score=0</script>", None),
+        ("Game.swift", "import AppKit
+let app = NSApplication.shared
+let window = NSWindow(contentRect: NSRect(x:0,y:0,width:400,height:300), styleMask: [.titled,.closable], backing:.buffered,defer:false)
+let star = NSButton(title:\"★\", target:nil, action:nil)
+final class Game:NSObject { var score=0; @objc func hit(){score+=1; star.title=String(score); star.frame.origin.x=CGFloat.random(in:0...320)} }
+let game=Game(); star.target=game; star.action=#selector(Game.hit); window.contentView?.addSubview(star); window.makeKeyAndOrderFront(nil); app.run()", Some("swiftc -typecheck Game.swift")),
+    ];
+    for (path, source, command) in actors {
+        let ws = MemWs { zip_exports: true, ..MemWs::default() };
+        *ws.web.lock().unwrap() = Some(json!({"ok":true,"console":[]}));
+        *ws.shell.lock().unwrap() = Some(json!({"ok":true,"exit_code":0,"stdout":"","stderr":""}));
+        let mut turns = vec![turn(vec![call("write_file", json!({"path":path,"content":source}))])];
+        if let Some(command) = command {
+            turns.push(turn(vec![call("run_command", json!({"command":command}))]));
+        }
+        turns.push(turn(vec![call("finish",json!({"summary":"Ready to play."}))]));
+        let actor = Script::new(turns);
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, Some(&actor), None, None);
+        let job = tool_job(contract.clone());
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(8);
+        let delivered = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(delivered["ok"], true, "{delivered}");
+        assert_eq!(delivered["delivered_files"], json!([path]), "{delivered}");
+        assert_eq!(ws.read_file(&s(path)).unwrap(), source);
+        let facts = delivered["acceptance"]["facts"].as_array().unwrap();
+        assert_eq!(ws.log.lock().unwrap().iter().any(|e| e == "web:index.html"), command.is_none(), "{facts:?}");
+        if let Some(command) = command {
+            assert!(facts.iter().any(|f| f["what"] == command && f["exit_code"] == 0), "{facts:?}");
+        }
+        assert!(!facts.iter().any(|f| f["what"] == "python_check"), "{facts:?}");
+    }
+}
+
+#[test]
+fn an_open_technology_project_distinguishes_inputs_from_the_implementation() {
+    let cancel = Flag::default();
+    for (new_files, expected) in [
+        (vec![("main.lua", "print(2)")], vec!["script_syntax"]),
+        (vec![("Game.swift", "print(2)"), ("docs/manual.html", "<p>Open the app</p>")], vec![]),
+        (vec![("index.html", "<p>Ready</p>"), ("app.webmanifest", "{}")], vec!["check_web"]),
+        (vec![("service.py", "print(2)"), ("ui.mjs", "export const id=1;")], vec!["python_check", "node_check"]),
+    ] {
+        let ws = MemWs::with(&[("sample.py", "not a python program"), ("reference.sh", "example")]);
+        let h = host(&ws, &cancel, None, None, None);
+        let wire = earendel_core::developer_intent::routed_contract("Create a project named almanac to organize saved recipes.", &json!({"source":"rule","runtime":"python"}));
+        assert_eq!(wire["project_slug"], "almanac");
+        let job = tool_job(wire);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        job.note_start_files(&h).unwrap();
+        ws.write_file(&s("build/in/example.cjs"), &s("reference")).unwrap();
+        for (path, body) in new_files {
+            ws.write_file(&s(path), &s(body)).unwrap();
+        }
+        let checks = job.mandatory_checks(&h).unwrap();
+        let actual: Vec<_> = checks.iter().map(|c| c["profile"].as_str().unwrap()).collect();
+        assert_eq!(actual, expected, "{checks:?}");
+        if expected.contains(&"python_check") {
+            assert_eq!(checks[0]["path"], "service.py", "the syntax check must not sweep sample.py");
+        }
+    }
+}
+
+#[test]
+fn an_open_technology_project_preserves_the_sources_of_an_existing_project() {
+    let ws = MemWs::with(&[("service.py", "print(2)"), ("tests/test_service.py", "def test_status(): pass")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut wire = contract("generic");
+    wire["continues"] = json!(true);
+    let job = tool_job(wire);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    job.note_start_files(&h).unwrap();
+    ws.write_file(&s("dashboard.mjs"), &s("export const active=true")).unwrap();
+    let checks = job.mandatory_checks(&h).unwrap();
+    let profiles: Vec<_> = checks.iter().map(|c| c["profile"].as_str().unwrap()).collect();
+    assert_eq!(profiles, ["python_check", "python_test", "node_check"]);
+}
