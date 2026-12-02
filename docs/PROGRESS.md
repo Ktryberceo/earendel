@@ -4,6 +4,14 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — qualify the six remaining audited R3 sites
+
+- Private code `86a831a0e` uses shared fields at admission, reopening and delivery. A resumed contract moves into the reopening function.
+- Paired outputs matched for 136 reopened contracts, five scripted admission traces and 2,688 calls to the compiled delivery bridge in English and Italian.
+- Across the reopening corpus the consumed-input path requested 50,581 bytes versus 1,150,821 before. All 136 retained-input cases kept their previous costs.
+- Ten host tests passed on each revision, plus the new wire-order regression on the candidate. Evidence and limits are in `docs/refactor/BASELINE.md` and `output/r3-reopen/`.
+- Next: central integration, complete gate, affected bench and native qualification.
+
 ## 2026-12-02 — qualify runner contract and check feedback after the frozen RC
 
 - On `e763dd212`, the runner now moves its contract into the job and projects four ordered fields from immutable job inputs. MCP reads the selection error through the same contract type.

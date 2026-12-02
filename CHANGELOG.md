@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resuming an interrupted project avoids an extra copy of the reconstructed request and its contract.
+
 - After stopping a job, asking for an existing file by name attaches its saved bytes from the same chat’s project. A duplicate filename prompts for a relative path.
 
 - Preparing file attachments for a job uses less memory. The host and the job now share a single encoder for binary data.

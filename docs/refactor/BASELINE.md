@@ -544,3 +544,33 @@ truthiness for non-booleans. Its 20 paired cases preserved 3,207 serialized
 bytes. On the combined source, 6 core, 8 host and 15 job tests passed. The
 full integration check and native qualification remain separate. The frozen
 release candidate remains on its original branch.
+
+### Post-RC admission, reopening and delivery on 86a831a0e
+
+All six sites from the previous audit now use the shared field names.
+Admission still reads the current slug at its three original positions. A
+replaced project_request can return a live reference. Its getter can change
+value or raise after intervening reads or writes. The delivery bridge likewise
+reads runtime, needs_launch, role and window_app in order and propagates the
+first error. Reopening reads request and updates the raw ordered JSON object,
+including extension fields and objects carrying bridge tags.
+
+A resumed job can move its rebuilt contract. The initial admission still
+needs its original for developer_request_contract. Across 17 inputs and eight
+filesystem layouts (136 cases), serialized reopened contracts matched all
+1,055,278 bytes. Aggregate allocator calls including reallocation fell from
+1,618 to 906, and bytes requested from 1,150,821 to 50,581, when the caller
+ceded ownership. With a retained original, every case had the original cost.
+The corpus includes a 128 KiB request. The measurement covers the function
+and the necessary caller copy, excluding input setup and output serialization.
+
+The compiled host delivery bridge produced identical output and callback traces
+for 2,688 Italian/English cases (724,868 bytes, SHA-256
+`3952b277e2fe7fff6b5944c121f60c06759c09ee1f72824f2dd8c6169b2be284`).
+Five paired admissions with a scripted environment matched 5,084 serialized
+bytes of results, errors and turn mutations. These exercise changing slug
+reads, an unfinished receipt, the REA path, an invalid slug and an error in the
+last read after the turn was partly updated. Ten targeted host tests passed
+before and after, plus a new wire-order regression on the candidate. Local
+drivers, logs and transcripts are in `output/r3-reopen/`. Full workspace,
+affected same-model bench and native app qualification belong to integration.

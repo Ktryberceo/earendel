@@ -627,6 +627,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-12-02 — Reading a project slug can invoke a live getter.** Admission accepts a reference from an overridden `project_request`. Reads before branch lookup, slug selection and reopening can return different values or fail after writes to the turn. Keep them at their call sites. Once a resumed contract has been rebuilt locally it can instead be moved through reopening. See the six-site comparison in `docs/refactor/BASELINE.md`.
+
 - **2026-12-02 — Test allocation and elapsed time independently on attachment paths.** Borrowing the input pairs reduced cumulative allocation by 2,103,670 bytes in a four-file harness. A workspace that copied every write measured 1,660 → 1,670 µs; the compiled job measured 1,524 → 1,489 µs. The upstream byte encoder removed over one million allocations per MiB. Keep the two workloads and the measurements separate. [Paired measurement conditions](refactor/BASELINE.md).
 
 

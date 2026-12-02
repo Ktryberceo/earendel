@@ -91,7 +91,7 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-Post-RC refactor `71b0638ee` passed the targeted contract, MCP, runner and feedback tests on a separate branch. The next integration window owns its full check. [Measurements and remaining sites](docs/refactor/BASELINE.md).
+The six audited R3 admission, reopening and delivery sites now use the shared contract fields on the private post-RC branch. The next integration window owns the combined check, affected bench and native qualification. [Measurements and callback constraints](docs/refactor/BASELINE.md).
 
 The private Rust integration `6baf97930` on the 2 December alpha base passed the complete local gate and built the six release binaries. [Refactor milestones and paired measurements](docs/refactor/BASELINE.md). The coordinator owns the signed-app trial and merge.
 
