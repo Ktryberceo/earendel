@@ -737,7 +737,7 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
             let routing = host.routing_values().into_iter().find(|t| t["chat_id"] == chat_id);
             let payload = if let Some(route) = routing {
                 let mut live = progress_of(&route, now, None);
-                super::handle::with_queue(&mut live, &super::handle::engine_reading().await);
+                super::handle::with_queue(&mut live, &super::handle::engine_reading().await, Some(chat_id));
                 stack_payload(None, &live)
             } else { json!({"active": false}) };
             return writer.write(&reply(200, payload)).await;

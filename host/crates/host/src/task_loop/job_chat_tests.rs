@@ -715,12 +715,14 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
         "assistant_message_id":"a1","user_message_sha256":pycompat::text::sha256_hex(initial.as_bytes()),"user_parent_id":null});
     std::fs::write(records.join(format!("{}.json", pycompat::text::sha256_hex(b"a1"))), serde_json::to_vec(&receipt).unwrap()).unwrap();
     let before = folder_state(&owner);
-    for (text, issue) in [("Give me only the existing last-light.html as a downloadable file.",None),
+    let cases = [("Give me only the existing last-light.html as a downloadable file.",None),
         ("Just give me the existing project as a ZIP file.",None),
         ("Mandami il progetto esistente in formato ZIP.",None),
         ("Send me only the existing notes.txt.",Some("relative path")),
         ("Just give me the file.",Some("Which project file")),
-        ("Send me only the existing foreign.html.",Some("could not find"))] {
+        ("Send me only the existing foreign.html.",Some("could not find"))];
+    for (text, issue, cloud) in cases.into_iter().map(|(t, i)| (t, i, false))
+        .chain([("Give me only the existing last-light.html as a downloadable file.", None, true)]) {
         let runtime = Taking::default();
         let dispatched = runtime.dispatched.clone();
         let asked = Arc::new(Mutex::new(0));
@@ -748,13 +750,28 @@ fn a_download_after_stop_reads_the_saved_file_without_a_job_or_workspace_changes
             (_,path) if path.ends_with("/event") => ok(200,b"true"),
             _ => ok(200,b"{}"),
         }));
-        let headers = Headers::from_iter([("authorization".to_string(),json!("Bearer test")),(crate::chat_agent::PROJECT_HEADER.into(),json!("1"))]);
+        let mut headers = Headers::from_iter([("authorization".to_string(),json!("Bearer test")),(crate::chat_agent::PROJECT_HEADER.into(),json!("1"))]);
+        let mut request = follow_up("a2", "chat-a", text);
+        let approval = if cloud {
+            let model = "cloud/chatgpt/test";
+            let account = crate::cloud_gate::account_key("test-pilot");
+            let grant = crate::cloud_projects::turn::issue(&account, "a2", &root, model, crate::cloud_projects::turn::Scope::Existing, false, text).unwrap();
+            headers.insert("x-earendel-project-grant".into(), json!(grant));
+            headers.insert("x-earendel-expected-cloud-model".into(), json!(model));
+            let mut body: Value = serde_json::from_slice(&request).unwrap();
+            body["model"] = json!(model);
+            request = super::view::dumps(&body);
+            Some((account, grant, model))
+        } else { None };
         let raw = run(&host,async {
             let writer = Writer::buffer();
-            handle_completion(&host,&writer,"/api/chat/completions",&headers,follow_up("a2","chat-a",text)).await.unwrap();
+            handle_completion(&host,&writer,"/api/chat/completions",&headers,request).await.unwrap();
             writer.written().await
         });
         assert!(String::from_utf8_lossy(&raw).contains("\"task_ids\": []"));
+        if let Some((account, grant, model)) = approval {
+            assert!(crate::cloud_projects::turn::target(&account, "a2", model, &grant, text).is_err(), "local delivery must close the single-use grant");
+        }
         assert_eq!(*asked.lock().unwrap(),0);
         assert!(dispatched.lock().unwrap().is_empty());
         let calls = calls.lock().unwrap();

@@ -215,7 +215,9 @@ pub fn status_line(live: &Value) -> String {
     }
     // Waiting for a model busy with another request (a job's turn writing, another chat).
     if let Some(chat) = get(live, "queued_job_chat").as_str() {
-        text = if live["kind"] == "routing" {
+        text = if live["queued_in_this_chat"] == true {
+            format!("{} · {chat}", say("Attendo che Arc finisca un passo in questa chat…", "Waiting for Arc to finish a step in this chat…"))
+        } else if live["kind"] == "routing" {
             format!("{} · {chat}", say("Attendo che Arc finisca un passo in un’altra chat…", "Waiting for Arc to finish a step in another chat…"))
         } else if en {
             format!("Arc is finishing a job step in chat {chat}, then it will answer here")
@@ -379,7 +381,7 @@ pub const QUEUED_AFTER_MS: i64 = 15_000;
 /// the answer is taken as queued when one wait began within
 /// [`QUEUED_AFTER_MS`] of the answer's own start. A job's next turn queued behind a question that
 /// is being answered began much later than that question, so the question's line stays as it was.
-pub fn with_queue(live: &mut Value, reading: &Value) {
+pub fn with_queue(live: &mut Value, reading: &Value, current_chat: Option<&str>) {
     let waiting = matches!(get(live, "phase").as_str(), Some("instradamento" | "inoltro" | "attesa")) && get(live, "developer_progress").is_null();
     if !waiting {
         return;
@@ -389,6 +391,9 @@ pub fn with_queue(live: &mut Value, reading: &Value) {
             live["queued"] = json!(true);
             if row["reason"] == "job_step" {
                 live["queued_job_chat"] = row["chat"].clone();
+                if current_chat.is_some_and(|chat| !chat.is_empty() && row["chat"] == chat) {
+                    live["queued_in_this_chat"] = json!(true);
+                }
             }
         }
         return;
@@ -456,7 +461,7 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
         let mut live = progress_of(&turn, now, progress);
         with_reading(&mut live, &reading_for(reading, &auth, waiting, super::prewarm::started_by));
         live["message_id"] = json!(key);
-        with_queue(&mut live, reading);
+        with_queue(&mut live, reading, Some(&chat_id));
         let line = status_line(&live);
         put(key, if line.is_empty() { None } else { Some((chat_id, auth, line)) });
     }
@@ -491,7 +496,7 @@ pub fn keep_engine_waits(host: &Host, now: f64, reading: &Value) {
             continue;
         }
         live["message_id"] = json!(id);
-        with_queue(&mut live, reading);
+        with_queue(&mut live, reading, get(&data, "chat_id").as_str());
         let mine = if waits { reading_for(reading, get(&data, "auth"), waiting, super::prewarm::started_by) } else { json!({}) };
         earendel_core::reasoning::engine_holds(&mut data, &mine, get(&live, "queued") == &json!(true), held, now);
     }

@@ -487,10 +487,10 @@ async fn save_routing_turn(host: &Host, body: &Value, message: &str, chat: &str,
 /// The action travels in the body (chat_agent.ROUTE_KEY). A route sent by the client is
 /// discarded. Exact formats (REA, frontend prototype, literal TXT) keep their own parsers.
 pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>) -> Res<Vec<u8>> {
-    route_entry_for_destination(host, raw, headers, trace, false).await
+    route_entry_for_destination(host, raw, headers, trace, false, None).await
 }
 
-async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>, project: bool) -> Res<Vec<u8>> {
+async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>, project: bool, approved_model: Option<&str>) -> Res<Vec<u8>> {
     let (message_id, chat_id, body) = ids_of(raw);
     let Some(mut body) = body else { return Ok(raw.to_vec()) };
     if let Value::Object(m) = &mut body {
@@ -597,7 +597,9 @@ async fn route_entry_for_destination(host: &Arc<Host>, raw: &[u8], headers: &Hea
             }
             let project_mode = project || crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
                 || names_owned_project(host, &body, headers).await?;
-            if cloud.is_some() && !project_mode {
+            if project && approved_model.is_some() && approved_model == cloud.as_deref() {
+                body[crate::chat_agent::CLOUD_KEY] = json!(crate::chat_agent::APPROVED_PROJECT);
+            } else if cloud.is_some() && !project_mode {
                 body[crate::chat_agent::CLOUD_KEY] = json!(true);
             }
             let moved = std::mem::take(&mut body);
@@ -1235,20 +1237,43 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     let grant = clean.remove("x-earendel-project-grant");
     let expected = clean.remove("x-earendel-expected-cloud-model");
     let headers = &clean;
-    let changed = crate::language::pick("Il modello o la destinazione è cambiato. Controlla il composer e invia di nuovo.", "The model or destination changed. Review the composer and send again.");
-    if let Some(expected) = &expected {
-        let body = loads_utf8(&raw)?;
-        if expected.as_str().is_none() || cloud_model(host, &body, headers).await?.as_deref() != expected.as_str() {
-            return refuse(writer, 409, changed).await;
+    // Native commands stay on this Mac even when the composer also sent a cloud selection.
+    // Revoke the signed-in owner's unused grant before the command can complete or fail.
+    if let Some(token) = grant.as_ref().and_then(Value::as_str) {
+        if super::learn_source::refusal(headers).is_none() && ids_of(&raw).2.as_ref().is_some_and(|body| {
+            earendel_job::skill_sources::command(&super::learn_source::user_text(body)).is_some()
+        }) {
+            if let Some(user) = login_user(host, headers).await? {
+                crate::cloud_projects::turn::cancel(&crate::cloud_gate::account_key(&user), token);
+            }
         }
     }
-    if grant.is_none() && super::learn_source::handle(host, writer, headers, &raw, trace).await? {
-        return Ok(()); // /learn, /guide, /approva, /dimentica: the host answers (skill_sources)
+    if super::learn_source::handle(host, writer, headers, &raw, trace).await? {
+        return Ok(());
+    }
+    let changed = crate::language::pick("Il modello o la destinazione è cambiato. Controlla il composer e invia di nuovo.", "The model or destination changed. Review the composer and send again.");
+    let mut approved_project = None;
+    if expected.is_some() || grant.is_some() {
+        let (message, _, body) = ids_of(&raw);
+        let body = body.unwrap_or(Value::Null);
+        let model = cloud_model(host, &body, headers).await?;
+        if expected.as_ref().is_some_and(|e| e.as_str().is_none() || e.as_str() != model.as_deref()) {
+            return refuse(writer, 409, changed).await;
+        }
+        if let (Some(token), Some(model)) = (grant.as_ref().and_then(Value::as_str), model) {
+            if let Some(user) = login_user(host, headers).await? {
+                let account = crate::cloud_gate::account_key(&user);
+                let inputs = crate::cloud_projects::turn::has_inputs(&body);
+                if let Some(root) = crate::cloud_projects::turn::routing_target(&account, &message, &model, token, &di::current(&body), inputs) {
+                    approved_project = Some((model, root, account));
+                }
+            }
+        }
     }
     if grant.is_none() && expected.is_none() && to_the_running_job(host, writer, headers, &raw, trace).await? {
         return Ok(()); // the person's message went to the job running in this chat
     }
-    let raw = route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some()).await?;
+    let raw = route_entry_for_destination(host, &raw, headers, Some(trace), grant.is_some(), approved_project.as_ref().map(|(model, _, _)| model.as_str())).await?;
     let (message_id, chat_id, initial) = ids_of(&raw);
     if let Some(expected) = &expected {
         if initial.as_ref().and_then(|b| b.get(crate::cloud_projects::JOB_KEY)) != Some(expected) {
@@ -1261,7 +1286,16 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
         host.services.commands.dispatch(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await?;
         return Ok(());
     }
-    if grant.is_none() && is_dict(&route) && get(&route, "rescued").as_str() == Some("hand_over") {
+    if is_dict(&route) && get(&route, "rescued").as_str() == Some("hand_over") {
+        if let Some(token) = &grant {
+            let Some((model, root, account)) = &approved_project else { return refuse(writer, 409, changed).await };
+            let Some(body) = &initial else { return refuse(writer, 409, changed).await };
+            let delivered = body[crate::chat_agent::DELIVERED_KEY]["root"].as_str().and_then(|path| std::fs::canonicalize(path).ok());
+            if body[crate::cloud_projects::JOB_KEY].as_str() != Some(model) || delivered.as_ref() != Some(root)
+                || !token.as_str().is_some_and(|t| crate::cloud_projects::turn::cancel(account, t)) {
+                return refuse(writer, 409, changed).await;
+            }
+        }
         if hand_over(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await? {
             return Ok(());
         }
@@ -1575,15 +1609,16 @@ mod cloud_composer_tests {
     use super::*;
     use crate::task_loop::{services::{DeveloperRuntime, RouteModel}, state::{LocalFuture, TurnRef}, testing};
 
-    struct ProjectOnly;
+    struct ProjectOnly { approved: bool }
     impl RouteModel for ProjectOnly {
-        fn route_request(&self, _: &Host, _: &mut Value, project: bool, _: Option<&Value>) -> Res<Option<Value>> {
+        fn route_request(&self, _: &Host, body: &mut Value, project: bool, _: Option<&Value>) -> Res<Option<Value>> {
+            assert_eq!(body[crate::chat_agent::CLOUD_KEY].as_str() == Some(crate::chat_agent::APPROVED_PROJECT), self.approved);
             assert!(project, "a project preview must carry the Project destination through routing");
             Ok(None)
         }
     }
 
-    struct AdmissionFixture { clarify: bool }
+    struct AdmissionFixture { clarify: bool, token: String }
     impl DeveloperRuntime for AdmissionFixture {
         fn pending_clarification<'a>(&'a self, _: &'a Arc<Host>, body: &'a Value, headers: &'a Headers) -> LocalFuture<'a, Res<Option<Value>>> {
             assert_eq!(body[crate::cloud_projects::JOB_KEY], "cloud/chatgpt/test");
@@ -1599,7 +1634,8 @@ mod cloud_composer_tests {
             } else {
                 assert!(body[crate::chat_agent::ROUTE_KEY]["clarifies"].is_null());
             }
-            assert_eq!(headers["x-earendel-project-grant"], "for-this-turn");
+            assert_eq!(headers["x-earendel-project-grant"], self.token);
+            assert!(body.get(crate::chat_agent::CLOUD_KEY).is_none());
             assert_eq!(headers["x-earendel-expected-cloud-model"], "cloud/chatgpt/test");
             Box::pin(async { Ok(true) })
         }
@@ -1611,8 +1647,8 @@ mod cloud_composer_tests {
         for (clarify, text) in [(false, "Summarize"), (true, "Summarize"), (true, "crea un nuovo gioco")] {
             let path = testing::scratch("composer-scope");
             let mut services = testing::quiet_services();
-            services.route_model = Box::new(ProjectOnly);
-            services.runtime = Box::new(AdmissionFixture { clarify });
+            services.route_model = Box::new(ProjectOnly { approved: false });
+            services.runtime = Box::new(AdmissionFixture { clarify, token: "for-this-turn".into() });
             let (host, calls) = testing::host_with(&path, services, Box::new(|_| testing::ok(404, b"{}")));
             let body = json!({"model":"cloud/chatgpt/test","earendel_cloud_job":"cloud/forged/model","id":"a1","chat_id":"c1",
                 "messages":[{"role":"user","content":text}],"user_message":{"id":"user","role":"user","content":text,"parentId":"prior"}});
@@ -1623,6 +1659,40 @@ mod cloud_composer_tests {
             assert!(lock(&calls).iter().all(|c| !c.headers.contains_key("x-earendel-project-grant") && !c.headers.contains_key("x-earendel-expected-cloud-model")));
             std::fs::remove_dir_all(path).unwrap();
         }
+    }
+
+    #[test]
+    fn only_a_grant_bound_to_this_user_message_model_and_text_skips_local_project_routing() {
+        use crate::cloud_projects::turn::{issue, Scope};
+        let model = "cloud/chatgpt/test";
+        let text = "Prepare the monthly reports";
+        let dir = testing::scratch("routing-grant");
+        let account = crate::cloud_gate::account_key("owner");
+        let owner = dir.join(&account);
+        std::fs::create_dir(&owner).unwrap();
+        let token = issue(&account, "reply", &owner.join("reports"), model, Scope::New, false, text).unwrap();
+        for (user, message, submitted, approved) in [
+            ("owner", "reply", text, true), ("other", "reply", text, false),
+            ("owner", "new-reply", text, false), ("owner", "reply", "Write a different report", false),
+        ] {
+            let mut services = testing::quiet_services();
+            services.route_model = Box::new(ProjectOnly { approved });
+            services.runtime = Box::new(AdmissionFixture { clarify: false, token: token.clone() });
+            let (host, calls) = testing::host_with(&dir, services, Box::new(move |call| match call.path.as_str() {
+                "/api/v1/auths/" => testing::ok(200, &dumps(&json!({"id":user}))),
+                _ => testing::ok(404, b"{}"),
+            }));
+            let body = json!({"model":model, "id":message,"chat_id":"c1",crate::chat_agent::CLOUD_KEY:"approved_project",
+                "messages":[{"role":"user","content":submitted}], "user_message":{"role":"user","id":"u","content":submitted,"parentId":"prior"}});
+            let mut headers = view::header_map("POST / HTTP/1.1\r\nAuthorization: Bearer test\r\n");
+            headers.insert("x-earendel-project-grant".into(), json!(token));
+            headers.insert("x-earendel-expected-cloud-model".into(), json!(model));
+            let trace = host.new_trace(Some(&body));
+            testing::run(&host, complete_traced(&host, &Writer::buffer(), "/api/chat/completions", &headers, dumps(&body), &trace)).unwrap();
+            assert!(lock(&calls).iter().all(|c| !c.headers.contains_key("x-earendel-project-grant") && !c.path.contains("completions")));
+        }
+        assert!(crate::cloud_projects::turn::target(&account, "reply", model, &token, text).is_ok(), "routing never consumes the grant");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

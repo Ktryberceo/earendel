@@ -165,6 +165,20 @@ struct Grant {
     spent: bool,
 }
 
+impl Grant {
+    fn available(&self, account: &str, message: &str, model: &str) -> bool {
+        !self.spent && self.expires > Instant::now() && self.account == account && self.message == message && self.model == model
+    }
+
+    fn covers(&self, project: &Project, inputs: bool, text: &str) -> bool {
+        self.project == *project && self.has_inputs == inputs && self.text_hash == pycompat::text::sha256_hex(text.as_bytes())
+            && match self.approved {
+                Scope::Persistent => super::consent(&project.folder).is_some(),
+                scope => project.scope(inputs) == scope,
+            }
+    }
+}
+
 const TTL: Duration = Duration::from_secs(5 * 60);
 static GRANTS: LazyLock<Mutex<HashMap<String, Grant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -211,16 +225,18 @@ pub fn issue(account: &str, message: &str, project: &Path, model: &str, approved
 pub fn target(account: &str, message: &str, model: &str, token: &str, text: &str) -> Result<PathBuf, String> {
     let grants = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
     let g = grants.get(token).ok_or_else(grant_required)?;
-    if g.spent
-        || g.expires <= Instant::now()
-        || g.account != account
-        || g.message != message
-        || g.model != model
-        || g.text_hash != pycompat::text::sha256_hex(text.as_bytes())
-    {
+    if !g.available(account, message, model) || g.text_hash != pycompat::text::sha256_hex(text.as_bytes()) {
         return Err(review_again());
     }
     Ok(g.project.folder.clone())
+}
+
+/// A routing hint only. Admission still consumes the grant and reserves the actual actor.
+pub fn routing_target(account: &str, message: &str, model: &str, token: &str, text: &str, inputs: bool) -> Option<PathBuf> {
+    let grants = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
+    let g = grants.get(token).filter(|g| g.available(account, message, model))?;
+    let project = Project::read(&g.project.folder).ok()?;
+    g.covers(&project, inputs, text).then_some(project.folder)
 }
 
 pub fn cancel(account: &str, token: &str) -> bool {
@@ -251,20 +267,13 @@ pub fn admit(
     let persistent = if let Some(token) = token {
         let mut grants = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
         let g = grants.get_mut(token).ok_or_else(grant_required)?;
-        if g.spent || g.expires <= Instant::now() || g.account != account || g.message != message || g.model != model || g.project.folder != project.folder {
+        if !g.available(account, message, model) || g.project.folder != project.folder {
             return Err(review_again());
         }
         // Once the bound turn reaches admission, neither a changed folder nor a denied
         // engine reservation can turn a retry into an unreviewed job.
         g.spent = true;
-        if g.project != project || g.has_inputs != has_inputs || g.text_hash != pycompat::text::sha256_hex(text.as_bytes()) {
-            return Err(review_again());
-        }
-        let allowed = match g.approved {
-            Scope::Persistent => super::consent(&project.folder).is_some(),
-            action => project.scope(has_inputs) == action,
-        };
-        if !allowed {
+        if !g.covers(&project, has_inputs, text) {
             return Err(review_again());
         }
         g.approved == Scope::Persistent
@@ -326,6 +335,22 @@ mod tests {
     }
     fn never(_: &Value) -> Result<Value, String> {
         panic!("cloud reached without consent")
+    }
+
+    #[test]
+    fn project_routing_requires_the_same_scope_and_does_not_spend_the_grant() {
+        let path = project("route-scope");
+        let text = "organize reports";
+        let token = issue(ACCOUNT, "route-scope", &path, MODEL, Scope::New, false, text).unwrap();
+        let target = |model, inputs| routing_target(ACCOUNT, "route-scope", model, &token, text, inputs);
+        assert_eq!(target(MODEL, false), Some(path.clone()));
+        assert_eq!(target("cloud/chatgpt/other", false), None);
+        assert_eq!(target(MODEL, true), None);
+        fs::create_dir_all(&path).unwrap();
+        assert_eq!(target(MODEL, false), None);
+        assert!(admit(ACCOUNT, "route-scope", &path, MODEL, Some(&token), false, text, 12, &never).is_err());
+        assert_eq!(target(MODEL, false), None);
+        fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
     }
 
     #[test]

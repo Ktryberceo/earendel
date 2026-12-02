@@ -515,6 +515,32 @@ fn a_cloud_turn_without_signs_of_work_is_chat_without_the_classifier() {
     assert_eq!((route.unwrap()["route"].clone(), asked), (json!("develop"), 1));
 }
 
+#[test]
+fn explicit_cloud_project_does_not_wait_for_local_routing() {
+    for (text, runtime) in [("Build a Rust CLI to compare sample logs", "rust"), ("Organize the monthly reports", "generic")] {
+        let mut body = cloud(text);
+        body[CLOUD_KEY] = json!("approved_project");
+        let (route, calls) = routed(&mut body, true, &mut Routes::new());
+        assert_eq!(calls, 0, "project and cloud actor have already been selected");
+        let route = route.unwrap();
+        assert_eq!(route["route"], "develop");
+        assert_eq!(route["model"], "");
+        assert_eq!(di::routed_contract(&di::current(&body), &route)["runtime"], runtime);
+        assert!(body.get(CLOUD_KEY).is_none());
+    }
+    let mut download = after_delivery("Give me only the existing demo.html as a downloadable file.", &["demo.html"], true);
+    download[DELIVERED_KEY]["unfinished"] = json!(true);
+    download[DELIVERED_KEY]["unfinished_state"] = json!("cancelled");
+    download[CLOUD_KEY] = json!("approved_project");
+    let (route, calls) = routed(&mut download, true, &mut Routes::new());
+    let route = route.unwrap();
+    assert_eq!(calls, 0);
+    assert_eq!(route["rescued"], "hand_over");
+    assert_eq!(route["hand_over"]["file"], "demo.html");
+    assert_eq!(route["hand_over"]["as_saved"], true);
+
+}
+
 /// A cloud turn with a sign of other work (a request to build, an attachment) still asks the
 /// classifier, once and quickly: never the thinking confirmation (10-14 s on Light).
 #[test]

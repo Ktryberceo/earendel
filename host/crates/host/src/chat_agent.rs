@@ -173,6 +173,8 @@ pub const DELIVERED_KEY: &str = "earendel_delivered";
 /// Set by the task loop before routing when the person chose a cloud model for this chat (the body
 /// may still name the local model until the cloud choice is applied); a client copy is discarded.
 pub const CLOUD_KEY: &str = "earendel_cloud";
+/// Host-only value of CLOUD_KEY after checking the per-turn project grant.
+pub(crate) const APPROVED_PROJECT: &str = "approved_project";
 /// The first lines of this turn's text attachments (`{file id: lines}`), set by the task loop
 /// before routing; a client copy is discarded like a client route.
 pub const PREVIEW_KEY: &str = "earendel_previews";
@@ -1971,7 +1973,9 @@ pub fn route_request(
     let Value::Object(map) = body else { return Ok(None) };
     map.shift_remove(ROUTE_KEY);
     map.shift_remove(LEAD_KEY);
-    let cloud = map.shift_remove(CLOUD_KEY) == Some(json!(true)) || crate::cloud_gate::names_cloud(body);
+    let cloud_choice = map.shift_remove(CLOUD_KEY);
+    let approved_project = project_mode && cloud_choice.as_ref().and_then(Value::as_str) == Some(APPROVED_PROJECT);
+    let cloud = cloud_choice == Some(json!(true)) || crate::cloud_gate::names_cloud(body);
     let current = di::current(body);
     // Test runs (scripts/check.sh) set this so no test reaches a live model.
     if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") && decide.is_none() {
@@ -2019,6 +2023,19 @@ pub fn route_request(
             body[ROUTE_KEY] = route.clone();
             return Ok(Some(route));
         }
+    }
+    // The person already chose a project and authorized its cloud actor. Leave the runtime
+    // to the normal contract, which reads any explicit requirements from the request.
+    if approved_project {
+        let mut route = empty_action("develop");
+        route.insert("task".into(), json!(text::head(&current, 300)));
+        route.insert("graphical".into(), json!(di::asks_for_window(&current)));
+        route.insert("source".into(), json!("rule"));
+        route.insert("model".into(), json!(""));
+        route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+        route.insert("elapsed_ms".into(), json!(0));
+        route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
+        return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
     }
     if !project_mode {
         // A request to make something, or a correction of a project this chat already has, is the

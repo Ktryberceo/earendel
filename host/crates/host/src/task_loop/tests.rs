@@ -1975,7 +1975,7 @@ fn test_a_question_waiting_for_a_busy_model_says_so() {
     use super::handle::{status_line, with_queue};
     let waiting = json!({"kind": "chat", "phase": "attesa", "label": "In attesa della risposta.", "elapsed_ms": 31000, "route": "chat", "route_source": "unavailable"});
     let mut live = waiting.clone();
-    with_queue(&mut live, &json!({"queued_ms": [30400]}));
+    with_queue(&mut live, &json!({"queued_ms": [30400]}), None);
     assert!(status_line(&live).starts_with("Arc sta finendo un passo di un altro lavoro (un progetto o un'altra chat): la risposta parte appena finisce · Tempo trascorso 0:31"), "{}", status_line(&live));
     crate::language::FORCED.with(|f| f.set(Some(true)));
     assert!(status_line(&live).starts_with("Arc is finishing a step of other work (a project or another chat): this answer starts as soon as it ends"), "{}", status_line(&live));
@@ -1984,16 +1984,16 @@ fn test_a_question_waiting_for_a_busy_model_says_so() {
     // holds the slot and is thinking: the usual line.
     for reading in [json!({}), json!({"queued_ms": [4000]})] {
         let mut live = waiting.clone();
-        with_queue(&mut live, &reading);
+        with_queue(&mut live, &reading, None);
         assert!(status_line(&live).starts_with("In attesa della risposta."), "{reading}");
     }
     let mut writing = waiting.clone();
     writing["phase"] = json!("risposta");
-    with_queue(&mut writing, &json!({"queued_ms": [30400]}));
+    with_queue(&mut writing, &json!({"queued_ms": [30400]}), None);
     assert!(writing.get("queued").is_none());
     let mut job = waiting.clone();
     job["developer_progress"] = json!({"phase": "generation"});
-    with_queue(&mut job, &json!({"queued_ms": [30400]}));
+    with_queue(&mut job, &json!({"queued_ms": [30400]}), None);
     assert!(job.get("queued").is_none());
 }
 
@@ -2363,9 +2363,22 @@ fn a_waiting_message_names_the_job_chat_even_while_its_prompt_is_read() {
     use super::handle::{status_line, with_queue};
     let mut live = json!({"kind":"routing","phase":"instradamento","message_id":"m2","elapsed_ms":31000,"reading":{"total":40000,"processed":3000}});
     with_queue(&mut live, &json!({"waiting":[{"turn":"m1","chat":"other","reason":"job_step"},
-        {"turn":"m2","chat":"chat-X","reason":"job_step"}]}));
+        {"turn":"m2","chat":"chat-X","reason":"job_step"}]}), Some("another-id"));
     assert!(status_line(&live).contains("chat-X"));
     assert!(!status_line(&live).contains("other"));
+}
+
+#[test]
+fn routing_wait_distinguishes_the_current_chat_from_another_chat() {
+    for (chat, holder, same, other) in [("chat-A", "chat-A", true, false), ("chat-A", "chat-B", false, true)] {
+        let turn = json!({"chat_id":chat, "kind":"routing", "phase":"instradamento", "message_id":"response", "english":true});
+        let mut live = super::handle::progress_of(&turn, 1.0, None);
+        super::handle::with_queue(&mut live, &json!({"waiting":[{"turn":"response","reason":"job_step","chat":holder}]}), Some(chat));
+        let line = super::handle::status_line(&live);
+        assert!(line.contains(holder));
+        assert_eq!(line.contains("this chat"), same, "{line}");
+        assert_eq!(line.contains("another chat"), other, "{line}");
+    }
 }
 
 #[test]
@@ -2468,7 +2481,7 @@ fn the_first_request_is_saved_listed_and_readable_again_while_its_route_waits() 
             let queue = json!({"waiting":[{"turn":"reply","reason":"job_step","chat":"other-chat"}]});
             let targets = super::handle::status_targets_reading(&host, monotonic(), &queue);
             let mut live = super::handle::progress_of(&host.routing_values()[0], monotonic(), None);
-            super::handle::with_queue(&mut live, &queue);
+            super::handle::with_queue(&mut live, &queue, Some("saved-chat"));
             assert_eq!(live["queued_job_chat"], "other-chat");
             release.send(()).unwrap();
             assert_eq!(rows["sessions"][0]["state"], "working");
