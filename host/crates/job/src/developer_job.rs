@@ -1160,11 +1160,11 @@ impl Job {
         } else if let Some(format) = contract.as_value()[Field::StaticFormat.name()].as_str().filter(|_| recipe.is_none()) {
             let paths = crate::developer_checker::source_paths(h.workspace);
             let profile = if format == "html" { CheckProfile::CheckWeb } else { CheckProfile::CheckStaticFile };
-            let path = crate::static_delivery::entry(format, &paths, contract.as_value()[Field::Request.name()].as_str().unwrap_or(""));
+            let path = crate::static_delivery::entry(format, &paths, contract.request().unwrap_or_default(), contract.named_output());
             // A data file of a name the host made up (no such file, none named in the request) is not a
             // deliverable to check: collaudo-f72833bb e4 reported «file output.json: no» in a Python
             // project whose request said only «the data saved in a JSON file».
-            let invented = earendel_core::developer_intent::named_static_output(contract.request().unwrap_or_default()).is_none()
+            let invented = contract.named_output().is_none()
                 && path.as_ref().is_some_and(|p| !paths.contains(p) && *p == format!("output.{format}"));
             if format == "html" || !invented {
                 checks.push(json!({"profile": profile, "path": path}));

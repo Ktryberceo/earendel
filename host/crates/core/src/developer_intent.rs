@@ -874,14 +874,20 @@ pub fn named_static_output(request: &str) -> Option<String> {
         r"(?:\s+(?:html|json|csv|txt|md|markdown|autonom[oa]|autosufficiente|scaricabile|offline))*\s+",
         r"(?:(?:named|called|chiamat[oa]|denominat[oa])\s+)?"
     );
+    // A delivery instruction may start a sentence or be coordinated with the task.
+    // Parse the recipient's action independently of the object between it and "as".
+    // This lets the filename determine the deliverable even in a Python or Node workspace.
+    const SINGLE: &str = r"(?:a single|one|un(?:a)?\s+(?:unic[oa]|singol[oa]|sol[oa]))";
     let clause = pyre!(&format!(concat!(
-        r"(?:^|[.!?;]\s+)(?:(?:please|per favore)\s+)?(?:",
+        r"(?:^|[.!?;]\s+)(?:(?:please|per favore)\s+)?",
         r"(?:create|make|build|write|prepare|generate|crea(?:mi)?|realizza(?:mi)?|scrivi(?:mi)?|prepara(?:mi)?|genera(?:mi)?)\s+",
         r"(?:(?:(?:a|an|one|un|una)\s+)?{file})?$",
-        r"|(?:deliver|return|give me|send me|consegna(?:mi)?|dammi|inviami)\s+{single}\s+{file}$)",
+        r"|(?:^|[.!?;]\s+|(?P<coordinated>\b(?:and|e)\s+))(?:(?:please|per favore)\s+)?",
+        r"(?:deliver|return|give me|send me|consegna(?:mi)?|dammi|inviami)\s+",
+        r"(?:(?P<object>it|(?:the|la|il|lo)\s+[^\W\d_]+(?:\s+[^\W\d_]+)?)\s+(?:as|come)\s+)?{single}\s+{file}$",
         r"|\b(?:download(?:able)?\s+as|scaric(?:are|abile)\s+come)\s+{single}\s+{file}$",
         r"|(?:^|[.!?;]\s+)(?:save\s+(?:it\s+)?as|salva(?:lo|la)?\s+come)\s+$"
-    ), file = DESCRIPTION, single = r"(?:a single|one|un(?:a)?\s+(?:unic[oa]|singol[oa]|sol[oa]))"), I);
+    ), file = DESCRIPTION, single = SINGLE), I);
     let create = pyre!(r"(?:^|[.!?;]\s+)(?:(?:please|per favore)\s+)?(?:create|make|build|write|prepare|generate|crea(?:mi)?|realizza(?:mi)?|scrivi(?:mi)?|prepara(?:mi)?|genera(?:mi)?)\b", I);
     let input = pyre!(r"\b(?:from|using|read|load|open|import|on|da|dal|leggi|carica|importa)\s+(?:(?:the|il|a|un|single|input|source|file|named|called|chiamato)\s+)*$", I);
     let mut output = None;
@@ -892,6 +898,19 @@ pub fn named_static_output(request: &str) -> Option<String> {
         previous_end = file.end();
         let path = file.as_str();
         if let Some(destination) = clause.search(before) {
+            if let Some(object) = destination.name("object") {
+                if pyre!(r"\b(?:existing|input|source|original|esistente|sorgente|originale)\b", I).is_search(object)
+                    || (pyre!(r"\b(?:page|pagina)\b", I).is_search(object) && static_extension(path) != Some("html")) {
+                    return None;
+                }
+            }
+            if destination.name("coordinated").is_some() {
+                let lead = before[..destination.start()].rsplit(['.', '!', '?', ';']).next().unwrap_or("");
+                // A relative or purpose clause can assign this action to a program.
+                if pyre!(r"\b(?:that|which|must|should|can|will|to|che|deve|per)\b", I).is_search(lead) {
+                    return None;
+                }
+            }
             if text[file.end()..].starts_with(['/', '\\', '#', '=']) {
                 return None;
             }
@@ -2008,6 +2027,7 @@ mod tests {
             ("Create a single self-contained HTML page named Guide.HTM for a museum.", "Guide.HTM"),
             ("Crea una mappa che posso scaricare come un unico file chiamato isole.html.", "isole.html"),
             ("Prepare the exhibit. Deliver one self-contained file named exhibit.html.", "exhibit.html"),
+            ("Prepara la classifica. Dammi la pagina finita come un unico file chiamato punti.html.", "punti.html"),
             ("Crea una mappa. Consegnami un unico file autonomo chiamato mappa.htm.", "mappa.htm"),
             ("Generate a table I can download as a single standalone file named totals.csv.", "totals.csv"),
             ("Create a CSV file named out/totals.csv from input.csv.", "out/totals.csv"),
@@ -2018,6 +2038,7 @@ mod tests {
         ] {
             assert_eq!(named_static_output(request).as_deref(), Some(path), "{request}");
         }
+        assert_eq!(named_single_html_output("Give me the finished page as a single file named report.html."), None);
         for request in [
             "Write a Python program that reads one self-contained file named data.html.",
             "Build a Python tool. Deliver one self-contained file named generated.html as an example.",
@@ -2028,6 +2049,14 @@ mod tests {
             "Explain what a CSV file named totals.csv contains.",
             "Write a Python program that generates a single file called data.csv.",
             "Build a script. Create totals.csv when it runs.",
+            "Build a Python tool that reads HTML. Give me the finished page as a single file named report.html.",
+            "Build a converter that generates a webpage. Return the page as one file named converted.html.",
+            "Open the finished page as a single file named reference.html.",
+            "Build a dashboard that can import notes and deliver one offline file named tally.html.",
+            "Prepare an explanation of how to open a report and deliver one offline file named tally.html.",
+            "Build a preview. Return the existing report as one file named reference.html.",
+            "Return the finished page as a single file named results.csv.",
+            "Deliver the page as one file named index.html and a separate README.",
             "Make an app that exports a chart I can download as a single file called chart.html.",
             "Create totals.csv and errors.csv.", "Create report.csv or report.json.",
             "Create totals.csv. Also deliver an image.",

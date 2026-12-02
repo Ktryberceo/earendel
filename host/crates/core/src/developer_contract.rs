@@ -37,6 +37,8 @@ pub struct Contract {
     #[serde(skip)]
     flags: ContractFlags,
     #[serde(skip)]
+    named_output: Option<String>,
+    #[serde(skip)]
     dictionary: bool,
 }
 
@@ -67,7 +69,12 @@ impl From<Value> for Contract {
             run_only: enabled(Field::RunOnly),
             window_app: enabled(Field::WindowApp),
         };
-        Self { dictionary: fields.is_some(), wire, runtime, flags }
+        // Old and current wire contracts both preserve the request. Bind its declared
+        // destination once so the entry, mandatory checks and download use the same path.
+        let named_output = field(Field::StaticFormat).and_then(Value::as_str)
+            .and_then(|_| field(Field::Request).and_then(Value::as_str))
+            .and_then(crate::developer_intent::named_static_output);
+        Self { dictionary: fields.is_some(), wire, runtime, flags, named_output }
     }
 }
 
@@ -108,6 +115,10 @@ impl Contract {
 
     pub fn static_format(&self) -> Option<&str> {
         self.field(Field::StaticFormat).as_str()
+    }
+
+    pub fn named_output(&self) -> Option<&str> {
+        self.named_output.as_deref()
     }
 
     pub fn needs_migration(&self) -> bool {

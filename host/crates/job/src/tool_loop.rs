@@ -381,7 +381,7 @@ fn missing_html_delivery(job: &Job, h: &Host<'_>) -> Option<String> {
     if !job.fresh_single_html(h) {
         return None;
     }
-    crate::static_delivery::entry("html", &[], request)
+    crate::static_delivery::entry("html", &[], request, job.inputs.named_output())
 }
 
 /// A stopped text response can become one guarded write. Partial streams, tool calls,

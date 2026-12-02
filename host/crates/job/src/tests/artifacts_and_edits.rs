@@ -64,7 +64,8 @@ fn a_named_static_page_wins_over_index_and_an_ambiguous_single_delivery_is_refus
     ] {
         assert_eq!(make(request).mandatory_checks(&h).unwrap()[0]["path"], "report.html", "{request}");
     }
-    assert_eq!(crate::static_delivery::entry("html", &[], "Read a single file report.html and create a fresh HTML page."), Some("index.html".into()));
+    let from_input = "Read a single file report.html and create a fresh HTML page.";
+    assert_eq!(crate::static_delivery::entry("html", &[], from_input, make(from_input).inputs.named_output()), Some("index.html".into()));
     let unnamed = make("Deliver a single HTML file.");
     let check = unnamed.mandatory_checks(&h).unwrap().remove(0);
     assert_eq!(block(unnamed.check(&h, &check, 60.0)).unwrap().to_string(),
