@@ -120,7 +120,7 @@ registry and constructor tests are excluded from these counts.
 | `rewrite_refused_early` | History / facts | JSON | `rewrite_refused_early_records_the_two_history_rows_before_a_successful_edit` |
 | `correction_limit` | Job stop | JSON | `finish_stops_after_three_empty_source_attempts` |
 | `no_tool_calls` | Job stop | Field | `three_turns_without_tools_return_the_last_words_and_stop` |
-| `turn_limit` | Job stop | Field | `three_turns_without_tools_return_the_last_words_and_stop` |
+| `turn_limit` | Job stop | Field | `a_new_job_with_the_persons_answer_passes_the_brief` |
 
 Of the 106 rows, 101 have a fixed ordered JSON example, four have a clock-dependent behavior or field example, and one is a defensive fallback.
 
