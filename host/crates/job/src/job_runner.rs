@@ -1106,7 +1106,7 @@ pub fn bench_level(named: Option<&str>) -> String {
 }
 
 pub async fn run(spec: &Spec, out: &Out) -> Outcome {
-    let Some(mut contract) = contract_for(&spec.task, &spec.request) else {
+    let Some(contract) = contract_for(&spec.task, &spec.request) else {
         return Outcome::Harness("request_not_selected: developer_request() returned no contract".into());
     };
     if py::truthy(py::get(&contract, Field::SkillError.name())) {
@@ -1174,7 +1174,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         }
     }
     let review_name = class.review_v2_model();
-    let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract.clone(), s(&spec.model), Value::Null);
+    let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract, s(&spec.model), Value::Null);
     job.with_state(|st| st.tl.parallel = spec.parallel);
     let _board = spec.board_log.clone().map(|path| BoardLog::start(job.board(), path));
     job.with_state(|st| st.tl.cfg = tools_cfg);
@@ -1230,10 +1230,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         Ok(mut result) => {
             py::set(&mut result, "review_model", s(&review_name.unwrap_or_else(|| spec.model.clone())));
             py::set(&mut result, "job_class", s(class.name));
-            contract = py::dict(
-                ["runtime", "role", "request_sha256", "limit_s"].iter().map(|k| (*k, py::get(&contract, k).clone())).collect(),
-            );
-            py::set(&mut result, "contract", contract);
+            py::set(&mut result, "contract", job.inputs.runner_summary());
             Outcome::Result { result, transcript }
         }
         Err(error) => Outcome::Exception { kind: error.type_name(), message: error.message().to_string(), transcript },
@@ -1397,6 +1394,14 @@ mod tests {
             count += 1;
         }
         assert!(count > 0);
+    }
+
+    #[test]
+    fn result_contract_keeps_the_received_fields_after_job_initialization() {
+        let wire = json!({"request": "Create a standalone HTML page.", "runtime": "node", "limit_s": "60"});
+        let job = Job::new(Kind::default(), ClassAttrs::default(), JobsConfig::default(), wire, Value::Null, Value::Null);
+        assert_eq!(job.inputs.static_format(), Some("html"));
+        assert_eq!(job.inputs.runner_summary().to_string(), r#"{"runtime":"node","role":null,"request_sha256":null,"limit_s":"60"}"#);
     }
 
     #[test]

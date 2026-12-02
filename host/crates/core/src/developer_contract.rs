@@ -126,6 +126,15 @@ impl Contract {
         self.flags.window_app
     }
 
+    /// The runner publishes these four keys in this order; absent values appear as JSON null.
+    pub fn runner_summary(&self) -> Value {
+        let mut summary = serde_json::Map::with_capacity(4);
+        for field in [Field::Runtime, Field::Role, Field::RequestSha256, Field::LimitS] {
+            field.insert(&mut summary, self.field(field).clone());
+        }
+        Value::Object(summary)
+    }
+
     /// Missing and tagged non-dictionary inputs have no field, as in the job's dictionary lookup.
     pub fn optional(&self, field: Field) -> Option<&Value> {
         if !self.dictionary {
@@ -193,6 +202,19 @@ contract_fields! {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn runner_summary_preserves_wire_types_order_and_missing_keys() {
+        let wire = r#"{"limit_s":123456789012345678901234567890,"ignored":1,"role":{"z":0,"a":2},"runtime":"future"}"#;
+        let contract: Contract = serde_json::from_str(wire).unwrap();
+        let summary = r#"{"runtime":"future","role":{"z":0,"a":2},"request_sha256":null,"limit_s":123456789012345678901234567890}"#;
+        assert_eq!(contract.runner_summary().to_string(), summary);
+        assert_eq!(serde_json::to_string(&contract).unwrap(), wire);
+        let empty = r#"{"runtime":null,"role":null,"request_sha256":null,"limit_s":null}"#;
+        for wire in [Value::Null, json!([]), json!({}), json!({(pyobj::PY):"dict","runtime":"rust"})] {
+            assert_eq!(Contract::from(wire).runner_summary().to_string(), empty);
+        }
+    }
 
     #[test]
     fn flags_decode_once_and_keep_legacy_truth_values() {
