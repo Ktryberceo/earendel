@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- After Stop, a new project instruction uses the current message and the existing workspace. An explicit request to resume can restore the interrupted brief and plan.
+- Local handover now shares its decision between the cloud permission preview and the send path. A named standalone source can select its own language check and attachment in a mixed-language project.
+
 - Opening a new session drops the pending tab selection for an earlier draft. A delayed response from that draft can no longer select the earlier conversation.
 
 - Queued project replies distinguish the selected model from the model that has started answering. Chat tool menus label their group counts, and managed models only advertise Code Interpreter when available.
