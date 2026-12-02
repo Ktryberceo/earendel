@@ -601,11 +601,14 @@ fn implementation_clause(intent: &str) -> &str {
 /// Only an explicit implementation instruction can override a reopened project's source language.
 pub fn declared_cli_runtime(request: &str) -> Option<&'static str> {
     let intent = selection_str(after_follow(request));
-    declared_cli(implementation_clause(&intent))
+    declared_cli(implementation_clause(&intent)).ok().flatten()
 }
 
-fn declared_cli(intent: &str) -> Option<&'static str> {
-    if let Some(language) = transposed_stack(intent) { return Some(language); }
+#[derive(Debug)]
+struct MultipleImplementations;
+
+fn declared_cli(intent: &str) -> Result<Option<&'static str>, MultipleImplementations> {
+    if let Some(language) = transposed_stack(intent) { return Ok(Some(language)); }
     // Bind the object the person asks to create. An input script, a filename in a quoted
     // example, or the language of a tool invoked by a Python program doesn't change its runtime.
     let direct = pyre!(&format!(concat!(
@@ -626,7 +629,7 @@ fn declared_cli(intent: &str) -> Option<&'static str> {
             }
         }
     };
-    let declared = direct.and_then(|m| {
+    let declared = direct.as_ref().and_then(|m| {
         let prefix = m.name("prefix");
         // "a drawing tool" names a purpose. A language the host doesn't recognize
         // is explicit when bound by "using/in", or named on a script or CLI.
@@ -634,15 +637,40 @@ fn declared_cli(intent: &str) -> Option<&'static str> {
             || (prefix.is_some() && pyre!(r"\b(?:script|cli|command[- ]line)\b", I).is_search(m.as_str()));
         lookup(prefix.or_else(|| m.name("suffix"))?, binds_unknown)
     });
-    if declared.is_some_and(|r| r != "generic") { return declared; }
+    if let (Some(first), Some(m)) = (declared, direct) {
+        // Only a second object coordinated directly with the requested program is another
+        // implementation. A relative clause can mention any number of inputs or dependencies.
+        let second = pyre!(&format!(concat!(
+            r"^\s+(?:and|e)\s+(?:(?:a|an|one|un|una|uno)\s+)?",
+            r"(?:(?:script|program|programma|tool|utility|cli)\s+(?:(?P<binding>in|using|con)\s+)?(?P<suffix>{lang})(?![\w+#-])|",
+            r"(?P<prefix>{lang})\s+(?P<noun>script|program|programma|tool|utility|cli|one)\b|",
+            r"(?P<ellipsis>{lang})(?=\s+(?:per|che|to|that)\b|\s*[.,;!?]|\s*$))"
+        ), lang = LANGUAGE_NAME), I).search(&intent[m.end()..]);
+        if let Some(next) = second {
+            let language = next.name("prefix").or_else(|| next.name("suffix")).or_else(|| next.name("ellipsis"));
+            if let Some(language) = language {
+                let bound = next.name("binding").is_some() || matches!(next.name("noun"), Some("script" | "cli"));
+                let other = lookup(language, bound);
+                let first_language = m.name("prefix").or_else(|| m.name("suffix"));
+                if other.is_some_and(|other| other != first || (first == "generic" && first_language != Some(language))) {
+                    return Err(MultipleImplementations);
+                }
+            }
+        }
+        if first != "generic" { return Ok(declared); }
+    }
     // A standalone implementation directive, independent of how the preceding task is worded.
     let directive = pyre!(&format!(r"(?:^|[.!?;])\s*(?:use|usa|utilizza)\s+({LANGUAGE_NAME})\s*(?:[.!?]|$)"), I).search(intent);
-    directive.and_then(|m| lookup(m.group(1)?, true)).or(declared)
+    Ok(directive.and_then(|m| lookup(m.group(1)?, true)).or(declared))
+}
+
+fn cli_selection(intent: &str) -> Result<Option<&'static str>, MultipleImplementations> {
+    let intent = implementation_clause(intent);
+    Ok(declared_cli(intent)?.or_else(|| (named_runtimes(intent).is_empty() && unsupported().is_search(intent)).then_some("generic")))
 }
 
 fn requested_cli(intent: &str) -> Option<&'static str> {
-    let intent = implementation_clause(intent);
-    declared_cli(intent).or_else(|| (named_runtimes(intent).is_empty() && unsupported().is_search(intent)).then_some("generic"))
+    cli_selection(intent).ok().flatten()
 }
 
 /// The requested interface, independently of the language guessed by the router.
@@ -1195,11 +1223,15 @@ pub fn typed_contract(request: &str) -> Contract {
     } else {
         "development"
     };
-    let explicit_cli = requested_cli(&intent);
+    let selection = cli_selection(&intent);
+    let conflicting = selection.is_err();
+    let explicit_cli = selection.ok().flatten();
     let runtimes = named_runtimes(implementation_clause(&intent));
     let format = static_file_format(request);
     let web_page = format == Some("html");
-    let runtime: Option<&str> = if let Some(runtime) = explicit_cli {
+    let runtime: Option<&str> = if conflicting {
+        None
+    } else if let Some(runtime) = explicit_cli {
         Some(runtime)
     } else if runtimes.len() == 1 {
         Some(runtimes[0])
@@ -1417,7 +1449,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     let runtime = get(route, "runtime").as_str().filter(|r| known_runtime(r));
     // A single named implementation takes precedence over a routing guess.
     let intent = selection_str(request);
-    let explicit_cli = requested_cli(&intent);
+    let Ok(explicit_cli) = cli_selection(&intent) else { return Value::Object(result) };
     let named = named_runtimes(implementation_clause(&intent));
     let runtime = if let Some(explicit) = explicit_cli {
         Some(explicit)
@@ -2045,6 +2077,29 @@ mod tests {
         }
         let open = routed_contract("Create a command-line utility to count lines.", &json!({"source":"model","runtime":"python"}));
         assert_eq!(open["runtime"], "generic");
+    }
+
+    #[test]
+    fn coordinated_implementations_do_not_collapse_to_the_first_language() {
+        for request in [
+            "Write a Rust program and a Python script that both print the primes below 100",
+            "Scrivi uno script Python e uno bash per fare il backup",
+            "In the directory tools, create a Lua script and a Ruby one to compare their output.",
+            "Scrivi un programma in Rust e uno script in Python che stampino gli stessi dati.",
+        ] {
+            for c in [contract(request), routed_contract(request, &json!({"source":"model","runtime":"python"}))] {
+                assert!(c["runtime"].is_null() && truthy(&c["skill_error"]), "{request}: {c}");
+            }
+        }
+        for request in [
+            "Write a Python program that reads both a Rust program and a Ruby script.",
+            "Scrivi uno script Python che usa uno script Lua e uno bash per il backup.",
+            "Write a Python script and a bash command example in the README.",
+            "Write a Python script and a backup utility that uses it.",
+            "Write a Python script and a second Python script that verifies its output.",
+        ] {
+            assert_eq!(routed_contract(request, &json!({"runtime":"rust"}))["runtime"], "python", "{request}");
+        }
     }
 
     #[test]
