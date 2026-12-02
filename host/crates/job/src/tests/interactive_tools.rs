@@ -644,5 +644,5 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     assert_eq!(chat.tools.lock().unwrap()[0], *crate::developer_tools::tools());
     let refused = tool_results(&chat.seen.lock().unwrap()[1]).last().unwrap().clone();
     assert_eq!(refused.to_string(),
-        r#"{"ok":false,"reason":"not_a_web_page","detail":"check_web is offered when the request is a page or the project had an HTML page when the job started, and this job had neither: run the program with run_command or its checks with run_check. A page written in this job can be opened with check_web from the next request on."}"#);
+        r#"{"ok":false,"reason":"not_a_web_page","detail":"When no page was known when the job started, give the explicit project HTML path once written. Its default can also be used from the next request."}"#);
 }
