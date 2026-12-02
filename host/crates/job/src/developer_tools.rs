@@ -1291,6 +1291,15 @@ pub fn duration(seconds: f64) -> String {
     }
 }
 
+/// Redact absolute local paths from diagnostic text shown in the chat.
+pub fn redact_diagnostic_paths(output: &str) -> String {
+    // A quoted path may contain spaces. Preserve the quotes and Markdown delimiters.
+    let quoted = pyre!(r#"(["'`])((?:/(?:Users|tmp|private|home|var|etc|Volumes|opt)/|[A-Za-z]:[\\/])(?:(?!\1)[^\r\n])*)\1"#);
+    let output = quoted.sub(r"\1…\1", output, 0);
+    let outside = pyre!(r"(?:(?<!\w)/(?:Users|tmp|private|home|var|etc|Volumes|opt)(?:/|\b)|\b[A-Za-z]:[\\/])\S*");
+    outside.sub("…", &output, 0)
+}
+
 /// `_step_row(name, arguments, result, seconds)`: one finished call as the chat shows it, a
 /// collapsed row (what, how it went, how long) that opens on what was run and a short tail of its
 /// output (S4, 2026-10-28). Paths outside the project never appear: the tail drops them and the
@@ -1303,29 +1312,34 @@ pub fn step_row(name: &str, arguments: &Value, result: &Value, seconds: f64) -> 
             shown.insert(key.into(), s(text::head(&py::str_of(value), 200)));
         }
     }
-    let mut parts: Vec<String> = ["stdout", "stderr"].iter().filter(|k| py::truthy(get(result, k))).map(|k| py::str_of(get(result, k))).collect();
+    let streams = if name == COMMAND_STATUS { ["output", "tail"] } else { ["stdout", "stderr"] };
+    let mut parts: Vec<String> = streams.iter().filter(|k| py::truthy(get(result, k))).map(|k| py::str_of(get(result, k))).collect();
     if parts.is_empty() {
         parts = ["detail", "reason"].iter().filter(|k| py::truthy(get(result, k))).map(|k| py::str_of(get(result, k))).collect();
     }
     let joined = parts.join("\n");
-    let outside = pyre!(r"(?:(?<!\w)/(?:Users|tmp|private|home|var|etc|Volumes|opt)(?:/|\b)|\b[A-Za-z]:[\\/])\S*");
-    let cleaned = outside.sub("\u{2026}", &joined, 0);
+    let cleaned = redact_diagnostic_paths(&joined);
     let lines = py::splitlines(text::strip(&cleaned));
     let kept = lines[lines.len().saturating_sub(STEP_TAIL_LINES)..].join("\n");
+    let (label, ok) = step_description(name, arguments, result);
     json!({
-        "name": format!("{} \u{b7} {}", step_text(name, arguments, result).replace('`', ""), duration(seconds)),
+        "name": format!("{} \u{b7} {}", label.replace('`', ""), duration(seconds)),
         "arguments": Value::Object(shown),
         "output": text::tail(&kept, STEP_TAIL_CHARS),
         // For the live view's clocks and its one-line summary (live.rs), never shown as such.
         "tool": name,
-        "ok": py::truthy(get(result, "ok")),
+        "ok": ok,
         "seconds": seconds.max(0.0),
     })
 }
 
 /// One line a person can read: what Arc did and how it went.
 pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
-    let ok = if py::truthy(get(result, "ok")) { "\u{2713}" } else { "\u{2717}" };
+    step_description(name, arguments, result).0
+}
+
+fn step_description(name: &str, arguments: &Value, result: &Value) -> (String, bool) {
+    let mut success = py::truthy(get(result, "ok"));
     let arg = |key: &str| if py::has(arguments, key) { get(arguments, key).clone() } else { s("") };
     // The person's language (prova guidata 2026-11-27: Italian rows in the English app).
     let t = earendel_i18n::pick;
@@ -1366,6 +1380,26 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     } else {
         t("non riuscito", "failed").to_string()
     };
+    if name == COMMAND_STATUS && success && result["running"] == false {
+        let cancelled = result["cancelled"] == true;
+        let requested_stop = cancelled && arguments["stop"] == "true";
+        let exit = result["exit_code"].as_i64();
+        success = requested_stop || (exit == Some(0) && !cancelled && result["timed_out"] != true);
+        let state = if requested_stop {
+            t("fermato su richiesta", "stopped on request")
+        } else if cancelled {
+            t("interrotto", "cancelled")
+        } else if result["timed_out"] == true {
+            t("tempo scaduto", "timed out")
+        } else {
+            ""
+        };
+        let code = exit.map(|n| format!("{} {n}", t("uscita", "exit"))).unwrap_or_default();
+        detail = [state, &code, &detail].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        if detail.is_empty() {
+            detail = t("esito sconosciuto", "outcome unknown").to_string();
+        }
+    }
     if name == "update_plan" {
         if let Some(steps) = get(arguments, "steps").as_array() {
             let doing: Vec<Value> = steps
@@ -1379,11 +1413,13 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
             };
         }
     }
-    if detail.is_empty() {
+    let ok = if success { "✓" } else { "✗" };
+    let label = if detail.is_empty() {
         format!("{ok} {what}")
     } else {
         format!("{ok} {what} ({detail})")
-    }
+    };
+    (label, success)
 }
 
 /// `re.compile(r'\[\d+ bytes elided\]')`.

@@ -36,3 +36,37 @@ fn the_rows_follow_the_apps_language() {
                            "✓ updates the plan (now: Write the parser)"].map(String::from));
     assert_eq!(rows[5..], ["reads from GitHub: issues", "looks at what GitHub offers", "changes on GitHub: comment"].map(String::from));
 }
+
+#[test]
+fn live_background_status_shows_the_process_outcome_and_diagnostic() {
+    assert_eq!(redact_diagnostic_paths(r#"bad "C:\Temp Folder\private.csv" line 3"#), r#"bad "…" line 3"#);
+    let args = json!({"id":"1"});
+    let ended = json!({"ok":true,"running":false,"exit_code":2,"output":"line one","tail":"parser failed at \"/private/tmp/example folder/private.csv\""});
+    let row = step_row("command_status", &args, &ended, 0.1);
+    assert_eq!(row["ok"], false, "{row}");
+    assert!(row["name"].as_str().unwrap().starts_with("✗"));
+    assert!(row["name"].as_str().unwrap().contains('2'));
+    assert!(row["output"].as_str().unwrap().contains("parser failed"));
+    assert!(!row["output"].as_str().unwrap().contains("/private/tmp"));
+    let stopped = step_row("command_status", &json!({"id":"5","stop":"true"}),
+        &json!({"ok":true,"running":false,"exit_code":-9,"cancelled":true}), 0.1);
+    assert_eq!(stopped["ok"], true, "the requested stop succeeded");
+    assert!(stopped["name"].as_str().unwrap().contains("-9"), "{stopped}");
+    assert!(!row["output"].as_str().unwrap().contains("private.csv"), "{row}");
+    for report in [
+        json!({"ok":true,"running":false,"exit_code":2,"cancelled":false}),
+        json!({"ok":true,"running":false,"exit_code":null,"timed_out":true}),
+        json!({"ok":false,"reason":"unknown_command_id"}),
+    ] {
+        let row = step_row("command_status", &json!({"id":"5","stop":"true"}), &report, 0.1);
+        assert_eq!(row["ok"], false, "a stop request alone cannot turn a failure green: {row}");
+    }
+    for result in [
+        json!({"ok":true,"running":true,"output":"compiling"}),
+        json!({"ok":true,"running":false,"exit_code":0,"output":"done"}),
+    ] {
+        let row = step_row("command_status", &args, &result, 0.1);
+        assert_eq!(row["ok"], true);
+        assert_eq!(row["output"], result["output"]);
+    }
+}
