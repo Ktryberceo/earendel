@@ -4,6 +4,10 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — Cancelled edits and single-source delivery
+
+The 2651356b0 Mac trial returned four files for a request for one Lua source. The targeted job regression now checks only the requested source and compares the delivered bytes. An isolated dispatch test reproduced the reuse of an edit stopped before a job existed. After the fix, the new edit uses completed instructions, while an explicit resume retains the interrupted edit. The 2,739-byte attachment replay also passed on both routes. The combined source is frozen at f8f3f2ab6. Its package, full gate, native trials and private export are tracked separately. [Qualification record](releases/qualification-0.4.0.md)
+
 ## 2026-12-02 — Signed source-transfer replay
 
 - The 906af0e5e signed host passed seven HTTP transfer cases, including creating a source whose name already exists. The requested Bevy source matched all 8,585 bytes after upload and readback. The workspace and job receipts matched their initial state.
