@@ -17,13 +17,13 @@ pub(crate) fn single_html_page(request: &str) -> bool {
 }
 
 /// Resolve the deliverable once using the user's requested name and the workspace files.
-pub(crate) fn entry(format: &str, paths: &[String], request: &str) -> Option<String> {
+pub(crate) fn entry(format: &str, paths: &[String], request: &str, named_output: Option<&str>) -> Option<String> {
     let matches_format = |path: &str| {
         let ext = std::path::Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or("");
         ext.eq_ignore_ascii_case(format) || (format == "html" && ext.eq_ignore_ascii_case("htm"))
     };
-    if let Some(path) = earendel_core::developer_intent::named_static_output(request).filter(|path| matches_format(path)) {
-        return Some(path);
+    if let Some(path) = named_output.filter(|path| matches_format(path)) {
+        return Some(path.to_owned());
     }
     let mut candidates = paths.iter().filter(|path| matches_format(path));
     match (candidates.next(), candidates.next()) {

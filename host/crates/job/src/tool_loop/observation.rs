@@ -71,7 +71,7 @@ impl Job {
         };
         let path = if path.as_str() == Some("") {
             let request = self.inputs.field(Field::Request);
-            let Some(path) = crate::static_delivery::entry("html", &crate::developer_checker::source_paths(h.workspace), request.as_str().unwrap_or("")) else {
+            let Some(path) = crate::static_delivery::entry("html", &crate::developer_checker::source_paths(h.workspace), request.as_str().unwrap_or(""), self.inputs.named_output()) else {
                 return Ok(json!({"ok":false,"reason":Reason::AmbiguousStaticFile.as_str()}));
             };
             s(&path)

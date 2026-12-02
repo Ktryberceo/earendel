@@ -36,7 +36,7 @@ impl Job {
         let paths = crate::developer_checker::source_paths(h.workspace);
         if let Some(format) = self.inputs.static_format() {
             let request = self.inputs.field(Field::Request);
-            if let Some(page) = crate::static_delivery::entry(format, &paths, request.as_str().unwrap_or("")) {
+            if let Some(page) = crate::static_delivery::entry(format, &paths, request.as_str().unwrap_or(""), self.inputs.named_output()) {
                 return Some(page);
             }
         }

@@ -392,7 +392,7 @@ impl Job {
             || h.workspace.read_recipe()?.is_some() {
             return Ok(None);
         }
-        Ok(earendel_core::developer_intent::named_static_output(self.inputs.request().unwrap_or_default()))
+        Ok(self.inputs.named_output().map(str::to_owned))
     }
 
     pub async fn deliver(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
