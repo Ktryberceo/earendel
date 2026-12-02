@@ -197,11 +197,12 @@ impl<'e> Rt<'e> {
         Ok(json!(model))
     }
 
-    /// The model the job's answer is labelled with: the stand-in chosen for memory or a download (first start 2026-12-01: Arc Light wrote it, the label said «Arc Heavy · Inkling 2 Mini
-    /// Q8»), else the request's.
+    /// The resolved job actor also identifies the assistant message. The local admission
+    /// alias remains the request identity for replay and for jobs without a resolved actor.
     pub(super) fn answering_model(&self, turn: &Value, body: &Value) -> R<Value> {
-        if self.get(turn, "developer_stand_in")?.is_string() {
-            return self.get(turn, "developer_job_model");
+        let actor = self.get(turn, "developer_job_model")?;
+        if actor.as_str().is_some_and(|id| !id.is_empty()) {
+            return Ok(actor);
         }
         py::ditem(body, "model")
     }

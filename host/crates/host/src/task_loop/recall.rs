@@ -121,6 +121,11 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
     if opts.terminal && opts.guard.is_some_and(|t| t.truthy("developer_receipt")) && binding.is_none() {
         return Ok(false);
     }
+    let actor = opts.guard.filter(|_| binding.is_some()).and_then(|turn| {
+        let live = turn.get("developer_job_model");
+        let saved = turn.get("developer_receipt");
+        live.as_str().or_else(|| saved["answer_model"].as_str()).filter(|id| !id.is_empty()).map(str::to_owned)
+    });
     let mut repair = None;
     if opts.terminal && binding.is_some() && is_dict(&message) {
         if message["done"] != false && !still_project_status(&message, binding.as_ref().and_then(|b| b["last_live_sha256"].as_str())) {
@@ -141,6 +146,9 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
         repair = Some(binding);
     }
     let target = &mut chat["history"]["messages"][message_id];
+    if let Some(actor) = actor {
+        target["model"] = json!(actor);
+    }
     target["content"] = json!(text);
     target["done"] = json!(true);
     target["error"] = Value::Null;

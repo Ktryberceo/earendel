@@ -545,7 +545,7 @@ fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
         "user_parent_id":null});
     std::fs::write(records.join(format!("{}.json", pycompat::text::sha256_hex(b"a1"))), serde_json::to_vec(&receipt).unwrap()).unwrap();
     let before = folder_state(&owner);
-    for text in ["Just give me the file again.", "Mandami di nuovo il file, grazie."] {
+    for (text, actor) in [("Just give me the file again.", "cloud/chatgpt/gpt-6.2-sol"), ("Mandami di nuovo il file, grazie.", "qwen3.6:35b-coding")] {
         let asked = Arc::new(Mutex::new(0));
         let runtime = Taking::default();
         let dispatched = runtime.dispatched.clone();
@@ -556,7 +556,7 @@ fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
         let card = json!({"type":"file","name":"flight.html","id":"original-flight","size":page.len(),"content_type":"text/html"});
         let chat = json!({"chat":{"history":{"currentId":"a2","messages":{
             "u1":{"id":"u1","role":"user","parentId":null,"content":initial},
-            "a1":{"id":"a1","role":"assistant","parentId":"u1","done":true,"files":[card]},
+            "a1":{"id":"a1","role":"assistant","model":actor,"parentId":"u1","done":true,"files":[card]},
             "u2":{"id":"u2","role":"user","parentId":"a1","content":text},
             "a2":{"id":"a2","role":"assistant","parentId":"u2","done":false,"content":""}
         }}}});
@@ -582,7 +582,10 @@ fn asking_for_the_same_file_again_uses_the_saved_branch_and_original_card() {
         assert!(!calls.iter().any(|c| c.method == "POST" && c.path.starts_with("/api/v1/files/")));
         let saved = calls.iter().filter(|c| c.method == "POST" && c.path == "/api/v1/chats/chat-a")
             .filter_map(|c| serde_json::from_slice::<Value>(c.body.as_deref()?).ok())
-            .find_map(|c| c["chat"]["history"]["messages"]["a2"]["files"].as_array().cloned()).unwrap();
+            .find(|c| c["chat"]["history"]["messages"]["a2"]["files"].is_array()).unwrap();
+        let messages = &saved["chat"]["history"]["messages"];
+        assert_eq!(messages["a1"]["model"], actor, "redelivery preserves original attribution");
+        let saved = messages["a2"]["files"].as_array().unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0]["id"], "original-flight");
         assert_eq!(folder_state(&owner), before);
