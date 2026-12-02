@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preparing the initial file list for a job uses fewer allocations, including for large projects.
+
 - Command-line projects can use a toolchain outside the built-in profiles. Lua and Ruby projects check their original source, and the delivery records commands run in the project terminal.
 
 - Cargo checks in the open terminal use the project’s Rust toolchain. When a debug executable exceeds the download budget, the job reports the build result, keeps the executable locally and delivers the Cargo project.

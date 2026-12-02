@@ -91,6 +91,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
+The private post-RC R5 batch reduces allocations when selecting the files shown to the job. See the [paired listing measurements](docs/refactor/BASELINE.md). The central session owns the combined gate.
+
 The 0.4.0 integration includes the Bevy handover fix. The native first-finish trial is pending. See the 2 December Cargo entry in [the session log](docs/PROGRESS.md).
 
 The private hybrid fallback fix has replay coverage for HTTP 429 and a changed answering model on the same message. Verify the notices and heading on the integrated app.
