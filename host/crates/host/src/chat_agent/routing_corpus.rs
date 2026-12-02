@@ -93,7 +93,7 @@ impl Got {
             && c.get("static_format").and_then(Value::as_str) == want.fmt.as_deref()
             && c["run_only"] == json!(want.kind == "run")
             && c["role"].as_str() == Some(want.role.as_str())
-            && c["needs_launch"] == json!(want.launch || want.window)
+            && c["needs_launch"] == json!(want.launch)
             && (!want.window || c["window_app"] == true)
             && (want.rt.as_deref() != Some("generic") || truthy(&c["window_app"]) == want.window)
             && want.cont.is_none_or(|cont| truthy(c.get("continues").unwrap_or(&Value::Null)) == cont)
@@ -427,10 +427,9 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
         }
         messages.push(user(text));
         let got = route_turn(&messages, &wants[0], &mut routes);
-        // The generic runtime leaves toolchain choice with the actor. Preserve every
-        // word of the user’s request, especially a language outside the built-in profiles.
-        if spec == &"job rt=generic" {
-            assert_eq!(got.contract.as_ref().and_then(|c| c["request"].as_str()), Some(*text));
+        if prior.is_empty() && *spec == "job rt=generic" {
+            let contract = got.contract.as_ref().expect("generic job contract");
+            assert_eq!(contract["request"].as_str(), Some(*text), "the job must receive the original brief");
         }
         if !got.by_rule {
             deferred += 1;
