@@ -1149,150 +1149,6 @@
   setInterval(answers, 2000);
 })();
 
-// "Progetto" mode: the next messages go to the developer job, with no interpretation.
-// The choice is the person's; the task module reads it from X-Earendel-Project. It holds for the
-// open session only (final26): each chat keeps its own, a new chat starts off, and a choice made
-// before a new chat has its id goes with that chat once the id appears.
-(function () {
-  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
-  var PREFIX = "earendel-project-mode:";
-  var pending = null;
-  function chatId() {
-    var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
-    return match ? match[1] : "";
-  }
-  function stored(id) {
-    try { return localStorage.getItem(PREFIX + id); } catch (error) { return null; }
-  }
-  function on() {
-    carry();
-    var id = chatId();
-    return id ? stored(id) === "1" : pending === true;
-  }
-  function set(value) {
-    var id = chatId();
-    if (id) {
-      try { localStorage.setItem(PREFIX + id, value ? "1" : "0"); } catch (error) { /* stays as it was */ }
-    } else {
-      pending = value;
-    }
-    paint();
-  }
-  // The new chat's choice, once its id is in the address; another chat's own choice is kept.
-  // It goes only to a chat created from the new-chat screen (`created`); opening an existing chat
-  // drops it, so it neither leaks into that chat nor waits for the next new one.
-  var created = false;
-  function carry() {
-    var id = chatId();
-    if (!id || pending === null) return;
-    if (created && stored(id) === null) set(pending);
-    pending = null;
-    created = false;
-  }
-
-  var original = window.fetch;
-  window.fetch = function (input, init) {
-    if (pending !== null && !chatId()) {
-      var made = new URL(input instanceof Request ? input.url : input, location.href);
-      var verb = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
-      if (made.origin === location.origin && verb === "POST" && /\/(chats\/new|chat\/completions)$/.test(made.pathname)) created = true;
-    }
-    if (on()) {
-      var url = new URL(input instanceof Request ? input.url : input, location.href);
-      var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
-      if (url.origin === location.origin && method === "POST" && /\/chat\/completions$/.test(url.pathname)) {
-        var request = new Request(input, init);
-        var headers = new Headers(request.headers);
-        headers.set("X-Earendel-Project", "1");
-        return original.call(this, new Request(request, { headers: headers }));
-      }
-    }
-    return original.apply(this, arguments);
-  };
-
-  var row = null;
-  var button = null;
-  var hint = null;
-  var cloudProject = false;
-
-  function destination() {
-    var project = on() || cloudProject;
-    var target = project ? t("Destinazione · Progetto") : t("Destinazione · Chat");
-    if (hint && hint.textContent !== target) hint.textContent = target;
-    var send = document.getElementById("send-message-button");
-    if (!send) return;
-    var cta = project ? t("Avvia lavoro sul progetto") : t("Invia in chat");
-    if (send.getAttribute("data-earendel-send-label") !== cta) send.setAttribute("data-earendel-send-label", cta);
-    if (send.getAttribute("aria-label") !== cta) send.setAttribute("aria-label", cta);
-  }
-  window.__earendelComposerProjectDestination = function (isProject) {
-    cloudProject = isProject;
-    destination();
-  };
-  function build() {
-    var style = document.createElement("style");
-    style.textContent = "#send-message-button[data-earendel-send-label]{width:auto;max-width:none;display:inline-flex;align-items:center;gap:.3em;padding-inline:.65em}" +
-      "#send-message-button[data-earendel-send-label]::before{content:attr(data-earendel-send-label);font:500 12px/1.2 system-ui;white-space:nowrap}";
-    if (document.head) document.head.appendChild(style);
-    row = document.createElement("div");
-    row.id = "earendel-project-row";
-    row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 10px 0;font:500 13px/1.3 system-ui,sans-serif";
-    button = document.createElement("button");
-    button.type = "button";
-    button.id = "earendel-project-toggle";
-    button.textContent = t("Progetto");
-    button.addEventListener("click", function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      set(!on());
-    });
-    hint = document.createElement("span");
-    hint.style.cssText = "opacity:.75";
-    row.appendChild(button);
-    row.appendChild(hint);
-  }
-  function paint() {
-    if (!button) return;
-    var active = on();
-    shown = active;
-    button.setAttribute("aria-pressed", active ? "true" : "false");
-    button.title = active ? t("Disattiva: Arc torna a scegliere il percorso") : t("Attiva: i messaggi avviano il lavoro sul progetto");
-    button.style.cssText = [
-      "border:1px solid " + (active ? "#1f5f7a" : "currentColor"),
-      "background:" + (active ? "#1f5f7a" : "transparent"),
-      "color:" + (active ? "#fff" : "inherit"),
-      "border-radius:999px",
-      "padding:3px 10px",
-      "cursor:pointer",
-      "font:600 13px/1.2 system-ui,sans-serif",
-      "opacity:" + (active ? "1" : ".8"),
-    ].join(";");
-    hint.title = active
-      ? t("Attivo: il messaggio va al lavoro sul progetto (build e test).")
-      : "";
-    destination();
-  }
-  var shown = null;
-  function ensure() {
-    carry();
-    var container = document.getElementById("message-input-container");
-    if (!container) return;
-    if (!row) build();
-    if (row.parentElement !== container) {
-      container.insertBefore(row, container.firstChild);
-      paint();
-    } else if (shown !== on()) {
-      paint();
-    } else {
-      destination();
-    }
-  }
-  window.__earendelProjectMode = on;
-  setInterval(ensure, 1000);
-  if (document.readyState !== "loading") ensure();
-  else document.addEventListener("DOMContentLoaded", ensure);
-})();
-
 // Italian for the chat. Open WebUI 0.11.4's it-IT file leaves these strings empty, so the page
 // showed them in English ("Attach Notes" in the + menu, live test on final5). They come from the
 // chat page's own component (composer, + menu, header, message actions), plus Earendel's own words
@@ -3797,11 +3653,7 @@
   function nameBadge(button) {
     var count = button.querySelector('span.text-sm');
     if (!count || !/^\d+$/.test(count.textContent.trim())) return;
-    var label = button.querySelector('[data-earendel-group-label]');
-    if (!label) {
-      label = document.createElement('span');
-      label.setAttribute('data-earendel-group-label', '');
-      button.insertBefore(label, count);
+    if (!button.hasAttribute('data-earendel-tool-groups')) {
       function describeGroups() {
         var tip = button.parentElement && button.parentElement._tippy;
         if (tip) tip.setContent(t("Gruppi attivi nella chat"));
@@ -3809,8 +3661,7 @@
       button.addEventListener('pointerenter', describeGroups);
       button.addEventListener('focus', describeGroups);
     }
-    var text = t("Gruppi attivi");
-    if (label.textContent !== text) label.textContent = text;
+    count.hidden = true;
     count.id = 'earendel-chat-tool-group-count';
     button.setAttribute('data-earendel-tool-groups', '');
     button.setAttribute('aria-label', t("Gruppi attivi nella chat"));
@@ -4726,6 +4577,28 @@
   var selectorChoice = null;
   var previewKey = "", previewVersion = 0, shown = null, renderedFields = null, sendGesture = null, waiting = null;
 
+  // Before consent, Open WebUI has already appended two browser-only nodes. Its ordinary
+  // error handler retains them. Record only our own denied submission, never a server 409.
+  var cancelledTurns = new Map();
+  window.__earendelRollbackCloudCancel = function (chatId, replyId, history) {
+    var turn = cancelledTurns.get(replyId);
+    if (!turn || turn.chat !== chatId) return false;
+    cancelledTurns.delete(replyId);
+    var nodes = history && history.messages;
+    var reply = nodes && nodes[replyId], user = nodes && nodes[turn.user];
+    var parent = nodes && nodes[turn.parent];
+    if (!reply || !user || reply.role !== "assistant" || user.role !== "user" ||
+        reply.parentId !== user.id || user.parentId !== turn.parent ||
+        !Array.isArray(reply.childrenIds) || reply.childrenIds.length ||
+        !Array.isArray(user.childrenIds) || user.childrenIds.length !== 1 || user.childrenIds[0] !== replyId ||
+        (turn.parent !== null && (!parent || !Array.isArray(parent.childrenIds) || !parent.childrenIds.includes(user.id)))) return false;
+    if (parent) parent.childrenIds = parent.childrenIds.filter(function (id) { return id !== user.id; });
+    if (history.currentId === replyId || history.currentId === user.id) history.currentId = turn.parent;
+    delete nodes[replyId];
+    delete nodes[user.id];
+    return true;
+  };
+
   function chat() {
     var m = /^\/c\/([A-Za-z0-9-]{1,64})(?:\/|$)/.exec(location.pathname);
     return m ? m[1] : "";
@@ -4734,12 +4607,11 @@
     try { return JSON.parse(sessionStorage.getItem("selectedModels") || "[]")[0] || ""; }
     catch (e) { return ""; }
   }
-  function projectMode() { return !!(window.__earendelProjectMode && window.__earendelProjectMode()); }
   function references(text) { return /(?:^|[\s(\[{"'])@[^\s]/.test(text); }
   function draft() {
     var input = document.getElementById("chat-input");
     var text = input ? (input.value || input.innerText || input.textContent || "") : "";
-    return {chat_id: chat(), model: selected(), project_mode: projectMode(), text:text, has_files:references(text)};
+    return {chat_id: chat(), model: selected(), project_mode: false, text:text, has_files:references(text)};
   }
   function mount() {
     var composer = document.getElementById("message-input-container");
@@ -4844,16 +4716,12 @@
     if (!fields.text.trim() || !localStorage.getItem("token") || !previous ||
         previous.chat_id !== fields.chat_id || previous.model !== fields.model ||
         previous.project_mode !== fields.project_mode) {
-      if (window.__earendelComposerProjectDestination) window.__earendelComposerProjectDestination(false);
       display("", false);
       renderedFields = null;
     }
     if (!fields.text.trim() || !localStorage.getItem("token")) return;
     return ask(fields, "preview").then(function (view) {
       if (version !== previewVersion || waiting || key !== JSON.stringify(draft())) return;
-      if (window.__earendelComposerProjectDestination) {
-        window.__earendelComposerProjectDestination(["new","existing","persistent"].includes(view.mode));
-      }
       var text = description(view);
       renderedFields = fields;
       if (display(text, false, view.mode === "existing" && !!view.path) && text) shown = {fields:fields, view:view};
@@ -4943,7 +4811,7 @@
         })) || ((!message.role || message.role === "user") && references(content(message.content))));
       }
       var fields = {chat_id:body.chat_id || "", message_id:body.assistant_message_id || body.id || "", model:body.model || "",
-        parent_id:Object.prototype.hasOwnProperty.call(user, "parentId") ? user.parentId : body.parent_id, project_mode:projectMode() || request.headers.get("X-Earendel-Project") === "1",
+        parent_id:Object.prototype.hasOwnProperty.call(user, "parentId") ? user.parentId : body.parent_id, project_mode:request.headers.get("X-Earendel-Project") === "1",
         text:content(typeof user === "string" ? user : user.content),
         current_inputs:!!(inputs(body) || inputs(user)), has_files:!!(inputs(body) || inputs(body.metadata) || inputs(user) || messages.some(inputs))};
       var informed = gesture && gesture.native;
@@ -4970,7 +4838,14 @@
         var confirmed = !!(view.mode === "existing" && matches && gesture.confirmed);
         if (!confirmed && (view.mode === "existing" || (!matches && (view.mode === "new" || gesture)))) {
           confirmed = await confirmView(view, request.signal);
-          if (!confirmed) throw new Error(t("Invio cloud annullato."));
+          if (!confirmed) {
+            if (fields.chat_id && fields.message_id && user.id && fields.parent_id !== undefined &&
+                !body.assistant_message_id && !body.regeneration_prompt) {
+              cancelledTurns.set(fields.message_id, {chat:fields.chat_id, user:user.id, parent:fields.parent_id});
+              if (cancelledTurns.size > 32) cancelledTurns.delete(cancelledTurns.keys().next().value);
+            }
+            throw new Error(t("Invio cloud annullato."));
+          }
         }
         var permit = await ask(Object.assign({}, fields, {expected_model:view.model, expected_mode:view.mode,
           path:view.path || "", confirmed:confirmed}), "authorize", request.signal);

@@ -249,7 +249,7 @@ final class ConnectorRowView: NSView {
     let tokenField = SettingsSecureField()
     let saveToken = SettingsButton(title: L("Salva token"), target: nil, action: nil)
     let help = SettingsButton(title: L("Crea un token"), target: nil, action: nil)
-    let writes = SettingsLabeledSwitch(title: L("Modifiche permesse senza chiedere"), target: nil, action: nil)
+    let writes = SettingsSwitch()
     let install = SettingsButton(title: L("Installa"), target: nil, action: nil)
     let uninstall = SettingsButton(title: L("Disinstalla"), target: nil, action: nil)
     /// What the person does in the app after installing (desktop).
@@ -260,6 +260,8 @@ final class ConnectorRowView: NSView {
     private(set) var toolBoxes: [NSButton] = []
     private(set) var choosing = false
     var onAction: ((ConnectorRow, ConnectorAction) -> Void)?
+    private var permissionRow: NSView?
+    private var permissionRule: NSView?
     private let card = ConnectorCard()
     /// Whether the page was opened for this service.
     var marked: Bool {
@@ -285,7 +287,7 @@ final class ConnectorRowView: NSView {
         tokenField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         tokenField.setAccessibilityLabel(L("Token di \(row.title)"))
         for (button, selector) in [(connect, #selector(authorize(_:))), (disconnect, #selector(forget(_:))), (saveToken, #selector(store(_:))),
-                                   (help, #selector(openHelp(_:))), (writes, #selector(allowWrites(_:))), (install, #selector(installProgram(_:))),
+                                   (help, #selector(openHelp(_:))), (install, #selector(installProgram(_:))),
                                    (uninstall, #selector(removeProgram(_:)))] {
             button.target = self
             button.action = selector
@@ -302,20 +304,31 @@ final class ConnectorRowView: NSView {
         tokenRow.orientation = .horizontal
         tokenRow.spacing = 6
         tokenField.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let actions = NSStackView(views: [install, connect, disconnect, writes, uninstall])
+        let actions = NSStackView(views: [install, connect, disconnect, uninstall])
         actions.orientation = .horizontal
         actions.spacing = 10
-        let text = NSStackView(views: [title, detail, tools, after, tokenRow, actions, choose, toolList, reason])
+        let heading = NSStackView(views: [title, state])
+        heading.spacing = 8
+        let header = NSStackView(views: [heading, NSView(), toggle])
+        let permission = NSStackView(views: [NSTextField(labelWithString: L("Modifiche permesse senza chiedere")), NSView(), writes])
+        let separator = NSBox()
+        separator.boxType = .separator
+        let text = NSStackView(views: [header, detail, tools, after, tokenRow, separator, permission, actions, choose, toolList, reason])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 4
         text.distribution = .fill
         text.setCustomSpacing(8, after: tools)
-        let side = NSStackView(views: [state, toggle])
-        side.orientation = .vertical
-        side.alignment = .trailing
-        side.spacing = 6
-        [text, side].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; card.addSubview($0) }
+        writes.target = self
+        writes.action = #selector(allowWrites(_:))
+        writes.setAccessibilityLabel(L("Modifiche permesse senza chiedere"))
+        self.permissionRow = permission
+        self.permissionRule = separator
+        text.setCustomSpacing(10, after: detail)
+        text.setCustomSpacing(8, after: separator)
+        text.setCustomSpacing(8, after: permission)
+        text.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(text)
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
         NSLayoutConstraint.activate([
@@ -325,10 +338,10 @@ final class ConnectorRowView: NSView {
             // 14 pt above and below: a switched-off service (two lines) still has the switch's room.
             text.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
             text.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
-            side.leadingAnchor.constraint(equalTo: text.trailingAnchor, constant: 16),
-            side.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            side.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            side.widthAnchor.constraint(equalToConstant: 110),
+            text.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            header.widthAnchor.constraint(equalTo: text.widthAnchor),
+            permission.widthAnchor.constraint(equalTo: text.widthAnchor),
+            separator.widthAnchor.constraint(equalTo: text.widthAnchor),
             // Every line of the text column spans it: a wrapping label has no width of its own.
             detail.widthAnchor.constraint(equalTo: text.widthAnchor),
             reason.widthAnchor.constraint(equalTo: text.widthAnchor),
@@ -366,7 +379,8 @@ final class ConnectorRowView: NSView {
         connect.title = row.state == "unavailable" ? L("Collega di nuovo") : L("Collega")
         disconnect.isHidden = row.isDesktop || !(row.enabled && (row.state == "connected" || row.state == "unavailable") && !row.installable)
         // In an app every change is asked for: there is no switch to skip it.
-        writes.isHidden = row.isDesktop || row.state != "connected"
+        permissionRow?.isHidden = row.isDesktop || row.state != "connected"
+        permissionRule?.isHidden = permissionRow?.isHidden == true
         writes.state = row.writesConfirmed ? .on : .off
         [connect, disconnect, saveToken, uninstall].forEach { $0.isEnabled = true }
         // An app's connector installs from its row (after the plan is shown); a service's once switched on.
@@ -386,7 +400,7 @@ final class ConnectorRowView: NSView {
         }
         after.stringValue = then.joined(separator: "\n")
         after.isHidden = then.isEmpty
-        connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && writes.isHidden && install.isHidden && uninstall.isHidden
+        connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && install.isHidden && uninstall.isHidden
         showTools(row)
         setAccessibilityLabel("\(row.title). \(row.detail) \(row.stateText)\(row.reason.map { ": \($0)" } ?? "")")
     }
@@ -448,7 +462,7 @@ final class ConnectorRowView: NSView {
         onAction?(row, .openHelp)
     }
 
-    @objc private func allowWrites(_ sender: NSButton) {
+    @objc private func allowWrites(_ sender: SettingsSwitch) {
         onAction?(row, .writes(sender.state == .on))
     }
 

@@ -1607,6 +1607,7 @@ fn receiving_one_named_file_uses_its_own_chat_delivery_without_requesting_a_new_
 #[test]
 fn a_named_download_from_a_stopped_project_never_runs_the_project() {
     for (text, files, requested) in [
+        ("Could you put the existing main.py in this chat as a separate download? I just want to open that source file.", vec!["main.py","README"], "main.py"),
         ("Give me only the existing last-light.html as a downloadable file.", vec!["last-light.html","build_check.js"], "last-light.html"),
         ("Dammi solo il file esistente mappa.csv da scaricare.", vec!["dati/mappa.csv"], "mappa.csv"),
         ("Send me only the existing panel.txt.", vec!["a/panel.txt","b/panel.txt"], "panel.txt"),
@@ -1629,6 +1630,11 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
         ("Ho annullato la modifica. Rimandami l’ultimo allegato.", true),
         ("Please send my previous export. I cancelled the edit.", true),
         ("Download the previous project attachment again.", true),
+        ("I stopped that edit. Please put the last completed project back here as a downloadable ZIP.", true),
+        ("Ho fermato quella modifica. Metti qui il progetto completato come archivio ZIP scaricabile.", true),
+        ("Place the previous project in the chat.", true),
+        ("I would like my previous project as a ZIP.", true),
+        ("Vorrei il progetto precedente come archivio ZIP.", true),
         ("Please attach the last finished version again so I can download it here.", true),
         ("Rimandami l’ultima versione completata.", true),
         ("Just give me the existing project as a ZIP file.", false),
@@ -1644,7 +1650,20 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
         assert_eq!(asked, 0);
         assert_eq!(route["hand_over"]["original"], original, "{text}");
     }
-    for text in ["Send the thing we discussed again, if the demo is ready.", "Rimandami quello di cui parlavamo ieri.",
+    for cards in [
+        json!([{"id":"report","name":"report.pdf"}]),
+        json!([{"id":"a","name":"part-a.zip"},{"id":"b","name":"part-b.zip"}]),
+    ] {
+        let text = "Place the previous project in the chat as a ZIP.";
+        let mut body = after_delivery(text, &["report.pdf"], true);
+        body[DELIVERED_KEY]["cards"] = cards;
+        let (route, asked) = routed(&mut body, true, &mut Routes::new());
+        assert_eq!(route.unwrap()["hand_over"]["issue"], "receipt_or_change");
+        assert_eq!(asked, 0);
+    }
+    for text in ["Could you put the previous project in the chat with the new options?",
+        "Surface the last finished project in this chat as a download.", "Metti qui il progetto completato se è pronto.",
+        "Send the thing we discussed again, if the demo is ready.", "Rimandami quello di cui parlavamo ieri.",
         "I stopped the edit. Send my previous export if the demo is ready.",
         "I stopped the edit after changing the theme. Send my previous export.",
         "I stopped working on demo.html. Send the latest export again."] {
@@ -1654,13 +1673,52 @@ fn a_named_download_from_a_stopped_project_never_runs_the_project() {
         assert_eq!(route.unwrap()["hand_over"]["issue"], "receipt_or_change", "{text}");
         assert_eq!(asked, 0);
     }
-    for text in ["Fix the existing demo.html and send it.", "Regenerate demo.html, then let me download it.", "Give me only the new demo.html.", "Continue the project.",
+    for text in [
+        "Edit the previous project then put it in this chat as a ZIP.",
+        "Modifica il progetto precedente, poi mettilo qui come ZIP.",
+        "Move the last finished project into the releases folder.",
+        "Could you explain how to put the last project here as a downloadable ZIP?","Fix the existing demo.html and send it.", "Regenerate demo.html, then let me download it.", "Give me only the new demo.html.", "Continue the project.",
         "Add keyboard controls and give me the existing project as a ZIP file.",
         "Resume work on the last finished version and attach it.", "Attach the last version after fixing its controls.",
         "Update the existing project, then send me the ZIP.", "Convert the project to a PDF."] {
         let mut body = after_delivery(text, &["demo.html"], true);
         body[DELIVERED_KEY]["unfinished"] = json!(true);
         body[DELIVERED_KEY]["unfinished_state"] = json!("cancelled");
+        let (route, _) = routed(&mut body, true, &mut Routes::new());
+        assert_ne!(route.unwrap()["rescued"], "hand_over", "{text}");
+    }
+}
+
+#[test]
+fn a_desired_copy_selects_an_existing_source_independently_of_its_language() {
+    use super::{requested_copy, RequestedCopy};
+    for (text, path) in [
+        ("I would like a downloadable copy of the src/main.rs already on disk in this project, by itself, so I can read it.", "src/main.rs"),
+        ("I just need a separate copy of the current notes/design.md to inspect it.", "notes/design.md"),
+        ("Vorrei una copia scaricabile di config/tabella.toml già presente sul disco, per leggerla.", "config/tabella.toml"),
+        ("I want to receive a copy of the source file alarm.lua.", "alarm.lua"),
+        ("Vorrei avere una copia del file turni.csv.", "turni.csv"),
+        ("Send me a copy of the current data.parquet.", "data.parquet"),
+        ("Allegami una copia di rilievi.gpx da solo.", "rilievi.gpx"),
+    ] {
+        assert!(matches!(requested_copy(text), Some(RequestedCopy::Source(found)) if found == path), "{text}");
+        let mut body = after_delivery(text, &[path, "README.md"], true);
+        let (route, calls) = routed(&mut body, true, &mut Routes::new());
+        assert_eq!(calls, 0, "{text}");
+        let route = route.unwrap();
+        assert_eq!(route["hand_over"]["file"], path, "{text}");
+        assert_eq!(route["hand_over"]["as_saved"], true, "{text}");
+    }
+    for text in ["I need a copy of the config.ini if we have the latest settings.",
+                 "Vorrei una copia di dati.csv con qualche dettaglio in più."] {
+        assert!(matches!(requested_copy(text), Some(RequestedCopy::Clarify(_))), "{text}");
+    }
+    for text in ["I want to modify flags.lua and then get a copy.",
+                 "Create a copy of scene.json in another directory.",
+                 "Vorrei prima modificare agenda.md e poi riceverne una copia.",
+                 "Vorrei una copia di dati.csv. Modifica i titoli prima."] {
+        assert!(requested_copy(text).is_none(), "{text}");
+        let mut body = after_delivery(text, &["flags.lua","scene.json","agenda.md","dati.csv"], true);
         let (route, _) = routed(&mut body, true, &mut Routes::new());
         assert_ne!(route.unwrap()["rescued"], "hand_over", "{text}");
     }

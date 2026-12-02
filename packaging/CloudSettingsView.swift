@@ -38,6 +38,9 @@ final class CloudSettingsView: NSView {
         let enabled = SettingsControl.toggle(nil, nil)
         let key = SettingsSecureField()
         let save = SettingsControl.button(L("Salva chiave"), role: .primary)
+        let edit = SettingsControl.button(L("Modifica"))
+        let cancelEdit = SettingsControl.button(L("Annulla"))
+        var editingKey = false
         let remove = SettingsControl.button(L("Rimuovi"), role: .danger)
         let connect = SettingsControl.button(L("Collega"), role: .primary)
         let create = SettingsControl.button(L("Crea una chiave…"))
@@ -97,7 +100,7 @@ final class CloudSettingsView: NSView {
         let providers = custom ? [("custom", "Endpoint", "facoltativa")] : [("anthropic", "Anthropic", L("sk-ant-…")), ("openai", "OpenAI", L("sk-…")), ("xai", "xAI (Grok)", L("xai-…"))]
         for (id, label, placeholder) in providers {
             let s = ProviderSection(label: label)
-            for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:))),
+            for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:))), (s.edit, #selector(editKey(_:))), (s.cancelEdit, #selector(editKey(_:))),
                                       (s.connect, #selector(connectPressed(_:))), (s.create, #selector(createPressed(_:)))] as [(NSControl, Selector)] {
                 control.target = self
                 control.action = action
@@ -108,7 +111,7 @@ final class CloudSettingsView: NSView {
             s.key.widthAnchor.constraint(equalToConstant: SettingsStyle.fieldWidth).isActive = true
             // The field under the words, the buttons in the control column: both stay whole at the
             // window's least width (final27d: «Rimuovi» was cut by the page's edge).
-            s.keyRow = SettingsRow(title: L("Chiave API"), detail: L("Nessuna chiave"), control: line([s.save, s.remove]), below: s.key)
+            s.keyRow = SettingsRow(title: L("Chiave API"), detail: L("Nessuna chiave"), control: line([s.edit, s.save, s.cancelEdit, s.remove]), below: s.key)
             s.connectRow = SettingsRow(title: L("Modelli di \(label)"), detail: L("Premi Collega: Earendel chiede a \(label) quali modelli può usare la tua chiave."), control: s.connect)
             s.modelsSlot.orientation = .vertical
             s.modelsSlot.alignment = .leading
@@ -217,7 +220,27 @@ final class CloudSettingsView: NSView {
                 section.remove.isHidden = p?.hasKey != true
                 section.connect.isEnabled = p?.hasKey == true
             }
+            let saved = p?.hasKey == true
+            if !saved { section.editingKey = false }
+            section.key.isHidden = saved && !section.editingKey
+            section.edit.isHidden = !saved || section.editingKey
+            section.save.isHidden = section.key.isHidden
+            section.cancelEdit.isHidden = !section.editingKey
+            section.remove.isHidden = !saved || !section.editingKey
+            section.createRow?.isHidden = ready && !section.editingKey
+            section.connectRow.isHidden = !ready
+            section.modelsSlot.isHidden = !ready
+            if !ready {
+                section.offers = []
+                showOffers(id)
+            }
             if section.offers.isEmpty {
+                section.modelsSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                for model in ready ? (p?.models ?? []) : [] {
+                    let row = SettingsRow(title: model.label, detail: cloudPriceText(model), control: nil)
+                    section.modelsSlot.addArrangedSubview(row)
+                    row.widthAnchor.constraint(equalTo: section.modelsSlot.widthAnchor).isActive = true
+                }
                 let chosen = (p?.models ?? []).map(\.label)
                 section.connectRow.say(id == "custom" && (p?.baseURL ?? "").isEmpty ? L("Scrivi prima l’indirizzo e premi Salva indirizzo.")
                                        : id != "custom" && p?.hasKey != true ? L("Incolla prima la chiave e premi Salva chiave.")
@@ -303,12 +326,22 @@ final class CloudSettingsView: NSView {
         post("/earendel/cloud/config", [id: ["enabled": on]], done: on ? L("\(label) acceso: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud».") : L("\(label) spento."))
     }
 
+    @objc private func editKey(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let section = sections[id] else { return }
+        section.editingKey = sender === section.edit
+        section.key.stringValue = ""
+        render()
+        if section.editingKey { window?.makeFirstResponder(section.key) }
+    }
+
     @objc private func saveKey(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let section = sections[id] else { return }
         let key = section.key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         // The field is emptied before the request leaves: the key stays on screen no longer.
         section.key.stringValue = ""
         guard !key.isEmpty else { return say(L("Incolla prima la chiave."), error: true) }
+        section.editingKey = false
+        section.offers = []
         post("/earendel/cloud/key", ["provider": id, "key": key], done: L("Chiave salvata nel Portachiavi di macOS. Ora premi Collega."))
     }
 

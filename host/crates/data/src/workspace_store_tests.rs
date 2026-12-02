@@ -42,11 +42,15 @@ fn python() -> String {
     ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string()
 }
 
-/// The `earendel-migrate` cargo built for this test run (`target/<profile>/`).
+/// Unit tests share private fault-injection hooks, so Cargo's integration-only
+/// CARGO_BIN_EXE variable is unavailable. Use the nearest Cargo profile that
+/// owns this test executable, including when a failed test is retried directly.
 fn built_runner() -> PathBuf {
     let exe = std::env::current_exe().expect("test binary");
-    let runner = exe.parent().and_then(Path::parent).expect("target dir").join(RUNNER_NAME);
-    assert!(runner.exists(), "{} missing: cargo test builds it with the package's binaries", runner.display());
+    let profile = exe.ancestors().skip(1).find(|dir| dir.join(".cargo-lock").is_file())
+        .unwrap_or_else(|| panic!("no Cargo profile owns {}", exe.display()));
+    let runner = profile.join(RUNNER_NAME);
+    assert!(runner.is_file(), "{} missing: run cargo test -p earendel-data to build the package binaries", runner.display());
     runner
 }
 

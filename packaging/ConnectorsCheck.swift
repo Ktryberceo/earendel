@@ -130,9 +130,15 @@ enum ConnectorsCheck {
         expect(shown(linear.toolList) && linear.toolBoxes.count == 3 && linear.choose.title.hasPrefix("▾"), "the ticks open")
         expect(linear.toolBoxes.map(\.title) == ["get_issue", "create_issue · modifica dati", "list_issues"], "\(linear.toolBoxes.map(\.title))")
         // Impostazioni's own controls, as on its other pages (final26 #7): no macOS switch, checkbox or bezel.
-        expect(linear.toggle is SettingsSwitch && linear.writes is SettingsLabeledSwitch && linear.toolBoxes.allSatisfy { $0 is SettingsLabeledSwitch }
+        expect(linear.toggle is SettingsSwitch && linear.writes is SettingsSwitch && linear.writes.accessibilityLabel() == "Modifiche permesse senza chiedere" && linear.toolBoxes.allSatisfy { $0 is SettingsLabeledSwitch }
                && [linear.connect, linear.disconnect, linear.saveToken, linear.install, linear.uninstall].allSatisfy { $0 is SettingsButton }
                && linear.help.role == .link && linear.choose.role == .link && linear.tokenField is SettingsSecureField, "own controls")
+        for state in [NSControl.StateValue.on, .off] {
+            linear.writes.state = state
+            linear.writes.sendAction(linear.writes.action, to: linear.writes.target)
+            expect(actions.last.map { $0.0 == "linear" && $0.1 == .writes(state == .on) } == true,
+                   "the separate permission switch sends its new value")
+        }
         expect(linear.toolBoxes.map { $0.state == .on } == [true, false, false], "as the host sent them")
         expect(linear.toolBoxes[0].toolTip == "Read one issue." && linear.toolBoxes[2].toolTip == nil, "the service's description as a tip")
         expect(linear.toolBoxes[1].accessibilityLabel() == "create_issue, modifica dati", "VoiceOver hears a write")

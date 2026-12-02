@@ -1508,7 +1508,7 @@ pub(crate) fn local_handover(body: &mut Value, current: &str, routes: &Routes) -
         });
         let requested = requested_copy(current).filter(|copy| delivered["root"].as_str()
             .is_none_or(|root| copy.applies_in(Path::new(root))));
-        let receipt_copy = matches!(requested, Some(RequestedCopy::LastDelivery | RequestedCopy::ClarifyDelivery));
+        let receipt_copy = matches!(requested, Some(RequestedCopy::LastDelivery { .. } | RequestedCopy::ClarifyDelivery));
         let explicit_copy = match requested {
             Some(RequestedCopy::ClarifyDelivery) => Some(json!({"issue":"receipt_or_change"})),
             Some(RequestedCopy::Clarify(_)) if delivered["root"].is_string()
@@ -1516,9 +1516,15 @@ pub(crate) fn local_handover(body: &mut Value, current: &str, routes: &Routes) -
             Some(RequestedCopy::Source(name)) if delivered["root"].is_string()
                 && wanted.as_ref().is_none_or(|(file, _, _)| file.is_none()) =>
                 Some(json!({"file":name,"original":false,"as_saved":true})),
-            Some(RequestedCopy::LastDelivery) if delivered["root"].is_string() || delivered["cards"].is_array() => {
+            Some(RequestedCopy::LastDelivery { archive }) if delivered["root"].is_string() || delivered["cards"].is_array() => {
                 let has_card = delivered["cards"].as_array().is_some_and(|cards| !cards.is_empty());
-                Some(if has_card { json!({"original":true}) } else { json!({"issue":"missing"}) })
+                Some(if archive {
+                    match unique_archive(&delivered["cards"]) {
+                        Some(name) => json!({"original":true,"file":name}),
+                        None if has_card => json!({"issue":"receipt_or_change"}),
+                        None => json!({"issue":"missing"}),
+                    }
+                } else if has_card { json!({"original":true}) } else { json!({"issue":"missing"}) })
             }
             _ => None,
         };
@@ -1552,11 +1558,20 @@ pub(crate) fn local_handover(body: &mut Value, current: &str, routes: &Routes) -
     Ok(None)
 }
 
+fn unique_archive(cards: &Value) -> Option<&str> {
+    let mut archives = cards.as_array()?.iter().filter_map(|card| card["name"].as_str())
+        .filter(|name| Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")));
+    let first = archives.next()?;
+    archives.next().is_none().then_some(first)
+}
+
 /// A handover can reuse an existing file ID only when the request selects the saved attachments.
 pub(crate) fn original_handover(text: &str, cards: &Value) -> Option<(Option<String>, Option<bool>)> {
     let names: Vec<String> = cards.as_array()?.iter().filter_map(|card| card["name"].as_str().map(str::to_owned)).collect();
     if names.is_empty() { return None; }
-    if matches!(requested_copy(text), Some(RequestedCopy::LastDelivery)) {
+    if matches!(requested_copy(text), Some(RequestedCopy::LastDelivery { .. })) {
+        // Keep the latest receipt even when its format requires clarification. Selecting
+        // a different older receipt here would no longer answer the user's request.
         return Some((None, crate::developer_runtime::answer::request_english(text)));
     }
     let (file, english, zip) = asks_for_the_delivered_file(text, &names)?;

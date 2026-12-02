@@ -17,7 +17,7 @@ projects. Local chat is designed for offline use after the model download. The 0
 
 ## Release status
 
-The earlier notarized ZIP was tested on the M2 Max. The replacement candidate updates cloud project admission and queueing. Its archive qualification is pending. [Candidate qualification](docs/releases/0.4.0.md)
+The public Mac prerelease is [0.4.0-rc.2](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.2). Its ZIP passed Gatekeeper on the 64 GB M2 Max. [Candidate qualification and known issues](docs/releases/0.4.0.md)
 
 The 0.3.1 alpha was tried on one 64 GB MacBook Pro M2 Max. A previous candidate returned an existing file through Download, delivered playable video and audio, and answered with each selected local model. A generated HTML guide opened and worked but missed explicit content requirements. Earlier builds were used for the broader 29-case acceptance run and the clean first-start measurements. [Trial results and known limits](docs/releases/0.3.1-alpha.md)
 
@@ -48,7 +48,7 @@ You look at the result, and if something is off you say so in the same chat and 
 
 You need a Mac with Apple Silicon and macOS 14 or later. The alpha was tried on macOS 27.
 
-1. Use the checksum for the exact build you received. The [0.4.0 release notes](docs/releases/0.4.0.md) identify the earlier signed archive.
+1. Download `Earendel-0.4.0.zip` and its matching `.sha256` file from the [public prerelease](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.2). In the download folder, run `shasum -a 256 Earendel-0.4.0.zip` and compare the result with the published checksum.
 2. Unzip the archive, copy `Earendel.app` to Applications and open it.
 3. On a fresh installation, setup checks the Mac's memory and starts the bundled services. The engine downloads Arc Light first (about 8.1 GB); the chat is ready when it is in, and Arc Light answers until the working model arrives. Then come the working model and the document and image models. On the 64 GB test Mac that was 44.6 GB in about 16 minutes, so allow about 48 GB of free disk with the app. Other model levels download when you choose them; voice downloads only when you choose it, and the package copy only at a fenced terminal level.
 4. When the chat is ready, send a question or attach a file. Ask Arc to build a program to start a project.
@@ -65,7 +65,7 @@ The default catalog assigns Gemma 4 E4B to Light, Qwen3.8 27B to Medium and Inkl
 
 Light serves a 32K context window. On the 64 GB test Mac, Inkling 2 Mini loaded alone with a 256K window and handled chat and jobs. The other memory sizes in the table are engine plans. A physical run on each size is still open. Settings › Models lists alternatives. [Model catalog](host/crates/engine/src/catalog.rs)
 
-The chat and engine are bundled. A job uses the tools available to the Mac's terminal. When a job needs Node.js, Rust or Apple's command-line tools and they are missing, Arc asks in the chat whether to download them; this was not tried on a clean Mac. Offline projects need their dependencies to be present locally. A job can take minutes and report completion with an incorrect file. Open and use the result before relying on it. [Known limits](docs/releases/0.3.1-alpha.md)
+The chat and engine are bundled. A job uses the tools available to the Mac's terminal. When a job needs Node.js, Rust or Apple's command-line tools and they are missing, Arc asks in the chat whether to download them; this was not tried on a clean Mac. Offline projects need their dependencies to be present locally. A job can take minutes and report completion with an incorrect file. Open and use the result before relying on it. [Known limits](docs/releases/0.4.0.md#known-issues)
 
 ## Developing Earendel
 

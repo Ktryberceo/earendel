@@ -54,7 +54,7 @@ tells the parts' authors). «→» names the G rows that replace them.
   E-020, E-023, E-032, E-033, E-046  la presentazione: chat hidden, Salta restores the layout,
                 Sì/No stay, Salva no longer applies the layout                    → G-125, G-127, G-129, G-131
   F-006…F-012   «+» menu items renamed or removed                                 → G-114…G-117
-  F-014         Progetto holds per session                                        → G-118
+  F-014         Chat and project routing across sessions                                        → G-118
   F-015, F-017…F-020  the reasoning menu: own layer, «QUANTO RAGIONA», renamed levels → G-111…G-113
   F-021, F-023  selector groups «Sul Mac» / «Nel cloud»; the chip's ChatGPT items → G-120, G-122, G-123
   F-022         the host's message points to a window that is gone (G anomaly 2) → G-064
@@ -76,10 +76,11 @@ import time
 from pathlib import Path
 
 import scenarios as sc
+from inventory_parts.common_cf import open_session
 from inventory import Row
 from inventory_parts.common_g import (
     HELP, KEY_COMMA, KEY_DOWN, KEY_J, KEY_M, KEY_MINUS, KEY_N, KEY_SLASH, KEY_T, KEY_W, SET, WORK,
-    g_blob, g_blob_if, g_cancel_sheet, g_composer_ready, g_send, g_type_send, g_zoom_back, g_shot, g_approval_card, g_popup_set, g_card_shown, g_card_answer, g_job_end, project_on, project_session, g_tool_events, g_choose_layout, g_clear_field, g_close_settings, g_close_shell, g_close_window,
+    g_blob, g_blob_if, g_cancel_sheet, g_composer_ready, g_send, g_type_send, g_zoom_back, g_shot, g_approval_card, g_popup_set, g_card_shown, g_card_answer, g_job_end, project_session, g_tool_events, g_choose_layout, g_clear_field, g_close_settings, g_close_shell, g_close_window,
     g_alert_press, g_alert_text, g_context_pick, g_crumb, g_downloading, g_finish, g_frames, g_json, g_layout, g_missing, g_new_shell, g_ok,
     g_onboarding, g_onboarding_continue, g_onboarding_skip, g_onboarding_step, g_pick, g_popup, g_popup_items,
     g_record_shortcut, g_saved_shortcuts, g_settings, g_sheet_text, g_shell_run, g_short, g_shortcut_rows,
@@ -1714,7 +1715,7 @@ def g093(ctx):
     finally:
         if card.get("card") and g_card_shown(ctx):
             g_card_answer(ctx, "Nega")
-        project_on(ctx, False)
+
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
     text = card.get("card", "")
     need = ["Arc vuole eseguire un comando", f"prova-{nonce}.txt", "Perché te lo chiedo:", "finché rispondi", "vale come Nega"]
@@ -1745,7 +1746,7 @@ def g096(ctx):
     finally:
         if card.get("card") and g_card_shown(ctx):
             g_card_answer(ctx, "Nega")
-        project_on(ctx, False)
+
         within = "=" + ctx.L("Sessioni aperte")
         if ctx.d.find("AXRadioButton", "=" + ctx.L("Nuova sessione"), window=WORK, within=within, limit=1):
             ctx.d.press("AXRadioButton", "=" + ctx.L("Nuova sessione"), window=WORK, within=within, required=False)
@@ -1773,7 +1774,7 @@ def g097(ctx):
     finally:
         if card.get("card") and g_card_shown(ctx):
             g_card_answer(ctx, "Nega")
-        project_on(ctx, False)
+
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Attesa dell’approvazione", wait or "30 minuti")
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
     expired = gone_after is not None and g_closed_line(ctx, "Tempo scaduto")
@@ -1795,7 +1796,7 @@ def g098(ctx):
     finally:
         if card.get("card") and g_card_shown(ctx):
             g_card_answer(ctx, "Nega")
-        project_on(ctx, False)
+
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
     same = list(g_json("arc-settings.json").get("allow_commands") or []) == allowed0
     return g_ok(ctx, answered and line and removed and same,
@@ -2094,11 +2095,6 @@ def g117(ctx):
     return g_ok(ctx, shown and not present, f"menu shown {shown}; removed items still present: {present or 'none'}")
 
 
-def _project_pill(ctx) -> str:
-    rows = ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1)
-    return rows[0]["value"] if rows else ""
-
-
 def _selector(ctx, tries: int = 2) -> list[str]:
     """The model selector's rows in a session just opened: its button may come a moment after the
     page (G-121 read an empty list on 2026-11-04); an empty read is tried again."""
@@ -2119,26 +2115,26 @@ def _selector_close(ctx) -> None:
         ctx.d.press("AXPopUpButton", "^Modello scelto:", window=WORK, web=True, required=False)
 
 
-@row("G-118", "Chat › composer: Progetto per sessione")
+@row("G-118", "Chat e progetto: instradamento dopo un cambio di sessione")
 def g118(ctx):
-    marker = g_test_session(ctx, "progetto")
+    state = project_session(ctx, "g")
+    ctx.new_session()
+    number = ctx.rng.randrange(1000, 100000)
+    question = f"Quanto fa {number} + 7? Rispondi con il solo numero."
     try:
-        ctx.d.wait(lambda: ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1), 10)
-        a0 = _project_pill(ctx)
-        ctx.d.press("*", "#earendel-project-toggle", window=WORK, web=True)
-        a1 = ctx.d.wait(lambda: _project_pill(ctx) != a0 and _project_pill(ctx), 3) or _project_pill(ctx)
-        ctx.d.key(KEY_N, "cmd")
-        ctx.d.wait(lambda: ctx.selected_tab() == ctx.L("Nuova sessione"), 6)
-        ctx.d.wait(lambda: ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1), 10)
-        fresh = _project_pill(ctx)
-        ctx.d.key(KEY_W, "cmd")
-        ctx.d.wait(lambda: ctx.shows_own_session(marker), 6)
-        # loader.js puts each chat's choice back about once a second after the chat shows.
-        back = ctx.d.wait(lambda: _project_pill(ctx) == a1 and a1, 5) or _project_pill(ctx)
-        ctx.d.press("*", "#earendel-project-toggle", window=WORK, web=True, required=False)
+        reply = g_send(ctx, question, timeout=300)
     finally:
-        g_finish(ctx, marker, "g118")
-    return g_ok(ctx, a1 != a0 and fresh == a0 and back == a1, f"session A pill {a0!r} → {a1!r}; a new session {fresh!r}; back in A {back!r}")
+        g_finish(ctx, f"{TEST_PREFIX} {question}", "g118-chat")
+    if not open_session(ctx, state["session"]):
+        return g_ok(ctx, False, "could not reopen this run's project chat")
+    name = f"ritorno-{ctx.rng.randrange(1 << 40):010x}.txt"
+    path = Path(state["folder"]) / name
+    absent = not path.exists()
+    change = g_send(ctx, f"Aggiungi al progetto {name} con la sola riga ritorno.", timeout=1500)
+    delivered = absent and path.is_file() and path.read_bytes().strip() == b"ritorno"
+    plain = reply.route == "chat" and reply.outcome == "succeeded" and reply.answer.strip() == str(number + 7)
+    return g_ok(ctx, plain and change.route in ("develop", "project") and change.outcome == "succeeded" and delivered,
+                f"new chat {reply.summary()}, answer {reply.answer!r}; reopened project {change.summary()}, file matches: {delivered}")
 
 
 @row("G-119", "Chat › risposta con strumenti, vista Prodotto: nomi in parole")
@@ -2299,7 +2295,7 @@ def g123(ctx):
 @row("G-124", "Chat in un progetto: richiesta esplicita di cambiare file")
 def g124(ctx):
     state = project_session(ctx, "g")
-    project_on(ctx, False)
+
     folder = Path(state["folder"])
     source = next((p.name for p in sorted(folder.glob("*.py")) if not p.name.startswith("test_")), "saluta.py")
     target = f"rinominato_{ctx.rng.randint(100, 999)}.py"

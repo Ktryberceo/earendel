@@ -21,6 +21,7 @@ const badge = {
   addEventListener(event, callback) { events[event] = callback; },
   querySelector(selector) { return selector === 'span.text-sm' ? count : this.label; },
   insertBefore(label, anchor) { assert.equal(anchor, count); this.label = label; inserted++; },
+  hasAttribute(name) { return name in attributes; },
   setAttribute(name, value) { attributes[name] = value; }
 };
 let observe;
@@ -34,15 +35,16 @@ const document = {
   getElementById() { return {closest() { return {getAttribute() { return expanded; }}; }}; }
 };
 vm.runInNewContext(source.slice(start, end), {window: {__earendelDom: dom, __earendelText: t => t}, document});
-assert.equal(badge.label.textContent, 'Gruppi attivi');
+assert.equal(badge.label, undefined, 'the toolbar only shows the wrench and count');
 assert.equal(attributes['aria-describedby'], count.id);
+assert.equal(count.hidden, true);
 events.pointerenter();
 assert.equal(tooltip, 'Gruppi attivi nella chat');
 assert.equal(title.nodeValue.trim(), 'Tools');
 expanded = 'true';
 observe([]);
 observe([]);
-assert.equal(inserted, 1);
+assert.equal(inserted, 0);
 assert.equal(title.nodeValue.trim(), 'Gruppi disponibili nella chat');
 assert.equal(unrelated.nodeValue, 'Models');
 count.textContent = '2';

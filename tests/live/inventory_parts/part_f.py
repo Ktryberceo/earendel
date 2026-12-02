@@ -260,24 +260,17 @@ def f013(ctx):
 # --- Progetto, reasoning, models, tools: F-014…F-030 ------------------------------------------------
 
 def f014(ctx):
-    ctx.new_session()
-    cm.project_on(ctx, True)
-    hint = cm.project_hint(ctx)
-    tip_on = (cm.web(ctx, "#earendel-project-toggle", limit=1) or [{}])[0].get("help", "")
-    cm.project_on(ctx, False)
-    tip_off = (cm.web(ctx, "#earendel-project-toggle", limit=1) or [{}])[0].get("help", "")
-    # The status line of a project turn («Progetto: …», the job's phase; since 2026-11-29 the route
-    # and who chose it are not in the person's line) lives only while the turn works: read during a
-    # fresh project request in the shared project session.
-    project(ctx)
-    rid, since = cm.start_project_job(ctx, "Aggiungi al progetto un file NOTE.md con una riga che dice cosa fa saluta.py.")
+    state = project(ctx)
+    name = f"nota-{ctx.rng.randrange(1 << 40):010x}.txt"
+    path = Path(state["folder"]) / name
+    marker = f"nota-{ctx.rng.randrange(1 << 40):010x}"
+    was_missing = not path.exists()
+    rid, since = cm.start_project_job(ctx, f"Aggiungi al progetto il file {name} con la sola riga {marker}.")
     path_line = cm.watch_page(ctx, since, tuple(ctx.L(t) for t in ("Progetto: preparo gli strumenti", "Progetto: genero le modifiche")), 120)
     outcome = cm.wait_job(ctx, rid, 1500)
-    ctx.new_session()
-    fresh_off = cm.project_state(ctx) is False or ctx.d.dry
-    return verdict(ctx, hint and path_line and fresh_off,
-                   f"pill on: hint «{hint}», tooltip «{tip_on}»; off: tooltip «{tip_off}»; during the request «{short(path_line, 80)}» "
-                   f"(job {outcome}); a new session starts off (G-118) {fresh_off}")
+    delivered = was_missing and path.is_file() and path.read_bytes().strip() == marker.encode()
+    return verdict(ctx, rid and path_line and outcome == "succeeded" and delivered,
+                   f"project progress «{short(path_line, 80)}», request {rid}, job {outcome}, expected file on disk: {delivered}")
 
 
 LEVELS_NOW = [("Automatico", "pensa quanto serve alla domanda"), ("Rapido", "risponde quasi subito · fino a 128 token"),
@@ -940,7 +933,7 @@ def f060(ctx):
     plan = ctx.d.wait(lambda: cm.page_find(ctx, ctx.L("Piano ·")), 600)
     outcome = cm.wait_job(ctx, rid, 1500)
     if route and route != "develop" and not ctx.d.dry:
-        return "BLOCKED", f"the request went the «{route}» route, not the project: «Progetto» was not on (job {outcome})"
+        return "FAIL", f"the request for a project change took route «{route}» (job {outcome})"
     return verdict(ctx, plan, f"plan card «{short(plan, 100)}»; route {route}; job {outcome}")
 
 
@@ -1147,7 +1140,7 @@ CHECKS = [
     Row("F-011", "«+» › Allega conoscenza", f011),
     Row("F-012", "«+» › Riferimenti chat", f012),
     Row("F-013", "Trascina file sul composer", f013),
-    Row("F-014", "Progetto (pillola)", f014),
+    Row("F-014", "Richiesta di modifica: avanzamento e file sul disco", f014),
     Row("F-015", "Selettore del ragionamento", f015),
     Row("F-016", "Ragionamento (interruttore)", f016),
     Row("F-017", "Sforzo › Minimo", f017),

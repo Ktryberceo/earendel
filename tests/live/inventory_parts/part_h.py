@@ -164,20 +164,8 @@ def new_session(ctx) -> None:
 def ask_about(ctx, path: Path, question: str, timeout: float = 300):
     """A new session, the file attached, the question sent: the turn as the host recorded it."""
     new_session(ctx)
-    pill_off(ctx)
     ctx.note("attached", attach(ctx, path))
     return send(ctx, question, timeout=timeout)
-
-
-def pill_off(ctx) -> None:
-    """The «Progetto» pill off, noted when a new session showed it on (G-118: a new session starts
-    off). With it on the host skips the chat's rules (chat_agent.rs `if !project_mode`), so the
-    routing rows read a project's route (pass 4 on final28p: H-070…H-072 «chat/model» 13–19 s)."""
-    if ctx.d.dry:
-        return
-    if cm.project_state(ctx):
-        ctx.note("Progetto pill", "on in a new session: turned off before asking")
-    cm.project_on(ctx, False)
 
 
 def succeeded(ctx, turn) -> None:
@@ -245,18 +233,12 @@ def files_of(project: Path) -> dict[str, str]:
 
 
 def run_job(ctx, request: str, file: Path | None = None, keep_session: bool = False):
-    """Sends a project request with the composer's «Progetto» pill on (without it the host answers
-    `project_unavailable` in 0.3 s: night run 2026-11-04, H-040) in a new session, and waits for its
-    job's end; past JOB_LIMIT_S the job is stopped with «Arresta» and the row fails. Returns (turn, job)."""
+    """Sends a project request in a new session and waits for its job's end; past JOB_LIMIT_S the job is stopped with «Arresta» and the row fails. Returns (turn, job)."""
     since = time.time() - 2
     new_session(ctx)
     if file:
         ctx.note("attached", attach(ctx, file))
-    cm.project_on(ctx, True)
-    try:
-        turn = send(ctx, request, timeout=600)
-    finally:
-        cm.project_on(ctx, False)
+    turn = send(ctx, request, timeout=600)
     ctx.check("routed to a project job", ctx.d.dry or turn.route in ("develop", "project") and turn.route_source != "project_unavailable",
               turn.summary())
     job = job_for(ctx, request[:60], since) if turn.route_source != "project_unavailable" else None
@@ -750,11 +732,7 @@ def h047(ctx):
                "chiedimi se deve convertire da Celsius a Fahrenheit o al contrario.")
     since = time.time() - 2
     new_session(ctx)
-    cm.project_on(ctx, True)
-    try:
-        turn = send(ctx, request, timeout=600)
-    finally:
-        cm.project_on(ctx, False)
+    turn = send(ctx, request, timeout=600)
     asked = ctx.d.wait(lambda: next((intents({"recs": read_journal(p)}, "ask_person") for p in journals(since)
                                      if intents({"recs": read_journal(p)}, "ask_person")), None), 15 * 60, every=5)
     if not asked and not ctx.d.dry:
@@ -874,9 +852,9 @@ def h061(ctx):
     n, since = nonce(ctx), time.time() - 2
     request = f"Crea un progetto «saluti-{n}» con un file ciao.txt che contiene la riga ciao {ctx.rng.choice(hf.WORDS)}."
     try:
-        cm.project_on(ctx, True)
+
         turn = send(ctx, request, timeout=600)
-        cm.project_on(ctx, False)
+
         job = job_for(ctx, request[:50], since)
         turn.answer = ctx.answer_after(turn.question)
         ctx.check("note «Il progetto è rimasto sul Mac … serve il tuo consenso»", "consenso" in turn.answer or ctx.d.dry, short(turn.answer))
@@ -1251,11 +1229,7 @@ def h094(ctx):
                "chiedimi in quale scala deve convertire, proponendomi Celsius o Fahrenheit.")
     since = time.time() - 2
     new_session(ctx)
-    cm.project_on(ctx, True)
-    try:
-        turn = send(ctx, request, timeout=600)
-    finally:
-        cm.project_on(ctx, False)
+    turn = send(ctx, request, timeout=600)
     asked = ctx.d.wait(lambda: next((intents({"recs": read_journal(p)}, "ask_person") for p in journals(since)
                                      if intents({"recs": read_journal(p)}, "ask_person")), None), 15 * 60, every=5)
     if not asked and not ctx.d.dry:

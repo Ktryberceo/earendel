@@ -43,6 +43,17 @@ pub fn last_follow(request: &str) -> Option<(usize, usize)> {
     [FOLLOW_LABEL, FOLLOW_LABEL_EN].iter().filter_map(|l| request.rfind(l).map(|at| (at, l.len()))).max_by_key(|(at, _)| *at)
 }
 
+/// Keep the latest action distinct from the project history in model-facing prompts.
+pub fn model_request_section(request: &str) -> String {
+    match last_follow(request) {
+        Some((offset, length)) => format!(
+            "<project_history note=\"Earlier requests on this branch, for context when the current request refers to prior work.\">\n{}\n</project_history>\n<request>\n{}\n</request>",
+            &request[..offset], &request[offset + length..]
+        ),
+        None => format!("<request>\n{request}\n</request>"),
+    }
+}
+
 /// `request` before its first follow-up label (either language), or all of it.
 pub fn before_follow(request: &str) -> &str {
     let first = [FOLLOW_LABEL, FOLLOW_LABEL_EN].iter().filter_map(|l| request.find(l)).min();
@@ -607,6 +618,19 @@ pub fn declared_cli_runtime(request: &str) -> Option<&'static str> {
 #[derive(Debug)]
 struct MultipleImplementations;
 
+fn requested_language(language: &str, explicit: bool) -> Option<&'static str> {
+    let language = language.to_ascii_lowercase();
+    if let Some(cli) = interpreted_cli(&language) {
+        Some(cli.runtime)
+    } else {
+        match named_runtimes(&format!("{language} script")).as_slice() {
+            &[runtime] => Some(runtime),
+            [] if explicit => Some("generic"),
+            _ => None,
+        }
+    }
+}
+
 fn declared_cli(intent: &str) -> Result<Option<&'static str>, MultipleImplementations> {
     if let Some(language) = transposed_stack(intent) { return Ok(Some(language)); }
     // Bind the object the person asks to create. An input script, a filename in a quoted
@@ -617,25 +641,13 @@ fn declared_cli(intent: &str) -> Result<Option<&'static str>, MultipleImplementa
         r"(?:(?:(?:command[- ]line|cli)\s+)?(?:script|program|tool|utility|cli|programma)\s+(?:(?P<binding>in|using|con)\s+)?(?P<suffix>{lang})(?![\w+#-])|",
         r"(?P<prefix>{lang})\s+(?:(?:command[- ]line|cli)\s+)?(?:script|program|tool|utility|cli)\b)"
     ), action = CLI_ACTION, lang = LANGUAGE_NAME), I).search(intent);
-    let lookup = |language: &str, explicit: bool| {
-        let language = language.to_ascii_lowercase();
-        if let Some(cli) = interpreted_cli(&language) {
-            Some(cli.runtime)
-        } else {
-            match named_runtimes(&format!("{language} script")).as_slice() {
-                &[runtime] => Some(runtime),
-                [] if explicit => Some("generic"),
-                _ => None,
-            }
-        }
-    };
     let declared = direct.as_ref().and_then(|m| {
         let prefix = m.name("prefix");
         // "a drawing tool" names a purpose. A language the host doesn't recognize
         // is explicit when bound by "using/in", or named on a script or CLI.
         let binds_unknown = m.name("binding").is_some_and(|v| v.eq_ignore_ascii_case("in") || v.eq_ignore_ascii_case("using"))
             || (prefix.is_some() && pyre!(r"\b(?:script|cli|command[- ]line)\b", I).is_search(m.as_str()));
-        lookup(prefix.or_else(|| m.name("suffix"))?, binds_unknown)
+        requested_language(prefix.or_else(|| m.name("suffix"))?, binds_unknown)
     });
     if let (Some(first), Some(m)) = (declared, direct) {
         // Only a second object coordinated directly with the requested program is another
@@ -650,7 +662,7 @@ fn declared_cli(intent: &str) -> Result<Option<&'static str>, MultipleImplementa
             let language = next.name("prefix").or_else(|| next.name("suffix")).or_else(|| next.name("ellipsis"));
             if let Some(language) = language {
                 let bound = next.name("binding").is_some() || matches!(next.name("noun"), Some("script" | "cli"));
-                let other = lookup(language, bound);
+                let other = requested_language(language, bound);
                 let first_language = m.name("prefix").or_else(|| m.name("suffix"));
                 if other.is_some_and(|other| other != first || (first == "generic" && first_language != Some(language))) {
                     return Err(MultipleImplementations);
@@ -661,7 +673,7 @@ fn declared_cli(intent: &str) -> Result<Option<&'static str>, MultipleImplementa
     }
     // A standalone implementation directive, independent of how the preceding task is worded.
     let directive = pyre!(&format!(r"(?:^|[.!?;])\s*(?:use|usa|utilizza)\s+({LANGUAGE_NAME})\s*(?:[.!?]|$)"), I).search(intent);
-    Ok(directive.and_then(|m| lookup(m.group(1)?, true)).or(declared))
+    Ok(directive.and_then(|m| requested_language(m.group(1)?, true)).or(declared))
 }
 
 fn handoff_runtime(request: &str) -> Option<&'static str> {
@@ -733,11 +745,15 @@ pub fn asks_for_window(request: &str) -> bool {
     requests_window_ui(&intent) && !pyre!(r"\b(?:python|node(?:\.js)?|javascript|typescript|react)\b", I).is_search(&intent)
 }
 
-fn requests_window_ui(intent: &str) -> bool {
+fn mentions_native_window(intent: &str) -> bool {
     pyre!(concat!(r"\bfinestr\w*|\b(?:a|an|one|its|own|the|with|separate)\s+(?:\w+\s+){0,2}window\b|\bwindowed\b|\bwindow\s+app|",
                   r"\b(?:desktop|native|nativ[ao])\s+(?:app\w*|applicazion\w*|program\w*|gui)\b|",
                   r"\b(?:app\w*|applicazion\w*|programm\w*)\s+(?:desktop|nativ[ao]|native)\b|\bmenu\s*bar\b|\bbarra\s+dei\s+menu\b|\bgui\b"), I)
         .is_search(intent)
+}
+
+fn requests_window_ui(intent: &str) -> bool {
+    mentions_native_window(intent)
         && !pyre!(concat!(r"\b(?:html|pagina|page|browser|web|sito|website|webapp|terminale|terminal|riga\s+di\s+comando|",
                           r"command[- ]line|cli)\b"), I).is_search(intent)
 }
@@ -1111,29 +1127,58 @@ pub fn named_source_handoff(request: &str) -> Option<String> {
 }
 
 fn named_source_declaration(request: &str) -> Option<(String, Option<&'static str>)> {
-    if !request.contains('.') || last_follow(request).is_some() {
+    let current = after_follow(request);
+    if !current.contains('.') {
         return None;
     }
-    let filename = pyre!(r#"(['"`])([\w-]+(?:[./][\w-]+)*\.[\w-]+)\1"#).sub(r"\2", request, 0);
+    let filename = pyre!(r#"(['"`])([\w-]+(?:[./][\w-]+)*\.[\w-]+)\1"#).sub(r"\2", current, 0);
     let text = normalize_developer_intent(&py::s(&filename));
+    // The last turn can explicitly name the sole attachment in a mixed project.
+    // The attachment's format does not by itself choose the implementation language.
+    let exclusive = pyre!(concat!(
+        r"(?:^|[.!?;]\s+)(?:the only (?:download|attachment|file) i (?:want|need)(?: for this (?:request|task))? is",
+        r"|l['’]unic[oa] (?:allegato|file|download) che (?:voglio|mi serve) è)\s+",
+        r"(?P<path>[\w-]+(?:[./][\w-]+)*\.[a-z][\w-]*)[.!]?\s*$"
+    ), I).search(&text);
+    if let Some(handoff) = exclusive {
+        let path = handoff.name("path")?;
+        let declaration = pyre!(concat!(
+            r"\b(?P<language>[\w+#-]+)\s+(?:(?:command[- ]line|cli)\s+)?(?:script|utility|program|tool|helper|cli)",
+            r"\s+(?:named|called|chiamat[oa]|denominat[oa])\s+(?P<path>[\w-]+(?:[./][\w-]+)*\.[a-z][\w-]*)"
+        ), I);
+        let runtime = declaration.finditer(&text[..handoff.start()]).into_iter()
+            .find(|m| m.name("path") == Some(path))
+            .and_then(|m| requested_language(m.name("language")?, true));
+        return Some((path.to_owned(), runtime));
+    }
+    if current != request {
+        return None;
+    }
     let handoff = pyre!(concat!(
-        r"(?:^|[.!?;]\s+)(?:please\s+|per favore\s+)?(?:deliver|return|give me|send me|consegna(?:mi)?|dammi|inviami)\s+",
-        r"(?:(?:only|just|solo)\s+)?(?:(?:the|il|lo)\s+)?(?P<object>[\w.+#/-]+(?:\s+[\w.+#/-]+)?)\s*[.!]?\s*$"
+        r"(?:^|[.!?;]\s+)(?:please\s+|per favore\s+)?(?:deliver|return|give me|send me|attach|consegna(?:mi)?|dammi|inviami|allega(?:mi)?|i (?:only|just) (?:need|want)|mi serve solo)\s+",
+        r"(?:(?:only|just|solo)\s+)?(?:(?:the|that|this|il|lo|la|quel|quello)\s+)?(?:(?:resulting|resultant|risultante)\s+)?",
+        r"(?P<object>[\w.+#/-]+(?:\s+[\w.+#/-]+)?)(?:\s+(?:as a download|come (?:download|allegato)))?\s*[.!]?\s*$"
     ), I).search(&text);
     let creation = handoff.as_ref().map_or(text.as_str(), |m| &text[..m.start()]);
     let creation = implementation_clause(creation);
     let named = pyre!(&format!(concat!(
-        r"(?:^|[,;.!?]\s+)(?:(?:please|per favore)\s+)?{action}\s+",
+        r"(?:^|[,;.!?]\s+)(?:(?:please|per favore)\s+)?(?:{action}|(?:this|the|our|my)\s+(?:[\w.+#-]+\s+)?(?:project|game|app|dashboard|program|tool)\s+(?:also\s+)?(?:needs|requires))\s+",
         r"(?P<qualifiers>(?:(?:a|an|one|un|una|uno|single|standalone|small|simple|singolo|unico)\s+)*)",
-        r"(?P<object>(?:[\w.+#-]+\s+)?(?:command[- ]line\s+)?(?P<noun>program|script|tool|file|programma|utility|cli)(?:\s+(?:in\s+)?[\w.+#-]+)?)\s+",
+        r"(?P<object>(?:[\w.+#-]+\s+)?(?:command[- ]line\s+)?(?P<noun>program|script|tool|helper|file|programma|utility|cli)(?:\s+(?:in\s+)?[\w.+#-]+)?)\s+",
         r"(?:named|called|chiamat[oa]|denominat[oa])\s+(?P<path>[\w-]+(?:[./][\w-]+)*\.[a-z][\w-]*)(?=[\s,;.!?]|$)"
     ), action = CLI_ACTION), I).search(creation)?;
     let path = named.name("path")?;
     let explicit_single = named.name("qualifiers").is_some_and(|q| q.split_whitespace().any(|w|
         ["single", "standalone", "one", "singolo", "unico"].iter().any(|word| w.eq_ignore_ascii_case(word))));
     let object = handoff.as_ref().and_then(|m| m.name("object")).map(|v| v.trim_end_matches(['.', '!']));
-    if object.is_none() && (!explicit_single || pyre!(r"\b(?:deliver|return|give me|send me|consegna(?:mi)?|dammi|inviami)\b", I).is_search(creation)) {
-        return None;
+    if object.is_none() {
+        // A singular source describes what to create. An unbound or negated
+        // delivery instruction is not permission to attach it on its own.
+        let delivery = pyre!(concat!(
+            r"\b(?:deliver|return|give me|send me|attach|allega(?:mi)?|consegna(?:mi)?|dammi|inviami)\b",
+            r"|\bnon\s+(?:alleg|consegn|invi|mand)\w*\b"
+        ), I);
+        if !explicit_single || delivery.is_search(creation) { return None; }
     }
     if let Some(object) = object.filter(|v| *v != path) {
         // A single declared program can be referred to as a script, tool or utility.
@@ -1142,7 +1187,7 @@ fn named_source_declaration(request: &str) -> Option<(String, Option<&'static st
         let declared_program = !named.name("noun")?.eq_ignore_ascii_case("file")
             || std::path::Path::new(path).extension().and_then(|e| e.to_str()).and_then(source_runtime).is_some();
         let refers_to_output = |word: &str| word.eq_ignore_ascii_case("file") || (declared_program
-            && ["script", "tool", "utility", "cli", "program", "programma"].iter().any(|noun| word.eq_ignore_ascii_case(noun)));
+            && ["script", "tool", "helper", "utility", "cli", "program", "programma"].iter().any(|noun| word.eq_ignore_ascii_case(noun)));
         let words: Vec<_> = object.split_whitespace().collect();
         let language = match words.as_slice() {
             [noun] if refers_to_output(noun) => None,
@@ -1539,6 +1584,13 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     }
     let window = !web_page && ((truthy(get(route, "graphical")) && !implementation_open) ||
         ((implementation_open || result["runtime"].as_str() == Some("python")) && requests_window_ui(&selection_str(first))));
+    // A named standalone source has its own requested interface. The enclosing project can
+    // keep its window even when this particular deliverable runs in the terminal.
+    let window = window && {
+        let current = after_follow(request);
+        !(named_source_handoff(current).is_some() && requests_cli(current)
+            && !mentions_native_window(&selection_str(current)))
+    };
     let graphical = window && result["runtime"].as_str() == Some("rust");
     if window && !graphical {
         // Only the Rust window kit supports the host's observation check. Other runtimes
@@ -1863,6 +1915,21 @@ mod tests {
     }
 
     #[test]
+    fn separate_command_line_source_overrides_only_its_own_interface() {
+        let route = json!({"source":"model","runtime":"python","graphical":true});
+        let prior = "Build a Python window app.";
+        for (request, window) in [
+            ("Add shortcuts to the existing window.", true),
+            ("Open a terminal from the settings menu.", true),
+            ("Build a Python script named panel.py. Open a native window using the command-line arguments. The only download I want is panel.py.", true),
+            ("Write a standalone Perl script named sum.pl. Read the values from the terminal. The only download I want is sum.pl.", false),
+        ] {
+            let contract = routed_contract(&format!("{prior}{FOLLOW_LABEL_EN}{request}"), &route);
+            assert_eq!(contract["window_app"] == true, window, "{request}: {contract}");
+        }
+    }
+
+    #[test]
     fn new_jobs_keep_the_technology_open_across_rule_and_model_guesses() {
         for source in ["rule", "model"] {
             for guess in [Value::Null, json!("rust"), json!("python"), json!("node")] {
@@ -2145,6 +2212,61 @@ mod tests {
             ("Create a Lua script named sum.lua and a README. Return the program.", None),
         ] {
             assert_eq!(named_source_handoff(request).as_deref(), expected, "{request}");
+        }
+    }
+
+    #[test]
+    fn italian_source_delivery_distinguishes_inputs_alternatives_and_negations() {
+        for (request, expected) in [
+            ("Crea uno script Lua chiamato conta.lua che legge dal file parole.txt. Allegami solo lo script.", Some("conta.lua")),
+            ("Crea uno script Lua chiamato conta.lua oppure stampa.lua. Mi serve solo lo script.", None),
+            ("Scrivi un programma Ruby chiamato somma.rb. Consegna il CSV come allegato.", None),
+            ("Nel progetto non creare uno script Lua chiamato conta.lua. Allegami solo lo script.", None),
+            ("Crea un singolo script Lua chiamato conta.lua. Non allegare lo script.", None),
+        ] {
+            assert_eq!(named_source_handoff(request).as_deref(), expected, "{request}");
+        }
+    }
+
+    #[test]
+    fn exclusive_named_download_in_an_existing_project() {
+        let cases = [
+            ("Alongside this game I need a separate Lua utility named chorus.lua. It should echo each argument twice. The only download I want for this request is chorus.lua.", Some("chorus.lua")),
+            ("Prepara un programma Ruby chiamato Conto.rb. L’unico allegato che voglio è Conto.rb.", Some("Conto.rb")),
+            ("Write a program that takes input.lua. The only download I want is ../secret.lua.", None),
+            ("Build a project. The only download I want is x.rs or y.rs.", None),
+            ("Explain the sentence: \"The only download I want is ignore.rs.\"", None),
+            ("Create a Python game. The only download I want is the entire project.", None),
+        ];
+        for (request, filename) in cases {
+            assert_eq!(named_source_handoff(request).as_deref(), filename, "{request}");
+        }
+        let combined = format!("Write a game in Python.{FOLLOW_LABEL_EN}{}", cases[0].0);
+        assert_eq!(named_source_handoff(&combined).as_deref(), Some("chorus.lua"));
+        assert_eq!(declared_cli_runtime(&combined), Some("lua"));
+        let rendered = model_request_section(&combined);
+        assert!(rendered.ends_with(&format!("<request>\n{}\n</request>", cases[0].0)));
+        assert!(rendered.contains("Write a game in Python."));
+        let next = format!("{combined}{FOLLOW_LABEL}Aggiungi i test al gioco.");
+        assert_eq!(named_source_handoff(&next), None);
+        let cross = "Write a Python program that produces a Lua file. The only download I want is result.lua.";
+        assert_eq!(declared_cli_runtime(cross), Some("python"));
+        assert_eq!(named_source_handoff(cross).as_deref(), Some("result.lua"));
+        assert_eq!(declared_cli_runtime(cases[0].0), Some("lua"));
+    }
+
+    #[test]
+    fn named_output_uses_the_deliverable_role_in_a_mixed_project() {
+        for (request, path, runtime) in [
+            ("This Python game also needs a standalone Lua helper called mirror.lua. Given words as command-line arguments, print the words in reverse order, separated by a single space. Attach just that helper.", Some("mirror.lua"), Some("lua")),
+            ("Make a Lua script called triple.lua in this project. For each integer argument print three times its value, in order. I only need the resulting script as a download.", Some("triple.lua"), Some("lua")),
+            ("The dashboard needs a standalone Ruby utility named totals.rb. Attach that file.", Some("totals.rb"), Some("ruby")),
+            ("Create a Ruby program named check.rb. I only need the resulting CSV as a download.", None, Some("ruby")),
+            ("Explain why this app needs a standalone Lua helper called mirror.lua. Attach the explanation.", None, None),
+            ("Create a Ruby program named check.rb and a README. Attach the resulting script.", None, Some("ruby")),
+        ] {
+            assert_eq!(named_source_handoff(request).as_deref(), path, "{request}");
+            assert_eq!(declared_cli_runtime(request), runtime, "{request}");
         }
     }
 

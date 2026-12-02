@@ -188,9 +188,15 @@ CHIP_NEW = ('n(R),z(()=>{const item=ht();R.__earendelFile=item?.type==="file"&&i
             '{type:"file",id:item.id,name:item.name,content_type:item.content_type}:null;'
             'window.__earendelFileRendered?.()}),z(()=>ee(R,1,`relative group ${u()??""} flex items-center')
 FILE_CHIP = ('file chip identity', CHIP_OLD, CHIP_NEW)
+# Chat.svelte records ordinary completion errors as a new finished assistant. Earendel can
+# deny the send before forwarding it, so let its client roll back the exact optimistic pair.
+CANCEL_OLD = 'fe.error={content:zt},fe.done=!0,Vr(je,r(je).messages[Q]=fe),Vr(je,r(je).currentId=Q),null'
+CANCEL_NEW = ('window.__earendelRollbackCloudCancel?.(Ee,Q,r(je))?c(je,{...r(je)}):('
+              + CANCEL_OLD.removesuffix(',null') + '),null')
+CANCEL_PATCH = ('locally cancelled cloud turn', CANCEL_OLD, CANCEL_NEW)
 FRONTEND_PATCHES = [('stopResponse condition', STOP_OLD, STOP_NEW), ('message queue condition', QUEUE_OLD, QUEUE_NEW),
                     ('single-tilde text', TILDE_OLD, TILDE_NEW), ('grouped tool name', GROUP_NAME_OLD, GROUP_NAME_NEW),
-                    ('chat reasoning disclosure', DISPLAY_OLD, DISPLAY_NEW), ('first chat title', TITLE_OLD, TITLE_NEW), FILE_CHIP]
+                    ('chat reasoning disclosure', DISPLAY_OLD, DISPLAY_NEW), ('first chat title', TITLE_OLD, TITLE_NEW), FILE_CHIP, CANCEL_PATCH]
 FRONTEND_TEXTS = {}
 
 
@@ -205,7 +211,7 @@ def frontend_problems(site, patches=FRONTEND_PATCHES):
     problems = []
     for name, old, new in patches:
         found = [(path, text.count(old)) for path, text in texts.items() if old in text]
-        if (name, old, new) == FILE_CHIP and not found and sum(text.count(new) for text in texts.values()) == 1:
+        if (name, old, new) in (FILE_CHIP, CANCEL_PATCH) and not found and sum(text.count(new) for text in texts.values()) == 1:
             continue
         if len(found) != 1 or found[0][1] != 1:
             problems.append(f'{FRONTEND}: expected one {name}, found {sum(c for _, c in found)} in {len(found)} files')
@@ -221,7 +227,7 @@ def frontend_problems(site, patches=FRONTEND_PATCHES):
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--file-chip']:
         # A local build may reuse a previously patched Open WebUI bundle.
-        trouble = frontend_problems(sys.argv[2], [FILE_CHIP])
+        trouble = frontend_problems(sys.argv[2], [FILE_CHIP, CANCEL_PATCH])
         if not trouble:
             for path, text in FRONTEND_TEXTS.items():
                 path.write_text(text, encoding='utf-8')

@@ -26,10 +26,6 @@
 "Richiede il livello di ragionamento più basso del modello" = "Requests the model’s lowest reasoning level";
 
 /* Progetto mode */
-"Progetto" = "Project";
-"Disattiva: Arc torna a scegliere il percorso" = "Turn off: Arc goes back to choosing the path";
-"Attiva: i messaggi avviano il lavoro sul progetto" = "Turn on: messages start the project job";
-"Attivo: il messaggio va al lavoro sul progetto (build e test)." = "On: the message goes to the project job (build and tests).";
 
 /* First message and the status stack */
 "Decido come gestire la richiesta…" = "Deciding how to handle this…";
@@ -127,7 +123,6 @@
 
 "Pensiero per almeno {{n}} secondi" = "Thought for at least {{n}} seconds";
 
-"Gruppi attivi" = "Active groups";
 "Gruppi attivi nella chat" = "Active tool groups in chat";
 "Gruppi disponibili nella chat" = "Tool groups available in chat";
 /* Composer consent for a single cloud project job */
@@ -143,10 +138,6 @@
 "Autorizzo solo questo lavoro" = "Allow for this job only";
 "Questa richiesta va a {{model}} ({{provider}})." = "This request goes to {{model}} ({{provider}}).";
 "La scelta del modello cloud è cambiata. Controlla il modello e invia di nuovo." = "The cloud model selection changed. Check the model and send again.";
-"Destinazione · Chat" = "Destination · Chat";
-"Destinazione · Progetto" = "Destination · Project";
-"Invia in chat" = "Send to chat";
-"Avvia lavoro sul progetto" = "Start project job";
 "Gestito dal modello" = "Model default";
 "usa il livello predefinito del provider" = "uses the provider’s default reasoning level";
 

@@ -62,8 +62,15 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     private(set) var allowedRows: [SettingsRow] = []
 
     // Modelli › Sotto-agenti e Riserva
-    let fallbackModel = SettingsControl.popup(ArcSettingsPages.localModels.map(\.title), nil, nil)
+    private(set) var selectedFallback: String?
     private(set) var fallbackRow: SettingsRow!
+    private(set) var fallbackButtons: [NSButton] = []
+    private var fallbackRoles: [SettingsRow] = []
+    private var fallbackBadges: [SettingsBadge] = []
+    private var namedFallbackRoles = Set<String>()
+    private var fallbackRevision = 0
+    private var fallbackSaving = false
+
     static let localModels: [(id: String, title: String)] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")]
 
     // Limiti (and the helpers' number)
@@ -301,6 +308,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     /// «Quanto pensa Arc mentre lavora», one per level, by the host's name of its model.
     var jobThinking: [String: NSPopUpButton] = [:]
     var jobThinkingRows: [String: SettingsRow] = [:]
+    private(set) var helperNumbers: [String: SettingsNumberField] = [:]
 
     /// Modelli › Sotto-agenti: how many at once (never more than the memory allows), steps, minutes, thinking;
     /// and how much Arc thinks while it works, per model (2026-11-29).
@@ -308,11 +316,24 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         wire(helperEffort, #selector(hostChanged(_:)))
         let thinkingRows: [NSView] = ArcHostSettings.jobModels.map { model in
             let popup = SettingsControl.popup(ArcHostSettings.jobLevels.map(\.title), self, #selector(hostChanged(_:)))
+            popup.isEnabled = false
             jobThinking[model.id] = popup
-            let row = SettingsRow("jobThinking." + model.id, control: popup)
+            let row = SettingsRow(title: model.slot, detail: "", control: popup, item: settingsItem("jobThinking." + model.id),
+                                  icon: Self.roleIcon(model.slot), tint: SettingsPalette.accent)
             jobThinkingRows[model.id] = row
             return row
         }
+        return SettingsPageView(title: L("Sotto-agenti"), summary: L("Arc affida parti del lavoro a sotto-agenti che leggono, cercano e scrivono per lui."), groups: [
+            SettingsGroup(L("Sotto-agenti"), footnote: L("Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro."), [
+                SettingsRow("maxHelpers", control: helperNumber("max_helpers")),
+                SettingsRow("limit.helper_turns", control: helperNumber("helper_turns")),
+                SettingsRow("helperEffort", control: helperEffort),
+            ]),
+            SettingsGroup(L("Quanto pensa Arc mentre lavora"), footnote: L("Vale per i passi del lavoro e i suoi sotto-agenti, dal prossimo lavoro. Il livello scelto nella chat per un lavoro vince su questo."), thinkingRows),
+        ])
+    }
+
+    func loadHelperModels() {
         // Each level's real model name and, where its template reads them, its named efforts, from the
         // engine's table (earendel_core::thinking).
         request("GET", "/earendel/reasoning", nil) { [weak self] _, body in
@@ -322,7 +343,15 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
                 let english = L10n.isEnglish
                 for (id, row) in self.jobThinkingRows {
                     let entry = models[id] as? [String: Any]
-                    if let title = entry?["title"] as? String, !title.isEmpty { row.say(title) }
+                    let role = ArcHostSettings.jobModels.first { $0.id == id }?.slot ?? id
+                    row.detailLabel.stringValue = role
+                    row.detailLabel.isHidden = false
+                    row.titleLabel.stringValue = (entry?["title"] as? String) ?? role
+                    self.jobThinking[id]?.setAccessibilityLabel(row.titleLabel.stringValue)
+                    self.jobThinking[id]?.isEnabled = entry != nil
+                    if let popup = self.jobThinking[id] {
+                        while popup.numberOfItems > ArcHostSettings.jobLevels.count { popup.removeItem(at: popup.numberOfItems - 1) }
+                    }
                     self.jobThinking[id]?.item(at: 0)?.title = ArcHostSettings.autoTitle(entry?["job_default"] as? String)
                     guard let popup = self.jobThinking[id], entry?["named_levels"] as? Bool == true else { continue }
                     for level in entry?["levels"] as? [[String: Any]] ?? [] {
@@ -334,28 +363,63 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
                 self.load()
             }
         }
-        return SettingsPageView(title: L("Sotto-agenti"), summary: L("Arc affida parti del lavoro a sotto-agenti che leggono, cercano e scrivono per lui."), groups: [
-            SettingsGroup(L("Sotto-agenti"), footnote: L("Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro."), [
-                SettingsRow("maxHelpers", control: limitPopup("max_helpers")),
-                SettingsRow("limit.helper_turns", control: limitPopup("helper_turns")),
-                SettingsRow("helperEffort", control: helperEffort),
-            ]),
-            SettingsGroup(L("Quanto pensa Arc mentre lavora"), footnote: L("Vale per i passi del lavoro e i suoi sotto-agenti, dal prossimo lavoro. Il livello scelto nella chat per un lavoro vince su questo."), thinkingRows),
-        ])
     }
 
     func reservePage() -> NSView {
-        wire(fallbackModel, #selector(fallbackChanged(_:)))
-        fallbackRow = SettingsRow("fallbackModel", control: fallbackModel)
-        return SettingsPageView(title: L("Riserva"), summary: L("Chi risponde quando un modello cloud non può."), groups: [
-            SettingsGroup(L("Modello di riserva"), footnote: L("Il modello di riserva genera la risposta sul Mac anche quando una richiesta al cloud fallisce."), [fallbackRow]),
+        fallbackButtons = []
+        fallbackRoles = []
+        fallbackBadges = []
+        for (index, model) in Self.localModels.enumerated() {
+            let button = SettingsControl.button(L("Usa come riserva"), role: .normal, self, #selector(chooseFallback(_:)))
+            button.tag = index
+            let badge = SettingsBadge(L("Modello di riserva"), tone: .accent, symbol: "checkmark.circle.fill")
+            let actions = NSStackView(views: [badge, button])
+            actions.alignment = .centerY
+            let row = SettingsRow(title: model.title, detail: "", control: actions, item: settingsItem("fallbackModel"),
+                                  icon: Self.roleIcon(model.title), tint: SettingsPalette.accent)
+            fallbackBadges.append(badge)
+            fallbackButtons.append(button)
+            fallbackRoles.append(row)
+        }
+        fallbackRow = fallbackRoles[0]
+        updateFallbackControls()
+        return SettingsPageView(title: L("Modello di riserva"), summary: L("Il modello di riserva genera la risposta sul Mac anche quando una richiesta al cloud fallisce."), groups: [
+            SettingsGroup(L("Sul Mac"), fallbackRoles),
         ])
+    }
+
+    private static func roleIcon(_ role: String) -> String {
+        if role == "Arc Light" { return "bolt" }
+        return role == "Arc Medium" ? "square.stack.3d.up" : "cpu"
+    }
+
+    private func updateFallbackControls() {
+        for (i, button) in fallbackButtons.enumerated() {
+            let selected = selectedFallback == Self.localModels[i].id
+            fallbackBadges[i].isHidden = !selected
+            button.isHidden = selected
+            button.isEnabled = selectedFallback != nil && !fallbackSaving && !selected && namedFallbackRoles.contains(Self.localModels[i].id)
+        }
+    }
+
+    @objc private func chooseFallback(_ button: NSButton) {
+        guard button.isEnabled, !fallbackSaving else { return }
+        saveFallback(Self.localModels[button.tag].id)
     }
 
     /// Avanzate › Limiti di Arc: a group for the window's Avanzate page.
     func limitsGroup() -> SettingsGroup {
         let rows = ArcHostSettings.limits.filter { !ArcHostSettings.helperKeys.contains($0.key) }.map { SettingsRow("limit." + $0.key, control: limitPopup($0.key)) }
         return SettingsGroup(L("Limiti di Arc"), footnote: L("Valgono dal prossimo lavoro. Più alti: lavori più lunghi e più memoria; i valori fuori dai limiti sicuri non si possono scegliere."), rows)
+    }
+
+    private func helperNumber(_ key: String) -> SettingsNumberField {
+        let limit = ArcHostSettings.limits.first { $0.key == key }!
+        let control = SettingsNumberField(min: limit.range.lowerBound, max: limit.range.upperBound, step: limit.step, unit: "")
+        control.target = self
+        control.action = #selector(hostChanged(_:))
+        helperNumbers[key] = control
+        return control
     }
 
     private func limitPopup(_ key: String) -> NSPopUpButton {
@@ -415,6 +479,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
             popup.selectItem(at: ArcHostSettings.jobLevels.firstIndex { $0.id == level } ?? popup.itemArray.firstIndex { $0.representedObject as? String == level } ?? 0)
         }
         showAllowed(host.allowCommands)
+        for (key, control) in helperNumbers { control.intValue = Int32(host.number(key)) }
         for (key, popup) in limitPopups {
             popup.selectItem(at: max(0, popup.itemArray.firstIndex { $0.representedObject as? Int == host.number(key) } ?? 0))
         }
@@ -444,7 +509,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         value.approvalMode = ArcHostSettings.approvalModes[max(0, approvalMode.indexOfSelectedItem)].id
         value.terminalLevel = ArcHostSettings.terminalLevels[max(0, terminalLevel.indexOfSelectedItem)].id
         value.helperEffort = ArcHostSettings.helperEfforts[max(0, helperEffort.indexOfSelectedItem)].id
-        for (model, popup) in jobThinking {
+        for (key, control) in helperNumbers { value.numbers[key] = Int(control.intValue) }
+        for (model, popup) in jobThinking where popup.isEnabled {
             let index = max(0, popup.indexOfSelectedItem)
             let level = index < ArcHostSettings.jobLevels.count ? ArcHostSettings.jobLevels[index].id : (popup.selectedItem?.representedObject as? String ?? "auto")
             if level == "auto" { value.jobThinking.removeValue(forKey: model) } else { value.jobThinking[model] = level }
@@ -482,7 +548,11 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
             row?.say(L("Impostazione non salvata: controlla i permessi di Application Support/Earendel."), problem: true)
             return
         }
-        row?.say("")
+        if let model = ArcHostSettings.jobModels.first(where: { jobThinking[$0.id] === sender as? NSView }) {
+            row?.say(model.slot)
+        } else {
+            row?.say("")
+        }
     }
 
     /// Terminale di Arc. «Aperto» is chosen knowingly: the control goes back to the saved level
@@ -510,22 +580,44 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         }
     }
 
-    @objc func fallbackChanged(_ sender: Any?) {
-        let model = Self.localModels[max(0, fallbackModel.indexOfSelectedItem)].id
+    private func saveFallback(_ model: String) {
+        fallbackRevision += 1
+        fallbackSaving = true
+        updateFallbackControls()
         request("POST", "/earendel/cloud/config", ["fallback_model": model]) { [weak self] code, _ in
-            self?.fallbackRow.say(code == 200 ? "" : L("Il motore non ha risposto: la riserva resta quella di prima."), problem: code != 200)
-            if code != 200 { self?.loadFallback() }
+            guard let self else { return }
+            self.fallbackSaving = false
+            if code != 200 {
+                self.fallbackRow.say(L("Il motore non ha risposto: la riserva resta quella di prima."), problem: true)
+                self.updateFallbackControls()
+            } else {
+                self.selectedFallback = model
+                self.updateFallbackControls()
+            }
         }
     }
 
-    /// The cloud's configuration says which local model stands in.
+    /// The cloud configuration owns the fallback selection. The engine names the models it resolved.
     func loadFallback() {
-        request("GET", "/earendel/cloud", nil) { [weak self] code, value in
-            guard let self, code == 200 else { return }
-            let config = value?["config"] as? [String: Any] ?? value ?? [:]
-            if let model = config["fallback_model"] as? String, let index = Self.localModels.firstIndex(where: { $0.id == model }) {
-                self.fallbackModel.selectItem(at: index)
+        let revision = fallbackRevision
+        request("GET", "/earendel/reasoning", nil) { [weak self] _, value in
+            guard let self else { return }
+            let models = value?["models"] as? [String: [String: Any]] ?? [:]
+            self.namedFallbackRoles = Set(models.keys)
+            for (i, row) in self.fallbackRoles.enumerated() {
+                let role = Self.localModels[i]
+                row.titleLabel.stringValue = (models[role.id]?["title"] as? String) ?? role.title
+                row.say(models[role.id] == nil ? L("Non disponibile") : role.title)
+                self.fallbackButtons[i].setAccessibilityLabel(L("Usa come riserva") + " · " + row.titleLabel.stringValue)
             }
+            self.updateFallbackControls()
+        }
+        request("GET", "/earendel/cloud", nil) { [weak self] code, value in
+            guard let self, revision == self.fallbackRevision, !self.fallbackSaving else { return }
+            let config = value?["config"] as? [String: Any] ?? value ?? [:]
+            let i = Self.localModels.firstIndex { $0.id == config["fallback_model"] as? String }
+            self.selectedFallback = code == 200 ? i.map { Self.localModels[$0].id } : nil
+            self.updateFallbackControls()
         }
     }
 

@@ -798,6 +798,65 @@ fn test_absent_and_unobservable_are_rejected_before_provider_or_tools() {
     }
 }
 
+#[test]
+fn unavailable_heavy_can_only_redeliver_the_current_owners_saved_attachment() {
+    if std::env::var_os("EARENDEL_TEST_ABSENT_RECEIPT").is_none() {
+        let dir = scratch("absent-receipt-home");
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["unavailable_heavy_can_only_redeliver", "--nocapture"])
+            .env("EARENDEL_TEST_ABSENT_RECEIPT", "1")
+            .env("EARENDEL_PROJECTS_DIR", dir.join("Projects")).env("HOME", &dir).output().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+        return;
+    }
+    for case in ["saved", "different owner", "sibling receipt", "missing bytes", "forged card", "new work", "finished reply"] {
+        let dir = scratch("heavy-receipt");
+        let text = if case == "new work" { "Change the colors, then send the last version." } else { "Send the last finished version again." };
+        let direct = json!({"id":"u","parentId":"ancestor","role":"user","content":text});
+        let file = json!({"id":"saved-file","name":"game.zip","type":"file","size":3});
+        let history = json!({"currentId":"reply","messages":{
+            "ancestor":{"id":"ancestor","role":"assistant","files":if ["sibling receipt","forged card"].contains(&case) {json!([])} else {json!([file])}},
+            "sibling":{"id":"sibling","role":"assistant","files":[file]},
+            "u":direct,"reply":{"id":"reply","parentId":"u","role":"assistant","done":case == "finished reply"}}});
+        let chat = Arc::new(Mutex::new(json!({"history":history})));
+        let saved = chat.clone();
+        let mut services = quiet_services();
+        services.heavy = Box::new(Absent(json!(false)));
+        let (host, calls) = host_with(&dir, services, Box::new(move |call| match (call.method.as_str(),call.path.as_str()) {
+            ("GET","/api/v1/auths/") => ok(200,br#"{"id":"owner"}"#),
+            ("GET","/api/v1/chats/chat") => ok(200,&super::view::dumps(&json!({"user_id":if case=="different owner" {"other"} else {"owner"}, "chat":lock(&saved).clone()}))),
+            ("GET","/api/v1/files/saved-file/content") if case == "missing bytes" => ok(404,b""),
+            ("GET","/api/v1/files/saved-file/content") => ok(200,b"zip"),
+            ("POST","/api/v1/chats/chat") => {
+                let body: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                *lock(&saved) = body["chat"].clone();
+                ok(200,b"{}")
+            }
+            ("POST","/earendel/jobs/declare") => {
+                assert_eq!(serde_json::from_slice::<Value>(call.body.as_ref().unwrap()).unwrap()["ids"],json!([]));
+                ok(200,b"true")
+            }
+            ("POST","/api/v1/chats/chat/messages/reply/event") => ok(200,b"true"),
+            _ => panic!("unexpected service call {case}: {}",call.path),
+        }));
+        let mut body = json!({"id":"reply","chat_id":"chat","model":crate::heavy_model::MODEL,"user_message":direct});
+        body[crate::chat_agent::DELIVERED_KEY] = json!({"cards":[file]});
+        let result = run(&host,async {
+            let writer=Writer::buffer();
+            handle_completion(&host,&writer,"/api/chat/completions",&headers(&[("authorization","Bearer test")]),super::view::dumps(&body)).await.unwrap();
+            writer.written().await
+        });
+        if case == "saved" {
+            assert!(result.starts_with(b"HTTP/1.1 200"));
+            assert_eq!(lock(&chat)["history"]["messages"]["reply"]["files"][0]["id"],"saved-file");
+        } else {
+            assert!(result.starts_with(b"HTTP/1.1 409"),"{case}");
+            assert!(lock(&calls).iter().all(|c| c.method != "POST"),"{case}");
+        }
+    }
+}
+
 // test_chat_agent / test_developer_brief: route_entry ------------------------------------------
 
 struct Recording(Arc<Mutex<Vec<bool>>>);

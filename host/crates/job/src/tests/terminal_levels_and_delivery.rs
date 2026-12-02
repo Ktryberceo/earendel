@@ -1217,6 +1217,7 @@ fn the_generic_terminal_actor_receives_the_exact_request_and_language_choice() {
 #[test]
 fn explicit_named_source_handoff_separates_the_requested_file_from_project_inputs() {
     for (request, source, expected) in [
+        ("Build a Python window app.\n\nThe person's next request:\nAlongside this game I need a separate Lua utility named echo.lua. The only download I want is echo.lua.", "echo.lua", Some("echo.lua")),
         ("Create a Ruby program named check.rb. Return the script.", "check.rb", Some("check.rb")),
         ("In project progetto-01f8121c3bb7, make a Lua command-line tool named unique.lua that reads a text file and prints its distinct nonempty lines in alphabetical order. Deliver the Lua file.", "unique.lua", Some("unique.lua")),
         ("Write a Haskell script named Rank.hs that reads cities.txt. Return the Haskell file.", "Rank.hs", Some("Rank.hs")),

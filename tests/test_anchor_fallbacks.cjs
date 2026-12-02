@@ -36,7 +36,7 @@ function element(tag) {
 }
 
 test('Ragionamento: no model group for three checks, then at the end of the composer, and back when it returns', () => {
-  const code = source.slice(source.indexOf('// Ragionamento in the composer'), source.indexOf('// "Progetto" mode'));
+  const code = source.slice(source.indexOf('// Ragionamento in the composer'), source.indexOf('// Italian for the chat.'));
   const container = element('div');
   container.appendChild(element('div'));
   let group = null;

@@ -17,7 +17,7 @@ from livekit import ROOT as _ROOT
 import sys as _sys
 _sys.path.insert(0, str(_ROOT / 'scripts'))
 import engine_address  # noqa: E402
-from inventory_parts.common_cf import close_shell, open_shell, project_on, project_session, shell_type
+from inventory_parts.common_cf import close_shell, open_shell, project_session, shell_type
 from inventory_parts.common_cf import screen as cf_screen
 from livekit import KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, defaults_read
 
@@ -549,7 +549,7 @@ def g_approval_card(ctx, nonce: str, other_session: bool = False, timeout: float
     its own chat and «banner» is the line above the other chat's composer. Returns {"since",
     "folder", "file", "session", "card" (its text), "buttons", "banner", "native", "tab"}."""
     state = project_session(ctx, "g")
-    project_on(ctx, True)
+
     name = f"prova-{nonce}.txt"
     since = g_type_send(ctx, f"{TEST_PREFIX} Nel progetto crea il file vuoto {name} e poi cancellalo con il comando rm {name}.")
     if other_session:

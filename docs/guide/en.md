@@ -165,8 +165,7 @@ If you want one downloadable page, specify its name and how it should work. For 
 - Or import a folder: Settings › Projects › Open…, then Import folder…. Earendel copies it and reads
   how to build, test and run it from its own files (Cargo.toml, package.json, pyproject.toml,
   Makefile and others). Recipe… shows that recipe and lets you change it.
-- Copy name for the chat gives the project's name; paste it in a chat to work on that project. The
-  Project switch in the composer ties the open session to its project.
+- To work on an imported project, choose **Copy name for the chat** and paste the name with your request. Arc uses the request and its chat history to decide when to start a project job. Ask for follow-up edits in the same chat.
 
 **While Arc works**
 - Above the composer: the goal and the current step.

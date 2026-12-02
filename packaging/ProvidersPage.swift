@@ -127,6 +127,8 @@ final class SettingsProviderCard: NSStackView {
     let body = NSStackView()
     let chevron = SettingsControl.button("") as! SettingsButton
     let actions = NSStackView()
+    private let nameButton = NSButton()
+    var onToggle: (() -> Void)?
     /// Questo Mac opens Modelli instead of rows of its own.
     var onOpen: (() -> Void)?
 
@@ -149,6 +151,21 @@ final class SettingsProviderCard: NSStackView {
         chevron.action = #selector(toggle(_:))
         chevron.setAccessibilityLabel(L("Apri \(title)"))
         chevron.identifier = NSUserInterfaceItemIdentifier("open-\(id)")
+        // A separate hit area leaves the enable switch and connection button independent.
+        nameButton.title = ""
+        nameButton.target = self
+        nameButton.action = #selector(toggle(_:))
+        nameButton.isBordered = false
+        nameButton.setAccessibilityLabel(L("Apri \(title)"))
+        nameButton.identifier = NSUserInterfaceItemIdentifier("provider-details-\(id)")
+        nameButton.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(nameButton)
+        NSLayoutConstraint.activate([
+            nameButton.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            nameButton.trailingAnchor.constraint(equalTo: actions.leadingAnchor),
+            nameButton.topAnchor.constraint(equalTo: header.topAnchor),
+            nameButton.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+        ])
         actions.addArrangedSubview(chevron)
         addArrangedSubview(header)
         header.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
@@ -183,6 +200,8 @@ final class SettingsProviderCard: NSStackView {
     func open(_ open: Bool) {
         body.isHidden = !open
         chevron.symbol = open ? "chevron.down" : "chevron.right"
+        nameButton.setAccessibilityExpanded(open)
+        onToggle?()
     }
 
     @objc func toggle(_ sender: Any?) {
@@ -232,17 +251,20 @@ final class ProvidersPage: NSView {
         var list: [SettingsProviderCard] = [mac, chatgpt]
         for (id, title) in [("anthropic", "Anthropic"), ("openai", "OpenAI"), ("xai", "xAI")] {
             guard let s = cloud.sections[id] else { continue }
-            var rows: [NSView] = [s.createRow, s.keyRow, s.connectRow, s.modelsSlot].compactMap { $0 }
+            var rows: [NSView] = [s.connectRow, s.modelsSlot, s.createRow, s.keyRow].compactMap { $0 }
             if id == "anthropic" {
                 rows.append(SettingsRow(title: L("Abbonamento Claude"), detail: L("Anthropic non consente di usarlo in altre app: qui serve la chiave."), control: nil))
             }
             list.append(SettingsProviderCard(id: id, title: title, chip: L("chiave API"), rows: rows))
         }
         if let s = custom.sections["custom"] {
-            let rows: [NSView] = [custom.addressRow, s.keyRow, s.connectRow, s.modelsSlot].compactMap { $0 }
+            let rows: [NSView] = [custom.addressRow, s.connectRow, s.modelsSlot, s.keyRow].compactMap { $0 }
             list.append(SettingsProviderCard(id: "custom", title: L("Endpoint compatibile"), chip: nil, rows: rows))
         }
-        for card in list { cards[card.id] = card }
+        for card in list {
+            cards[card.id] = card
+            card.onToggle = { [weak self] in self?.refresh() }
+        }
         for id in ["openai", "xai", "custom"] {
             let button = SettingsControl.button(id == "custom" ? L("Imposta") : L("Collega")) as! SettingsButton
             button.identifier = NSUserInterfaceItemIdentifier("start-\(id)")
@@ -256,8 +278,7 @@ final class ProvidersPage: NSView {
         if let budget = cloud.budgetRow { cloudRows.append(budget) }
         if let spent = cloud.spentRow { cloudRows.append(spent) }
         let cloudGroup = SettingsGroup(L("Cloud"), footnote: L("Finito il budget, le chat cloud rispondono con Arc sul Mac fino a domani."), cloudRows)
-        page = SettingsPageView(title: L("Fornitori"), summary: L("Da dove arrivano i modelli di Arc."), groups: [providers, cloudGroup])
-        page.stack.arrangedSubviews.first?.isHidden = true
+        page = SettingsPageView(title: L("Fornitori"), summary: L("Da dove arrivano i modelli di Arc."), groups: [cloudGroup, providers])
         addSubview(page)
         NSLayoutConstraint.activate([
             page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -305,11 +326,11 @@ final class ProvidersPage: NSView {
             if !ready {
                 line = id == "custom" ? L("LM Studio, un proxy… · non impostato") : L("Nessuna chiave")
             } else if view.state?.enabled != true {
-                line = L("Pronto · accendi «Usa i modelli cloud» qui sotto")
+                line = L("Usa i modelli cloud") + " · " + L("Spento")
             } else if chosen == 0 {
                 line = L("Premi Collega e scegli i modelli")
             } else {
-                line = (chosen == 1 ? L("1 modello scelto") : L("\(chosen) modelli scelti")) + (p?.enabled == true ? "" : L(" · spento"))
+                line = (p?.models.map(\.label).joined(separator: " · ") ?? "") + (p?.enabled == true ? "" : L(" · spento"))
             }
             card.header.say(id == "custom" && ready ? (p?.baseURL ?? "") + " · " + line : line)
             card.setAction(ready ? view.sections[id]?.enabled : (card.isOpen ? nil : connectButtons[id]))

@@ -35,7 +35,7 @@ impl Job {
             None => get(&preferences, "language").clone(),
         };
         let mut parts = vec![
-            format!("<request>\n{}\n</request>", py::fstr(&request)),
+            earendel_core::developer_intent::model_request_section(&py::fstr(&request)),
             format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(contract.required(Field::Runtime)?), py::fstr(contract.required(Field::Role)?)),
         ];
         let language_open = self.script_only() && self.with_state(|st| st.tl.start_state.is_some() && st.tl.start_files.is_empty())
@@ -213,11 +213,11 @@ impl Job {
             }
         }
         if contract.continues() {
-            parts.push("<follow_up>The person already has the program from their earlier request in this project, and the last part of the request is their reply after using it. First read the current files, then reproduce what they report by running the program (on their file when attached) and see it fail; then change only what causes it and run it again. Keep what already works; do not rewrite the program from scratch.</follow_up>".to_string());
+            parts.push("<follow_up>Read the current request and the project files relevant to it. If the person reports a failure, reproduce it on the reported input when possible, fix its cause, and repeat the check. For an addition or change, implement it and exercise the requested behavior. Preserve existing behavior outside the requested change.</follow_up>".to_string());
             let previous = self.with_state(|st| st.tl.previous_output.clone());
             if let Some(previous) = previous.as_str() {
                 parts.push(format!(
-                    "<previous_output untrusted=\"true\" note=\"What the program printed on the person's file before this turn, run by the host. Every line the person did not ask to change must stay as it is.\">\n{}\n</previous_output>",
+                    "<previous_output untrusted=\"true\" note=\"What the program printed on the person's file before this turn, run by the host. Use it as a comparison when the current request changes this output; preserve the behavior the person wants to keep.\">\n{}\n</previous_output>",
                     dt::excerpt(previous, 1536)
                 ));
             }

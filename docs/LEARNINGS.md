@@ -5,6 +5,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-02 — Reproduce the full follow-up contract.** The active job's request hash matched the previous Python request joined to the current Lua request. Testing only the Lua sentence missed the earlier request's effect on both the planner and attachment selection. The regression covers the bilingual follow-up boundary, the latest requested filename and a later turn that requests no download.
+
+- **2026-12-02 — Recognize the requested result before interpreting its qualifiers.** A desired copy of a named file bypassed handover because the router required every word of the source description to match before recognizing the transfer. The signed RC2 offered cloud consent. HTTP replay on the same saved branch returned the 8,585-byte Rust source in both actor modes. The regression `a_desired_copy_selects_an_existing_source_independently_of_its_language` covers other file types, conditional delivery and explicit edits.
+
+- **2026-12-02 — Model availability and attachment availability have different evidence.** With an empty engine catalog the same saved ZIP returned HTTP 409 before the host read its receipt. The attachment was readable through the authenticated file endpoint. The regression `unavailable_heavy_can_only_redeliver_the_current_owners_saved_attachment` exercises the missing-model gate with the saved owner, message branch, file ID and byte readback.
+
 - **2026-12-02 — Hold actor actions constant when testing a mixed-language job.** On the same saved Python project, the signed host admitted the Lua helper as Python or Lua depending on the request. Replaying identical write and finish calls isolated the host decision. The first handoff uploaded five files and the second uploaded only the requested script. Inspect the runtime, actual finish command and downloaded members together. [Controlled replay](releases/qualification-0.4.0.md#signed-host-on-the-frozen-f8f3f2ab6-candidate)
 
 - **2026-12-02 — Confirm both conversation IDs before timing two actors.** The notarized app showed a fresh composer and a GPT selection while two distinct root messages were persisted in the same conversation. Capture the focused chat, response ID, project folder and first inference event for each actor. A tab title or two different workspace folders alone cannot establish parallel execution. [Mac trial](releases/qualification-0.4.0.md)

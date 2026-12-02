@@ -1,5 +1,13 @@
 # Earendel 0.4.0 release candidate qualification
 
+## Same-prompt comparison on the published RC1
+
+On the M2 Max with 64 GB, local Inkling 2 Mini received the same 132-byte Python game request on baseline `d04d134f2` and RC1 `f8f3f2ab6`. From submission to completed chat response, the time fell from 17 min 16 s to 14 min 25 s. First write moved from 9 min 00 s to 5 min 34 s. The tester closed two generated test windows on the baseline. RC1 finished without intervention. This is one paired trial.
+
+The tester downloaded and played the RC1 game. Arrow keys moved the player, catching apples increased the score, and R reset it. Stems left trails that eventually obscured the score and persisted after reset.
+
+In a separate trial on RC1, the user left the language open for a text-processing utility. The cloud model chose the Mac's Perl interpreter. The 1,010-byte download matched the project file and passed four independent input checks, including Unicode, CRLF and empty input.
+
 ## Notarized f8f3f2ab6 candidate on the M2 Max
 
 The complete check on the frozen production revision exited with status 0. The Rust workspace passed 2,971 tests without a retry. The Python suite reported 910 tests including 30 skips. All 40 Node groups and the Rust SDK check passed.
@@ -72,3 +80,17 @@ In a separate new project, GPT delivered a single 668-byte Lua script in 36.6 se
 Check cloud selection throughout admission, queueing, generation and reload. A new empty project should require one Send after selecting GPT. For an existing folder, show which files can be shared before sending. With an independent local project running, check a real outgoing request and actual overlap. Check the reasoning control against the levels advertised by the selected provider. For an explicitly named script language, check both the delivered contents and the finish command.
 
 A source test, an accepted notarization and an interactive test each cover a different property. Record the source revision, exact ZIP digest and extracted app used for each new result. The public release decision follows verification of the replacement artifact.
+
+## Automatic chat routing and integrated Settings candidate
+
+The release driver started packaging source `0fad5cbf525131d704d12cf401a0b0dfce2a63ff` on December 2. The integrated Settings window uses the production model catalog, transfer state, provider configuration, fallback roles and subagent settings. The chat composer allows Arc to route each request automatically, including in sessions with a legacy project preference. The full check and extracted-app qualification are pending for this source.
+
+For the identical 132-byte Python game prompt, timing from the persisted user message to the job delivery event was 1,034.682 seconds on d04d and 864.663 seconds on f8f3. The starting timestamp has one-second resolution. Both runs attached one file. The original run needed operator intervention and a different Python/Tk interpreter to play the game. The second download ran, caught an apple and reset. Interpreter availability and model residency are relevant when comparing runs. The new candidate has no measurement for this prompt yet.
+
+On the earlier notarized candidate 6f1b, Bell Tower reached victory and reset from the extracted download. The follow-up Lua script returned the expected output for three inputs, but the download contained four files instead of the one requested. On 0fad5, targeted host tests cover that mixed-language follow-up and the requested output. The Lua download still requires a native test on the new ZIP.
+
+## Mixed-language follow-ups and the Paper Kite trial
+
+On 6f1b, Inkling delivered Paper Kite in one chat turn, 57 min 24 s after Send. The downloaded ZIP contained Cargo.toml, Cargo.lock, README.md, src/main.rs and src/game.rs. On the M2 Max, the extracted project rebuilt in 4.11 s with a populated Cargo cache. Holding Right reached the lantern and displayed “Lantern reached”. Pressing R restored the start position and cleared the message. The first Cargo.toml write took 27 min 8 s. The two background game launches recorded with exit code -9 were stopped by the model through command_status. Both had already opened a window.
+
+On 0fad5, an isolated replay of the actual Lua follow-up found that the host selected Lua but retained the prior Python project's window instruction. Production revision ffbc6adef corrects the standalone script's interface and makes failure reproduction conditional on the person reporting a defect. Six targeted tests covered admission, the model's instructions, file selection and the enclosing project's behavior. Two isolated HTTP replays on the signed ffbc6adef host also returned the requested source and the original stopped-edit archive byte for byte across 12 phrasings, with no new jobs or project changes. These replays used the signed host directly. The downloaded-app trial has its own results.

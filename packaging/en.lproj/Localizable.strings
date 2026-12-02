@@ -1365,7 +1365,6 @@
 "Arc affida parti del lavoro a sotto-agenti che leggono, cercano e scrivono per lui." = "Arc hands parts of the work to subagents that read, search and write for it.";
 "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro." = "The engine runs them together only if there is enough free memory; otherwise one at a time. They apply from the next job.";
 "Riserva" = "Fallback";
-"Chi risponde quando un modello cloud non può." = "Who answers when a cloud model cannot.";
 "Il modello di riserva genera la risposta sul Mac anche quando una richiesta al cloud fallisce." = "The fallback model generates the answer on the Mac even when a cloud request fails.";
 "Limiti di Arc" = "Arc’s limits";
 "Valgono dal prossimo lavoro. Più alti: lavori più lunghi e più memoria; i valori fuori dai limiti sicuri non si possono scegliere." = "They apply from the next job. Higher: longer jobs and more memory; values outside the safe limits cannot be chosen.";
@@ -1713,10 +1712,7 @@
 "Collegamento nel browser…" = "Connecting in the browser…";
 "Non collegato" = "Not connected";
 "LM Studio, un proxy… · non impostato" = "LM Studio, a proxy… · not set up";
-"Pronto · accendi «Usa i modelli cloud» qui sotto" = "Ready · turn on “Use cloud models” below";
 "Premi Collega e scegli i modelli" = "Press Connect and choose the models";
-"1 modello scelto" = "1 model chosen";
-"%@ modelli scelti" = "%@ models chosen";
 " · spento" = " · off";
 "Nel cloud" = "In the cloud";
 "Con questi modelli i messaggi della chat escono dal Mac. Chiavi, account e scelta dei modelli: in Fornitori." = "With these models the chat's messages leave the Mac. Keys, accounts and the choice of models: in Providers.";
@@ -2215,3 +2211,39 @@
 "Nessun modello scaricato." = "No downloaded models.";
 
 "Nuovo progetto vuoto: con Invia autorizzi la richiesta e i file che il modello produrrà solo per quel lavoro." = "New empty project: Send authorizes the request and the files the model will produce for this job only.";
+
+
+"Servizi e app che Arc può usare" = "Services and apps Arc can use";
+"App che possono usare Arc" = "Apps that can use Arc";
+"Annulla download" = "Cancel download";
+"Assegnato a" = "Assigned to";
+"Cerca un modello" = "Find a model";
+"Compatibilità" = "Compatibility";
+"Contesto" = "Context";
+"Copia locale" = "Local copy";
+"Da scaricare" = "Not downloaded";
+"Disco" = "Disk";
+"Filtra la libreria" = "Library filter";
+"Gestione avanzata" = "Advanced management";
+"In download" = "Downloading";
+"In memoria" = "In memory";
+"Incompatibile" = "Incompatible";
+"Incompatibili" = "Incompatible";
+"Lavori e chat lunghe" = "Jobs and long chats";
+"Lavori impegnativi" = "Demanding tasks";
+"Libreria" = "Library";
+"Memoria per i modelli" = "Model memory budget";
+"Mostra tutti i livelli" = "Show all roles";
+"Nessun download in corso" = "No downloads in progress";
+"Nessun modello corrispondente" = "No matching models";
+"Non assegnato" = "Unassigned";
+"Scarica" = "Download";
+"Scarica e scegli questo modello" = "Download and select this model";
+"Scegli questo modello" = "Select this model";
+"Smistamento rapido" = "Quick routing";
+"Torna alla libreria" = "Back to library";
+"Tutti i modelli" = "All models";
+"Usa come" = "Use as";
+"Usa come riserva" = "Use as fallback";
+"modelli" = "models";
+"su disco" = "on disk";

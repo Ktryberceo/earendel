@@ -558,8 +558,11 @@ impl Generator for BriefGenerator<'_> {
                     let written = std::env::var("EARENDEL_BRIEF_LANGUAGE").ok();
                     // The project's existing files: the brief quotes their names and invents none.
                     let sources: Vec<(String, String)> = self.job.source_snapshot(self.h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
+                    let fresh = !contract.continues() && !contract.clarified()
+                        && !py::truthy(contract.field(Field::ResumeContext))
+                        && self.job.with_state(|st| st.tl.inputs.is_empty() && st.tl.start_files.is_empty());
                     let (brief, metrics) =
-                        crate::developer_brief::make_brief_for(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true, &sources, self.h.workspace.terminal() == "open")
+                        crate::developer_brief::make_brief_for_turn(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true, &sources, self.h.workspace.terminal() == "open", fresh)
                             .await
                             .map_err(JobError::from)?;
                     Ok(py::tuple(vec![brief, metrics]))

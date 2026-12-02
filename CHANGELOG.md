@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.4.0-rc.2 — 2026-12-02
+
+- Arc chooses how to handle each chat message, including in older chats with a saved Project switch. The composer keeps project routing and tool counts out of the input row.
+- Local model settings combine role selection, model compatibility, downloads and removal. Provider settings show model availability and prices returned by the provider.
+
+- The job planner and actor receive the latest request separately from the project history. A follow-up can name a single download while keeping the rest of the project on disk.
+- Canceling a cloud send returns the composer to the saved parent message so the next request can use the same project.
+
+- The chat can attach a named project source when a person asks for a copy in English or Italian. An unclear condition can be answered in the chat before starting a project job.
+- A saved attachment in the active chat can be downloaded again even when the selected Arc Heavy model is unavailable.
+
 - Asking for a saved project source in a separate sentence can attach it directly. When a transfer includes an unclear condition, Arc asks whether to send the current file or change it first.
 
 - After Stop, a new project instruction uses the current message and the existing workspace. An explicit request to resume can restore the interrupted brief and plan.
@@ -12,7 +23,7 @@
 - Queued project replies distinguish the selected model from the model that has started answering. Chat tool menus label their group counts, and managed models only advertise Code Interpreter when available.
 
 - Project replies describe a desktop or command-line interface when the project identifies one. If the interface is unspecified, Arc gives the launch command and calls the delivery a project.
-- The chat composer shows the destination before sending. With a cloud model selected, sending a new project authorizes that job. For an existing folder the composer shows the provider and path and asks for confirmation unless the owner already granted project consent.
+- With a cloud model selected, sending a new project authorizes that job. For an existing folder the composer shows the provider and path and asks for confirmation unless the owner already granted project consent.
 
 - Asking for the existing file after a successful delivery reuses the attachment from that chat. When several files match, Arc asks which one to send.
 

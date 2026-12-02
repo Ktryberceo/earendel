@@ -1,4 +1,5 @@
 import Cocoa
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// Impostazioni (⌘, or the sidebar's Impostazioni): one window, built from SettingsKit.swift by the
@@ -294,6 +295,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         case (.providers, _): providers.reload()
         case (.models, 0): refreshModels()
         case (.models, 1): cloud.reload()
+        case (.models, 2): arc.loadHelperModels()
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
         case (.memory, 0): memory.show(over: memorySlot)
@@ -705,7 +707,84 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     /// Fornitori › Arc, one column as in a catalog: Motore locale, Questo Mac, the three levels,
     /// Modelli with badges and one action each, Trova altri modelli.
+    let libraryStore = ModelLibraryStore()
+    private(set) var detailedModelSettings: SettingsPageView?
+    private var librarySurface: NSView?
+    private var managementSurface: NSView?
+
+    @objc private func returnToLibrary() { showModelManagement(false) }
+
+    private func showModelManagement(_ show: Bool) {
+        librarySurface?.isHidden = show
+        managementSurface?.isHidden = !show
+    }
+
+    private func reloadModelLibrary() {
+        let state = libraryStore
+        var members: [LibraryModel] = []
+        var represented = Set<String>()
+        for choice in choices {
+            let item = offers.first { ($0.file == choice.file && choice.file != nil) || $0.name == choice.title }
+            if let item { represented.insert(item.file) }
+            members.append(LibraryModel(choice: choice, offer: item, note: item.flatMap { offerNotes[$0.file]?.0 }))
+        }
+        for item in offers where !represented.contains(item.file) {
+            members.append(LibraryModel(choice: nil, offer: item, note: offerNotes[item.file]?.0))
+        }
+        if state.levels != localRows { state.levels = localRows }
+        if state.info != machine { state.info = machine }
+        if state.models != members { state.models = members }
+    }
+
     private func modelsPage() -> NSView {
+        libraryStore.select = { [weak self] model in
+            guard let self, let offer = model.offer else { return }
+            if offer.installed { self.useOffer(offer.file, role: offer.target) }
+            else if let level = offer.arcLevel { self.resetRole(level) }
+            else { self.confirmDownload(offer) }
+        }
+        libraryStore.download = { [weak self] model in
+            guard let self, let offer = model.offer else { return }
+            SettingsConfirm.ask(self.window, title: L("Scaricare \(offer.name)?"),
+                                text: L10n.size(offer.size) + " · Hugging Face", action: L("Scarica")) { [weak self] in
+                self?.arc.request("POST", "/earendel/models/download", ["file": offer.file]) { code, value in
+                    guard let self else { return }
+                    if code == 200 { self.followDownloads() }
+                    else { self.sayOffer(offer.file, L("Non partito: \(engineReason(code, value))"), problem: true) }
+                }
+            }
+        }
+        libraryStore.cancel = { [weak self] model in self?.cancelTransfer(model.id) }
+        libraryStore.remove = { [weak self] model in
+            if let self, let offer = model.offer { self.removeOffer(offer) }
+        }
+        libraryStore.showManagement = { [weak self] in self?.showModelManagement(true) }
+        let library = NSHostingView(rootView: LocalModelLibrary(store: libraryStore))
+        let back = SettingsControl.button(L("Torna alla libreria"), role: .link, self, #selector(returnToLibrary))
+        let details = detailedModelsPage()
+        detailedModelSettings = details
+        let management = NSStackView(views: [back, details])
+        management.orientation = .vertical
+        management.alignment = .leading
+        details.widthAnchor.constraint(equalTo: management.widthAnchor).isActive = true
+        let wrapper = NSView()
+        for surface in [management as NSView, library as NSView] {
+            surface.translatesAutoresizingMaskIntoConstraints = false
+            wrapper.addSubview(surface)
+            NSLayoutConstraint.activate([
+                surface.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
+                surface.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
+                surface.topAnchor.constraint(equalTo: wrapper.topAnchor),
+                surface.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor)
+            ])
+        }
+        librarySurface = library
+        managementSurface = management
+        showModelManagement(false)
+        return wrapper
+    }
+
+    private func detailedModelsPage() -> SettingsPageView {
         let page = SettingsPageView(title: L("Modelli locali"), summary: L("I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac."), groups: [])
         page.stack.spacing = 20
         for slot in [downloadsSlot, localGroupSlot, offersSlot, diskSlot, machineSlot, runtimeSlot] {
@@ -842,6 +921,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// Opens the row's section and subsection and makes the row flash; the footer's actions are
     /// pointed at in the left column.
     func go(_ item: SettingsItem) {
+        if item.section == .models && item.sub == 0 { showModelManagement(item.id != "localModels") }
         search.stringValue = ""
         results = []
         if let footer = ["settingsExport": exportSettings, "settingsImport": importSettings, "settingsReset": resetSettings][item.id] {
@@ -853,7 +933,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         select(item.section, pane: item.sub)
         // An embedded page (cloud, connectors, apps, memory) has no row of ours: it just opens.
-        guard let page = pages[item.section]?[(pages[item.section]?.count ?? 0) > 1 ? item.sub : 0] as? SettingsPageView,
+        let targetPage = item.section == .models && item.sub == 0 ? detailedModelSettings :
+            pages[item.section]?[(pages[item.section]?.count ?? 0) > 1 ? item.sub : 0] as? SettingsPageView
+        guard let page = targetPage,
               let row = page.row(item.id) ?? page.documentView.flatMap({ find(item.id, in: $0) }) else { return }
         page.reveal(row)
         (row as? SettingsRow)?.flash()
@@ -868,6 +950,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     /// The row on screen for an id, for checks and for search.
     func row(_ id: String) -> SettingsRow? {
+        if let modelRow = detailedModelSettings?.row(id) { return modelRow }
         for views in pages.values {
             for case let page as SettingsPageView in views { if let row = page.row(id) { return row } }
         }
@@ -919,6 +1002,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// Arc» where «Usa come» gave it another file, «Scarica e configura» where its download stopped.
     private func showModels(_ models: [LocalModelRow]) {
         localRows = models
+        reloadModelLibrary()
         var rowViews = models.map(levelCard)
         if models.allSatisfy({ $0.status == L("Stato non disponibile") }) {
             rowViews.insert(settingsState(L("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto."), problem: true), at: 0)
@@ -1052,6 +1136,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             offer.usedBy = offer.inUse ? (offer.arcLevel ?? machine?.changed.first { $0.value == offer.path }?.key) : nil
             return offer
         }
+        reloadModelLibrary()
         // A model downloaded with «Scarica e usa come»: its level changes once it is verified.
         for offer in offers {
             if offer.installed, let role = useAfterDownload.removeValue(forKey: offer.file) { useOffer(offer.file, role: role) }
@@ -1256,6 +1341,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var offerNotes: [String: (String, Bool)] = [:]
     private func sayOffer(_ file: String, _ text: String, problem: Bool = false) {
         offerNotes[file] = (text, problem)
+        reloadModelLibrary()
         row("offer-" + file)?.say(text, problem: problem)
     }
 
@@ -1307,7 +1393,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// model first (after the work in progress, which the answer says).
     @objc func removeOfferPressed(_ sender: NSButton) {
         guard let file = sender.identifier?.rawValue.replacingOccurrences(of: "remove-", with: ""),
-              let offer = offers.first(where: { $0.file == file }), offer.arcLevel == nil, let path = offer.path else { return }
+              let offer = offers.first(where: { $0.file == file }) else { return }
+        removeOffer(offer)
+    }
+
+    private func removeOffer(_ offer: ModelOffer) {
+        let file = offer.file
+        guard offer.arcLevel == nil, let path = offer.path else { return }
         let level = machine?.changed.first { $0.value == path }.map { ["light": "Light", "medium": "Medium", "heavy": "Heavy"][$0.key] ?? $0.key }
         let text = L("Si liberano \(MachineInfo.gb(Double(offer.size) / 1e9)) sul disco. Puoi scaricarlo di nuovo quando vuoi.")
             + (level.map { L(" Arc \($0) lo sta usando: torna prima al modello di Arc e, se sta lavorando, la rimozione aspetta che finisca.") } ?? "")
@@ -1414,6 +1506,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// Mac's memory on one line, going on to a second when the page is narrower.
     private func showMachine(_ info: MachineInfo?) {
         machine = info
+        reloadModelLibrary()
         let version = info?.runtime.map { String($0.split(separator: " ").last ?? "") }
         let included = SettingsBadge(L("Incluso") + (version.map { " · " + $0 } ?? ""), tone: .good, symbol: "checkmark")
         let engine = SettingsRow(title: L("Incluso in Earendel"), detail: L("llama.cpp gira dentro l’app: i modelli scaricati qui funzionano solo su questo Mac, senza account e senza internet."),

@@ -257,7 +257,7 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
     }
     let request = di::current(body);
     let inline_request = crate::chat_commands::attachments(body).is_ok_and(|files| files.is_empty()).then_some(request.as_str());
-    let (root, receipt) = match branch_delivery(host, chat_id, Some(direct), headers, inline_request).await? {
+    let (root, receipt) = match branch_delivery(host, chat_id, Some(direct), headers, inline_request, None).await? {
         Some(BranchDelivery::Inline(cards)) => return Ok(Some(json!({"cards":cards}))),
         Some(BranchDelivery::Project(root, receipt)) => (root, receipt),
         None => return Ok(None),
@@ -285,7 +285,7 @@ pub(crate) fn program_for_route(root: &std::path::Path, receipt: &Value) -> Opti
 /// follows the chat's current message (the composer's "@" picker, `/earendel/chat-files`). One rule
 /// for the turn and the picker, so the files offered are the files read (at_references).
 pub async fn delivered_root(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers) -> Res<Option<std::path::PathBuf>> {
-    Ok(match branch_delivery(host, chat_id, direct, headers, None).await? {
+    Ok(match branch_delivery(host, chat_id, direct, headers, None, None).await? {
         Some(BranchDelivery::Project(root, _)) => Some(root),
         _ => None,
     })
@@ -296,7 +296,7 @@ enum BranchDelivery {
     Inline(Value),
 }
 
-async fn branch_delivery(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers, inline_request: Option<&str>) -> Res<Option<BranchDelivery>> {
+async fn branch_delivery(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers, inline_request: Option<&str>, saved_reply: Option<&str>) -> Res<Option<BranchDelivery>> {
     let attempt = async {
         let who = host.exchange("GET", "/api/v1/auths/", headers, None, 3.0).await?;
         let user = if who.status == 200 { loads_bytes(&who.payload)? } else { return Ok(None) };
@@ -307,7 +307,18 @@ async fn branch_delivery(host: &Host, chat_id: &Value, direct: Option<&Value>, h
         }
         let saved = loads_bytes(&chat.payload)?;
         let current = get(get(get(&saved, "chat"), "history"), "currentId").clone();
-        Ok::<_, Fail>(Some((user, messages_of(&saved), current)))
+        let messages = messages_of(&saved);
+        if let Some(reply) = saved_reply {
+            // A receipt-only response must already have an authenticated destination.
+            let Some(turn) = direct else { return Ok(None) };
+            let Some(id) = turn["id"].as_str() else { return Ok(None) };
+            if saved["user_id"] != user || current != reply || messages[reply]["role"] != "assistant"
+                || messages[reply]["done"] == true || messages[reply]["parentId"] != id || messages[id]["role"] != "user"
+                || messages[id]["parentId"] != turn["parentId"] || messages[id]["content"] != turn["content"] {
+                return Ok(None);
+            }
+        }
+        Ok::<_, Fail>(Some((user, messages, current)))
     };
     let (user, messages, current) = match attempt.await {
         Ok(Some(found)) => found,
@@ -1521,12 +1532,40 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     writer.write(&super::http::forward_response(result.status, &result.headers, &result.payload, None)?).await
 }
 
+/// Heavy cannot answer. Only an authenticated, already stored attachment can complete this turn.
+async fn serve_saved_receipt(host: &Arc<Host>, writer: &Writer, body: &Value, message: &str, headers: &Headers) -> Res<bool> {
+    let auth = auth_from(headers);
+    let current = di::current(body);
+    if auth.is_empty() || message.is_empty() || !body["chat_id"].is_string() || !body["user_message"]["parentId"].is_string()
+        || headers.contains_key("x-earendel-project-grant") || headers.contains_key("x-earendel-local-handover")
+        || !crate::chat_commands::attachments(body).is_ok_and(|files| files.is_empty()) {
+        return Ok(false);
+    }
+    let cards = match branch_delivery(host, &body["chat_id"], Some(&body["user_message"]), &auth, Some(&current), Some(message)).await? {
+        Some(BranchDelivery::Inline(cards)) => cards,
+        Some(BranchDelivery::Project(_, receipt)) => receipt["cards"].clone(),
+        None => return Ok(false),
+    };
+    // A minimal server-owned context permits the ordinary handover code to reuse an ID,
+    // but provides neither a filesystem source nor a path to project or model admission.
+    let mut trusted = json!({"id":message,"chat_id":body["chat_id"],"user_message":body["user_message"]});
+    trusted[crate::chat_agent::DELIVERED_KEY] = json!({"cards":cards});
+    let route = crate::chat_agent::local_handover(&mut trusted, &current, &host.routes())
+        .map_err(|e| Fail::new(kind_static(&e.kind), e.message))?;
+    let Some(route) = route.filter(|r| r["hand_over"]["original"] == true) else { return Ok(false) };
+    let trace = host.new_trace(Some(&trusted));
+    let _prefix = super::state::OpenPrefixOnDrop(trace.clone());
+    let done = hand_over(host, writer, &trusted, &auth, &trace, &route).await?;
+    if !done { trace.finish("failed"); }
+    Ok(done)
+}
+
 /// `handle_completion`: fail closed before file/context tools, residency or provider dispatch.
 pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>) -> Res<()> {
     // A skill being drafted after the last job yields to any new request: one model job at a time (M1.24).
     crate::developer_runtime::learn::native::yield_learning();
     crate::lessons::yield_writer();
-    let (_, chat_id, requested) = ids_of(&raw);
+    let (message_id, chat_id, requested) = ids_of(&raw);
     // What the person says after a delivery is that job's outcome (lessons.rs): before anything
     // else, so a correction is recorded before the job it starts.
     if let Some(body) = requested.as_ref().filter(|_| !chat_id.is_empty()) {
@@ -1543,13 +1582,17 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
             // Skipped for this Mac's memory: listed, never downloading (first start, 32 GB Mac).
             let host3 = host.clone();
             let downloads = tokio::task::spawn_blocking(move || host3.services.heavy.downloads()).await.ok().flatten();
-            if let Some(text) = downloads.as_ref().and_then(crate::heavy_model::skipped_heavy_text) {
-                return refuse(writer, 409, &text).await;
+            let mut unavailable = downloads.as_ref().and_then(crate::heavy_model::skipped_heavy_text);
+            if unavailable.is_none() {
+                let host2 = host.clone();
+                let installed = tokio::task::spawn_blocking(move || host2.services.heavy.installed()).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
+                if installed != json!(true) {
+                    unavailable = Some(tr("Arc Heavy non disponibile. Apri Arc Heavy nell\u{2019}area modelli per scaricarlo; Light e Medium restano utilizzabili.").to_owned());
+                }
             }
-            let host2 = host.clone();
-            let installed = tokio::task::spawn_blocking(move || host2.services.heavy.installed()).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
-            if installed != json!(true) {
-                return refuse(writer, 409, tr("Arc Heavy non disponibile. Apri Arc Heavy nell\u{2019}area modelli per scaricarlo; Light e Medium restano utilizzabili.")).await;
+            if let Some(reason) = unavailable {
+                if serve_saved_receipt(host, writer, requested, &message_id, headers).await? { return Ok(()); }
+                return refuse(writer, 409, &reason).await;
             }
         }
     }

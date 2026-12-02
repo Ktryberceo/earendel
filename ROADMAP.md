@@ -91,6 +91,12 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
+The next live comparison uses the same coding request in Arc Light and Medium, with per-chat model selection. Measure effective model, elapsed time, operator interventions and downloaded program behavior. The new project's brief optimization still needs a paired live timing and fidelity check before release.
+
+The post-RC2 repair for requests phrased as a copy of a named file passed HTTP replay against the saved Bevy branch. Verify the integrated host through the native composer alongside the separate cloud-consent cancellation case.
+
+The saved-attachment follow-up is isolated from RC2. The same Harbor receipt was retrieved over HTTP with Heavy absent. The next check is a native send on a Mac with Heavy unavailable, including the timing of when the chat saves its reply placeholder.
+
 The 0.4.0 tester candidate uses frozen source `f8f3f2ab6`. The notarized app passed the full check and produced two playable Python games, a runnable Lua source and a playable Bevy project from a partial ZIP. Reopening original attachments was verified through native downloads. Some natural requests still ask for clarification, package extra files or start another job after Stop. The release notes give tested workarounds. The next code change addresses how the host distinguishes retrieval from a new edit. [Qualification record](docs/releases/qualification-0.4.0.md)
 
 Candidate `730a4c650` includes the five previous R3 and R5 code commits. The follow-up `57803ed7f` bounds line processing in previews and is included in the later integration at `80ac61d9f`. See the [reconciled R0–R8 inventory and measurements](docs/refactor/BASELINE.md#reconciliation-against-730a4c650-and-bounded-line-previews). The central session owns integration and live qualification.

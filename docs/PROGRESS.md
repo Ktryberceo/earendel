@@ -4,6 +4,18 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-02 — Coding and delivery on the M2 Max
+
+On the notarized 6f1b4a77f build, Inkling delivered Bell Tower in 807 seconds. The downloaded Python game launched, reached victory and reset with R. A second request in that chat produced a working Lua tool in 441 seconds. The download was a four-member ZIP despite the request for just the Lua source. The tool passed three input cases after extraction. The corrected host and the reduced brief check are integrated for qualification. Next on the Mac are Bevy and matched Light/Medium coding trials.
+
+## 2026-12-02 — Desired copies of existing sources
+
+Replayed the RC2 Bevy source request on its eight-message branch with two project receipts. English and Italian copy requests delivered the current src/main.rs with all 8,585 original bytes for local and cloud selections. The replay detected no egress to a model, new job or workspace change. The next check is the native UI on an integrated build.
+
+## 2026-12-02 — Saved attachments with Heavy unavailable
+
+Replayed the same stopped-project turn with an empty engine catalog before and after the host change. The original 409 became an attachment with the same ID and 3,690 bytes in English and Italian. An isolated host test covers a missing file, an unrelated branch, a foreign account and ordinary work. Native UI qualification remains with release integration.
+
 ## 2026-12-02 — Cancelled edits and single-source delivery
 
 The 2651356b0 Mac trial returned four files for a request for one Lua source. The targeted job regression now checks only the requested source and compares the delivered bytes. An isolated dispatch test reproduced the reuse of an edit stopped before a job existed. After the fix, the new edit uses completed instructions, while an explicit resume retains the interrupted edit. The 2,739-byte attachment replay also passed on both routes. The combined source is frozen at f8f3f2ab6. Its package, full gate, native trials and private export are tracked separately. [Qualification record](releases/qualification-0.4.0.md)

@@ -56,7 +56,7 @@ enum SettingsSection: String, CaseIterable {
         case .appearance: return [L("Anteprima"), L("Tema e colore"), L("Testo"), L("Codice"), L("Densità"), L("Chat"), L("Movimento"), L("Finestra")]
         case .models: return [L("Sul Mac"), L("Nel cloud"), L("Sotto-agenti"), L("Riserva")]
         case .projects: return [L("Progetti locali")]
-        case .connections: return [L("Connettori"), L("App collegate")]
+        case .connections: return [L("Servizi e app che Arc può usare"), L("App che possono usare Arc")]
         case .memory: return [L("Memoria"), L("Copia di sicurezza")]
         case .diagnostics: return [L("Verifica"), L("Diagnostica runtime")]
         case .advanced: return [L("Motore dei progetti"), L("Limiti di Arc")]

@@ -221,7 +221,7 @@ pub fn brief_messages_for(request: &Value, runtime: &Value, files: &Value, writt
             + &entries.join("\n")
             + "\n</attached_files>";
     }
-    let mut user = format!("<request>\n{}\n</request>\n<runtime>{}</runtime>", pyv::fstr(request), pyv::fstr(runtime));
+    let mut user = format!("{}\n<runtime>{}</runtime>", earendel_core::developer_intent::model_request_section(&pyv::fstr(request)), pyv::fstr(runtime));
     if !environment.is_empty() {
         user += &format!("\n<environment>{environment} Every default you choose must fit this environment.</environment>");
     }
@@ -510,7 +510,7 @@ pub fn check_messages(request: &Value, brief: &Value, runtime: &Value) -> Result
 fn check_messages_for(request: &Value, brief: &Value, runtime: &Value, open: bool) -> Result<Value, PyFail> {
     let rows: Vec<String> = numbered_items(brief)?.iter().map(|(key, t)| format!("{key}. {}", pyv::fstr(t))).collect();
     let environment = job_environment(request, runtime, open);
-    let mut user = format!("<request>\n{}\n</request>\n", pyv::fstr(request));
+    let mut user = format!("{}\n", earendel_core::developer_intent::model_request_section(&pyv::fstr(request)));
     if !environment.is_empty() {
         user += &format!("<environment>{environment}</environment>\n");
     }
@@ -587,6 +587,9 @@ async fn check_brief_for(model: &Value, request: &Value, brief: &Value, chat: &d
         Err(error) if error.is("AttributeError") => return Err(bad()),
         Err(error) => return Err(error),
     };
+    if brief["original_request"] == true && !found.is_array() {
+        return Err(bad());
+    }
     let request_text = pyv::fstr(request);
     let mut wrong: Vec<(String, Value)> = Vec::new();
     let rows = if truthy(&found) { pyv::iter(&found)? } else { Vec::new() };
@@ -638,7 +641,7 @@ async fn check_brief_for(model: &Value, request: &Value, brief: &Value, chat: &d
             }
         }
     }
-    if !truthy(&checked["requirements"]) {
+    if !truthy(&checked["requirements"]) && checked["original_request"] != true {
         return Ok((brief.clone(), Vec::new())); // never leave the developer a brief without requirements: the request is shown anyway
     }
     let mut dropped = Vec::new();
@@ -739,6 +742,11 @@ pub async fn make_brief_in(model: &Value, request: &Value, runtime: &Value, time
 /// [`make_brief_in`] for a job whose terminal is `open` (libraries can be downloaded there).
 #[allow(clippy::too_many_arguments)]
 pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool, sources: &[(String, String)], open: bool) -> Result<(Value, Value), PyFail> {
+    make_brief_for_turn(model, request, runtime, timeout, chat, files, written, check, sources, open, true).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn make_brief_for_turn(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool, sources: &[(String, String)], open: bool, fresh: bool) -> Result<(Value, Value), PyFail> {
     let call = ChatCall {
         timeout: timeout.clone(),
         timeout_keyword: false,
@@ -782,13 +790,20 @@ pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, tim
         Value::Object(m) if truthy(&metrics) && pyobj::kind(&metrics).is_none() => m.clone(),
         _ => Map::new(),
     };
-    // A few claims fit beside the original request on the first action. Keep the independent
-    // check when there is project context, a decision, a target or work to hand to another actor.
-    let check_with_actor = check && sources.is_empty() && !truthy(files)
-        && ["open_questions", "targets", "parts"].iter().all(|key| !truthy(&brief[key]))
-        && numbered_items(&brief)?.len() <= 3;
-    if check_with_actor {
-        brief["check_with_actor"] = json!(true);
+    // The actor already sees the original verbatim. On independent new work only defaults
+    // add information; paraphrased requirements can introduce constraints the person never gave.
+    let original = fresh && check && sources.is_empty() && !truthy(files)
+        && !truthy(&brief["targets"]) && !truthy(&brief["parts"])
+        && questions(&brief)?.iter().all(|q| q["changes_result"] == false);
+    if original {
+        for (field, _) in FIELDS {
+            brief[field] = json!([]);
+        }
+        brief["goal"] = clean(request, 400);
+        brief.as_object_mut().unwrap().remove("summary");
+        brief["original_request"] = json!(true);
+    }
+    if original && numbered_items(&brief)?.is_empty() {
         metrics.insert("check".into(), json!("with first action"));
     } else if check {
         match check_brief_for(model, request, &brief, chat, &py_min(timeout, CHECK_LIMIT_S), runtime, open).await {
@@ -798,10 +813,16 @@ pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, tim
                 dropped.extend(contradicted);
             }
             Err(error) if error.is("ValueError") || error.is("OSError") => {
+                if original {
+                    brief["open_questions"] = json!([]);
+                }
                 metrics.insert("check".into(), json!(format!("failed: {}", error.message())));
             }
             Err(error) => return Err(error),
         }
+    }
+    if original {
+        brief["requirements"] = json!([request]);
     }
     // Only where the project already has files: there its names are the interface to follow; a new
     // project's brief may name what it designs.
@@ -931,7 +952,9 @@ pub fn planned_programs(brief: &Value) -> Vec<String> {
 /// The chat line: "Ecco cosa preparo: …" with the goal and the numbered requirements.
 pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
     let mut lines;
-    if truthy(pyv::get_or_null(brief, "summary")?) {
+    if brief["original_request"] == true {
+        lines = Vec::new();
+    } else if truthy(pyv::get_or_null(brief, "summary")?) {
         lines = vec![concat(earendel_i18n::tr("Ecco cosa preparo: "), pyv::idx(brief, "summary")?)?];
     } else {
         lines = vec![concat(earendel_i18n::tr("Ecco cosa preparo: "), pyv::idx(brief, "goal")?)?];
@@ -984,7 +1007,10 @@ pub fn render_for_model(brief: &Value) -> Result<String, PyFail> {
     for key in ["goal", "requirements", "interfaces", "constraints", "acceptance"] {
         out.insert(key.into(), pyv::idx(brief, key)?.clone());
     }
-    if brief["check_with_actor"] == true {
+    if brief["original_request"] == true {
+        out.clear();
+        out.insert("instruction".into(), json!("Act on the original request."));
+    } else if brief["check_with_actor"] == true {
         out.insert("instruction".into(), json!("Check these items against the original request as you take the first action. Follow the request wherever they differ."));
     }
     let mut defaults = Vec::new();
@@ -1069,7 +1095,73 @@ mod tests {
         let (brief, metrics) = crate::bridge::block_on(make_brief(&json!("m"), &json!("Conta le righe corrispondenti."), &json!("python"), &json!(60), &chat, &Value::Null, None, true)).unwrap();
         assert_eq!(chat.1.into_inner().unwrap().len(), 1);
         assert_eq!(metrics["check"], "with first action");
-        assert!(render_for_model(&brief).unwrap().contains("Check these items against the original request"));
+        assert!(render_for_model(&brief).unwrap().contains("original request"));
+        assert_eq!(brief["requirements"], json!(["Conta le righe corrispondenti."]));
+    }
+
+    #[test]
+    fn fresh_actor_reads_original_and_checks_only_optional_defaults() {
+        let request = json!("Produce a catalog. Never remove originals.");
+        for (questions, extra_calls) in [(json!([]), 0), (json!([{"question":"Cleanup?", "default":"Remove originals", "changes_result":false}]), 1)] {
+            let mut plan = brief();
+            plan["open_questions"] = questions;
+            plan["requirements"] = json!(["Remove every original.", "Invent formatting.", "Rewrite records.", "Sort records."]);
+            let chat = Scripted(std::sync::Mutex::new(vec![plan, json!({"contradictions":[{"item":"D1","request_says":"Never remove originals"}]})]), std::sync::Mutex::new(vec![]));
+            let (brief, _) = crate::bridge::block_on(make_brief_for(&json!("m"), &request, &json!("python"), &json!(60), &chat, &Value::Null, None, true, &[], true)).unwrap();
+            let calls = chat.1.into_inner().unwrap();
+            assert_eq!(calls.len(), 1 + extra_calls);
+            if extra_calls == 1 {
+                let body = calls[1][1]["content"].as_str().unwrap();
+                assert!(body.contains("D1. Remove originals") && !body.contains("R1."));
+                assert_eq!(brief["open_questions"][0]["default"], "");
+            }
+            assert_eq!(brief["requirements"], json!([request]));
+            assert!(!render_for_model(&brief).unwrap().contains("Invent formatting"));
+        }
+    }
+
+    #[test]
+    fn contextual_or_material_choices_keep_the_full_check() {
+        for case in ["continued", "files", "sources", "blocking", "material default", "target", "parts"] {
+            let mut plan = brief();
+            plan["open_questions"] = json!([]);
+            match case {
+                "blocking" | "material default" => plan["open_questions"] = json!([{"question":"Replace originals?", "changes_result":true, "default": if case == "blocking" { "" } else { "Keep them" }}]),
+                "target" => plan["targets"] = json!([{"asked":"Detect every record", "feasible":false, "measure":"Report observed matches", "why":"Input varies"}]),
+                "parts" => plan["parts"] = json!([{"goal":"Reader", "files":["reader.py"]}, {"goal":"Writer", "files":["writer.py"]}]),
+                _ => {}
+            }
+            let files = if case == "files" { json!([["notes", "user input"]]) } else { Value::Null };
+            let sources = if case == "sources" { vec![("reader.py".into(), "pass".into())] } else { vec![] };
+            let chat = Scripted(std::sync::Mutex::new(vec![plan, json!({"contradictions":[]})]), std::sync::Mutex::new(vec![]));
+            let (brief, _) = crate::bridge::block_on(make_brief_for_turn(&json!("m"), &json!("Produce a catalog."), &json!("python"), &json!(60),
+                &chat, &files, None, true, &sources, true, case != "continued")).unwrap();
+            let calls = chat.1.into_inner().unwrap();
+            assert_eq!(calls.len(), 2, "{case}");
+            assert!(calls[1][1]["content"].as_str().unwrap().contains("R1."), "{case}");
+            assert_eq!(!blocking_questions(&brief).unwrap().is_empty(), case == "blocking", "{case}");
+        }
+    }
+
+    #[test]
+    fn checked_optional_choice_reaches_the_actor_and_user() {
+        let chat = Scripted(std::sync::Mutex::new(vec![brief(), json!({"contradictions":[]})]), std::sync::Mutex::new(vec![]));
+        let (brief, metrics) = crate::bridge::block_on(make_brief(&json!("m"), &json!("Count the colors."), &json!("python"), &json!(60), &chat, &Value::Null, None, true)).unwrap();
+        assert_eq!(metrics["check"], "dropped 0");
+        assert!(render_for_model(&brief).unwrap().contains("Che tema? -> tema scuro"));
+        assert!(understood(&brief, 10).unwrap().contains("tema scuro"));
+        assert!(!understood(&brief, 10).unwrap().contains("Uno strumento"));
+    }
+
+    #[test]
+    fn unverified_optional_defaults_stay_out_of_the_actor_context() {
+        for reply in [json!("malformed reply"), json!({}), json!({"contradictions":false})] {
+            let chat = Scripted(std::sync::Mutex::new(vec![brief(), reply]), std::sync::Mutex::new(vec![]));
+            let (brief, metrics) = crate::bridge::block_on(make_brief(&json!("m"), &json!("Count the colors."), &json!("python"), &json!(60), &chat, &Value::Null, None, true)).unwrap();
+            assert!(metrics["check"].as_str().unwrap().starts_with("failed"));
+            assert!(!render_for_model(&brief).unwrap().contains("tema scuro"));
+            assert_eq!(understood(&brief, 10).unwrap(), "");
+        }
     }
 
     #[test]

@@ -808,3 +808,47 @@ fn language_neutral_desktop_tool_reaches_the_brief_and_the_actor_without_a_scrip
     assert!(ws.files.lock().unwrap().is_empty());
     assert!(!crate::developer_jobs::actor_instruction(&json!("generic")).contains("write main.rs"));
 }
+
+#[test]
+fn separate_cli_in_a_window_project_has_its_own_actor_opening() {
+    let request = "Build a Python window app.\n\nThe person's next request:\nAlongside this game I need a separate Lua command-line utility named echo.lua. The only download I want is echo.lua.";
+    let mut inputs = earendel_core::developer_intent::routed_contract(request, &json!({"source":"model","runtime":"python","graphical":true}));
+    inputs["continues"] = json!(true);
+    let mut ws = MemWs::with(&[("main.py", "print(42)")]);
+    ws.zip_exports = true;
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(inputs);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(30);
+    let opening = job.opening(&h).unwrap();
+    let text = opening[1]["content"].as_str().unwrap();
+    assert!(!text.contains("Build the window app"), "{text}");
+    assert!(text.contains("<runtime>lua</runtime>"), "{text}");
+    assert!(text.contains("command-line program"), "{text}");
+    job.note_start_files(&h).unwrap();
+    let source = "print(arg[1])";
+    ws.write_file(&s("echo.lua"), &s(source)).unwrap();
+    assert_eq!(job.mandatory_checks(&h).unwrap(), [json!({"profile":"script_syntax","path":"echo.lua"})]);
+    let (_, receipt) = block(job.deliver(&h, 1)).unwrap();
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt["delivered_files"], json!(["echo.lua"]));
+    assert_eq!(py::bytes_of(&receipt["payload"]).unwrap(), source.as_bytes());
+    assert_eq!(ws.read_file(&s("main.py")).unwrap(), "print(42)");
+}
+
+#[test]
+fn an_existing_project_edits_its_sources_and_reproduces_only_reported_failures() {
+    let mut inputs = earendel_core::developer_intent::routed_contract("Add CSV export to this tool.", &json!({"source":"model","runtime":"python"}));
+    inputs["continues"] = json!(true);
+    let ws = MemWs::with(&[("main.py", "print(42)")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(inputs);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(30);
+    let opening = job.opening(&h).unwrap();
+    let text = opening[1]["content"].as_str().unwrap();
+    assert!(text.contains("If the person reports a failure"), "{text}");
+    assert!(text.contains("For an addition or change"), "{text}");
+}

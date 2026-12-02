@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import Cocoa
+import SwiftUI
 
 /// Impostazioni without the app (tests/test_settings_window.py compiles and runs it): every Earendel
 /// menu entry opens its section and tab, the saved settings round-trip, the engine file keeps its
@@ -324,10 +325,14 @@ enum SettingsCheck {
             // Every page, the embedded ones too (Account, Chiavi API, Endpoint personalizzati, Connettori, Memoria).
             for page in list {
                 for view in views(page) {
+                    let isLibrarySearch = (view as? NSTextField).map { field in
+                        field.placeholderString == L("Cerca un modello") && !field.isBezeled && !field.isBordered
+                            && sequence(first: view, next: \.superview).contains { $0 is NSHostingView<LocalModelLibrary> }
+                    } ?? false
                     let native = (view is NSSwitch) || (view is NSPopUpButton && !(view is SettingsPopUp))
                         || (view is NSSegmentedControl && !(view is SettingsPills))
                         || ((view as? NSButton).map { !($0 is SettingsButton) && !($0 is SettingsPopUp) && ($0.isBordered || $0.bezelStyle == .rounded) } ?? false)
-                        || (view is NSTextField && (view as! NSTextField).isEditable && !(view is SettingsField) && !(view is SettingsSecureField))
+                        || (view is NSTextField && (view as! NSTextField).isEditable && !(view is SettingsField) && !(view is SettingsSecureField) && !isLibrarySearch)
                         || (view is NSTextView && (view as! NSTextView).isEditable && !sequence(first: view, next: \.superview).contains { $0 is SettingsTextArea || $0 is NSTextField })
                         || ((view as? NSScrollView).map { $0.borderType != .noBorder } ?? false)
                     expect(!native, "\(section): a native control on the page: \(type(of: view)) \((view as? NSButton)?.title ?? "")")
@@ -544,7 +549,7 @@ enum SettingsCheck {
         (arc.allowedRows[0].control as? NSButton)?.performClick(nil)
         file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
         expect(file["allow_commands"] as? [String] == ["mv a b"] && arc.allowedRows.count == 1 && file["personality"] as? String == "concisa", "Togli: \(file)")
-        expect(arc.limitPopups["max_helpers"]?.titleOfSelectedItem == "4 (predefinito)", "helpers default shown")
+        expect(arc.helperNumbers["max_helpers"]?.intValue == 4 && arc.helperNumbers["max_helpers"]?.plus.isEnabled == false, "helpers default shown")
         settings.load()
         expect(arc.personality.indexOfSelectedItem == 1 && arc.limitPopups["max_turns"]?.selectedItem?.representedObject as? Int == 120, "shown again")
 
@@ -579,22 +584,21 @@ enum SettingsCheck {
         // Modelli › Sotto-agenti: steps and thinking in arc-settings.json, today's shown first; no minutes
         // (founder, 2026-11-29: no time cap cuts a slow model).
         settings.show(.models, pane: 2)
-        expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"] == nil
+        expect(arc.helperNumbers["helper_turns"]?.intValue == 10 && arc.limitPopups["helper_minutes"] == nil
                && arc.helperEffort.indexOfSelectedItem == 0, "helpers as today")
-        let helperTurns = arc.limitPopups["helper_turns"]!
-        helperTurns.selectItem(at: helperTurns.itemArray.firstIndex { $0.representedObject as? Int == 20 }!)
-        arc.hostChanged(helperTurns)
+        let helperTurns = arc.helperNumbers["helper_turns"]!
+        helperTurns.set(20)
         arc.helperEffort.selectItem(at: 1)
         arc.hostChanged(arc.helperEffort)
         let helpersFile = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
         expect(helpersFile["helper_turns"] as? Int == 20 && helpersFile["helper_effort"] as? String == "off" && helpersFile["helper_minutes"] == nil, "helpers file: \(helpersFile)")
+        answers["/earendel/reasoning"] = (200, ["models": Dictionary(uniqueKeysWithValues: ArcHostSettings.jobModels.map { ($0.id, ["title": $0.slot]) })])
         settings.show(.models, pane: 3)
-        expect(arc.fallbackModel.indexOfSelectedItem == 1, "the engine's reserve shown")
-        arc.fallbackModel.selectItem(at: 0)
-        arc.fallbackChanged(nil)
+        expect(arc.selectedFallback == "qwen3.8:27b", "the engine's reserve shown")
+        arc.fallbackButtons[0].performClick(nil)
         expect(sent.last?.1 == "/earendel/cloud/config" && sent.last?.2?["fallback_model"] as? String == "qwen3.5:9b", "fallback sent")
         answers["/earendel/cloud/config"] = (0, nil)
-        arc.fallbackChanged(nil)
+        arc.fallbackButtons[1].performClick(nil)
         expect(arc.fallbackRow.detailLabel.stringValue.contains("non ha risposto"), "engine down said")
 
         // Modelli › Sul Mac: a stopped Medium offers «Scarica e configura», which resumes the download.
@@ -682,6 +686,8 @@ enum SettingsCheck {
         expect(cloud.message.hasSuffix("Modelli cloud: accesi."), "the master's state after a provider's action: \(cloud.message)")
         // «Salva chiave» and «Rimuovi» whole inside their row and the page, at the window's least
         // width and with a mouse's scroll bar beside the page.
+        expect(anthropic.key.isHidden && !anthropic.edit.isHidden, "a saved key stays closed")
+        anthropic.edit.performClick(nil)
         anthropic.keyRow.enclosingScrollView?.scrollerStyle = .legacy
         settings.window!.layoutIfNeeded()
         expect(settings.window!.contentView!.frame.width == SettingsStyle.windowSize.width, "the least width")
@@ -770,6 +776,10 @@ enum SettingsCheck {
             }
         }
         settings.show(.models, pane: 0)
+        let library = settings.libraryStore
+        expect(library.models.contains { $0.id == "big.gguf" && !$0.compatible }, "library retains incompatible models")
+        expect(library.transfers.contains { $0.id == "glm.gguf" && $0.offer?.download?.done != nil }, "library shows the active transfer from the host")
+        expect(library.installed.contains("q27.gguf"), "library exposes installed files")
         let page2 = settings.pages[.models]![0]
         let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
         expect(settings.offers.map(\.stateText) == ["Ci sta", "Troppo grande", "Scarico… 50%", "Scaricato e verificato", "In uso come Light"], "states: \(settings.offers.map(\.stateText))")
@@ -811,7 +821,8 @@ enum SettingsCheck {
         let gemma = ModelOffer(["role": "medium", "name": "Gemma 4 26B-A4B", "file": "gemma.gguf", "params": "25,2 miliardi, 3,8 attivi", "size_bytes": 27_000_000_000])!
         expect(gemma.tier == "medium", "a catalog model is under the level the engine gives it: \(gemma.tier)")
         // «Cambia» on a card: the page goes to that level's models.
-        let arcPage = page2 as! SettingsPageView
+        settings.libraryStore.showManagement()
+        let arcPage = settings.detailedModelSettings!
         arcPage.reveal(arcPage.stack)
         let picker = button("change-heavy") as! NSPopUpButton
         let items = picker.menu!.items
@@ -920,7 +931,8 @@ enum SettingsCheck {
         expect(order == ["mac", "chatgpt", "anthropic", "openai", "xai", "custom"], "order: \(order)")
         expect(providers.cards.values.allSatisfy { !$0.isOpen }, "cards start closed")
         let anthropicCard = providers.cards["anthropic"]!
-        anthropicCard.chevron.performClick(nil)
+        let detailButton = all(anthropicCard.header).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "provider-details-anthropic" }!
+        detailButton.performClick(nil)
         expect(anthropicCard.isOpen && all(anthropicCard.body).contains { $0 === settings.cloud.sections["anthropic"]?.keyRow }, "Anthropic opens on its key row")
         expect(all(anthropicCard.body).contains { ($0 as? NSTextField)?.stringValue.contains("qui serve la chiave") == true }, "the Claude subscription note sits in Anthropic's card")
         anthropicCard.chevron.performClick(nil)
@@ -934,7 +946,7 @@ enum SettingsCheck {
             settings.cloud.reload()
             providers.accounts.render(state)
         }
-        expect(anthropicCard.header.detailLabel.stringValue == "2 modelli scelti" && anthropicCard.actions.arrangedSubviews.first === settings.cloud.sections["anthropic"]?.enabled,
+        expect(anthropicCard.header.detailLabel.stringValue == "Claude Opus 5.5 · Claude Sonnet 5.5" && anthropicCard.actions.arrangedSubviews.first === settings.cloud.sections["anthropic"]?.enabled,
                "a provider with a key: its models and its switch: \(anthropicCard.header.detailLabel.stringValue)")
         let openaiCard = providers.cards["openai"]!
         expect(openaiCard.header.detailLabel.stringValue == "Nessuna chiave" && (openaiCard.actions.arrangedSubviews.first as? NSButton)?.title == "Collega", "no key: Collega")
@@ -1162,7 +1174,8 @@ enum SettingsCheck {
             window.appearance = look
             settings.select(.models, pane: 0)
             render(window.contentView!, folder.appendingPathComponent("modelli-sul-mac-\(suffix).png"))
-            if let page = settings.pages[.models]?[0] as? SettingsPageView {
+            if let page = settings.detailedModelSettings {
+                settings.libraryStore.showManagement()
                 page.reveal(settings.modelSearch.view)
                 render(window.contentView!, folder.appendingPathComponent("modelli-sul-mac-fondo-\(suffix).png"))
                 page.reveal(page.stack)

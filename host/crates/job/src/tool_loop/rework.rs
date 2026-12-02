@@ -43,7 +43,9 @@ impl Job {
             return Ok(Some(out));
         }
         let line = crate::developer_brief::understood(&brief, 10).map_err(JobError::from)?;
-        self.phase(h, &line).await?;
+        if !line.is_empty() {
+            self.phase(h, &line).await?;
+        }
         Ok(None)
     }
 

@@ -30,9 +30,8 @@ function page() {
     URL, Headers, Request, Response, AbortController, setTimeout, clearTimeout,
     location:{href:'http://localhost/c/chat1', origin:'http://localhost', pathname:'/c/chat1'},
     setInterval(fn) { timers.push(fn); }, sessionStorage:{getItem: () => '["local-default"]'},
-    localStorage:{ getItem(key) { return key === 'token' ? 'login' : ''; } },
+    localStorage:{ getItem(key) { return key === 'token' ? 'login' : key === 'earendel-project-mode:chat1' ? '1' : ''; } },
     document:{readyState:'complete', createElement:node, getElementById:id=>nodes[id], addEventListener(name, fn) { events[name]=fn; }},
-    __earendelProjectMode: () => true,
     async fetch(input, init) {
       const url = new URL(input instanceof Request ? input.url : input, env.location.href);
       const req = new Request(input instanceof Request ? input : url, init);
@@ -70,6 +69,71 @@ function page() {
 
 const timeout = setTimeout(() => { throw new Error('an unanswered confirmation left the test pending'); }, 5000);
 (async () => {
+  {
+    const p = page(); p.host.mode = 'local';
+    await p.ready(); await p.send();
+    assert.ok(p.calls.some(call => call.body.action === 'preview'));
+    assert.ok(p.calls.filter(call => call.body.action === 'preview').every(call => call.body.project_mode === false));
+    assert.equal(p.forwarded().length, 1);
+    assert.equal(p.forwarded()[0].headers.get('X-Earendel-Project'), null, 'legacy project preference must not force a job');
+  }
+  {
+    const p = page(); p.host.mode='existing'; await p.ready();
+    const history={currentId:'a',messages:{
+      saved:{id:'saved',role:'assistant',childrenIds:['other','u']},
+      other:{id:'other',role:'user',parentId:'saved',childrenIds:[]},
+      u:{id:'u',role:'user',parentId:'saved',childrenIds:['a']},
+      a:{id:'a',role:'assistant',parentId:'u',childrenIds:[]}
+    }};
+    const result=p.send('a',{user_message:{...history.messages.u,content:'Private canceled draft'}});
+    await flush(); await flush(); p.action('Annulla').click(); assert.equal((await result).status,409);
+    assert.equal(p.env.__earendelRollbackCloudCancel('another-chat','a',history),false);
+    // Qualification supplies the actual Chat.svelte chunk copied from the package.
+    // Execute its completion error handler and the subsequent native submission code.
+    const chunk=process.env.EARENDEL_TEST_CHAT_CHUNK && fs.readFileSync(process.env.EARENDEL_TEST_CHAT_CHUNK,'utf8');
+    let nextUser;
+    if (chunk) {
+      const end=chunk.indexOf('});Pt&&(Pt.error?await sa');
+      const start=chunk.lastIndexOf('.catch(async zt=>',end);
+      assert.ok(end>start && start>=0);
+      const scope={window:p.env,Ee:'chat1',Q:'a',je:history,r:x=>x,c:()=>{},Vr:()=>{},
+        fe:history.messages.a,_t:{error(){}},d:()=>({t:x=>x})};
+      await vm.runInNewContext('('+chunk.slice(start+'.catch('.length,end+1)+')',scope)('Cloud request canceled.');
+      const submit=chunk.match(/let Q=an\(\),Ee=(\{id:Q,parentId:r\(je\).currentId.*?\});/);
+      assert.ok(submit);
+      nextUser=vm.runInNewContext('('+submit[1]+')',{...scope,Q:'next-user',w:'Attach src/main.rs',q:[],ye:[]});
+    } else {
+      assert.equal(p.env.__earendelRollbackCloudCancel('chat1','a',history),true);
+      nextUser={parentId:history.currentId};
+    }
+    assert.equal(history.currentId,'saved');
+    assert.deepEqual(history.messages.saved.childrenIds,['other']);
+    assert.deepEqual(Object.keys(history.messages).sort(),['other','saved']);
+    assert.equal(p.env.__earendelRollbackCloudCancel('chat1','a',history),false);
+    p.host.mode='handover'; p.input.innerText='Attach src/main.rs';
+    assert.ok((await p.send('next',{user_message:{...nextUser,content:p.input.innerText}})).ok);
+    assert.equal(p.calls.filter(c=>c.body.action==='authorize').length,0);
+    assert.equal(p.forwarded().length,1);
+    assert.equal(p.forwarded()[0].body.user_message.parentId,'saved');
+    assert.ok(!JSON.stringify(p.forwarded()[0].body).includes('Private canceled draft'));
+  }
+  // A denial during regeneration or a multi-response branch cannot remove an existing user.
+  for (const kind of ['regeneration','sibling','other-parent','root']) {
+    const p=page(); p.host.mode='existing'; await p.ready();
+    const parent=kind==='root'?null:'original';
+    const u={id:'u',role:'user',parentId:parent,childrenIds:kind==='sibling'?['a','b']:['a'],content:'request'};
+    const a={id:'a',role:'assistant',parentId:'u',childrenIds:[]};
+    const history={currentId:'a',messages:{u,a}};
+    if (parent) history.messages.original={id:parent,childrenIds:['u']};
+    const result=p.send('a',{user_message:u,...(kind==='regeneration'?{assistant_message_id:'a'}:{})});
+    await flush(); await flush(); p.action('Annulla').click(); await result;
+    if (kind==='other-parent') u.parentId='another';
+    const before=JSON.stringify(history);
+    assert.equal(p.env.__earendelRollbackCloudCancel('chat1','a',history),kind==='root');
+    if (kind==='root') assert.deepEqual(history,{currentId:null,messages:{}});
+    else assert.equal(JSON.stringify(history),before);
+    assert.equal(p.forwarded().length,0);
+  }
   {
     const p = page(); p.host.mode = 'handover'; await p.ready();
     assert.equal(p.shown().trim(), '');
@@ -138,7 +202,7 @@ const timeout = setTimeout(() => { throw new Error('an unanswered confirmation l
   }
   {
     // Replayed context of 011bd52b: one chat already has a project with permanent permission.
-    const p = page(); p.env.__earendelProjectMode = () => false;
+    const p = page();
     p.resolveWith(q => q.text === 'crea un nuovo gioco'
       ? {...p.host, mode:'new', path:q.message_id ? '/progetti/gioco-nuovo' : ''}
       : {...p.host, mode:'persistent', path:'/progetti/vecchio'});

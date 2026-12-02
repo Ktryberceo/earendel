@@ -541,7 +541,13 @@ final class SettingsNavRow: NSControl {
         detail = SettingsText.label(place ?? "", font: .systemFont(ofSize: 11), color: SettingsPalette.quiet)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        title.lineBreakMode = .byTruncatingTail
+        let wraps = section == .connections && sub != nil && place == nil
+        title.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        if wraps {
+            title.cell?.wraps = true
+            title.maximumNumberOfLines = 2
+            title.preferredMaxLayoutWidth = 140
+        }
         detail.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let isSection = sub == nil && place == nil
@@ -560,7 +566,7 @@ final class SettingsNavRow: NSControl {
         [icon, words, chevron].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         let indent: CGFloat = isSection || place != nil ? 10 : 38
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: place != nil ? 40 : (isSection ? 32 : 28)),
+            heightAnchor.constraint(equalToConstant: place != nil ? 40 : (isSection ? 32 : (wraps ? 40 : 28))),
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 18),

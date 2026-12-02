@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('packaging/loader.js', 'utf8');
 const start = source.indexOf('// Ragionamento in the composer');
-const end = source.indexOf('// "Progetto" mode');
+const end = source.indexOf('// Italian for the chat.');
 assert.ok(start > 0 && end > start, 'the section sits before the Progetto mode');
 const code = source.slice(start, end);
 

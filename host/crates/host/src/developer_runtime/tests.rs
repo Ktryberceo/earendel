@@ -498,6 +498,7 @@ fn an_existing_project_can_gain_a_script_in_another_language() {
     std::fs::write(format!("{dir}/main.py"), "print(42)").unwrap();
     let route = json!({"source":"model","runtime":"python"});
     for (request, expected) in [
+        ("Build a Python game.\n\nThe person's next request:\nAlongside this game I need a separate Lua utility named echo.lua. The only download I want is echo.lua.", "lua"),
         ("In project progetto-1aae8d437228. Write a Lua script called initials.lua.", "lua"),
         ("Inside this project I also need a Lua utility called shift.lua. Send me the utility.", "lua"),
         ("Add a utility named table.raku that reads counts.py. Send me the utility.", "generic"),
@@ -2943,4 +2944,34 @@ fn edit_after_stop_before_job_start_keeps_only_completed_briefs() {
         }
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn separate_cli_in_a_window_project_has_its_own_interface_at_admission() {
+    let root = std::fs::canonicalize(scratch("project-helper-interface")).unwrap();
+    let env = ChatFollowupEnv { projects: Some(root.join("projects").to_str().unwrap().into()), ..Default::default() };
+    env.chats.replace(json!({"chat":{"history":{"currentId":null,"messages":{}}}}));
+    let headers = json!({"authorization":"Bearer t", "x-earendel-window":WINDOW});
+    let route = json!({"route":"develop","runtime":"python","source":"model","graphical":true});
+    for (n, request, parent) in [
+        (0,"Build a Python window app.", None),
+        (1,"Alongside this game I need a separate Lua utility named chorus.lua. It should print two consecutive lines for each command-line argument, with the original argument on both lines, preserving spaces inside each argument. The only download I want for this request is chorus.lua.",Some("a0")),
+    ] {
+        let uid = format!("u{n}");
+        let aid = format!("a{n}");
+        let user = json!({"id":uid,"parentId":parent,"role":"user","content":request});
+        let body = json!({"id":aid,"chat_id":"chat","model":"qwen3.6:35b-coding","user_message":user,"messages":[user]});
+        env.routes.borrow_mut().remember(request, route.clone());
+        env.turn.borrow_mut().clear();
+        assert!(Rt::new(&env).dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).unwrap());
+        let turn = env.turn.borrow();
+        let contract = &turn["developer_contract"];
+        assert_eq!(contract["window_app"] == true, n == 0, "{contract}");
+        assert_eq!(contract["runtime"], if n == 0 {"python"} else {"lua"});
+        if n == 1 {
+            assert_eq!(contract["continues"],true);
+            assert_eq!(turn["developer_receipt"]["workspace_slug"], format!("progetto-{}", &pycompat::text::sha256_hex(b"a0")[..12]));
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }

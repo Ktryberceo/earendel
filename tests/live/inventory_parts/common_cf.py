@@ -378,44 +378,10 @@ def open_session(ctx, name: str) -> bool:
     return bool(ctx.d.wait(lambda: ctx.selected_tab().startswith(name), 8)) or ctx.d.dry
 
 
-def project_state(ctx) -> bool | None:
-    """The «Progetto» pill's state from its own tooltip (loader.js paint: «Disattiva: …» while on,
-    «Attiva: …» while off); None when the pill is not there. Its row (#earendel-project-row) is a
-    plain <div>, which WebKit leaves out of the accessibility tree, so nothing can be read «within»
-    it (night run F 2026-11-04: the hint read as off every time, and project_on toggled blindly)."""
-    rows = ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1)
-    if not rows:
-        return None
-    return rows[0].get("help", "").startswith(ctx.L("Disattiva"))
-
-
-def project_hint(ctx) -> str:
-    """The text beside the pill while it is on, read anywhere in the page."""
-    rows = ctx.d.find("AXStaticText", "v~" + ctx.L("Attivo: il messaggio va al lavoro sul progetto")[:30], window=WORK, web=True, limit=1)
-    return rows[0].get("value", "") if rows else ""
-
-
-def project_on(ctx, on: bool) -> bool:
-    """The composer's «Progetto» pill on or off, pressed only when its state differs; True once
-    its tooltip says so."""
-    if ctx.d.dry:
-        return True
-    # loader.js puts the pill back every second once #message-input-container exists: a session
-    # just opened may not have it yet (C-062, night run 2026-11-04).
-    if not ctx.d.wait(lambda: project_state(ctx) is not None, 10):
-        raise Blocked("the composer's «Progetto» pill did not appear within 10 s of showing the session")
-    if project_state(ctx) == on:
-        return True
-    ctx.d.press("*", "#earendel-project-toggle", window=WORK, web=True)
-    if ctx.d.wait(lambda: project_state(ctx) == on, 4):
-        return True
-    raise Blocked(f"the «Progetto» pill did not turn {'on' if on else 'off'} (tooltip «{(ctx.d.find('*', '#earendel-project-toggle', window=WORK, web=True, limit=1) or [{}])[0].get('help', '')}»)")
-
-
 def project_session(ctx, key: str, request: str | None = None) -> dict:
     """A «[prova] progetto KEY» session whose chat has a delivered project folder: the one this part
     made earlier (output/live/inventory/KEY-project.json), or a new one made now by sending a small
-    request with «Progetto» on. Returns {"session", "folder", "request_id"}; shows that session."""
+    project request. Returns {"session", "folder", "request_id"}; shows that session."""
     path = _state_path(key)
     if path.exists() and not ctx.d.dry:
         state = json.loads(path.read_text())
@@ -426,7 +392,7 @@ def project_session(ctx, key: str, request: str | None = None) -> dict:
         return {"session": f"{TEST_PREFIX} progetto {key}", "folder": str(PROJECTS / "dry" / "prova"), "request_id": ""}
     before = _project_dirs()
     ctx.new_session()
-    project_on(ctx, True)
+
     word = ctx.rng.choice(["airone", "betulla", "cometa", "duna", "elica", "fiordo"])
     question = request or (f"Crea un piccolo programma Python saluta.py che stampa «ciao {word}», con un test "
                            f"test_saluta.py che lo verifica.")
@@ -444,7 +410,7 @@ def project_session(ctx, key: str, request: str | None = None) -> dict:
             turn = ctx.send(question, timeout=1500)
         except Blocked as second:
             raise Blocked(f"the project request could not be typed twice: {first}; {second}")
-    project_on(ctx, False)
+
     made = [p for p in _project_dirs() if p not in before]
     if not made:
         raise Blocked(f"the project request made no folder under {PROJECTS} ({turn.summary()})")
@@ -505,9 +471,9 @@ def wait_job(ctx, request_id: str | None, timeout: float) -> str | None:
 
 
 def start_project_job(ctx, request: str):
-    """Sends a request with «Progetto» on in the shown session and returns once the host has it,
+    """Sends a project request in the shown session and returns once the host has it,
     without waiting for the end: (request id, events mark)."""
-    project_on(ctx, True)
+
     text = f"{TEST_PREFIX} {request}"
     try:
         how = ctx.type_in_composer(text)
@@ -525,7 +491,7 @@ def start_project_job(ctx, request: str):
                                    if r.get("event") == "request" and r.get("request_id") not in ctx.claimed), None), 30)
     if got:
         ctx.claimed.add(got)
-    project_on(ctx, False)
+
     return got, since
 
 

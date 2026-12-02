@@ -202,7 +202,7 @@ class OpenWebUIPatch(unittest.TestCase):
         chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}' + pw.QUEUE_OLD + 'x){}', encoding='utf-8')
         (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;' + pw.CHIP_OLD, encoding='utf-8')
         markdown = site / pw.FRONTEND / 'chunks' / 'Md34Ef.js'
-        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};' + pw.GROUP_NAME_OLD + pw.DISPLAY_OLD + pw.TITLE_OLD, encoding='utf-8')
+        markdown.write_text('const mT={tokenizer:{del(r){' + pw.TILDE_OLD + '}}};' + pw.GROUP_NAME_OLD + pw.DISPLAY_OLD + pw.TITLE_OLD + pw.CANCEL_OLD, encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
         self.assertIn(pw.TILDE_NEW, markdown.read_text(encoding='utf-8'))
         self.assertIn('if(q||Q||g()){if(g())', chunk.read_text(encoding='utf-8'))
@@ -221,10 +221,10 @@ class OpenWebUIPatch(unittest.TestCase):
         site = Path(self.dir.name) / 'cached'
         chunk = site / pw.FRONTEND / 'chunks' / 'CZdNvlo5.js'
         chunk.parent.mkdir(parents=True)
-        chunk.write_text(pw.CHIP_OLD, encoding='utf-8')
+        chunk.write_text(pw.CHIP_OLD + pw.CANCEL_OLD, encoding='utf-8')
         command = [sys.executable, pw.__file__, '--file-chip', str(site)]
         subprocess.run(command, check=True)
-        self.assertEqual(chunk.read_text(), pw.CHIP_NEW)
+        self.assertEqual(chunk.read_text(), pw.CHIP_NEW + pw.CANCEL_NEW)
         first = chunk.stat().st_mtime_ns
         subprocess.run(command, check=True)
         self.assertEqual(chunk.stat().st_mtime_ns, first)
