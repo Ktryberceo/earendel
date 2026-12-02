@@ -353,10 +353,61 @@ mod tests {
 
     #[test]
     fn the_commands_are_answered_before_routing() {
-        // Nothing reaches a model, a route or a job for these three messages.
-        let source = include_str!("completion.rs");
-        let start = source.find("pub async fn complete_traced").unwrap();
-        let first = source[start..].lines().nth(1).unwrap().trim();
-        assert_eq!(first, "if super::learn_source::handle(host, writer, headers, &raw, trace).await? {");
+        use crate::task_loop::{completion::complete_traced, testing, view};
+
+        let dir = testing::scratch("learn-command-routing");
+        let (host, _) = testing::host_with(&dir, testing::quiet_services(), Box::new(|call| {
+            assert!(!call.headers.contains_key("x-earendel-project-grant"));
+            match (call.method.as_str(), call.path.as_str()) {
+                ("GET", "/api/v1/chats/chat") => testing::ok(200, &dumps(&json!({
+                    "chat": {"history": {"messages": {"reply": {"role":"assistant", "content":""}}}}
+                }))),
+                ("POST", "/api/v1/chats/chat") => {
+                    let saved: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                    assert_eq!(saved["chat"]["history"]["messages"]["reply"]["content"], earendel_i18n::tr(ss::LEARN_USAGE));
+                    testing::ok(200, b"true")
+                }
+                ("POST", "/api/v1/chats/chat/messages/reply/event") => testing::ok(200, b"true"),
+                ("GET", "/api/v1/auths/") => testing::ok(200, br#"{"id":"native-command-owner"}"#),
+                _ => panic!("unexpected call during local command: {} {}", call.method, call.path),
+            }
+        }));
+        let model = "cloud/chatgpt/test";
+        let account = crate::cloud_gate::account_key("native-command-owner");
+        let owner = dir.join(&account);
+        std::fs::create_dir(&owner).unwrap();
+        testing::run(&host, async {
+            for project in [false, true] {
+                for text in ["/learn", "/guide", "/approva", "/dimentica"] {
+                    let body = json!({"chat_id":"chat","id":"reply","user_message":{"role":"user","content":text}});
+                    let mut headers = view::header_map("POST / HTTP/1.1\r\nContent-Type: application/json\r\n");
+                    headers.insert("authorization".into(), json!("Bearer test"));
+                    let grant = (project && text == "/learn").then(|| {
+                        crate::cloud_projects::turn::issue(&account, "reply", &owner.join("project"), model,
+                            crate::cloud_projects::turn::Scope::New, false, text).unwrap()
+                    });
+                    if project {
+                        headers.insert("x-earendel-project-grant".into(), json!(grant.as_deref().unwrap_or("unused-grant")));
+                    }
+                    // Exercise the refusal path for commands that could modify the skill collection.
+                    if text != "/learn" {
+                        headers.insert("sec-fetch-site".into(), json!("cross-site"));
+                    }
+                    let out = Writer::buffer();
+                    complete_traced(&host, &out, "/api/chat/completions", &headers, dumps(&body), &host.new_trace(Some(&body))).await.unwrap();
+                    let bytes = out.written().await;
+                    let response = String::from_utf8_lossy(&bytes);
+                    if text == "/learn" {
+                        assert!(response.starts_with("HTTP/1.1 200") && response.contains("task_ids"), "{response}");
+                        if let Some(token) = grant {
+                            assert!(crate::cloud_projects::turn::target(&account, "reply", model, &token, text).is_err());
+                        }
+                    } else {
+                        assert!(response.starts_with("HTTP/1.1 403") && response.contains("cross_site"), "{response}");
+                    }
+                }
+            }
+        });
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
