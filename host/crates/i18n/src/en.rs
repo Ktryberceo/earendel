@@ -333,7 +333,6 @@ pub static EN: &[(&str, &str)] = &[
      "cloud models answer only Earendel: this request did not carry Earendel's key, so nothing left the Mac"),
     ("nessun lavoro di Earendel su questo modello cloud è in corso con il consenso per il progetto, quindi niente è uscito dal Mac",
      "no Earendel job on this cloud model is running with the project's consent, so nothing left the Mac"),
-    ("il modello locale", "the local model"),
     ("_Richiesta non inviata al modello cloud. Risposta generata sul Mac. Motivo: {}._\n\n",
      "_Request not sent to the cloud model. Answer generated on the Mac. Reason: {}._\n\n"),
     ("_Invio al modello cloud tentato. Ricezione non confermata. Risposta generata sul Mac. Motivo: {}._\n\n",
