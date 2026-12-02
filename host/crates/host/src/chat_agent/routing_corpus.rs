@@ -405,7 +405,7 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
     let (mut failed, mut undecided, mut deferred) = (Vec::new(), Vec::new(), 0usize);
     let (en, it) = (CORPUS.iter().filter(|c| c.0 == "en").count(), CORPUS.iter().filter(|c| c.0 == "it").count());
     assert!(CORPUS.len() >= 120 && en.abs_diff(it) <= 10, "{en} English, {it} Italian");
-    for (_, prior, text, spec) in CORPUS {
+    for &(_, prior, text, spec) in CORPUS {
         let wants = parse(spec);
         let mut routes = Routes::new();
         let mut messages = Vec::new();
