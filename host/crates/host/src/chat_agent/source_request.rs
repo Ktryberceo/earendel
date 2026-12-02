@@ -78,9 +78,12 @@ fn active_request(text: &str) -> (std::borrow::Cow<'_, str>, bool) {
         boundary.then_some(next)
     }).chain(std::iter::once(text.len())) {
         let clause = text[previous..end].trim().trim_end_matches(['.', '!', '?', ';']).trim();
-        if let Some(known) = historical_stop(&clause.to_lowercase()) {
-            removed.push(previous..end);
-            complete &= known;
+        let first = clause.split_whitespace().next().unwrap_or("");
+        if ["i", "we", "io", "ho", "abbiamo"].iter().any(|subject| first.eq_ignore_ascii_case(subject)) {
+            if let Some(known) = historical_stop(&clause.to_lowercase()) {
+                removed.push(previous..end);
+                complete &= known;
+            }
         }
         previous = end;
     }
@@ -209,7 +212,7 @@ fn transfer_intent(wording: &str) -> Option<TransferIntent> {
 }
 
 /// Completed first-person actions describe the past. Bound the object so an
-/// additional instruction in the same clause is still evaluated as a new action.
+/// unparsed instruction in the same clause leads to clarification before any edit.
 fn historical_stop(clause: &str) -> Option<bool> {
     let past = pycompat::pyre!(concat!(
         r"^(?:(?:i|we)\s+(?:(?:have|had|already|just)\s+)*(?:stopped|cancelled|canceled|aborted|interrupted)",
