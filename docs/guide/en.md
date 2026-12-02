@@ -1,6 +1,6 @@
 # Earendel user guide
 
-For Earendel 0.3.1-alpha. [Italian quick guide](italiano.md) · [Release notes and trial results](../releases/0.3.1-alpha.md)
+For the Earendel 0.4.0 candidate. [Italian quick guide](italiano.md) · [Candidate notes and trial results](../releases/0.4.0.md)
 
 Earendel runs an assistant called Arc on your Mac. Use chat to ask questions, read documents,
 build programs or change files in a project. Arc can show the commands it ran and their output.
@@ -32,7 +32,7 @@ You need an Apple Silicon Mac running macOS 14 or later. This alpha was tried on
 64 GB M2 Max. Allow about 48 GB of free disk on that configuration. Memory decides
 which models stay loaded: see [Memory and models](#memory-and-models).
 
-1. Download `Earendel-0.3.1-alpha.zip` and check its SHA-256 against the one published with it.
+1. Download `Earendel-0.4.0.zip` and check its SHA-256 against the one published with it.
 2. Open the ZIP and drag `Earendel.app` to Applications.
 3. Open Earendel. If macOS reports a problem, keep the exact message for your report.
 
@@ -247,17 +247,9 @@ leaves the Mac.
 
 ## Cloud consent per project
 
-A project's files never go to a cloud model unless you allow it for that folder.
+Select the cloud model in the chat. For a new empty project, Send authorizes that model to receive the request and files produced during that job. For an existing folder, review the path shown in the composer before sending. If admission refuses the selected provider or budget, the chat reports the reason.
 
-1. Settings › Projects › Open…, select the project, Allow the cloud….
-2. The sheet shows the folder and says that every call is logged and counts against the day's
-   budget. Confirm.
-3. In a chat set to a cloud model, ask for work on that project.
-
-Before the job starts, Earendel sets aside its estimated cost (turns × 20,000 input and 800 output
-tokens at the model's price). If the project has no consent or the budget cannot cover the estimate,
-the job runs on Arc's local model and the delivery says which folder would have left the Mac. Withdraw cloud consent takes the permission back. The consent
-is saved in the project's `.earendel/cloud.json`.
+Settings › Projects › Open… lets you inspect project folders and manage a standing cloud permission. Use it when you want to grant or withdraw continuing access to a folder. The chat can authorize a single job directly.
 
 ## Languages
 

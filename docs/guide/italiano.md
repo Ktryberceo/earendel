@@ -1,14 +1,20 @@
 # Usare Earendel sul Mac
 
-Guida rapida per Earendel 0.3.1-alpha. [Guida estesa in inglese](en.md) · [Note e risultati delle prove](../releases/0.3.1-alpha.md)
+Guida rapida per la candidata Earendel 0.4.0. [Guida estesa in inglese](en.md) · [Note e risultati delle prove](../releases/0.4.0.md)
 
 ## Installazione
 
 Serve un Mac con Apple Silicon e macOS 14 o successivo. Il collaudo dell’alpha è stato effettuato su macOS 27 con un M2 Max da 64 GB. Su questa configurazione il primo avvio ha scaricato 44,6 GB di modelli. Con l’app servono circa 48 GB liberi. Su altri Mac il totale dipende dai modelli scelti.
 
-1. Scarica `Earendel-0.3.1-alpha.zip`. Nella cartella del download esegui `shasum -a 256 Earendel-0.3.1-alpha.zip` e confronta il risultato con il checksum fornito per lo stesso archivio.
+1. Scarica `Earendel-0.4.0.zip`. Nella cartella del download esegui `shasum -a 256 Earendel-0.4.0.zip` e confronta il risultato con il checksum fornito per lo stesso archivio.
 2. Apri lo ZIP, trascina `Earendel.app` in Applicazioni e aprila. Se macOS segnala un problema, conserva il messaggio esatto.
 3. Al primo avvio collega il Mac a internet. Earendel avvia il motore llama.cpp incluso nell’app e scarica Gemma 4 E4B (circa 8,1 GB). Puoi iniziare a scrivere in chat appena è pronto. Seguono il modello di lavoro e quelli per documenti e immagini. Se interrompi il setup, riapri Earendel per riprendere.
+
+## Usare GPT in un progetto
+
+Scegli GPT nella chat. Per un progetto nuovo e vuoto, Invia autorizza il modello a ricevere la richiesta e i file che produrrà in quel lavoro. Per una cartella esistente, controlla il percorso mostrato nella chat prima di inviare. Se il modello o il budget impediscono l’avvio, la chat mostra il motivo.
+
+Impostazioni › Progetti › Apri… serve a ispezionare le cartelle e a gestire un permesso cloud permanente. Per autorizzare un singolo lavoro puoi restare nella chat.
 
 ## Quale modello usa Arc
 
