@@ -1075,6 +1075,31 @@ fn explicit_interpreted_cli_uses_its_source_language_at_finish() {
 }
 
 #[test]
+fn a_named_utility_in_a_mixed_workspace_checks_and_delivers_the_requested_source() {
+    for (request, source, expected) in [
+        ("Inside this project I also need a Lua utility called shift.lua. Send me the utility.", "shift.lua", vec![json!({"profile":"script_syntax","path":"shift.lua"})]),
+        ("Add a utility named table.raku that reads counts.py. Send me the utility.", "table.raku", vec![]),
+    ] {
+        let mut wire = crate::job_runner::contract_for(&json!({"language":"python"}), request).unwrap();
+        wire["continues"] = json!(true);
+        let mut ws = MemWs::with(&[("counts.py", "print(2)"), ("legacy.lua", "print(3)")]);
+        ws.zip_exports = true;
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(wire);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        job.note_start_files(&h).unwrap();
+        ws.write_file(&s(source), &s("print(4)")).unwrap();
+        assert_eq!(job.mandatory_checks(&h).unwrap(), expected, "{request}");
+        let (_, receipt) = block(job.deliver(&h, 1)).unwrap();
+        let receipt = receipt.unwrap();
+        assert_eq!(receipt["name"], source);
+        assert_eq!(py::bytes_of(&receipt["payload"]).unwrap(), b"print(4)");
+    }
+}
+
+#[test]
 fn explicit_interpreted_cli_checks_real_source_in_the_jobs_terminal() {
     let dir = std::env::temp_dir().join(format!("earendel-lua-finish-{}", crate::journal::new_job_id()));
     std::fs::create_dir(&dir).unwrap();

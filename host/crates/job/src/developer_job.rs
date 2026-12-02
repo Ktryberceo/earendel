@@ -1235,13 +1235,13 @@ impl Job {
 
     /// The actor chose the stack. On fresh work only new or edited sources describe the
     /// implementation. On a continued project its unchanged sources still belong to it.
-    fn open_project_checks(&self, h: &Host<'_>) -> JR<Vec<Value>> {
+    fn open_project_checks(&self, h: &Host<'_>, target: Option<&str>) -> JR<Vec<Value>> {
         let listing = h.workspace.list_files()?;
         let rows = py::list(&listing);
         let existing = self.existing_check_scope();
         let paths: Vec<&str> = self.with_state(|st| rows.iter().filter_map(|row| {
             let path = row["path"].as_str()?;
-            if row["read_only"] == true || path.starts_with("build/in/") || st.support["path"].as_str() == Some(path)
+            if target.is_some_and(|target| target != path) || row["read_only"] == true || path.starts_with("build/in/") || st.support["path"].as_str() == Some(path)
                 || st.tl.inputs.iter().any(|input| input["path"].as_str() == Some(path)) {
                 return None;
             }
@@ -1333,6 +1333,9 @@ impl Job {
         // An imported project is built and tested the way its own files say (its recipe), not
         // with the profiles of a project Arc writes from scratch.
         let recipe = h.workspace.read_recipe()?;
+        // For a standalone script added to an existing project, its attachment determines
+        // which source to validate. Imported projects retain the checks from their own recipe.
+        let target = if contract.continues() && recipe.is_none() { self.standalone_target() } else { None };
         let steps: Vec<&str> = ["build", "test"].into_iter().filter(|step| recipe.as_ref().is_some_and(|r| r["commands"].get(*step).is_some())).collect();
         if !steps.is_empty() {
             checks.extend(steps.into_iter().map(|step| json!({"profile": RECIPE_PROFILE, "path": step})));
@@ -1350,7 +1353,7 @@ impl Job {
             }
         } else if runtime == "generic" {
             if recipe.is_none() {
-                checks.extend(self.open_project_checks(h)?);
+                checks.extend(self.open_project_checks(h, target.as_deref())?);
                 let (_, media) = self.media_outputs(h, true)?;
                 checks.extend(media.into_iter().map(|path| json!({"profile":CheckProfile::CheckMedia,"path":path})));
             }
@@ -1363,7 +1366,8 @@ impl Job {
             // There is no built-in parser for them and no synthetic passing check.
             if let Some(cli) = earendel_core::developer_intent::interpreted_cli(language) {
                 let paths = crate::developer_checker::source_paths(h.workspace);
-                checks.extend(paths.iter().filter(|path| std::path::Path::new(path).extension().and_then(|e| e.to_str()) == Some(cli.extension))
+                checks.extend(paths.iter().filter(|path| target.as_ref().is_none_or(|target| target == *path))
+                    .filter(|path| std::path::Path::new(path).extension().and_then(|e| e.to_str()) == Some(cli.extension))
                     .map(|path| json!({"profile": CheckProfile::ScriptSyntax, "path":path})));
                 if checks.is_empty() {
                     checks.push(json!({"profile": CheckProfile::ScriptSyntax, "path":null}));

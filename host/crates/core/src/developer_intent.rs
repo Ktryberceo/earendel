@@ -1109,7 +1109,7 @@ pub fn named_static_output(request: &str) -> Option<String> {
 
 /// A source file may be the requested attachment even though its job uses a compiler or
 /// interpreter. Bind the created object to the singular handoff; keep the project if either
-/// its filename or its role is ambiguous. This choice never selects the execution runtime.
+/// its filename or its role is ambiguous. A bound source extension can identify its runtime.
 pub fn named_source_handoff(request: &str) -> Option<String> {
     if !request.contains('.') || last_follow(request).is_some() {
         return None;
