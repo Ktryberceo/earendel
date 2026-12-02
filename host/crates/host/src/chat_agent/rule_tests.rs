@@ -1684,8 +1684,10 @@ fn a_read_only_explanation_can_request_one_source_from_the_completed_project() {
         ("I want to read the current main.py on its own. Attach that existing source file exactly as it is.", "main.py"),
         ("I would like to inspect `tools/a.lua`. Please send it unchanged.", "tools/a.lua"),
         ("Voglio leggere `src/lib.rs`. Allegami quel file così com’è.", "src/lib.rs"),
+        ("I just need the current src/main.rs from this project, exactly as it stands. Attach that file for me to open.", "src/main.rs"),
+        ("I only want `tools/a.lua` from my workspace. Could you send it for me to inspect?", "tools/a.lua"),
     ] {
-        let mut body = after_delivery(request, &["main.py","README.md","tools/a.lua","src/lib.rs"], true);
+        let mut body = after_delivery(request, &["main.py","README.md","tools/a.lua","src/lib.rs","src/main.rs"], true);
         body[DELIVERED_KEY]["cards"] = json!([{"id":"archive","name":"progetto.zip"}]);
         body[CLOUD_KEY] = json!(APPROVED_PROJECT);
         let (route, asked) = routed(&mut body, true, &mut Routes::new());
@@ -1693,6 +1695,15 @@ fn a_read_only_explanation_can_request_one_source_from_the_completed_project() {
         assert_eq!(route["rescued"], "hand_over", "{request}");
         assert_eq!(route["hand_over"]["file"], source);
         assert_eq!(route["hand_over"]["as_saved"], true);
+        assert_eq!(asked, 0);
+    }
+    for request in [
+        "I need main.py after the instrumentation pass. Please attach it.",
+        "I need main.py. Attach it once the telemetry is smaller.",
+    ] {
+        let mut body = after_delivery(request, &["main.py","README.md"], true);
+        let (route, asked) = routed(&mut body,true,&mut Routes::new());
+        assert_eq!(route.unwrap()["hand_over"]["issue"], "copy_or_change", "{request}");
         assert_eq!(asked, 0);
     }
     for request in [

@@ -6,6 +6,7 @@ use std::path::Path;
 pub(crate) enum RequestedCopy {
     Source(String),
     LastDelivery,
+    Clarify,
 }
 
 pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
@@ -44,34 +45,91 @@ pub(crate) fn requested_copy(text: &str) -> Option<RequestedCopy> {
         wording.replace_range(range, "§");
         RequestedCopy::LastDelivery
     };
-    let mut transfer = false;
+    match transfer_intent(&wording)? {
+        TransferIntent::Copy => Some(target),
+        TransferIntent::Clarify if matches!(target, RequestedCopy::Source(_)) => Some(RequestedCopy::Clarify),
+        _ => None,
+    }
+}
+
+enum TransferIntent { Copy, Clarify, Other }
+
+/// A source reference names an object. It cannot grant permission to modify it.
+/// Parse the transfer independently of a first-person description of the source.
+/// Unknown qualifiers on an otherwise explicit transfer need a decision before dispatch.
+fn transfer_intent(wording: &str) -> Option<TransferIntent> {
+    let transfer = pycompat::pyre!(concat!(
+        r"^(?:(?:please|per\s+favore),?\s+|(?:can|could|would)\s+you\s+|puoi\s+)?",
+        r"(?:attach|send|resend|share|give|pass|download|allega(?:mi)?|invia(?:mi)?|(?:ri)?manda(?:mi)?|dammi|passami)\b"
+    ));
+    let mut found = false;
+    let mut understood = true;
     for clause in wording.split(['.', '!', '?', ';', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
         let clause = clause.trim_matches(',').trim();
-        // An optional explanation must express the person's intent to inspect the named source.
-        let reading = pycompat::pyre!(concat!(
-            r"(?:(?:i\s+(?:want|need)\s+to|i(?:\s+would|'d)\s+like\s+to)\s+(?:read|inspect|review|open|view)\s+",
-            r"(?:the\s+)?(?:current\s+|existing\s+)?(?:source\s+file\s+|file\s+)?",
-            r"|(?:voglio|vorrei|desidero)\s+(?:leggere|vedere|aprire|consultare)\s+(?:(?:il\s+)?file\s+)?)",
-            r"§(?:\s+(?:on\s+its\s+own|by\s+itself|da\s+solo))?",
-        ));
-        if matches!(target, RequestedCopy::Source(_)) && reading.fullmatch(clause).is_some() { continue; }
-        // Keep the entire transfer clause constrained: a second action or a transformation
-        // changes the request and belongs to normal routing.
-        let sending = pycompat::pyre!(concat!(
-            r"(?:(?:please|per\s+favore),?\s+|(?:can|could|would)\s+you\s+|puoi\s+)?",
-            r"(?:attach|send|resend|share|give|pass|download|allega(?:mi)?|invia(?:mi)?|(?:ri)?manda(?:mi)?|dammi|passami)",
-            r"\s+(?:me\s+)?(?:(?:only|just|solo|soltanto)\s+)?",
-            r"(?:(?:the|that|this|il|la|quel|questo)\s+|l')?(?:(?:current|existing|singolo|solo)\s+)?",
-            r"(?:(?:source\s+file|file\s+sorgente|file|source)\s+)?",
-            r"(?:§|it|(?:source\s+file|file\s+sorgente|file))",
-            r"(?:\s+(?:unchanged|(?:exactly\s+)?as\s+(?:it\s+is|is)|on\s+its\s+own|by\s+itself|così\s+com'è|invariato))?",
-            r"(?:\s+(?:again|once\s+more|di\s+nuovo))?",
-            r"(?:\s+(?:so\s+(?:that\s+)?i\s+can\s+(?:download|open|read|inspect|review|save)\s+it(?:\s+here)?",
-            r"|(?:per|così\s+posso)\s+(?:scaricarlo|scaricarla|aprirlo|aprirla)))?",
-            r"(?:,?\s+(?:please|thanks|grazie))?",
-        ));
-        if sending.fullmatch(clause).is_none() { return None; }
-        transfer = true;
+        if let Some(head) = transfer.search(clause) {
+            found = true;
+            let rest = &clause[head.end()..];
+            understood &= source_description(rest, false);
+        } else {
+            // A statement about what the speaker wants to inspect can introduce the target.
+            let wish = pycompat::pyre!(r"^(?:i\s+(?:(?:only|just)\s+)?(?:need|want|would\s+like)|i'd\s+like|vorrei|voglio|desidero)\b");
+            if let Some(head) = wish.search(clause) {
+                understood &= source_description(&clause[head.end()..], true);
+            } else {
+                // Preserve requests for an explanation alongside a file, as well as a
+                // request explicitly resuming work. Other unknown clauses need a decision.
+                if clause.split_whitespace().next().is_some_and(|w| super::READING_VERBS.contains(&w))
+                    || super::explicitly_resumes_work(clause) { return None; }
+                understood = false;
+            }
+        }
     }
-    transfer.then_some(target)
+    if !found { return None; }
+    if understood { return Some(TransferIntent::Copy); }
+    // Preserve explicit or compound actions (including "edit, then attach"). Unknown
+    // descriptions, conditions or operations may not silently turn a transfer into a job.
+    let explicit_action = wording.split(['.', '!', '?', ';', ',', '\n']).any(|clause| {
+        let words = super::plain_words(clause);
+        if words.iter().any(|w| matches!(w.as_str(), "not" | "don" | "never" | "without" | "senza" | "non")) {
+            return false;
+        }
+        words.iter().enumerate().any(|(i, word)| {
+            let at_command = i == 0 || matches!(words[i - 1].as_str(),
+                "please" | "then" | "and" | "you" | "puoi" | "poi" | "e");
+            at_command && (super::CHANGE_VERBS.contains(&word.as_str())
+                || super::FILE_VERBS.contains(&word.as_str()) || super::WORK_VERBS.contains(&word.as_str())
+                || matches!(word.as_str(), "change" | "replace" | "add" | "aggiungi" | "sostituisci"))
+        })
+    });
+    Some(if explicit_action { TransferIntent::Other } else { TransferIntent::Clarify })
+}
+
+/// These are independent grammatical roles around a single object, accepted in any
+/// order. The remaining text must be consumed completely by read-only modifiers.
+fn source_description(text: &str, introduction: bool) -> bool {
+    let object = pycompat::pyre!(concat!(
+        r"(?:(?:me|only|just|solo|soltanto)\s+)*(?:(?:that|this|the|quel|questo|il|la)\s+|l')?",
+        r"(?:(?:current|existing|singolo)\s+)?(?:(?:source\s+file|file\s+sorgente|file|source)\s+)?",
+        r"(?:§|it|source\s+file|file\s+sorgente|file)"
+    ));
+    let mut rest = text.trim();
+    if introduction {
+        let read = pycompat::pyre!(r"^(?:to\s+(?:read|inspect|review|open|view)|leggere|vedere|aprire|consultare)\s+");
+        if let Some(head) = read.search(rest) { rest = &rest[head.end()..]; }
+    }
+    let Some(noun) = object.search(rest) else { return false; };
+    if noun.start() != 0 { return false; }
+    rest = &rest[noun.end()..];
+    let modifiers = pycompat::pyre!(concat!(
+        r"^(?:(?:from|in)\s+(?:(?:this|the|my|our)\s+)?(?:project|workspace|folder)",
+        r"|(?:exactly\s+)?as\s+(?:it\s+(?:is|stands)|is)|unchanged|by\s+itself|on\s+its\s+own|da\s+solo|così\s+com'è|invariato",
+        r"|as\s+a\s+downloadable\s+file|(?:to|for\s+me\s+to|so\s+(?:that\s+)?i\s+can)\s+(?:read|open|view|inspect|review|download|save)(?:\s+it)?(?:\s+here)?",
+        r"|(?:per|così\s+posso)\s+(?:scaricarlo|scaricarla|aprirlo|aprirla)|again|once\s+more|di\s+nuovo|please|thanks|grazie)\b"
+    ));
+    loop {
+        rest = rest.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+        if rest.is_empty() { return true; }
+        let Some(m) = modifiers.search(rest) else { return false; };
+        rest = &rest[m.end()..];
+    }
 }

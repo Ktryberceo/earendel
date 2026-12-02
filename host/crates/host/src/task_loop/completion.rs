@@ -1145,6 +1145,7 @@ async fn hand_over(host: &Arc<Host>, writer: &Writer, body: &Value, headers: &He
     }
     let (text, files) = if let Some(issue) = issue {
         let text = earendel_i18n::in_language(english, || match issue {
+            "copy_or_change" => tr("Vuoi una copia del file attuale o vuoi modificarlo prima? Per riceverlo subito, scrivi «Allegami» seguito dal percorso."),
             "need_name" => tr("Quale file del progetto vuoi scaricare? Indicami il nome o il percorso relativo."),
             "ambiguous" => tr("Più file in questo progetto hanno quel nome. Indicami il percorso relativo del file che vuoi scaricare."),
             _ => tr("Non ho trovato il file richiesto nel progetto di questa chat."),

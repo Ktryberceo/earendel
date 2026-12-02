@@ -1508,6 +1508,8 @@ pub(crate) fn local_handover(body: &mut Value, current: &str, routes: &Routes) -
         });
         let requested = requested_copy(current);
         let explicit_copy = match requested {
+            Some(RequestedCopy::Clarify) if delivered["root"].is_string()
+                && wanted.as_ref().is_none_or(|(file, _, _)| file.is_none()) => Some(json!({"issue":"copy_or_change"})),
             Some(RequestedCopy::Source(name)) if delivered["root"].is_string()
                 && wanted.as_ref().is_none_or(|(file, _, _)| file.is_none()) =>
                 Some(json!({"file":name,"original":false,"as_saved":true})),
