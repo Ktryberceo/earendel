@@ -493,6 +493,24 @@ fn a_reopened_interpreted_project_uses_its_own_prerequisites() {
 }
 
 #[test]
+fn an_existing_project_can_gain_a_script_in_another_language() {
+    let dir = scratch("project-script-language");
+    std::fs::write(format!("{dir}/main.py"), "print(42)").unwrap();
+    let route = json!({"source":"model","runtime":"python"});
+    for (request, expected) in [
+        ("In project progetto-1aae8d437228. Write a Lua script called initials.lua.", "lua"),
+        ("Create a Raku script that processes our data.", "generic"),
+        ("Add a running total while reading a Ruby script as input.", "python"),
+    ] {
+        let contract = earendel_core::developer_intent::routed_contract(request, &route);
+        let admitted = super::owned::continued_contract(contract, &dir);
+        assert_eq!(admitted["runtime"], expected, "{request}");
+        assert_eq!(admitted["prerequisites"], earendel_core::developer_intent::prerequisites(Some(expected)));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_reopened_page_or_swift_project_keeps_its_existing_implementation() {
     for name in ["clock.htm", "Clock.swift"] {
         let dir = scratch("reopened-unprofiled");
