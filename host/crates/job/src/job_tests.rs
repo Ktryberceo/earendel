@@ -561,6 +561,8 @@ include!("tests/web_and_attachments.rs");
 include!("tests/existing_projects.rs");
 include!("tests/interactive_tools.rs");
 include!("tests/delegation.rs");
+#[path = "tests/builder_refusal_bytes.rs"]
+mod builder_refusal_bytes;
 include!("tests/context_windows.rs");
 include!("tests/artifacts_and_edits.rs");
 include!("tests/finish_limits.rs");
