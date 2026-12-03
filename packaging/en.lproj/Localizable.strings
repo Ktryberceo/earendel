@@ -429,7 +429,6 @@
 "Salva indirizzo" = "Save address";
 "Usa i modelli cloud" = "Use cloud models";
 "Crea una chiave…" = "Create a key…";
-"Nuova chiave" = "New key";
 "Spenti: tutto resta sul Mac finché non li accendi." = "Off: everything stays on the Mac until you turn them on.";
 "Accesi: ogni chat può scegliere un modello cloud nel selettore, nel gruppo «Nel cloud»." = "On: each chat can choose a cloud model in the model picker, in the “In the cloud” group.";
 "Endpoint personalizzati" = "Custom endpoints";
@@ -2204,7 +2203,6 @@
 
 "Aggiorna l’elenco dei modelli disponibili." = "Refresh the list of available models.";
 "Nessun modello selezionato" = "No models selected";
-"Si crea sul sito di %@, con il tuo account: poi salvala qui." = "Create a key in your provider account on the %@ website, then save it here.";
 "Chiave salvata nel Portachiavi di macOS." = "Key saved in the macOS Keychain.";
 "Indirizzo salvato." = "Address saved.";
 "facoltativa" = "optional";
