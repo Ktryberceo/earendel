@@ -1,5 +1,17 @@
 # Earendel 0.4.0 release candidate qualification
 
+## RC4 qualification in progress
+
+Candidate product source and regression tests are included in [82568f96](https://github.com/formray/earendel/commit/82568f966022180c8e7ef1d41c2439793c352006).
+
+| Area | Evidence on candidate source |
+| --- | --- |
+| Models and providers | Native Settings regressions cover provider navigation, the unified library, and download-to-verification at an unchanged byte count. The transfer guard prevents a second request. |
+| Chat attachments | Seven project-panel checks and three browser checks passed. They cover a pathless HTML source, the native browser button, and JavaScript execution in WebKit. A separate fixture chat opened the real 7,162-byte Mechazilla attachment, preserved its source bytes and started the game. |
+| Cloud progress | Rust regression checks distinguish waiting for first text, writing, tool execution, and an interrupted stream. |
+
+For the final archive, record its checksum, Apple submission result, stapled ticket, Gatekeeper assessment and launch from a fresh extraction. Live checks still include a fresh model download and removal, cloud-provider persistence and the separate helper reasoning levels. The RC3 distribution details below identify the earlier archive.
+
 ## RC3 for Apple Silicon
 
 [Download the notarized RC3](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.3). The archive is `Earendel-0.4.0-rc.3.zip` (869,860,046 bytes). Its SHA-256 is `32e62ee75d8045ab125901a2da9e9c2579c9d072be1ed4c2b45456844dc782ed`.
