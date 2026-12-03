@@ -26,6 +26,15 @@ The tester cleared Earendel's app data, models and saved provider credentials an
 
 The tester downloaded the public build 6 archive in Safari, verified its size and SHA-256, checked the app signature and stapled ticket, and confirmed Gatekeeper accepted it. The data and model directories were absent before launch. Setup downloaded Arc Light (8.03 GB) and reported ready after 5 min 3 s. After skipping the optional introduction, the first message asked for 7 + 5. Arc Light (Gemma 4 E4B Q8) replied 12. The engine recorded 0.416 s of processing. The time until the reply appeared on screen was not measured. The composer showed Arc Heavy (Inkling 2 Mini Q8) while Heavy was still downloading.
 
+Two subsequent native chats tested explicit model selection on the same M4 Max. The selected model, reply attribution and engine request agreed in both chats.
+
+| Selection | Requested result | Observed on build 6 |
+| --- | --- | --- |
+| Arc Light · Gemma 4 E4B Q8 | Uppercase `luna verde` | Replied `LUNA VERDE`. First content at 3.035 s, turn completed at 3.046 s. |
+| Arc Heavy · Inkling 2 Mini Q8 | Deliver a plain-text file containing `ARC-128-B6` | Opened the attachment in Files and downloaded it. The download contained exactly the requested 10 ASCII bytes without a trailing newline. Its SHA-256 matched the app. The successful write occurred at 29.510 s, the turn ended at 37.559 s. |
+
+The Heavy chat reported two files written. The first write omitted the content and failed. The retry produced the single downloaded file.
+
 ## RC3 first install on a 128 GiB Mac
 
 The public RC3 ZIP passed checksum, signature, ticket and Gatekeeper checks on an M4 Max. The tester removed the previous Earendel installation and its app data, kept the existing macOS account permissions, and installed the downloaded app in Applications. Setup started the 8.03 GB Light download after four seconds and reported ready after 22 min 46 s. The first chat answered 2 + 2 with 4 within 4.7 s, attributed to Arc Light (Gemma 4 E4B Q8). The composer still showed Heavy while that model was downloading. During setup, Connections briefly reported that the local module was unavailable. These observations concern RC3.
