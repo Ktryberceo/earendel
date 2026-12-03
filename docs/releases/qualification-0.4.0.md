@@ -10,6 +10,10 @@ Candidate product source and regression tests are included in [82568f96](https:/
 | Chat attachments | Seven project-panel checks and three browser checks passed. They cover a pathless HTML source, the native browser button, and JavaScript execution in WebKit. A separate fixture chat opened the real 7,162-byte Mechazilla attachment, preserved its source bytes and started the game. |
 | Cloud progress | Rust regression checks distinguish waiting for first text, writing, tool execution, and an interrupted stream. |
 
+On the extracted RC4 build 4, five fresh requests in the native chat reached Arc Light (Gemma 4 E4B Q8) and received replies. Four answers were correct: a time difference, alphabetical sorting, a translation and a number sequence. For Python’s `len("brina")`, the model answered 4 instead of 5. This run measures those five requests on that model.
+
+The same build exposed a collapsed editor when opening an attachment from chat. Build 5 fixes the competing width constraints. A native window regression checked the 440-point editor at two window widths and clicked **Open in browser** at its visible position. Testing the replacement archive through the app remains pending.
+
 For the final archive, record its checksum, Apple submission result, stapled ticket, Gatekeeper assessment and launch from a fresh extraction. Live checks still include a fresh model download and removal, cloud-provider persistence and the separate helper reasoning levels. The RC3 distribution details below identify the earlier archive.
 
 ## RC3 first install on a 128 GiB Mac
