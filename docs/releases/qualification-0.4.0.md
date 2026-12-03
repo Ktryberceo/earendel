@@ -12,6 +12,10 @@ Candidate product source and regression tests are included in [82568f96](https:/
 
 For the final archive, record its checksum, Apple submission result, stapled ticket, Gatekeeper assessment and launch from a fresh extraction. Live checks still include a fresh model download and removal, cloud-provider persistence and the separate helper reasoning levels. The RC3 distribution details below identify the earlier archive.
 
+## RC3 first install on a 128 GiB Mac
+
+The public RC3 ZIP passed checksum, signature, ticket and Gatekeeper checks on an M4 Max. The tester removed the previous Earendel installation and its app data, kept the existing macOS account permissions, and installed the downloaded app in Applications. Setup started the 8.03 GB Light download after four seconds and reported ready after 22 min 46 s. The first chat answered 2 + 2 with 4 within 4.7 s, attributed to Arc Light (Gemma 4 E4B Q8). The composer still showed Heavy while that model was downloading. During setup, Connections briefly reported that the local module was unavailable. These observations concern RC3.
+
 ## RC3 for Apple Silicon
 
 [Download the notarized RC3](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.3). The archive is `Earendel-0.4.0-rc.3.zip` (869,860,046 bytes). Its SHA-256 is `32e62ee75d8045ab125901a2da9e9c2579c9d072be1ed4c2b45456844dc782ed`.
