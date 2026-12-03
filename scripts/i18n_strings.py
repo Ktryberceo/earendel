@@ -335,14 +335,14 @@ PRICES = Path(__file__).resolve().parents[1] / 'host/crates/engine/src/cloud/pri
 
 def catalog_keys() -> list[str]:
     """The engine catalog's texts the app shows through `catalogText` (Settings › Models): each
-    model's description and the badges, written in Italian in offers.rs; and each cloud model's line
+    model's description, parameters and badges, written in Italian in offers.rs; and each cloud model's line
     in the verified price table, prices.rs (Settings › Cloud, CloudModels.swift)."""
     src = OFFERS.read_text()
-    abouts = [json.loads('"' + m + '"') for m in re.findall(r'about: "((?:[^"\\]|\\.)*)"', src)]
+    offer_texts = [json.loads('"' + m + '"') for m in re.findall(r'(?:about|params): "((?:[^"\\]|\\.)*)"', src)]
     badges = re.findall(r'badges\.push\("([^"]+)"\.into\(\)\)', src) + ['Contesto 256K pieno']
     prices = PRICES.read_text().split('#[cfg(test)]')[0]
     cloud = [json.loads('"' + m + '"') for m in re.findall(r'm\(\w, "[^"]*", "[^"]*", "((?:[^"\\]|\\.)*)"', prices)]
-    return abouts + badges + list(dict.fromkeys(cloud))
+    return offer_texts + badges + list(dict.fromkeys(cloud))
 
 
 def used_keys() -> dict[str, list[str]]:

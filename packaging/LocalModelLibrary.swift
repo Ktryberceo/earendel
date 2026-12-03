@@ -617,7 +617,7 @@ private struct ModelInfoButton: View {
                 }
                 if !pairing.isEmpty && pairing != about { Text(pairing) }
                 if let offer = model.offer {
-                    let badges = offer.badges.filter { $0 != "Ci sta sul tuo Mac" && $0 != "Troppo grande per questo Mac" }
+                    let badges = offer.badges.filter { $0 != "Ci sta sul tuo Mac" && $0 != "Troppo grande per questo Mac" } // i18n: keep raw catalog keys for comparison; fit is rendered above.
                     if !badges.isEmpty { Text(badges.map(catalogText).joined(separator: " · ")) }
                     if !offer.params.isEmpty { LabeledContent(L("Parametri"), value: catalogText(offer.params)) }
                     if !offer.license.isEmpty { LabeledContent(L("Licenza"), value: offer.license) }
