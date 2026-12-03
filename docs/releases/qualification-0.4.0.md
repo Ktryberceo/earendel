@@ -18,6 +18,10 @@ Build 6 passed eight Settings checks. At window widths of 1,100 and 1,500 points
 
 Apple accepted submission `f4a65904-c0bb-4f1b-9d9a-52bf7344cf88`. On the extracted app, strict recursive signature verification passed, the stapled ticket validated and Gatekeeper returned `accepted` with source `Notarized Developer ID`. Live checks still include a fresh model download and removal, cloud-provider persistence and the separate helper reasoning levels. The RC3 distribution details below identify the earlier archive.
 
+## RC4 build 6 first install on the 64 GB M2 Max
+
+The tester cleared Earendel's app data, models and saved provider credentials and installed the app from the final ZIP in Applications. Signature, ticket and Gatekeeper checks passed on the installed copy. Arc Light downloaded and loaded in about 3 min 15 s. Its first reply correctly subtracted 5 from 12 in 3.38 s. The tester selected Light for that chat because the composer proposed Heavy while Inkling was still downloading.
+
 ## RC3 first install on a 128 GiB Mac
 
 The public RC3 ZIP passed checksum, signature, ticket and Gatekeeper checks on an M4 Max. The tester removed the previous Earendel installation and its app data, kept the existing macOS account permissions, and installed the downloaded app in Applications. Setup started the 8.03 GB Light download after four seconds and reported ready after 22 min 46 s. The first chat answered 2 + 2 with 4 within 4.7 s, attributed to Arc Light (Gemma 4 E4B Q8). The composer still showed Heavy while that model was downloading. During setup, Connections briefly reported that the local module was unavailable. These observations concern RC3.
