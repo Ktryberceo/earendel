@@ -4,7 +4,7 @@ Guida rapida per la candidata Earendel 0.4.0. [Guida estesa in inglese](en.md) Â
 
 ## Installazione
 
-1. Scarica lo ZIP e il relativo file `.sha256` dalla [pagina della RC4](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.4). Nella cartella del download esegui `shasum -a 256 -c Earendel-0.4.0-rc.4.zip.sha256` e verifica che compaia `OK`.
+1. Scarica lo ZIP e il relativo file `.sha256` dalla [pagina della RC5](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.5). Nella cartella del download esegui `shasum -a 256 -c Earendel-0.4.0-rc.5.zip.sha256` e verifica che compaia `OK`.
 2. Estrai lo ZIP, trascina Earendel in Applicazioni e aprila.
 
 ## Collaudo del gioco Bevy sulla 0.4.0

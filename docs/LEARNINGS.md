@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-03 — First-run role and file receipts.** On RC4 build 6 the M4 Max listed Heavy while setup was still downloading it. The ready-role check must use the model status as well as its presence in the list. In a separate Heavy chat both write attempts had completed tool calls, but only one output carried a successful file receipt. Count the resulting attachments from those receipts and keep all attempts in the trace. [Qualification](releases/qualification-0.4.0.md)
+
 - **2026-12-02 — Reproduce the full follow-up contract.** The active job's request hash matched the previous Python request joined to the current Lua request. Testing only the Lua sentence missed the earlier request's effect on both the planner and attachment selection. The regression covers the bilingual follow-up boundary, the latest requested filename and a later turn that requests no download.
 
 - **2026-12-02 — Recognize the requested result before interpreting its qualifiers.** A desired copy of a named file bypassed handover because the router required every word of the source description to match before recognizing the transfer. The signed RC2 offered cloud consent. HTTP replay on the same saved branch returned the 8,585-byte Rust source in both actor modes. The regression `a_desired_copy_selects_an_existing_source_independently_of_its_language` covers other file types, conditional delivery and explicit edits.

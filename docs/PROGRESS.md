@@ -4,6 +4,10 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-03 — RC5 first-run and Files fixes
+
+Integrated the native Files update, first-run model suggestion and write-receipt count. Seven Files checks and 16 chat progress tests passed. The two explicit model trials on the M4 Max ran on RC4 build 6. [Qualification](releases/qualification-0.4.0.md)
+
 ## 2026-12-03 — RC3 chat composer
 
 Shipped both project-selector positions with per-chat memory and web controls. Fixed the Settings breadcrumb stretching vertically on large displays. The production integration passed 2,985 Rust workspace tests, and the final text changes passed 34 Appearance and localization checks. Five native requests exercised chat responses, a TSV attachment and a Lua utility on the signed preflight. The final extracted RC3 passed Gatekeeper and opened on the 64 GB M2 Max. The next live check is installation on a clean Mac.

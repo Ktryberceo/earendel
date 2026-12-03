@@ -91,7 +91,7 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-The RC3 composer and its native Settings controls shipped in the [notarized Mac prerelease](docs/releases/0.4.0.md). The next distribution check is first launch on a clean Mac.
+RC5 integrates the Files panel update and two corrections from RC4 qualification on the 128 GiB Mac: the initial model suggestion and the count of delivered files in chat activity. The next live check is the first model suggestion and a file delivery from the RC5 archive. [Qualification record](docs/releases/qualification-0.4.0.md)
 
 The next live comparison uses the same coding request in Arc Light and Medium, with per-chat model selection. Measure effective model, elapsed time, operator interventions and downloaded program behavior. The new project's brief optimization still needs a paired live timing and fidelity check before release.
 

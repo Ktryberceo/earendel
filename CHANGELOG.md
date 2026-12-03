@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 0.4.0 RC5 candidate
+
+- On first setup, a new chat proposes a local model that is ready to answer while the larger models download. The other roles remain in the picker. Saved model choices are preserved.
+- In Files, a session without a project shows one empty state. A project has a larger search field and taller file rows. Opening a source brings up the editor and its Save action.
+- Chat activity counts distinct files confirmed by the writing tool. A failed write followed by a successful retry counts once. Expand the activity to inspect both attempts.
+
 ### 0.4.0 RC4 candidate
 
 - A text attachment opens in the Files code editor. A matching project file can be edited. Older attachments and attachments without a project path open read-only. The attachment pane keeps its width as the window is resized. An HTML source has an Open in browser action for playing it inside Earendel.
