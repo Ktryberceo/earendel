@@ -1,4 +1,4 @@
-Earendel 0.3.1 — alpha
+Earendel 0.4.0 — release candidate 5
 
 WHAT IT IS
 A workshop for your Mac. Arc, its assistant, runs open-weight models on the Mac itself: it answers
@@ -7,8 +7,8 @@ delivers, it shows which commands ran and what came out. It does not grade its o
 and you say what to change in the same chat.
 
 WHAT IT NEEDS
-- A Mac with Apple Silicon (Intel Macs are not supported) and macOS 14 or later. Tried only on
-  macOS 27, on a MacBook Pro M2 Max with 64 GB.
+- A Mac with Apple Silicon and macOS 14 or later. RC4 clean installs were tested on an M2 Max
+  with 64 GB and an M4 Max with 128 GB.
 - Disk: allow about 48 GB on the tested 64 GB Mac. Its first start downloaded 44.6 GB of
   models including Inkling 2 Mini. Other memory configurations and optional models use different amounts.
 - The internet for the first start (to download the models), for web search and for cloud models.
@@ -54,7 +54,6 @@ Earendel.app to the Trash; to remove your data too, move ~/Library/Application S
 the Trash (it holds chats, projects, memory, backups and the models).
 
 LIMITS
-This is an alpha. Jobs are slow: on Medium a small program or page took two to four minutes in our
-tests. Some texts are still Italian in the English app. What is open, with its cause, is in the
-repository's ROADMAP.md, section Now. To report a problem, open an issue with what you asked, what
-you got and what you expected.
+This is a release candidate. Job times vary by model and task. Check the files Arc delivers.
+For known issues and test results, see https://github.com/formray/earendel/blob/main/docs/releases/0.4.0.md
+To report a problem, open an issue with what you asked, what you got and what you expected.
