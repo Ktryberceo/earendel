@@ -22,6 +22,10 @@ Apple accepted submission `f4a65904-c0bb-4f1b-9d9a-52bf7344cf88`. On the extract
 
 The tester cleared Earendel's app data, models and saved provider credentials and installed the app from the final ZIP in Applications. Signature, ticket and Gatekeeper checks passed on the installed copy. Arc Light downloaded and loaded in about 3 min 15 s. Its first reply correctly subtracted 5 from 12 in 3.38 s. The tester selected Light for that chat because the composer proposed Heavy while Inkling was still downloading.
 
+## RC4 first install on a 128 GiB M4 Max
+
+The tester downloaded the public build 6 archive in Safari, verified its size and SHA-256, checked the app signature and stapled ticket, and confirmed Gatekeeper accepted it. The data and model directories were absent before launch. Setup downloaded Arc Light (8.03 GB) and reported ready after 5 min 3 s. After skipping the optional introduction, the first message asked for 7 + 5. Arc Light (Gemma 4 E4B Q8) replied 12. The engine recorded 0.416 s of processing. The time until the reply appeared on screen was not measured. The composer showed Arc Heavy (Inkling 2 Mini Q8) while Heavy was still downloading.
+
 ## RC3 first install on a 128 GiB Mac
 
 The public RC3 ZIP passed checksum, signature, ticket and Gatekeeper checks on an M4 Max. The tester removed the previous Earendel installation and its app data, kept the existing macOS account permissions, and installed the downloaded app in Applications. Setup started the 8.03 GB Light download after four seconds and reported ready after 22 min 46 s. The first chat answered 2 + 2 with 4 within 4.7 s, attributed to Arc Light (Gemma 4 E4B Q8). The composer still showed Heavy while that model was downloading. During setup, Connections briefly reported that the local module was unavailable. These observations concern RC3.
