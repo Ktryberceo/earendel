@@ -173,15 +173,43 @@ mod tests {
 
     #[test]
     fn a_scratch_link_into_the_real_folder_is_refused() {
-        let scratch = std::env::temp_dir().join(format!("earendel-isolation-link-{}", std::process::id()));
-        std::fs::create_dir_all(&scratch).unwrap();
-        let link = scratch.join("support");
-        let _ = std::fs::remove_file(&link);
-        // A link is only a name: nothing is read or written through it.
-        std::os::unix::fs::symlink(real(), &link).unwrap();
-        assert!(in_real_support(&link.join("SkillUsage/usage.json")));
-        std::fs::remove_file(&link).unwrap();
-        let _ = std::fs::remove_dir(&scratch);
+        use std::{fs, os::unix::fs::symlink};
+
+        let scratch = std::env::temp_dir().join(format!("earendel-isolation-link-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&scratch).unwrap();
+        let home = scratch.join("fixture-home");
+        let parent = home.join("Library/Application Support");
+        fs::create_dir_all(&parent).unwrap();
+        let support = parent.join("Earendel");
+        let child = Path::new("SkillUsage/usage.json");
+
+        // Fresh installation: the parent resolves before the Earendel directory exists.
+        let via_parent = scratch.join("fixture-parent");
+        symlink(&parent, &via_parent).unwrap();
+        assert!(!support.exists());
+        assert!(in_support_of(&home, &via_parent.join("Earendel").join(child)));
+        assert!(!in_support_of(&home, &via_parent.join("EarendelOther").join(child)));
+
+        // Direct links require an existing target for canonicalization. A dangling symlink
+        // itself cannot be canonicalized by the test guard; never depend on an installed app.
+        fs::create_dir(&support).unwrap();
+        let direct = scratch.join("fixture-support");
+        symlink(&support, &direct).unwrap();
+        assert!(in_support_of(&home, &direct));
+        assert!(in_support_of(&home, &direct.join(child)));
+
+        // Exercise the real-account entry point with a link to an existing ancestor. All
+        // writes stay in scratch, including when a fresh account has no Library yet.
+        let real_support = real();
+        let ancestor = real_support.parent().unwrap().ancestors().find(|p| p.is_dir()).unwrap();
+        let account_link = scratch.join("account-parent");
+        symlink(ancestor, &account_link).unwrap();
+        let destination = account_link.join(real_support.strip_prefix(ancestor).unwrap());
+        assert!(in_real_support(&destination));
+        assert!(in_real_support(&destination.join(child)));
+        assert!(guard(&destination.join(child), true).is_err());
+        fs::remove_dir_all(&scratch).unwrap();
     }
 
     #[test]
