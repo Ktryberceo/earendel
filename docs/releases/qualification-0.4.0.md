@@ -14,7 +14,7 @@ On the extracted RC4 build 4, five fresh requests in the native chat reached Arc
 
 The same build exposed a collapsed editor when opening an attachment from chat. Build 5 fixes the competing width constraints. A native window regression checked the 440-point editor at two window widths and clicked **Open in browser** at its visible position. Testing the replacement archive through the app remains pending.
 
-Build 6 passed eight Settings checks. At window widths of 1,100 and 1,500 points, the five provider disclosure arrows aligned at the right inset, within a point. The tests also checked the adjacent action and the placement of Save and the key creation link.
+Build 6 passed eight Settings checks. At window widths of 1,100 and 1,500 points, the five provider disclosure arrows aligned at the right inset, within a point. The tests also checked the adjacent action and the placement of Save and the key creation link. A visual check in light appearance used a populated fixture catalog and three assigned roles at widths of 1,100 and 1,600 points. The heading stayed above the cards. Reopening the page in the isolated app bundle also preserved the separation with an empty catalog.
 
 For the final archive, record its checksum, Apple submission result, stapled ticket, Gatekeeper assessment and launch from a fresh extraction. Live checks still include a fresh model download and removal, cloud-provider persistence and the separate helper reasoning levels. The RC3 distribution details below identify the earlier archive.
 
