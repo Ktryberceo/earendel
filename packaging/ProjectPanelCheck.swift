@@ -201,6 +201,7 @@ enum ProjectPanelCheck {
         }
         try! manager.createSymbolicLink(at: project.appendingPathComponent("collegamento"), withDestinationURL: URL(fileURLWithPath: "/etc"))
         let panel = ProjectPanelView(frame: .zero)
+        expect(panel.editor.isHidden && panel.preview?.isHidden != false && panel.previewEmpty.isHidden && panel.filter.isHidden && !panel.empty.isHidden, "a new Files panel has a single empty state and no editor, Save action or filter")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         WindowChrome.apply(window)
         window.contentView = panel
@@ -232,6 +233,7 @@ enum ProjectPanelCheck {
         let filter = panel.filter.convert(panel.filter.bounds, to: nil)
         expect(panel.split.isVertical && left.maxX <= tree.minX + 1 && left.width > 0 && tree.maxX >= 359,
                "preview left, tree right: \(left) \(tree)")
+        expect(abs(filter.height - 32) < 1 && panel.outline.rowHeight == 30, "comfortable search field and row heights")
         expect(filter.minY >= tree.maxY - 1 && abs(filter.midX - tree.midX) < 2, "the filter above the tree: \(filter) \(tree)")
         panel.outline.selectRowIndexes([0], byExtendingSelection: false)
         expect(panel.previewedURL == nil && !panel.previewEmpty.isHidden && panel.previewEmpty.stringValue == "I file aperti compaiono qui",

@@ -189,6 +189,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     /// While the filter has words: the matching files and folders, flat, at most `ProjectNode.limit`.
     private(set) var matches: [ProjectNode]?
     private var positioned = false
+    private var emptyPlacement: [NSLayoutConstraint] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -216,8 +217,9 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
         outline.headerView = nil
-        outline.rowHeight = 24
         outline.style = .sourceList
+        outline.rowSizeStyle = .custom
+        outline.rowHeight = 30
         outline.backgroundColor = .clear
         outline.indentationPerLevel = 14
         outline.dataSource = self
@@ -230,22 +232,23 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        empty.font = .systemFont(ofSize: 12)
-        empty.textColor = .tertiaryLabelColor
+        empty.font = .systemFont(ofSize: 14)
+        empty.textColor = .secondaryLabelColor
         empty.alignment = .center
         filter.placeholderString = L("Filtra i file")
-        filter.controlSize = .small
+        filter.controlSize = .large
+        filter.font = .systemFont(ofSize: 14)
         filter.sendsSearchStringImmediately = true
         filter.delegate = self
         filter.target = self
         filter.action = #selector(filterChanged(_:))
         filter.setAccessibilityLabel(L("Filtra i file del progetto"))
         filter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        [filter, scroll, empty].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; treeBox.addSubview($0) }
+        [filter, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; treeBox.addSubview($0) }
         preview?.shouldCloseWithWindow = false
         preview?.setAccessibilityLabel(L("Anteprima del file"))
-        previewEmpty.font = .systemFont(ofSize: 12)
-        previewEmpty.textColor = .tertiaryLabelColor
+        previewEmpty.font = .systemFont(ofSize: 14)
+        previewEmpty.textColor = .secondaryLabelColor
         previewEmpty.alignment = .center
         ([preview, editor, previewEmpty] as [NSView?]).compactMap { $0 }.forEach { $0.translatesAutoresizingMaskIntoConstraints = false; previewBox.addSubview($0) }
         editor.editor.onDirtyChange = { [weak self] dirty in self?.onUnsavedChange?(dirty) }
@@ -257,7 +260,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         split.addArrangedSubview(previewBox)
         split.addArrangedSubview(treeBox)
         split.autosaveName = "EarendelFilesSplit"
-        [background, ring, title, reveal, refresh, split].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        [background, ring, title, reveal, refresh, split, empty].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -276,16 +279,15 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             split.leadingAnchor.constraint(equalTo: leadingAnchor),
             split.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.bottomAnchor.constraint(equalTo: bottomAnchor),
-            filter.topAnchor.constraint(equalTo: treeBox.topAnchor, constant: 2),
-            filter.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor, constant: 8),
-            filter.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor, constant: -8),
+            filter.heightAnchor.constraint(equalToConstant: 32),
+            filter.topAnchor.constraint(equalTo: treeBox.topAnchor, constant: 10),
+            filter.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor, constant: 12),
+            filter.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor, constant: -12),
             scroll.topAnchor.constraint(equalTo: filter.bottomAnchor, constant: 6),
             scroll.bottomAnchor.constraint(equalTo: treeBox.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor),
-            empty.centerYAnchor.constraint(equalTo: treeBox.centerYAnchor),
-            empty.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor, constant: 12),
-            empty.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor, constant: -12),
+            empty.centerYAnchor.constraint(equalTo: split.centerYAnchor),
             previewEmpty.centerYAnchor.constraint(equalTo: previewBox.centerYAnchor),
             previewEmpty.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor, constant: 12),
             previewEmpty.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor, constant: -12),
@@ -339,6 +341,16 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         // editor still show the project it belongs to (no Cancel: the chat already changed; the
         // window asks with Cancel before it changes, ChatWindow.leaveShownChat).
         if !same { editor.editor.confirmLeave(cancellable: false) {} }
+        let emptyParent = folder == nil ? split : treeBox
+        if emptyPlacement.isEmpty || (folder == nil) != (self.folder == nil) {
+            NSLayoutConstraint.deactivate(emptyPlacement)
+            emptyPlacement = [
+                empty.leadingAnchor.constraint(equalTo: emptyParent.leadingAnchor, constant: 16),
+                empty.trailingAnchor.constraint(equalTo: emptyParent.trailingAnchor, constant: -16),
+            ]
+            NSLayoutConstraint.activate(emptyPlacement)
+        }
+        split.isHidden = folder == nil
         self.folder = folder
         terminals.folder = folder
         title.attributedStringValue = NSAttributedString(string: (name ?? L("Nessun progetto")).uppercased(), attributes: [
@@ -367,6 +379,8 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             empty.stringValue = ""
         }
         empty.isHidden = empty.stringValue.isEmpty
+        filter.isHidden = folder == nil
+        if previewedURL == nil { previewEmpty.isHidden = folder == nil || root?.children.isEmpty == true }
     }
 
     /// The selected file on the left, at once; a folder, a link or nothing: the quiet empty state.
@@ -377,7 +391,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         guard !reloading else { return }
         let values = try? url?.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         let file = values?.isRegularFile == true && values?.isSymbolicLink != true ? url : nil
-        if file == previewedURL && (file != nil || !previewEmpty.isHidden) { return }
+        if file == previewedURL && file != nil { return }
         // An unsaved edit is never dropped from here: whoever moves on asks first (confirmLeave).
         if unsaved && file != previewedURL { return }
         previewedURL = file
@@ -573,7 +587,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             cell.identifier = .init("node")
             let icon = NSImageView()
             let label = NSTextField(labelWithString: "")
-            label.font = .systemFont(ofSize: 13)
+            label.font = .systemFont(ofSize: 14)
             label.lineBreakMode = .byTruncatingMiddle
             [icon, label].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview($0) }
             cell.imageView = icon
