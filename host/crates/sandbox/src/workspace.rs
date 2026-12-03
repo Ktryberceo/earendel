@@ -896,7 +896,17 @@ impl Workspace {
         let base = self.host_tools.clone().unwrap_or_else(|| self.tools.clone());
         let python = which_in("python3", path)
             .map(|found| py_realpath(&found))
-            .filter(|real| real != "/usr/bin/python3" || self.sdk.is_some())
+            .and_then(|real| {
+                if real != "/usr/bin/python3" {
+                    return Some(real);
+                }
+                // The Apple launcher asks xcodebuild to locate Python. Resolve the
+                // selected developer interpreter before starting the confined process.
+                self.sdk.as_ref()?;
+                xcrun(&["/usr/bin/xcrun", "--find", "python3"])
+                    .filter(|(code, path)| *code == 0 && executable_file(path))
+                    .map(|(_, path)| py_realpath(&path))
+            })
             .unwrap_or_default();
         Tools {
             python,

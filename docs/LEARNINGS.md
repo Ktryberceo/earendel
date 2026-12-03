@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-12-03 — Exercise Apple’s Python inside project admission.** Running the launcher in Terminal succeeded on the M4 Max. Under the first project profile it tried to spawn xcodebuild and returned 71. Resolving the selected interpreter before admission passed all four profiles on both Macs. Regression: `open_admission_with_apple_developer_python`.
+
 - **2026-12-03 — First-run role and file receipts.** On RC4 build 6 the M4 Max listed Heavy while setup was still downloading it. The ready-role check must use the model status as well as its presence in the list. In a separate Heavy chat both write attempts had completed tool calls, but only one output carried a successful file receipt. Count the resulting attachments from those receipts and keep all attempts in the trace. [Qualification](releases/qualification-0.4.0.md)
 
 - **2026-12-02 — Reproduce the full follow-up contract.** The active job's request hash matched the previous Python request joined to the current Lua request. Testing only the Lua sentence missed the earlier request's effect on both the planner and attachment selection. The regression covers the bilingual follow-up boundary, the latest requested filename and a later turn that requests no download.

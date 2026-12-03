@@ -2276,9 +2276,11 @@ fn the_open_levels_python_is_the_persons_or_missing() {
     let bare = workspace.open_tools_on("/usr/bin:/bin");
     assert_eq!(bare.python, "", "only Apple's stub, no developer tools: missing");
     assert_eq!(workspace.open_tools_on("/nowhere").python, "", "no python3 at all: missing");
-    workspace.sdk = Some("/sdk".into());
-    if Path::new("/usr/bin/python3").exists() {
-        assert_eq!(workspace.open_tools_on("/usr/bin:/bin").python, "/usr/bin/python3", "with the developer tools Apple's python3 runs");
+    workspace.sdk = crate::workspace::developer_tools().0;
+    if workspace.sdk.is_some() {
+        let python = workspace.open_tools_on("/usr/bin:/bin").python;
+        assert!(Path::new(&python).is_file());
+        assert_ne!(python, "/usr/bin/python3");
     }
     workspace.sdk = None;
     workspace.set_terminal(crate::terminal::Terminal::Open);
@@ -2427,4 +2429,17 @@ fn the_runners_final_summaries_are_recognised() {
     assert_eq!(v("Ran 2 tests in 0.001s\n\nOK"), Some(false));
     assert_eq!(v("test result: FAILED. 1 passed; 1 failed;"), Some(true));
     assert_eq!(v("listening on 3000"), None);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn open_admission_with_apple_developer_python() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    if workspace.sdk.is_none() {
+        return;
+    }
+    workspace.set_terminal(crate::terminal::Terminal::Open);
+    workspace.tools = workspace.open_tools_on("/usr/bin:/bin");
+    assert_eq!(workspace.admission().unwrap()["ok"], true);
 }

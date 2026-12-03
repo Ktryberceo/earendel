@@ -4,6 +4,10 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-03 — Apple Python project admission verified on the M4 Max
+
+RC5 build 7 stopped at the Apple Python launcher before inference. Build 8 resolves Xcode’s interpreter. On the 128 GiB Mac, Arc Heavy delivered the requested Python script from one native chat submission. The downloaded file passed both input cases. [Qualification](releases/qualification-0.4.0.md#apple-developer-python-on-the-m4-max)
+
 ## 2026-12-03 — RC5 first-run selection verified on M4 Max
 
 The untouched composer showed Arc Light on the clean 128 GiB profile while Arc Heavy downloaded at 54.5 MB/s. Disk growth confirmed the transfer. The personal profile was restored. [Qualification](releases/qualification-0.4.0.md)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Project jobs can start on Macs where the Open terminal uses Python from Apple’s developer tools.
+
 ### 0.4.0 RC5 candidate
 
 - On first setup, a new chat proposes a local model that is ready to answer while the larger models download. The other roles remain in the picker. Saved model choices are preserved.
