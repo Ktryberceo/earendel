@@ -101,12 +101,23 @@ enum AppearanceCheck {
             expect(SettingsArchive.keys[key].map { "\($0)" } == "\(kind)", "archive lists \(key)")
         }
         expect(SettingsArchive.keys[WorkspacePrefs.appearanceKey] != nil, "archive lists the theme")
-        let engine = DeveloperEngineSetting(url: FileManager.default.temporaryDirectory.appendingPathComponent("appearance-\(UUID().uuidString).json"))
-        let file = SettingsArchive.export(defaults, engine: engine)
+        let archiveDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("appearance-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: archiveDirectory) }
+        let engine = DeveloperEngineSetting(url: archiveDirectory.appendingPathComponent("engine.json"))
+        let sourceHost = archiveDirectory.appendingPathComponent("source/arc-settings.json")
+        let importedHost = archiveDirectory.appendingPathComponent("imported/arc-settings.json")
+        var source = ArcHostSettings()
+        source.approvalMinutes = 7
+        expect(source.save(to: sourceHost), "seed isolated host preferences")
+        let file = SettingsArchive.export(defaults, engine: engine, host: sourceHost)
         let other = UserDefaults(suiteName: "earendel-appearance-\(UUID().uuidString)")!
-        expect(SettingsArchive.apply(file, to: other, engine: engine) != .refused(""), "import")
+        if case .refused(let reason) = SettingsArchive.apply(file, to: other, engine: engine, host: importedHost) {
+            expect(false, "import refused: \(reason)")
+        }
+        expect(ArcHostSettings(url: importedHost).approvalMinutes == 7, "import writes the fixture's host preferences")
         expect(AppearanceSettings(other) == chosen, "import brings every choice: \(AppearanceSettings(other))")
-        SettingsArchive.reset(other, engine: engine)
+        SettingsArchive.reset(other, engine: engine, host: importedHost)
+        expect(ArcHostSettings(url: importedHost).approvalMinutes == 30, "reset restores the fixture's host preferences")
         expect(AppearanceSettings(other) == AppearanceSettings(), "reset brings the first look back")
 
         // The native look: accent resolved per appearance, font scaled, density, reduced motion.
@@ -485,6 +496,8 @@ enum AppearanceCheck {
         defer { try? FileManager.default.removeItem(at: temp) }
         let defaults = UserDefaults(suiteName: "earendel-appearance-page-\(UUID().uuidString)")!
         let settings = SettingsWindowController(prefs: AvatarPrefs(defaults: defaults, folder: temp), defaults: defaults)
+        settings.arc.hostURL = temp.appendingPathComponent("arc-settings.json")
+        settings.engine = DeveloperEngineSetting(url: temp.appendingPathComponent("engine.json"))
         settings.anchorFrame = { nil }
         settings.screenFrame = { nil }
         var applied: [(AppearanceSettings, Bool)] = []
@@ -520,6 +533,8 @@ enum AppearanceCheck {
                    "chat settings breadcrumb \(settings.breadcrumb.frame.height), top inset: heading \(headingInset), first control \(rowInset), viewport \(clip.bounds)")
         } else { expect(false, "chat appearance subsection") }
         settings.window?.orderOut(nil)
+        settings.arc.hostURL = temp.appendingPathComponent("arc-settings.json")
+        settings.engine = DeveloperEngineSetting(url: temp.appendingPathComponent("engine.json"))
         settings.anchorFrame = { nil }
         settings.show(.appearance, pane: 0)
 
