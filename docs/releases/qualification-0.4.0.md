@@ -8,7 +8,7 @@ Apple accepted submission `f47335bb-8518-42ee-9798-92ab4e02cee8`. The app extrac
 
 The seven Files checks passed, including a native AppKit executable that loaded a source file, filtered the tree and exercised saving. The empty panel hid the editor and Save action. The 16 chat progress tests passed, including the M4 tool-output format with a failed write, a successful retry, a repeated receipt and a second distinct file. The activity counted two files and retained all four calls in the disclosure.
 
-The clean installations, first responses and independent M4 download verification below were on RC4 build 6. A fresh install and repeat of the attachment trial on the RC5 archive remain open.
+The clean installations, first responses and independent M4 download verification below were on RC4 build 6. A first-run check of the automatically proposed model on a clean RC5 profile remains open.
 
 ### Five new requests on the 64 GB M2 Max
 
@@ -24,9 +24,11 @@ Five requests sent through the native RC5 chat with Arc Light (Gemma 4 E4B Q8) a
 
 The downloaded Python program returned 3, 0, 0 and 6 for inputs 10, 0, 42 and −1 respectively. It also rejected an omitted argument and a non-integer argument as expected.
 
+In Files on the M2 Max, a project already associated with the chat supported case-insensitive filtering, a no-results state and restoration of the full list after clearing the filter. Double-clicking opened a file in the editor. Save changed its bytes on disk. Undo followed by Save restored the original SHA-256.
+
 ### Reopening the original M4 Max conversation on RC5
 
-On the 128 GiB Mac, the tester checked the RC5 archive hash, signature, stapled ticket and Gatekeeper assessment and opened the installed copy in Applications. Reopening the same Heavy chat from RC4 build 6 showed **Ha scritto collaudo-128-b6.txt**. The disclosure retained the first write's missing-content error and the successful 10-byte write. The tester reviewed the saved conversation without regenerating the reply. Opening Files in a session without a project also showed the new empty state.
+On the 128 GiB Mac, the tester checked the RC5 archive hash, signature, stapled ticket and Gatekeeper assessment and opened the installed copy in Applications. Reopening the same Heavy chat from RC4 build 6 showed **Ha scritto collaudo-128-b6.txt**. The disclosure retained the first write's missing-content error and the successful 10-byte write. The tester reviewed the saved conversation without regenerating the reply. Opening Files in a session without a project also showed the new empty state. The tester also imported a temporary project folder and selected it in an empty chat. Its reference appeared in the unsent draft and Files continued to show **No Project** before submission. Filtering and saving on the M4 were not exercised.
 
 ## RC4 build 6 for Apple Silicon
 
