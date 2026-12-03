@@ -24,6 +24,10 @@ Five requests sent through the native RC5 chat with Arc Light (Gemma 4 E4B Q8) a
 
 The downloaded Python program returned 3, 0, 0 and 6 for inputs 10, 0, 42 and −1 respectively. It also rejected an omitted argument and a non-integer argument as expected.
 
+### Reopening the original M4 Max conversation on RC5
+
+On the 128 GiB Mac, the tester checked the RC5 archive hash, signature, stapled ticket and Gatekeeper assessment and opened the installed copy in Applications. Reopening the same Heavy chat from RC4 build 6 showed **Ha scritto collaudo-128-b6.txt**. The disclosure retained the first write's missing-content error and the successful 10-byte write. The tester reviewed the saved conversation without regenerating the reply. Opening Files in a session without a project also showed the new empty state.
+
 ## RC4 build 6 for Apple Silicon
 
 The archive `Earendel-0.4.0-rc.4.zip` is 869,908,273 bytes. Its SHA-256 is `d40d06eab46e7d2b60ada293b0fe6bd5e62eeaa8185b41b35ab64d8c8bbf3119`. [Release assets](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.4) · [public product source](https://github.com/formray/earendel/commit/1bc7202ec8290a81a2ee818354c163eb1658d3c7)
