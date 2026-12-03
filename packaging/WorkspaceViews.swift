@@ -1501,6 +1501,14 @@ final class WorkspaceLayout {
     /// The chat's trailing edge at the window's edge, active while the panel is closed: a hidden
     /// panel keeps its content's minimum width (89 pt on d3769b0d), so the chat must not end at it.
     var chatToEnd: NSLayoutConstraint!
+    private var chatToPreview: NSLayoutConstraint?
+
+    /// A preview temporarily owns the chat's trailing edge, including during window resizes.
+    func showFilePreview(beside edge: NSLayoutConstraint?) {
+        chatToPreview?.isActive = false
+        chatToPreview = edge
+        refit()
+    }
     let tabs = SessionTabsBar(frame: .zero)
     let sidebarEdge = PaneDivider(frame: .zero)
     let panelEdge = PaneDivider(frame: .zero)
@@ -1627,7 +1635,11 @@ final class WorkspaceLayout {
             tabs.isHidden = expanded
         }
         // Deactivate before activating, so the two edges never hold the chat at once.
-        if panelShown { chatToEnd?.isActive = false; chatAtEdge.isActive = true } else { chatAtEdge.isActive = false; chatToEnd?.isActive = true }
+        let edge: NSLayoutConstraint? = chatToPreview ?? (panelShown ? chatAtEdge : chatToEnd)
+        for other in [chatAtEdge, chatToEnd, chatToPreview].compactMap({ $0 }) where other !== edge {
+            other.isActive = false
+        }
+        edge?.isActive = true
         sidebarEdge.isHidden = !sidebarShown
         panelEdge.isHidden = !panelShown
     }

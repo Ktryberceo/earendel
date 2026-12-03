@@ -351,7 +351,6 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var attachmentEditor: CodeEditorView?
     private var filePanel: NSView?
     private var chatBesideFile: NSLayoutConstraint?
-    private var chatAtEdge: NSLayoutConstraint?
     private let root = NSView()
     /// The services behind the chat (audit 2026-11-29): ServiceRecovery (ArcActivity.swift, run by
     /// ArcActivityCheck) decides from the polls and the page's loads; the window shows its line over
@@ -1060,7 +1059,6 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             self?.openPanel(.browser)
             self?.chatBrowser?.openAttachment(html: html, name: name)
         }
-        chatAtEdge = layout.chatAtEdge
         workspaceLayout = layout
         layout.toggle.target = self
         layout.toggle.action = #selector(toggleSessions(_:))
@@ -1157,8 +1155,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         editor.isHidden = false
         editor.showAttachment(text: text, name: name, html: html)
         panel.isHidden = false
-        chatAtEdge?.isActive = false
-        chatBesideFile?.isActive = true
+        workspaceLayout?.showFilePreview(beside: chatBesideFile)
     }
 
     private func showFile(_ url: URL) {
@@ -1166,8 +1163,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         if prefs.rightColumnOpen { closePanel() }
         let panel = ensureFilePanel()
         panel.isHidden = false
-        chatAtEdge?.isActive = false
-        chatBesideFile?.isActive = true
+        workspaceLayout?.showFilePreview(beside: chatBesideFile)
         attachmentEditor?.isHidden = true
         fileWebView?.isHidden = false
         fileWebView?.load(URLRequest(url: url))
@@ -1177,10 +1173,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         fileWebView?.stopLoading()
         fileWebView?.load(URLRequest(url: URL(string: "about:blank")!))
         filePanel?.isHidden = true
-        chatBesideFile?.isActive = false
-        // The layout puts the chat's edge back where the side panel's state says (the panel's edge or
-        // the window's): activating the panel's edge with the panel closed held the chat on both.
-        workspaceLayout?.refit()
+        workspaceLayout?.showFilePreview(beside: nil)
     }
 
     private func discardFilePreview() {
@@ -1192,10 +1185,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         fileWebView?.navigationDelegate = nil
         fileWebView?.uiDelegate = nil
         filePanel?.isHidden = true
-        chatBesideFile?.isActive = false
-        // The layout puts the chat's edge back where the side panel's state says (the panel's edge or
-        // the window's): activating the panel's edge with the panel closed held the chat on both.
-        workspaceLayout?.refit()
+        workspaceLayout?.showFilePreview(beside: nil)
         filePanel?.removeFromSuperview()
         fileWebView = nil
         attachmentEditor = nil

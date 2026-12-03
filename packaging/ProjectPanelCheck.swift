@@ -48,6 +48,7 @@ enum ProjectPanelCheck {
         editorKeys(folder)
         dock(folder)
         limits()
+        attachmentWidth()
         panelFloor()
         print("PASS")
     }
@@ -1156,6 +1157,64 @@ enum ProjectPanelCheck {
         let width = view.frame.width
         view.removeFromSuperview()
         return width
+    }
+
+    static func attachmentWidth() {
+        let root = NSView(), sidebar = SessionsSidebarView(frame: .zero), chat = WKWebView(frame: .zero)
+        chat.translatesAutoresizingMaskIntoConstraints = false
+        let host = ChatPanelHost(frame: .zero), status = StatusBarView(frame: .zero)
+        let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: chat, right: host, status: status)
+        let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 1100, height: 720),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = root
+        window.alphaValue = 0
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        layout.showSidebar(true, sidebar, animated: false)
+        layout.showPanel(false)
+        let editor = CodeEditorView(frame: .zero)
+        let panel = NSView(), page = WKWebView(frame: .zero)
+        let close = NSButton(title: "Close", target: nil, action: nil)
+        for view in [panel, close, page] { view.translatesAutoresizingMaskIntoConstraints = false }
+        [close, page, editor].forEach(panel.addSubview)
+        root.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.trailingAnchor.constraint(equalTo: root.trailingAnchor), panel.widthAnchor.constraint(equalToConstant: 440),
+            panel.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor), panel.bottomAnchor.constraint(equalTo: status.topAnchor),
+            close.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10), close.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
+            page.topAnchor.constraint(equalTo: close.bottomAnchor, constant: 8), page.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+            page.leadingAnchor.constraint(equalTo: panel.leadingAnchor), page.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            editor.topAnchor.constraint(equalTo: page.topAnchor), editor.bottomAnchor.constraint(equalTo: page.bottomAnchor),
+            editor.leadingAnchor.constraint(equalTo: page.leadingAnchor), editor.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+        ])
+        page.isHidden = true
+        var played = false
+        editor.onOpenHTML = { html, name in played = html == "<canvas></canvas>" && name == "game.html" }
+        editor.showAttachment(text: "<canvas></canvas>", name: "game.html", html: true)
+        let beside = chat.trailingAnchor.constraint(equalTo: panel.leadingAnchor)
+        layout.showFilePreview(beside: beside)
+        for width in [1100, 900] {
+            window.setContentSize(NSSize(width: width, height: 720))
+            layout.refit()
+            root.layoutSubtreeIfNeeded()
+            expect(!layout.chatToEnd.isActive && beside.isActive && abs(editor.frame.width - 440) < 1,
+                   "the attachment keeps its visible 440 pt after a refit: editor=\(editor.frame.width), end=\(layout.chatToEnd.isActive)")
+            let button = editor.browserButton
+            let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            expect(root.hitTest(root.convert(point, from: nil)) === button, "mouse reaches Open in browser at its visible centre")
+        }
+        let button = editor.browserButton
+        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+        window.sendEvent(mouse(.leftMouseDown))
+        window.sendEvent(mouse(.leftMouseUp))
+        expect(played, "clicking the editor button opens this attachment")
+        layout.showFilePreview(beside: nil)
+        expect(layout.chatToEnd.isActive, "closing the attachment returns the chat to the window edge")
     }
 
     /// Live 2026-12-01: a fresh 910 pt window opened the side panel (Background activity) as a strip
