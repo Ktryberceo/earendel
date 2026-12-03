@@ -6,6 +6,18 @@ The public release is **0.4.0-rc.6, build 10**. The ZIP is 869,934,668 bytes. SH
 
 The source gate passed with 2,990 Rust tests, zero retries, 913 Python tests reported (30 skipped), 39 Node groups and 14 SDK tests. The native settings checks exercised recommendation, name and size sorting. The two optional Heavy offers passed catalog tests against the 64 and 128 GiB budgets at 32K. Inference, speed, peak memory and tool use of those two downloads remain unmeasured.
 
+### Paired Inkling trial on build 10
+
+Both Macs ran the public RC6 with **Arc Heavy · Inkling 2 Mini Q8**, automatic routing and the minimum reasoning setting. Each received the same warm-up, then the same five-word sorting request and Python file request in fresh chats. The M2 Max used the copy in Applications. The M4 Max used the app extracted from the public ZIP, with its own build 10 host and engine.
+
+| Single warm trial | M2 Max, 64 GiB | M4 Max, 128 GiB |
+| --- | ---: | ---: |
+| Host receives request to first content | 11.084 s | 14.547 s |
+| Host receives request to terminal event | 11.095 s | 14.561 s |
+| Send to observed clickable Python file | 14.175 s | ≤17.64 s |
+
+Both chats returned the five words in the requested order. Both downloaded Python scripts returned `1:02:01` for 60 and 3661 seconds separated by a blank line, and `0:00:00` for empty input. Each execution exited successfully. The M4 file timing is an upper bound because the link was already clickable when observed. The M4 UI monitor missed the first text, so both sorting measurements above use matching host events. This trial measures one request per Mac. It does not characterize sustained throughput or either of the two new optional models.
+
 ## RC5 for Apple Silicon
 
 The RC5 build 7 archive for Apple Silicon is `Earendel-0.4.0-rc.5.zip` (869,856,221 bytes). Its SHA-256 is `8eef3f05198523686eefa5184dc3857a86b520968890c7a509cb1db36517fd61`. [RC5 release assets](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.5)
