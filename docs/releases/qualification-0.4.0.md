@@ -10,6 +10,20 @@ The seven Files checks passed, including a native AppKit executable that loaded 
 
 The clean installations, first responses and independent M4 download verification below were on RC4 build 6. A fresh install and repeat of the attachment trial on the RC5 archive remain open.
 
+### Five new requests on the 64 GB M2 Max
+
+Five requests sent through the native RC5 chat with Arc Light (Gemma 4 E4B Q8) all produced the requested result.
+
+| Request | Observed result | Elapsed |
+| --- | --- | ---: |
+| Arithmetic about stamps | Correct answer of 27 stamps | 6.62 s |
+| Translation | Correct translation | 1.77 s |
+| Sorting | Correct order | 1.78 s |
+| JSON attachment | Downloaded `binari.json`, 32 bytes, with the requested value types | 3.46 s |
+| Python command-line utility | Delivered `settimine.py`, 390 bytes | 28.12 s |
+
+The downloaded Python program returned 3, 0, 0 and 6 for inputs 10, 0, 42 and −1 respectively. It also rejected an omitted argument and a non-integer argument as expected.
+
 ## RC4 build 6 for Apple Silicon
 
 The archive `Earendel-0.4.0-rc.4.zip` is 869,908,273 bytes. Its SHA-256 is `d40d06eab46e7d2b60ada293b0fe6bd5e62eeaa8185b41b35ab64d8c8bbf3119`. [Release assets](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.4) · [public product source](https://github.com/formray/earendel/commit/1bc7202ec8290a81a2ee818354c163eb1658d3c7)
