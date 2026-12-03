@@ -103,6 +103,17 @@ enum EditorText {
         return .text(text, ends: .mixed)
     }
 
+    static func matchesAttachment(path: String, text: String, in folder: URL) -> Bool {
+        let parts = path.components(separatedBy: "/")
+        guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return false }
+        let root = folder.resolvingSymlinksInPath().standardizedFileURL
+        let file = root.appendingPathComponent(path)
+        guard file.resolvingSymlinksInPath().standardizedFileURL.path == file.path,
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              case .text(let content, let ends) = EditorText.kind(of: file) else { return false }
+        return EditorText.encode(content, ends: ends).elementsEqual(text.utf8)
+    }
+
     /// The bytes a save writes: the editor's text with the file's own line ends.
     static func encode(_ text: String, ends: LineEnds) -> Data {
         let plain = text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -573,6 +584,17 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate, NSMenuItem
     private(set) var web: WKWebView?
     private(set) lazy var editor = FileEditor(page: self)
     private var documentID = UUID().uuidString
+    private var attachment: (text: String, name: String, html: Bool)?
+    let browserButton = NSButton()
+    var onOpenHTML: ((String, String) -> Void)? { didSet { describe() } }
+
+    /// Attachments without a matching project file retain the original download as their source.
+    func showAttachment(text: String, name: String, html: Bool = false) {
+        attachment = (text, name, html)
+        open(text: text, name: name, readOnly: true, wrap: editor.wrap, dirty: false)
+        describe()
+    }
+
     private var ready = false
     /// The page said ready before: a later ready is a reloaded page, which gets the file again.
     private var readyBefore = false
@@ -607,7 +629,12 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate, NSMenuItem
         saveButton.toolTip = L("Salva il file (⌘S)")
         saveButton.target = self
         saveButton.action = #selector(savePressed(_:))
-        let bar = NSStackView(views: [name, NSView(), wrapButton, saveButton])
+        browserButton.title = L("Apri nel browser")
+        browserButton.bezelStyle = .rounded
+        browserButton.controlSize = .small
+        browserButton.target = self
+        browserButton.action = #selector(playHTML(_:))
+        let bar = NSStackView(views: [name, NSView(), wrapButton, browserButton, saveButton])
         bar.spacing = 8
         bar.alignment = .centerY
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 8)
@@ -642,10 +669,13 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate, NSMenuItem
 
     /// The bar: «● name» while edited, the read-only or refused-save line, Save enabled when it can.
     func describe() {
-        let file = editor.file?.lastPathComponent ?? ""
+        let file = attachment?.name ?? editor.file?.lastPathComponent ?? ""
+        browserButton.isHidden = onOpenHTML == nil || !(attachment?.html == true || ["htm", "html"].contains((file as NSString).pathExtension.lowercased()))
         name.stringValue = editor.dirty ? "● " + file : file
         name.toolTip = editor.dirty ? L("Modifiche non salvate") : editor.file?.path
-        if let problem = editor.problem {
+        if attachment != nil {
+            status.stringValue = L("Allegato in sola lettura")
+        } else if let problem = editor.problem {
             status.stringValue = problem
         } else if editor.arcWorking {
             status.stringValue = L("Arc sta lavorando a questo progetto")
@@ -660,6 +690,13 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate, NSMenuItem
         wrapButton.state = editor.wrap ? .on : .off
         wrapButton.toolTip = EditorCommands.wrapKeys.isEmpty ? L("A capo automatico") : L("A capo automatico") + " (" + EditorCommands.wrapKeys + ")"
         wrapButton.contentTintColor = editor.wrap ? EarendelPalette.accent : SidebarPalette.quiet
+    }
+
+    @objc private func playHTML(_ sender: Any?) {
+        guard !browserButton.isHidden, let onOpenHTML else { return }
+        let name = attachment?.name ?? editor.file?.lastPathComponent ?? ""
+        if let attachment { onOpenHTML(attachment.text, name) }
+        else { currentText { if let text = $0 { onOpenHTML(text, name) } } }
     }
 
     @objc private func savePressed(_ sender: Any?) { editor.saveCurrent() }
@@ -678,7 +715,10 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate, NSMenuItem
             let queued = pending
             pending = []
             queued.forEach { $0() }
-            if readyBefore { editor.restorePage() }
+            if readyBefore {
+                if let attachment { showAttachment(text: attachment.text, name: attachment.name, html: attachment.html) }
+                else { editor.restorePage() }
+            }
             readyBefore = true
         }
         editor.handle(message)
@@ -732,7 +772,7 @@ final class CodeEditorView: NSView, EditorPage, WKNavigationDelegate, NSMenuItem
     @objc func toggleLineWrap(_ sender: Any?) { editor.wrap.toggle(); describe() }
 
     /// A file is in the editor and shown.
-    var showsFile: Bool { editor.file != nil && !isHiddenOrHasHiddenAncestor }
+    var showsFile: Bool { (editor.file != nil || attachment != nil) && !isHiddenOrHasHiddenAncestor }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleLineWrap(_:)) { item.state = editor.wrap ? .on : .off }

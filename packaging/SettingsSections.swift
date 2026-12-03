@@ -3,7 +3,7 @@ import Foundation
 /// Impostazioni: the sections of the one settings window (SettingsWindow.swift) and the app menu's
 /// entries, each of which opens its section. Pure logic, checked by SettingsCheck.swift.
 enum SettingsSection: String, CaseIterable {
-    case general, appearance, notifications, shortcuts, chat, sessions, providers, models, projects, workspace, security, connections, voice, memory, diagnostics, advanced
+    case general, appearance, notifications, shortcuts, chat, sessions, models, projects, workspace, security, connections, voice, memory, diagnostics, advanced
 
     var title: String {
         switch self {
@@ -49,12 +49,12 @@ enum SettingsSection: String, CaseIterable {
     }
 
     /// The subsections in the sidebar. In a paged section each is a page of its own (an embedded
-    /// page: Nel cloud, Connettori, App collegate, Memoria); otherwise each is a group of the page.
+    /// page: Fornitori cloud, Connettori, App collegate, Memoria); otherwise each is a group of the page.
     var subsections: [String] {
         switch self {
         case .general: return [L("Lingua"), L("Lavoro di Arc"), L("Il tuo avatar"), L("Avatar di Arc"), "Quick Entry", L("Presentazione")]
         case .appearance: return [L("Anteprima"), L("Tema e colore"), L("Testo"), L("Codice"), L("Densità"), L("Chat"), L("Movimento"), L("Finestra")]
-        case .models: return [L("Sul Mac"), L("Nel cloud"), L("Sotto-agenti"), L("Riserva")]
+        case .models: return [L("Sul Mac"), L("Fornitori cloud"), L("Sotto-agenti"), L("Riserva")]
         case .projects: return [L("Progetti locali")]
         case .connections: return [L("Servizi e app che Arc può usare"), L("App che possono usare Arc")]
         case .memory: return [L("Memoria"), L("Copia di sicurezza")]
@@ -70,7 +70,8 @@ enum SettingsSection: String, CaseIterable {
     /// The last section shown opens again next time (⌘, from anywhere).
     static let lastKey = "settingsLastSection"
     static func last(_ defaults: UserDefaults = .standard) -> SettingsSection {
-        defaults.string(forKey: lastKey).flatMap(SettingsSection.init(rawValue:)) ?? .general
+        if defaults.string(forKey: lastKey) == "providers" { return .models }
+        return defaults.string(forKey: lastKey).flatMap(SettingsSection.init(rawValue:)) ?? .general
     }
 }
 
@@ -89,7 +90,7 @@ let settingsMenuEntries: [SettingsMenuEntry] = [
     SettingsMenuEntry(title: L("Modelli di Arc…"), section: .models, pane: 0),
     SettingsMenuEntry(title: L("Esporta diagnostica runtime (24 ore)…"), section: .diagnostics, pane: 1),
     SettingsMenuEntry(title: L("Verifica Earendel…"), section: .diagnostics),
-    SettingsMenuEntry(title: L("Modelli cloud…"), section: .providers, pane: 0),
+    SettingsMenuEntry(title: L("Modelli cloud…"), section: .models, pane: 1),
     SettingsMenuEntry(title: L("Progetti locali…"), section: .projects),
     SettingsMenuEntry(title: L("App collegate…"), section: .connections, pane: 1),
     SettingsMenuEntry(title: L("Sviluppo con un piano per giro…"), section: .advanced),
@@ -223,7 +224,7 @@ func modelFacts(_ model: ModelDownload) -> String {
 
 // MARK: - Breadcrumb and search
 
-/// "Impostazioni › Modelli › Nel cloud"; a section with one subsection stops at the section.
+/// "Impostazioni › Modelli › Fornitori cloud"; a section with one subsection stops at the section.
 func settingsBreadcrumb(_ section: SettingsSection, sub: Int) -> [String] {
     let subs = section.subsections
     return [L("Impostazioni"), section.title] + (subs.count > 1 && subs.indices.contains(sub) ? [subs[sub]] : [])
@@ -279,7 +280,8 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "reduceMotion", title: L("Riduci le animazioni"), detail: L("Anche quando è acceso Riduci movimento sul Mac."), keywords: L("animazioni movimento riduci accessibilità transizioni"), section: .appearance, sub: 6),
     SettingsItem(id: "layoutPreset", title: L("Disposizione della finestra"), detail: L("Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione."), keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
     SettingsItem(id: "localModels", title: L("Modelli di Arc"), detail: L("Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato."), keywords: L("light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica"), section: .models, sub: 0),
-    SettingsItem(id: "cloud", title: L("Modelli cloud"), detail: L("Chiavi, budget giornaliero e registro di ciò che esce dal Mac."), keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .providers, sub: 0),
+    SettingsItem(id: "modelSearch", title: L("Trova altri modelli"), detail: L("Aggiungi file modello…"), keywords: "hugging face gguf import file model search cerca aggiungi", section: .models, sub: 0),
+    SettingsItem(id: "cloud", title: L("Modelli cloud"), detail: L("Chiavi, budget giornaliero e registro di ciò che esce dal Mac."), keywords: "fornitori providers cloud anthropic openai xai grok claude gpt chiave budget", section: .models, sub: 1),
     SettingsItem(id: "projects", title: L("Progetti locali"), detail: L("Stato, controlli e anteprima delle cartelle su cui lavora Arc."), keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
     SettingsItem(id: "connectors", title: L("Connettori"), detail: L("I servizi da cui Arc legge."), keywords: "connettori servizi github google calendario posta", section: .connections, sub: 0),
     SettingsItem(id: "apps", title: L("App collegate"), detail: L("Le app e gli editor che possono usare Arc."), keywords: "mcp acp editor app collegate zed", section: .connections, sub: 1),
@@ -424,8 +426,6 @@ struct ArcSectionInfo {
 
 func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
     switch section {
-    case .providers: return ArcSectionInfo(title: L("Fornitori"), symbol: "server.rack", summary: L("Da dove arrivano i modelli di Arc."),
-                                           subsections: [L("Fornitori")])
     case .notifications: return ArcSectionInfo(title: L("Notifiche"), symbol: "bell", summary: L("Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo."), subsections: [L("Notifiche di macOS"), L("Per tipo")])
     case .shortcuts: return ArcSectionInfo(title: L("Scorciatoie"), symbol: "keyboard", summary: L("Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione."), subsections: [L("Scorciatoie")])
     case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: L("Come risponde Arc e che ora è per lui."), subsections: [L("Personalità"), L("Fuso orario")])
@@ -464,8 +464,8 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "allowedCommands", title: L("Comandi sempre permessi"), detail: L("Quelli per cui hai scelto «Consenti sempre». Togline uno per farlo chiedere di nuovo."), keywords: "permessi sempre consenti allowlist comandi", section: .security, sub: 0),
     SettingsItem(id: "approvalTimeout", title: L("Attesa dell’approvazione"), detail: L("Quanto aspetta un comando o una modifica a un servizio collegato prima di valere come no."), keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
     SettingsItem(id: "redactSecrets", title: L("Oscura i segreti"), detail: L("Chiavi, token e password nei testi diventano [segreto] prima di arrivare al modello cloud."), keywords: "segreti oscura chiavi token password privacy", section: .security, sub: 1),
-    SettingsItem(id: "customEndpoint", title: L("Endpoint personalizzati"), detail: L("Un server compatibile con OpenAI: LM Studio sul Mac o un proxy della tua azienda."), keywords: "endpoint personalizzato openai compatibile lm studio server proxy indirizzo", section: .providers, sub: 0),
-    SettingsItem(id: "accounts", title: L("Account con abbonamento"), detail: L("ChatGPT con il tuo piano; Anthropic e xAI solo con la chiave API, con il motivo."), keywords: "account abbonamento chatgpt openai plus pro accedi anthropic claude xai grok", section: .providers, sub: 0),
+    SettingsItem(id: "customEndpoint", title: L("Endpoint personalizzati"), detail: L("Un server compatibile con OpenAI: LM Studio sul Mac o un proxy della tua azienda."), keywords: "endpoint personalizzato openai compatibile lm studio server proxy indirizzo", section: .models, sub: 1),
+    SettingsItem(id: "accounts", title: L("Account con abbonamento"), detail: L("ChatGPT con il tuo piano; Anthropic e xAI solo con la chiave API, con il motivo."), keywords: "account abbonamento chatgpt openai plus pro accedi anthropic claude xai grok", section: .models, sub: 1),
     SettingsItem(id: "fallbackModel", title: L("Modello di riserva"), detail: L("Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo."), keywords: L("riserva fallback modello principale non risponde"), section: .models, sub: 3),
     SettingsItem(id: "maxHelpers", title: L("Sotto-agenti in parallelo"), detail: L("Quanti sotto-agenti di Arc lavorano insieme. La memoria del Mac può permetterne meno."), keywords: "sotto-agenti sottoagenti subagenti paralleli delega", section: .models, sub: 2),
     SettingsItem(id: "helperEffort", title: L("Quanto pensa un sotto-agente"), detail: L("Quanto pensa un sotto-agente prima di agire. Profondo è più lento."), keywords: "sotto-agenti sottoagenti ragionamento sforzo pensiero subagenti", section: .models, sub: 2),
@@ -510,7 +510,8 @@ struct MachineInfo: Equatable {
 
     static func == (a: MachineInfo, b: MachineInfo) -> Bool {
         a.memoryGB == b.memoryGB && a.budgetGB == b.budgetGB && a.availableGB == b.availableGB && a.usedGB == b.usedGB && a.loaded.map(\.label) == b.loaded.map(\.label)
-            && a.swapUsedGB == b.swapUsedGB && a.swapAlmostFull == b.swapAlmostFull
+            && a.loaded.map(\.gb) == b.loaded.map(\.gb) && a.runtime == b.runtime && a.changed == b.changed && a.diskFreeGB == b.diskFreeGB
+            && a.swapUsedGB == b.swapUsedGB && a.swapTotalGB == b.swapTotalGB && a.swapAlmostFull == b.swapAlmostFull
     }
 
     init?(_ value: [String: Any]?) {
@@ -674,7 +675,13 @@ struct ModelOffer: Equatable {
     /// The level whose own model this is, on the Mac in Arc's file (offers.rs `arc`): nothing to download.
     var arcLevel: String?
     /// downloading, verifying, failed, cancelled, installed; done and total bytes.
-    var download: (state: String, done: Int64, total: Int64, error: String?)?
+    struct Transfer: Equatable {
+        let state: String
+        let done: Int64
+        let total: Int64
+        let error: String?
+    }
+    var download: Transfer?
     /// The level using it now (`arc_level`, or the level whose file it is in Questo Mac's roles),
     /// set by the page; nil when no level uses it.
     var usedBy: String?
@@ -684,7 +691,6 @@ struct ModelOffer: Equatable {
     /// «esperti misti» ([`arcTier`]), Gemma 4 26B-A4B, Arc Medium's model, sat under Heavy.
     var tier: String { role }
 
-    static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.arcLevel == b.arcLevel && a.usedBy == b.usedBy && a.download?.done == b.download?.done }
 
     init?(_ value: [String: Any]) {
         guard let role = value["role"] as? String, ["light", "medium", "heavy"].contains(role), let name = value["name"] as? String,
@@ -706,7 +712,7 @@ struct ModelOffer: Equatable {
         inUse = value["in_use"] as? Bool ?? false
         arcLevel = value["arc_level"] as? String
         download = (value["download"] as? [String: Any]).map { d in
-            (d["state"] as? String ?? "", (d["done"] as? NSNumber)?.int64Value ?? 0, (d["total"] as? NSNumber)?.int64Value ?? 0, d["error"] as? String)
+            Transfer(state: d["state"] as? String ?? "", done: (d["done"] as? NSNumber)?.int64Value ?? 0, total: (d["total"] as? NSNumber)?.int64Value ?? 0, error: d["error"] as? String)
         }
     }
 
@@ -727,7 +733,8 @@ struct ModelOffer: Equatable {
         if installed { return L("Scaricato e verificato") }
         if let d = download {
             switch d.state {
-            case "downloading", "verifying": return L10n.downloadPercent(done: d.done, total: d.total).map { L("Scarico… \($0)%") } ?? L("Scarico…")
+            case "verifying": return L("Verifica e installazione dei file scaricati…")
+            case "downloading": return L10n.downloadPercent(done: d.done, total: d.total).map { L("Scarico… \($0)%") } ?? L("Scarico…")
             case "failed": return L("Non riuscito: ") + (d.error ?? "")
             case "cancelled": return L("Annullato")
             default: break
@@ -773,6 +780,6 @@ struct ModelOffer: Equatable {
     /// "Di Mistral: veloce… \n Ci sta sul tuo Mac · Contesto 256K pieno \n 6,1 GB · 8,9 miliardi · Apache 2.0"
     var detail: String {
         let facts = [L10n.size(size), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
-        return [about, badges.joined(separator: " · "), facts].filter { !$0.isEmpty }.joined(separator: "\n")
+        return [catalogText(about), badges.map(catalogText).joined(separator: " · "), facts].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

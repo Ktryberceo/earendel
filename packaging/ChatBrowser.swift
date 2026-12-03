@@ -219,6 +219,7 @@ final class ChatBrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextF
     let more = NSButton()
     let close = NSButton()
     private(set) var page: WKWebView
+    private var attachmentHTML: String?
     private let store: WKWebsiteDataStore
     private var watched: [NSKeyValueObservation] = []
     /// The ✕ was pressed: the host's server can stop.
@@ -324,12 +325,29 @@ final class ChatBrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextF
     func open(_ url: URL, name: String) {
         page.setAccessibilityLabel(L("Pagina consegnata: \(name)"))
         isHidden = false
+        attachmentHTML = nil
+        close.keyEquivalent = ""
         page.load(URLRequest(url: url))
+    }
+
+    /// Play a standalone chat attachment in the browser's unprivileged WebView.
+    func openAttachment(html: String, name: String) {
+        page.setAccessibilityLabel(L("Pagina consegnata: \(name)"))
+        close.keyEquivalent = "\u{1b}"
+        close.keyEquivalentModifierMask = []
+        isHidden = false
+        attachmentHTML = html
+        page.loadHTMLString(html, baseURL: nil)
+        window?.makeFirstResponder(page)
     }
 
     @objc func goBack(_ sender: Any?) { page.goBack() }
     @objc func goForward(_ sender: Any?) { page.goForward() }
-    @objc func reloadPage(_ sender: Any?) { page.reload() }
+    @objc func reloadPage(_ sender: Any?) {
+        if let html = attachmentHTML, page.url?.absoluteString == "about:blank" {
+            page.loadHTMLString(html, baseURL: nil)
+        } else { page.reload() }
+    }
 
     /// Return in the address bar goes there.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -423,6 +441,11 @@ final class ChatBrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextF
 
     @objc func closePressed(_ sender: Any?) {
         page.stopLoading()
+        if attachmentHTML != nil {
+            attachmentHTML = nil
+            close.keyEquivalent = ""
+            page.loadHTMLString("", baseURL: nil)
+        }
         isHidden = true
         onClose?()
     }

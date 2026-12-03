@@ -141,12 +141,12 @@ class SettingsFromTheSource(unittest.TestCase):
         self.assertIn("Sotto-agenti", pages["Modelli"])
         self.assertNotIn("Aiutanti", [s for subs in pages.values() for s in subs])
         self.assertEqual(pages["Scorciatoie"], ["Scorciatoie"])
-        self.assertEqual(len(pages), 16)
+        self.assertNotIn("Fornitori", pages)
+        self.assertEqual(pages["Modelli"], ["Sul Mac", "Fornitori cloud", "Sotto-agenti", "Riserva"])
 
     def test_menu_entries_land_on_their_page(self):
         menu = dict(settings_pages.menu_pages())
-        # One Fornitori page since the t3code proposal (2026-11-23); Arc's models are Modelli › Sul Mac.
-        self.assertEqual(menu["Modelli cloud…"], ["Fornitori"])
+        self.assertEqual(menu["Modelli cloud…"], ["Modelli", "Fornitori cloud"])
         self.assertEqual(menu["Modelli di Arc…"], ["Modelli", "Sul Mac"])
         self.assertEqual(menu["Progetti locali…"], ["Progetti"])
         self.assertFalse(any(k.startswith(("Esporta", "Verifica")) for k in menu))

@@ -129,8 +129,6 @@ final class SettingsProviderCard: NSStackView {
     let actions = NSStackView()
     private let nameButton = NSButton()
     var onToggle: (() -> Void)?
-    /// Questo Mac opens Modelli instead of rows of its own.
-    var onOpen: (() -> Void)?
 
     init(id: String, title: String, chip: String?, rows: [NSView]) {
         self.id = id
@@ -138,7 +136,7 @@ final class SettingsProviderCard: NSStackView {
         actions.spacing = 8
         actions.alignment = .centerY
         header = SettingsRow(title: title, detail: "", control: actions, accessory: chip.map { SettingsBadge($0) },
-                             image: ProviderIcon.image(id == "mac" ? "arc" : id))
+                             image: ProviderIcon.image(id))
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -205,16 +203,11 @@ final class SettingsProviderCard: NSStackView {
     }
 
     @objc func toggle(_ sender: Any?) {
-        if let onOpen { return onOpen() }
         open(!isOpen)
     }
 }
 
-/// Impostazioni › Fornitori (t3code-inspired proposal, approved 2026-11-23): one list instead of
-/// Account, Chiavi API and Endpoint personalizzati. Questo Mac, ChatGPT with the plan, Anthropic,
-/// OpenAI and xAI with a key, a compatible endpoint; then the cloud's switch and budget. The rows
-/// inside each card are the ones the pages had (CloudSettingsView, ProviderAccounts): same actions,
-/// same requests to `/earendel/cloud…`; only the layout is new.
+/// Models › Cloud providers. Account, endpoint, credential and model controls use the live host.
 final class ProvidersPage: NSView {
     let cloud: CloudSettingsView
     let custom: CloudSettingsView
@@ -222,8 +215,6 @@ final class ProvidersPage: NSView {
     private let client: WorkspaceClient
     private(set) var page: SettingsPageView!
     private(set) var cards: [String: SettingsProviderCard] = [:]
-    /// Questo Mac's chevron: Impostazioni › Modelli › Sul Mac (the settings window sets it).
-    var onModels: (() -> Void)?
     /// «Collega» on a card without a key opens it.
     private var connectButtons: [String: SettingsButton] = [:]
 
@@ -236,22 +227,21 @@ final class ProvidersPage: NSView {
         accounts.onState = { [weak self] in self?.refresh() }
         cloud.onRender = { [weak self] in self?.refresh() }
         custom.onRender = { [weak self] in self?.refresh() }
+        cloud.onSaved = { [weak custom] state in custom?.apply(state) }
+        custom.onSaved = { [weak cloud] state in cloud?.apply(state) }
+        custom.feedbackRow = cloud.masterRow
         build()
     }
 
     required init?(coder: NSCoder) { nil }
 
     private func build() {
-        let mac = SettingsProviderCard(id: "mac", title: L("Questo Mac"), chip: L("incluso"), rows: [])
-        mac.onOpen = { [weak self] in self?.onModels?() }
-        mac.chevron.setAccessibilityLabel(L("Apri i modelli di Arc"))
-        mac.header.say(L("Arc Light, Medium e Heavy, senza internet."))
         accounts.chatgptRow.titleLabel.stringValue = L("Account")
         let chatgpt = SettingsProviderCard(id: "chatgpt", title: "ChatGPT", chip: L("piano Plus/Pro"), rows: [accounts.chatgptRow])
-        var list: [SettingsProviderCard] = [mac, chatgpt]
-        for (id, title) in [("anthropic", "Anthropic"), ("openai", "OpenAI"), ("xai", "xAI")] {
+        var list: [SettingsProviderCard] = [chatgpt]
+        for (id, title) in [("openai", "OpenAI"), ("anthropic", "Anthropic"), ("xai", "xAI")] {
             guard let s = cloud.sections[id] else { continue }
-            var rows: [NSView] = [s.connectRow, s.modelsSlot, s.createRow, s.keyRow].compactMap { $0 }
+            var rows: [NSView] = [s.connectRow, s.modelsSlot, s.keyRow, s.createRow].compactMap { $0 }
             if id == "anthropic" {
                 rows.append(SettingsRow(title: L("Abbonamento Claude"), detail: L("Anthropic non consente di usarlo in altre app: qui serve la chiave."), control: nil))
             }
@@ -265,7 +255,7 @@ final class ProvidersPage: NSView {
             cards[card.id] = card
             card.onToggle = { [weak self] in self?.refresh() }
         }
-        for id in ["openai", "xai", "custom"] {
+        for id in ["openai", "anthropic", "xai", "custom"] {
             let button = SettingsControl.button(id == "custom" ? L("Imposta") : L("Collega")) as! SettingsButton
             button.identifier = NSUserInterfaceItemIdentifier("start-\(id)")
             button.target = self
@@ -278,7 +268,7 @@ final class ProvidersPage: NSView {
         if let budget = cloud.budgetRow { cloudRows.append(budget) }
         if let spent = cloud.spentRow { cloudRows.append(spent) }
         let cloudGroup = SettingsGroup(L("Cloud"), footnote: L("Finito il budget, le chat cloud rispondono con Arc sul Mac fino a domani."), cloudRows)
-        page = SettingsPageView(title: L("Fornitori"), summary: L("Da dove arrivano i modelli di Arc."), groups: [cloudGroup, providers])
+        page = SettingsPageView(title: L("Fornitori cloud"), summary: "", groups: [cloudGroup, providers])
         addSubview(page)
         NSLayoutConstraint.activate([
             page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -328,7 +318,7 @@ final class ProvidersPage: NSView {
             } else if view.state?.enabled != true {
                 line = L("Usa i modelli cloud") + " · " + L("Spento")
             } else if chosen == 0 {
-                line = L("Premi Collega e scegli i modelli")
+                line = L("Nessun modello selezionato")
             } else {
                 line = (p?.models.map(\.label).joined(separator: " · ") ?? "") + (p?.enabled == true ? "" : L(" · spento"))
             }
@@ -345,58 +335,4 @@ final class ProvidersPage: NSView {
         if let field { window?.makeFirstResponder(field) }
         page.reveal(card)
     }
-}
-
-/// Impostazioni › Modelli › Nel cloud: the cloud models the chats can choose, with their provider's
-/// icon, the same list as the selector's «Nel cloud». Keys and choices are in Fornitori.
-final class CloudModelsPage: NSView {
-    private(set) var page: SettingsPageView!
-    private let list = NSStackView()
-    let manage = SettingsControl.button(L("Fornitori"), role: .link) as! SettingsButton
-    var onProviders: (() -> Void)?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        list.orientation = .vertical
-        list.alignment = .leading
-        list.spacing = 0
-        list.translatesAutoresizingMaskIntoConstraints = false
-        manage.symbol = "chevron.right"
-        manage.target = self
-        manage.action = #selector(managePressed(_:))
-        let group = SettingsGroup(L("Nel cloud"), footnote: L("Con questi modelli i messaggi della chat escono dal Mac. Chiavi, account e scelta dei modelli: in Fornitori."),
-                                  style: .list(symbol: "cloud", tag: nil, accessory: manage), [list])
-        page = SettingsPageView(title: L("Nel cloud"), summary: "", groups: [group])
-        page.stack.arrangedSubviews.first?.isHidden = true
-        addSubview(page)
-        NSLayoutConstraint.activate([
-            page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor),
-            page.leadingAnchor.constraint(equalTo: leadingAnchor), page.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
-        show(nil)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    /// One row per chosen cloud model: icon, name, provider and whether the cloud is on.
-    func show(_ state: CloudState?) {
-        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let models = (state?.providers ?? []).flatMap { p in p.models.map { (p, $0) } }
-        guard !models.isEmpty else {
-            let empty = settingsState(L("Nessun modello cloud: collega un fornitore in Fornitori."))
-            list.addArrangedSubview(empty)
-            empty.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
-            return
-        }
-        for (provider, model) in models {
-            let on = state?.enabled == true && provider.enabled
-            let row = SettingsRow(title: model.label, detail: provider.label + (on ? "" : L(" · spento")), control: nil,
-                                  image: ProviderIcon.image(provider.id, size: 20))
-            row.identifier = NSUserInterfaceItemIdentifier("cloud-model-\(provider.id)/\(model.id)")
-            list.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
-        }
-    }
-
-    @objc private func managePressed(_ sender: Any?) { onProviders?() }
 }

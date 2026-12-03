@@ -430,7 +430,6 @@
 "Usa i modelli cloud" = "Use cloud models";
 "Crea una chiave…" = "Create a key…";
 "Nuova chiave" = "New key";
-"Si crea sul sito di %@, con il tuo account: poi incollala qui sotto." = "You create it on the %@ website, with your account: then paste it below.";
 "Spenti: tutto resta sul Mac finché non li accendi." = "Off: everything stays on the Mac until you turn them on.";
 "Accesi: ogni chat può scegliere un modello cloud nel selettore, nel gruppo «Nel cloud»." = "On: each chat can choose a cloud model in the model picker, in the “In the cloud” group.";
 "Endpoint personalizzati" = "Custom endpoints";
@@ -446,7 +445,6 @@
 "Chiave API" = "API key";
 "Nessuna chiave" = "No key";
 "Modelli di %@" = "%@ models";
-"Premi Collega: Earendel chiede a %@ quali modelli può usare la tua chiave." = "Press Connect: Earendel asks %@ which models your key can use.";
 "Attivo" = "On";
 "Le chat possono scegliere i modelli di %@." = "Chats can choose the %@ models.";
 "Indirizzo" = "Address";
@@ -459,10 +457,6 @@
 "Il motore dei modelli in uso non ha il cloud (serve il motore integrato di Earendel)." = "The model engine in use has no cloud (Earendel’s built-in engine is needed).";
 "Impostazioni cloud non disponibili (%@)." = "Cloud settings not available (%@).";
 "Salvata nel Portachiavi di macOS: non si vede più." = "Saved in the macOS Keychain: it is no longer shown.";
-"Scrivi prima l’indirizzo e premi Salva indirizzo." = "First write the address and press Save address.";
-"Incolla prima la chiave e premi Salva chiave." = "First paste the key and press Save key.";
-"Scelti: " = "Chosen: ";
-". Premi Collega per cambiarli." = ". Press Connect to change them.";
 "%@ · %@ richieste" = "%@ · %@ requests";
 "errore %@" = "error %@";
 "Non salvato: %@" = "Not saved: %@";
@@ -471,7 +465,6 @@
 "Chiave rimossa dal Portachiavi." = "Key removed from the Keychain.";
 "Budget salvato." = "Budget saved.";
 "Incolla prima la chiave." = "First paste the key.";
-"Chiave salvata nel Portachiavi di macOS. Ora premi Collega." = "Key saved in the macOS Keychain. Now press Connect.";
 "Rimuovere la chiave di %@?" = "Remove the %@ key?";
 "Le chat che usano %@ risponderanno con Arc sul Mac finché non ne salvi un’altra." = "Chats that use %@ will answer with Arc on the Mac until you save another one.";
 "Rimuovi la chiave" = "Remove the key";
@@ -481,12 +474,11 @@
 "%@ modelli per la tua chiave. Accendi quelli che vuoi nel selettore della chat." = "%@ models for your key. Turn on the ones you want in the chat’s model picker.";
 "Modelli di %@ salvati: compaiono nel selettore della chat, nel gruppo «Nel cloud»." = "%@ models saved: they appear in the chat’s model picker, in the “In the cloud” group.";
 "L’indirizzo inizia con https://, oppure con http://127.0.0.1 per un server su questo Mac." = "The address starts with https://, or with http://127.0.0.1 for a server on this Mac.";
-"Indirizzo salvato. Ora premi Collega." = "Address saved. Now press Connect.";
 "Scrivi un budget da 0 a 500 dollari, per esempio 2 o 2,50." = "Write a budget from 0 to 500 dollars, for example 2 or 2.50.";
 "Gestisci l’utilizzo" = "Manage usage";
 "Collegato" = "Connected";
-"Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API, nella pagina Fornitori › Chiavi API." = "Anthropic does not allow the Claude subscription in other apps: Claude needs an API key, on the Providers › API keys page.";
-"Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API, nella pagina Fornitori › Chiavi API." = "Not available: xAI has not published a rule for signing in with the subscription. You can use an API key, on the Providers › API keys page.";
+"Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API, in Modelli › Fornitori cloud." = "Anthropic does not allow the Claude subscription in other apps: Claude needs an API key, under Models › Cloud providers.";
+"Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API, in Modelli › Fornitori cloud." = "Not available: xAI has not published a rule for signing in with the subscription. You can use an API key, under Models › Cloud providers.";
 "Stai usando il tuo piano ChatGPT" = "You are using your ChatGPT plan";
 "Le chat in cui scegli un modello ChatGPT usano il tuo piano Plus o Pro. Vedi e gestisci l’utilizzo in ChatGPT › Impostazioni › Utilizzo." = "Chats where you choose a ChatGPT model use your Plus or Pro plan. See and manage usage in ChatGPT › Settings › Usage.";
 "Ho capito" = "Got it";
@@ -506,7 +498,7 @@
 "Nessun account collegato: collegane uno qui sotto." = "No account connected: connect one below.";
 "Collegati" = "Connected";
 "Altri fornitori" = "Other providers";
-"Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari della pagina Chiavi API vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT." = "With ChatGPT, requests count toward your plan’s limit, which you can see and change in ChatGPT › Settings › Usage: the dollar budget on the API keys page applies only to API keys. Earendel does not see your password and does not receive your ChatGPT conversations.";
+"Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari di Earendel vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT." = "With ChatGPT, requests count toward your plan’s limit, which you can see and change in ChatGPT › Settings › Usage: the dollar budget in Earendel applies only to API keys. Earendel does not see your password and does not receive your ChatGPT conversations.";
 "Account non disponibili (%@)." = "Accounts not available (%@).";
 " · altri %@" = " · %@ more";
 "%@ è pronto all’uso." = "%@ is ready to use.";
@@ -934,7 +926,6 @@
 "Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato." = "How the window is laid out: sessions, chat and the panel with files and terminal. The widths stay as you dragged them.";
 "Del tema" = "From the theme";
 "Riduci movimento è acceso sul Mac: le animazioni sono già ridotte." = "Reduce motion is on on the Mac: animations are already reduced.";
-"I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac." = "The models Arc uses on the Mac, without internet, and how much this Mac can hold.";
 "Progetti" = "Projects";
 "Si aprono in una finestra a parte, più grande." = "They open in a separate, larger window.";
 "In Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono." = "In Application Support/Earendel/backups. The chat stays open; the models stay where they are.";
@@ -952,16 +943,9 @@
 "La copia si apre solo con la sua chiave, Application Support/Earendel/backup.key, che non è nell’archivio: se porti la copia fuori dal Mac, porta anche la chiave." = "The copy opens only with its key, Application Support/Earendel/backup.key, which is not in the archive: if you take the copy off the Mac, take the key too.";
 "Torna al modello di Arc" = "Back to Arc’s model";
 "Scarica e configura" = "Download and set up";
-"Cambiato" = "Changed";
-"Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto." = "The engine did not answer: the models’ status will be back as soon as it is ready.";
-"Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo." = "Arc answers with these models, without internet. Each one stays on the Mac; the engine downloads and loads them by itself.";
-"Il catalogo arriva dal motore appena è pronto." = "The catalog comes from the engine as soon as it is ready.";
 "Rimuovi dal Mac" = "Remove from the Mac";
-"Rimuovi %@" = "Remove %@";
-"Troppo grande per la memoria di questo Mac." = "Too large for this Mac’s memory.";
 "Non riuscito: " = "Failed: ";
 "Consigliato" = "Recommended";
-"Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac." = "Open models verified on Hugging Face: file, size and SHA-256 fingerprint pinned. “Fits” comes from this Mac’s memory.";
 "Non partito: %@" = "Not started: %@";
 "Non scaricato: %@" = "Not downloaded: %@";
 "Scarica · %@" = "Download · %@";
@@ -975,11 +959,8 @@
 "Non scelto: %@" = "Not chosen: %@";
 "Il motore non ha risposto in tempo: rileggo i modelli in uso." = "The engine did not answer in time: reading the models in use again.";
 "Non salvato: riprova." = "Not saved: try again.";
-"Incluso" = "Included";
-"Incluso in Earendel" = "Included in Earendel";
 "llama.cpp gira dentro l’app: i modelli scaricati qui funzionano solo su questo Mac, senza account e senza internet." = "llama.cpp runs inside the app: models downloaded here work only on this Mac, without an account and without internet.";
 "Motore locale" = "Local engine";
-"Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto." = "The engine did not say how much memory this Mac has: try again when it is ready.";
 "Fino a %@ per i modelli di Arc insieme: il resto resta a macOS e alle tue app." = "Up to %@ for Arc’s models together: the rest stays with macOS and your apps.";
 "Impostazione non salvata: controlla i permessi di Application Support/Earendel." = "Setting not saved: check the permissions of Application Support/Earendel.";
 "Attivo dalla prossima richiesta di progetto." = "On from the next project request.";
@@ -1639,16 +1620,11 @@
 "Il motore vocale non risponde: riprova tra poco." = "The voice engine is not answering: try again shortly.";
 "Anteprima della voce non riuscita." = "The voice sample could not be played.";
 /* Impostazioni › Fornitori › Arc: «Arc oggi usa» cards and the catalog by level (2026-11-04) */
-"Arc oggi usa" = "Arc uses today";
 "in memoria" = "in memory";
 "scaricato" = "downloaded";
 "scarico… %@ %%" = "downloading… %@ %%";
 "scarico…" = "downloading…";
 "da scaricare" = "to download";
-"Cambia" = "Change";
-"Cambia il modello di %@" = "Change the model of %@";
-"Altri modelli, divisi per ruolo" = "Other models, by role";
-"Arc %@" = "Arc %@";
 "In uso come %@" = "In use as %@";
 "Usa come %@" = "Use as %@";
 "Scarica e usa come %@" = "Download and use as %@";
@@ -1656,7 +1632,6 @@
 "Scaricare %@?" = "Download %@?";
 "Sono %@ da Hugging Face, controllati con la loro impronta SHA-256. Finito il download, Arc %@ usa questo modello." = "%@ from Hugging Face, checked against their SHA-256 fingerprint. Once downloaded, Arc %@ uses this model.";
 "Usa per un altro livello…" = "Use for another level…";
-"Usa %@ per un altro livello" = "Use %@ for another level";
 "Sono %@ caratteri: si può solo negare. Arc è fermo %@ finché rispondi." = "It is %@ characters long: it can only be denied. Arc waits %@ until you answer.";
 "Perché te lo chiedo: %@. Arc è fermo %@ finché rispondi." = "Why I ask: %@. Arc waits %@ until you answer.";
 "%@ su %@" = "%@ on %@";
@@ -1696,9 +1671,6 @@
 /* Fornitori and Modelli, t3code proposal (2026-11-23) */
 "%@, nel cloud" = "%@, in the cloud";
 "Apri %@" = "Open %@";
-"incluso" = "included";
-"Apri i modelli di Arc" = "Open Arc's models";
-"Arc Light, Medium e Heavy, senza internet." = "Arc Light, Medium and Heavy, without internet.";
 "piano Plus/Pro" = "Plus/Pro plan";
 "Abbonamento Claude" = "Claude subscription";
 "Anthropic non consente di usarlo in altre app: qui serve la chiave." = "Anthropic doesn't allow it in other apps: a key is needed here.";
@@ -1706,17 +1678,13 @@
 "Endpoint compatibile" = "Compatible endpoint";
 "Imposta" = "Set up";
 "Fornitori" = "Providers";
+"Fornitori cloud" = "Cloud providers";
 "Cloud" = "Cloud";
 "Finito il budget, le chat cloud rispondono con Arc sul Mac fino a domani." = "Once the budget is spent, cloud chats answer with Arc on the Mac until tomorrow.";
-"Da dove arrivano i modelli di Arc." = "Where Arc's models come from.";
 "Collegamento nel browser…" = "Connecting in the browser…";
 "Non collegato" = "Not connected";
 "LM Studio, un proxy… · non impostato" = "LM Studio, a proxy… · not set up";
-"Premi Collega e scegli i modelli" = "Press Connect and choose the models";
 " · spento" = " · off";
-"Nel cloud" = "In the cloud";
-"Con questi modelli i messaggi della chat escono dal Mac. Chiavi, account e scelta dei modelli: in Fornitori." = "With these models the chat's messages leave the Mac. Keys, accounts and the choice of models: in Providers.";
-"Nessun modello cloud: collega un fornitore in Fornitori." = "No cloud model: connect a provider in Providers.";
 "I modelli di Arc, sul Mac e nel cloud, i sotto-agenti e la riserva." = "Arc's models, on the Mac and in the cloud, the helpers and the fallback.";
 "COSA HO IMPARATO" = "WHAT I LEARNED";
 "Ancora niente. Quando dici in una chat che una consegna funziona, o cosa non va, Arc ne tiene una nota per i lavori simili." = "Nothing yet. When you say in a chat that a delivery works, or what is wrong with it, Arc keeps a note for similar jobs.";
@@ -1943,11 +1911,6 @@
 "%@ cookie importati." = "%@ cookies imported.";
 "Contesto 256K pieno" = "Full 256K context";
 "Vede le immagini" = "Sees images";
-"In uso: %@" = "In use: %@";
-"Il livello veloce: risponde in chat e smista le richieste." = "The fast level: answers in the chat and routes requests.";
-"Il livello di mezzo: lavori e chat lunghe." = "The middle level: jobs and long chats.";
-"Arc lavora su questo livello su questo Mac." = "Arc works at this level on this Mac.";
-"Il livello più grande: i lavori più difficili." = "The largest level: the hardest jobs.";
 "Il modello di Arc Light: veloce, smista le richieste; usato a 32K con la sua testa MTP." = "Arc Light's model: fast, routes requests; used at 32K with its MTP head.";
 "Il Light di prima: più lento del 4B e quasi il doppio della memoria." = "The previous Light: slower than the 4B and almost twice the memory.";
 "Di Mistral: veloce, vede le immagini, contesto lungo." = "By Mistral: fast, sees images, long context.";
@@ -1982,8 +1945,6 @@
 "%@ su disco" = "%@ on disk";
 "Arc Light accanto" = "Arc Light beside it";
 "da solo, senza Arc Light" = "alone, without Arc Light";
-"Modelli per questo Mac" = "Models for this Mac";
-"Dal più capace. Il primo è quello predefinito; puoi sceglierne un altro che entra. Memoria e contesto vengono dalle misure del motore su questo Mac." = "Most capable first. The first is the default; you can pick another that fits. Memory and context come from the engine's measures on this Mac.";
 "Predefinito" = "Default";
 "Serve un Mac più grande" = "Needs a larger Mac";
 "Arc sta ancora lavorando." = "Arc is still working.";
@@ -2191,24 +2152,14 @@
 "Ho portato nella chat una conversazione della versione precedente." = "I imported one conversation from the previous version into the chat.";
 "Sei rimasto nella sessione aperta per il file non salvato: il testo è ancora qui." = "You stayed in the open session because of the unsaved file: the text is still here.";
 
-"Download dei modelli" = "Model downloads";
 
-"Verifica dei file" = "Verifying files";
 
-"Download in corso" = "Downloading";
 
-"%@ · %@ di %@ · %@%%" = "%@ · %@ of %@ · %@%%";
 
 "Modelli locali" = "Local models";
 
-"Mostra nel catalogo" = "Show in library";
-"Catalogo" = "Library";
 "Su disco" = "On disk";
 "Libreria dei modelli" = "Model library";
-"Scaricato" = "Downloaded";
-"Gestito da Arc" = "Managed by Arc";
-"Modelli su disco" = "Models on disk";
-"Nessun modello scaricato." = "No downloaded models.";
 
 "Nuovo progetto vuoto: con Invia autorizzi la richiesta e i file che il modello produrrà solo per quel lavoro." = "New empty project: Send authorizes the request and the files the model will produce for this job only.";
 
@@ -2224,7 +2175,6 @@
 "Da scaricare" = "Not downloaded";
 "Disco" = "Disk";
 "Filtra la libreria" = "Library filter";
-"Gestione avanzata" = "Advanced management";
 "In download" = "Downloading";
 "In memoria" = "In memory";
 "Incompatibile" = "Incompatible";
@@ -2241,7 +2191,6 @@
 "Scarica e scegli questo modello" = "Download and select this model";
 "Scegli questo modello" = "Select this model";
 "Smistamento rapido" = "Quick routing";
-"Torna alla libreria" = "Back to library";
 "Tutti i modelli" = "All models";
 "Usa come" = "Use as";
 "Usa come riserva" = "Use as fallback";
@@ -2252,3 +2201,13 @@
 "Sotto" = "Below";
 "Sopra" = "Above";
 "Rispetto al campo del messaggio." = "Relative to the message field.";
+
+"Aggiorna l’elenco dei modelli disponibili." = "Refresh the list of available models.";
+"Nessun modello selezionato" = "No models selected";
+"Si crea sul sito di %@, con il tuo account: poi salvala qui." = "Create a key in your provider account on the %@ website, then save it here.";
+"Chiave salvata nel Portachiavi di macOS." = "Key saved in the macOS Keychain.";
+"Indirizzo salvato." = "Address saved.";
+"facoltativa" = "optional";
+
+"Allegato in sola lettura" = "Read-only attachment";
+"Apri nel browser" = "Open in browser";

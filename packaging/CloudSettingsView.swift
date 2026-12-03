@@ -18,6 +18,8 @@ final class CloudSettingsView: NSView {
     private(set) var state: CloudState?
     /// After each state drawn: Fornitori updates its cards' lines (ProvidersPage.swift).
     var onRender: (() -> Void)?
+    var onSaved: ((CloudState) -> Void)?
+    weak var feedbackRow: SettingsRow?
 
     let master = SettingsControl.toggle(nil, nil)
     let budget = SettingsControl.popup(cloudBudgetChoices.map { L("\(dollarsText($0)) al giorno") } + [L("Altro…")], nil, nil)
@@ -42,7 +44,7 @@ final class CloudSettingsView: NSView {
         let cancelEdit = SettingsControl.button(L("Annulla"))
         var editingKey = false
         let remove = SettingsControl.button(L("Rimuovi"), role: .danger)
-        let connect = SettingsControl.button(L("Collega"), role: .primary)
+        let connect = SettingsControl.button(L("Aggiorna"))
         let create = SettingsControl.button(L("Crea una chiave…"))
         var activeRow: SettingsRow!
         var createRow: SettingsRow!
@@ -97,7 +99,7 @@ final class CloudSettingsView: NSView {
             : SettingsPageView(title: L("Chiavi API"), summary: L("Anthropic, OpenAI e xAI con le tue chiavi: incolli la chiave, premi Collega, scegli i modelli. Arc Light, Medium e Heavy restano sul Mac."), groups: [
                 SettingsGroup(L("Chiavi API"), footnote: L("Si scelgono nel selettore della chat, nel gruppo «Nel cloud». Con un modello cloud i messaggi di quella chat escono dal Mac e vanno al fornitore; i progetti e i loro file restano sul Mac. Se il cloud non risponde o il budget di oggi è finito, risponde Arc sul Mac e te lo dice."), [masterRow]),
             ])
-        let providers = custom ? [("custom", "Endpoint", "facoltativa")] : [("anthropic", "Anthropic", L("sk-ant-…")), ("openai", "OpenAI", L("sk-…")), ("xai", "xAI (Grok)", L("xai-…"))]
+        let providers = custom ? [("custom", "Endpoint", L("facoltativa"))] : [("anthropic", "Anthropic", L("sk-ant-…")), ("openai", "OpenAI", L("sk-…")), ("xai", "xAI (Grok)", L("xai-…"))]
         for (id, label, placeholder) in providers {
             let s = ProviderSection(label: label)
             for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:))), (s.edit, #selector(editKey(_:))), (s.cancelEdit, #selector(editKey(_:))),
@@ -112,7 +114,7 @@ final class CloudSettingsView: NSView {
             // The field under the words, the buttons in the control column: both stay whole at the
             // window's least width (final27d: «Rimuovi» was cut by the page's edge).
             s.keyRow = SettingsRow(title: L("Chiave API"), detail: L("Nessuna chiave"), control: line([s.edit, s.save, s.cancelEdit, s.remove]), below: s.key)
-            s.connectRow = SettingsRow(title: L("Modelli di \(label)"), detail: L("Premi Collega: Earendel chiede a \(label) quali modelli può usare la tua chiave."), control: s.connect)
+            s.connectRow = SettingsRow(title: L("Modelli di \(label)"), detail: "", control: s.connect)
             s.modelsSlot.orientation = .vertical
             s.modelsSlot.alignment = .leading
             s.modelsSlot.spacing = 0
@@ -120,7 +122,7 @@ final class CloudSettingsView: NSView {
             s.activeRow = SettingsRow(title: L("Attivo"), detail: L("Le chat possono scegliere i modelli di \(label)."), control: s.enabled)
             var rows: [NSView] = [s.activeRow, s.keyRow, s.connectRow, s.modelsSlot]
             if cloudKeyPages[id] != nil {
-                s.createRow = SettingsRow(title: L("Nuova chiave"), detail: L("Si crea sul sito di \(label), con il tuo account: poi incollala qui sotto."), control: s.create)
+                s.createRow = SettingsRow(title: L("Nuova chiave"), detail: L("Si crea sul sito di \(label), con il tuo account: poi salvala qui."), control: s.create)
                 rows.insert(s.createRow, at: 1)
             }
             if custom {
@@ -198,6 +200,11 @@ final class CloudSettingsView: NSView {
                                : L("Spenti: tutto resta sul Mac finché non li accendi.")
     }
 
+    func apply(_ updated: CloudState) {
+        state = updated
+        render()
+    }
+
     private func render() {
         let s = state
         master.state = s?.enabled == true ? .on : .off
@@ -213,7 +220,7 @@ final class CloudSettingsView: NSView {
                                   : !ready ? (id == "custom" ? L("Salva prima l’indirizzo: poi lo accendi da qui.") : L("Salva prima la chiave: poi lo accendi da qui."))
                                   : L("Le chat possono scegliere i modelli di \(section.label)."))
             if id == "custom" {
-                if window?.firstResponder !== address.currentEditor() { address.stringValue = p?.baseURL ?? "" }
+                if address.currentEditor() == nil { address.stringValue = p?.baseURL ?? "" }
                 section.connect.isEnabled = !(p?.baseURL ?? "").isEmpty
             } else {
                 section.keyRow.say(p?.hasKey == true ? L("Salvata nel Portachiavi di macOS: non si vede più.") : L("Nessuna chiave"))
@@ -237,20 +244,20 @@ final class CloudSettingsView: NSView {
             if section.offers.isEmpty {
                 section.modelsSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
                 for model in ready ? (p?.models ?? []) : [] {
-                    let row = SettingsRow(title: model.label, detail: cloudPriceText(model), control: nil)
+                    let toggle = SettingsControl.toggle(self, #selector(savedModelToggled(_:)))
+                    toggle.identifier = NSUserInterfaceItemIdentifier("\(id)/\(model.id)")
+                    toggle.setAccessibilityLabel(model.label)
+                    toggle.state = .on
+                    let row = SettingsRow(title: model.label, detail: cloudPriceText(model), control: toggle)
                     section.modelsSlot.addArrangedSubview(row)
                     row.widthAnchor.constraint(equalTo: section.modelsSlot.widthAnchor).isActive = true
                 }
-                let chosen = (p?.models ?? []).map(\.label)
-                section.connectRow.say(id == "custom" && (p?.baseURL ?? "").isEmpty ? L("Scrivi prima l’indirizzo e premi Salva indirizzo.")
-                                       : id != "custom" && p?.hasKey != true ? L("Incolla prima la chiave e premi Salva chiave.")
-                                       : chosen.isEmpty ? L("Premi Collega: Earendel chiede a \(section.label) quali modelli può usare la tua chiave.")
-                                       : L("Scelti: ") + chosen.joined(separator: ", ") + L(". Premi Collega per cambiarli."))
+                section.connectRow.say(L("Aggiorna l’elenco dei modelli disponibili."))
             }
         }
         if let s, !custom {
             let quick = cloudBudgetChoices.firstIndex { abs($0 - s.budget) < 0.005 }
-            if !(budgetField.isHidden == false && window?.firstResponder === budgetField.currentEditor()) {
+            if budgetField.isHidden || budgetField.currentEditor() == nil {
                 budget.selectItem(at: quick ?? cloudBudgetChoices.count)
                 budgetField.isHidden = quick != nil
                 budgetSave.isHidden = quick != nil
@@ -270,6 +277,7 @@ final class CloudSettingsView: NSView {
         for (index, offer) in section.offers.enumerated() {
             let toggle = SettingsControl.toggle(self, #selector(offerToggled(_:)))
             toggle.identifier = NSUserInterfaceItemIdentifier("\(id):\(index)")
+            toggle.setAccessibilityLabel(offer.label)
             toggle.state = offer.chosen ? .on : .off
             section.offerSwitches.append(toggle)
             let row = SettingsRow(title: offer.label, detail: offer.priceLine, control: toggle)
@@ -284,7 +292,7 @@ final class CloudSettingsView: NSView {
 
     /// The outcome of the last action, in the first row's description (an error in orange).
     private func say(_ text: String, error: Bool = false) {
-        masterRow.say(text, problem: error)
+        (feedbackRow ?? masterRow).say(text, problem: error)
     }
 
     var message: String { masterRow.detailLabel.stringValue }
@@ -296,8 +304,8 @@ final class CloudSettingsView: NSView {
         request("POST", path, body) { [weak self] code, value in
             guard let self else { return }
             if code == 200, let s = CloudState(value) {
-                self.state = s
-                self.render()
+                self.apply(s)
+                self.onSaved?(s)
                 self.say(done.map { $0 + " " + (s.enabled ? L("Modelli cloud: accesi.") : L("Modelli cloud: spenti.")) } ?? self.masterDetail)
             } else {
                 let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? L("errore \(code)")
@@ -331,7 +339,7 @@ final class CloudSettingsView: NSView {
         section.editingKey = sender === section.edit
         section.key.stringValue = ""
         render()
-        if section.editingKey { window?.makeFirstResponder(section.key) }
+        if section.editingKey { section.key.window?.makeFirstResponder(section.key) }
     }
 
     @objc private func saveKey(_ sender: NSButton) {
@@ -342,13 +350,13 @@ final class CloudSettingsView: NSView {
         guard !key.isEmpty else { return say(L("Incolla prima la chiave."), error: true) }
         section.editingKey = false
         section.offers = []
-        post("/earendel/cloud/key", ["provider": id, "key": key], done: L("Chiave salvata nel Portachiavi di macOS. Ora premi Collega."))
+        post("/earendel/cloud/key", ["provider": id, "key": key], done: L("Chiave salvata nel Portachiavi di macOS."))
     }
 
     @objc private func removeKey(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
         let label = sections[id]?.label ?? id
-        SettingsConfirm.ask(window, title: L("Rimuovere la chiave di \(label)?"),
+        SettingsConfirm.ask(sender.window, title: L("Rimuovere la chiave di \(label)?"),
                             text: L("Le chat che usano \(label) risponderanno con Arc sul Mac finché non ne salvi un’altra."), action: L("Rimuovi la chiave")) { [weak self] in
             self?.post("/earendel/cloud/key", ["provider": id, "remove": true], done: L("Chiave rimossa dal Portachiavi."))
         }
@@ -377,6 +385,13 @@ final class CloudSettingsView: NSView {
         }
     }
 
+    @objc private func savedModelToggled(_ sender: SettingsSwitch) {
+        guard sender.state == .off, let parts = sender.identifier?.rawValue.split(separator: "/", maxSplits: 1),
+              parts.count == 2, let provider = state?.providers.first(where: { $0.id == String(parts[0]) }) else { return }
+        let remaining = provider.models.filter { $0.id != String(parts[1]) }.map { ["id": $0.id, "label": $0.label] }
+        post("/earendel/cloud/config", [provider.id: ["models": remaining]], done: nil)
+    }
+
     @objc func offerToggled(_ sender: SettingsSwitch) {
         guard let parts = sender.identifier?.rawValue.split(separator: ":"), parts.count == 2, let section = sections[String(parts[0])],
               let index = Int(parts[1]), section.offers.indices.contains(index) else { return }
@@ -396,7 +411,10 @@ final class CloudSettingsView: NSView {
         guard url.hasPrefix("https://") || url.hasPrefix("http://127.0.0.1") || url.hasPrefix("http://localhost") || url.hasPrefix("http://[::1]") else {
             return addressRow?.say(L("L’indirizzo inizia con https://, oppure con http://127.0.0.1 per un server su questo Mac."), problem: true) ?? ()
         }
-        post("/earendel/cloud/config", ["custom": ["base_url": url, "enabled": true]], done: L("Indirizzo salvato. Ora premi Collega."))
+        if url != state?.providers.first(where: { $0.id == "custom" })?.baseURL {
+            sections["custom"]?.offers = []
+        }
+        post("/earendel/cloud/config", ["custom": ["base_url": url, "enabled": true]], done: L("Indirizzo salvato."))
     }
 
     @objc func budgetChosen(_ sender: Any?) {
@@ -408,7 +426,7 @@ final class CloudSettingsView: NSView {
         } else {
             budgetField.isHidden = false
             budgetSave.isHidden = false
-            window?.makeFirstResponder(budgetField)
+            budgetField.window?.makeFirstResponder(budgetField)
         }
     }
 

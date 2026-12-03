@@ -25,6 +25,7 @@ pub fn phase_label(phase: &str) -> &'static str {
     match phase {
         "inoltro" => crate::language::pick("Invio la richiesta.", "Sending the request."),
         "attesa" => crate::language::pick("In attesa della risposta.", "Waiting for the answer."),
+        "scrittura" => crate::language::pick("Scrivo la risposta.", "Writing the answer."),
         "calcolo" => crate::language::pick("Verifico il calcolo.", "Checking the calculation."),
         "strumento" => crate::language::pick("Eseguo l'azione.", "Running the action."),
         "pensiero" => crate::language::pick("Sto ragionando.", "Thinking."),

@@ -225,11 +225,11 @@ Cloud models are off until you turn them on. With them off, nothing you write le
 model.
 
 **Turn them on**
-1. Settings › Providers (Fornitori) › API keys.
+1. Open Settings › Models › Cloud providers. In the published RC3, open Settings › Providers.
 2. Turn on «Use cloud models».
 3. For Anthropic, OpenAI or xAI: «Create a key…» opens the provider's key page; paste the key and
    save. The key goes to the macOS Keychain and nowhere else. Choose which models appear.
-4. Or, for a ChatGPT Plus/Pro plan: Settings › Providers › Account › Continue with ChatGPT. The plan's
+4. To use a ChatGPT Plus/Pro plan, open the ChatGPT account controls and choose Continue with ChatGPT. The plan's
    own limit applies instead of a dollar budget.
 5. Set a daily budget: $1, $5, $20 or another amount.
 

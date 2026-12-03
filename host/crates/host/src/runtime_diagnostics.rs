@@ -35,7 +35,7 @@ const EVENTS: &[&str] = &[
 fn enum_values(key: &str) -> Option<&'static [&'static str]> {
     Some(match key {
         "event" => EVENTS,
-        "phase" => &["forwarding", "waiting", "thinking", "tool", "calculation", "response"],
+        "phase" => &["forwarding", "waiting", "thinking", "tool", "calculation", "streaming", "response"],
         "job_phase" => JOB_PHASES,
         "operation" => &["chat", "calculation", "tool", "developer", "extraction", "writing", "reasoning", "analysis", "file", "unknown"],
         "outcome" => &["succeeded", "failed", "cancelled", "timed_out", "partial", "unobservable", "replayed"],
@@ -1023,6 +1023,7 @@ impl Trace {
                 "pensiero" => "thinking",
                 "strumento" => "tool",
                 "calcolo" => "calculation",
+                "scrittura" => "streaming",
                 "risposta" => "response",
                 _ => "waiting",
             },

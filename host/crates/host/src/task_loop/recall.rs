@@ -378,18 +378,29 @@ pub fn note_phase(turn: &TurnRef, message: Option<&Value>, prose: &str) -> Res<V
         None => empty_view(),
     };
     let pending = get(&view, "pending").as_array().and_then(|calls| calls.first());
-    turn.set("pending_chat_tool", pending.cloned().unwrap_or(Value::Null));
-    if pending.is_some() {
-        turn.set("phase", json!("strumento"));
-    } else if message.is_some_and(truthy) && prose.is_empty() && thought_only(message.unwrap_or(&Value::Null), prose)? {
-        turn.set("phase", json!("pensiero"));
-    } else if turn.get("kind").as_str() == Some("calculation") {
-        turn.set("phase", json!("calcolo"));
-    } else if !matches!(turn.get("phase").as_str(), Some("scaduta" | "annullata" | "fallita" | "risposta")) {
-        turn.set("phase", json!("attesa"));
-    }
+    let phase = {
+        let mut data = lock(&turn.data);
+        if truthy(get(&data, "settled")) || truthy(get(&data, "outcome"))
+            || matches!(get(&data, "phase").as_str(), Some("scaduta" | "annullata" | "fallita" | "risposta")) {
+            return Ok(view);
+        }
+        let phase = if pending.is_some() {
+            "strumento"
+        } else if thought_only(message.unwrap_or(&Value::Null), prose)? {
+            "pensiero"
+        } else if get(&data, "kind").as_str() == Some("calculation") {
+            "calcolo"
+        } else if !prose.is_empty() {
+            "scrittura"
+        } else {
+            "attesa"
+        };
+        data["pending_chat_tool"] = pending.cloned().unwrap_or(Value::Null);
+        data["phase"] = json!(phase);
+        phase
+    };
     if let Some(trace) = turn.trace() {
-        trace.observe(&turn.str("phase"), message.unwrap_or(&json!({})), prose);
+        trace.observe(phase, message.unwrap_or(&json!({})), prose);
     }
     Ok(view)
 }
@@ -982,10 +993,10 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
         if !turn.truthy("outcome") {
             turn.set("outcome", json!("fallita"));
         }
-        if !turn.truthy("phase") {
-            turn.set("phase", json!("fallita"));
-        }
-        if !turn.truthy("notice") {
+        turn.update(&[("phase", turn.get("outcome")), ("settled", json!(true))]);
+        if result.is_err() && !turn.truthy("notice") {
+            turn.set("notice", json!(in_turn_language(&turn, || tr(FAILED))));
+        } else if !turn.truthy("notice") {
             let decided = decide(&turn, "", false, monotonic());
             let notice = if truthy(get(&decided, "notice")) {
                 get(&decided, "notice").clone()

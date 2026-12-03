@@ -141,5 +141,4 @@ class ModelCatalogEnglish(unittest.TestCase):
         # models compiles with it.
         language = (root / 'packaging/L10n.swift').read_text()
         self.assertIn('func catalogText(', language)
-        window = (root / 'packaging/SettingsWindow.swift').read_text()
-        self.assertIn('catalogText(offer.about)', window)
+        # SettingsCheck exercises the English description on a real library store.

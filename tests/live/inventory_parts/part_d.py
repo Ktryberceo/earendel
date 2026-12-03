@@ -205,7 +205,7 @@ def d002(ctx):
         if len(subs) > 1:
             listed = [s for s in subs if d.exists("AXButton", "=" + ctx.L(s), window=W)]
             r.ok(f"{title} expands to {len(subs)} subsections", len(listed) == len(subs), ", ".join(listed))
-    r.changed(*("16 sections: Fornitori between Sessioni and Modelli; Modelli holds Sotto-agenti and Riserva (the section enum)", "SettingsSections.swift", "case general, appearance, notifications, shortcuts, chat, sessions, providers, models"))
+    r.changed(*("15 sections: Modelli holds Fornitori cloud, Sotto-agenti and Riserva (the section enum)", "SettingsSections.swift", "case general, appearance, notifications, shortcuts, chat, sessions, models"))
     return r.verdict()
 
 
@@ -224,10 +224,10 @@ def d003(ctx):
 
 def d004(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    W = d_open(ctx, "Fornitori", "Chiavi API")
-    r.ok("breadcrumb of a subsection", d_at(ctx, "Fornitori", "Chiavi API"), d_crumb(ctx))
-    d.press("AXButton", "=" + L("Fornitori"), window=W, within="=" + L("Percorso"))
-    r.ok("«Fornitori» in the breadcrumb → its first page", d_at(ctx, "Fornitori", "Account"), d_crumb(ctx))
+    W = d_open(ctx, "Modelli", "Fornitori cloud")
+    r.ok("breadcrumb of a subsection", d_at(ctx, "Modelli", "Fornitori cloud"), d_crumb(ctx))
+    d.press("AXButton", "=" + L("Modelli"), window=W, within="=" + L("Percorso"))
+    r.ok("«Modelli» in the breadcrumb → its first page", d_at(ctx, "Modelli", "Sul Mac"), d_crumb(ctx))
     d.press("AXButton", "=" + L("Impostazioni"), window=W, within="=" + L("Percorso"))
     r.ok("«Impostazioni» → Generale › Lingua", d_at(ctx, "Generale", "Lingua"), d_crumb(ctx))
     d_goto(ctx, "Progetti")
@@ -286,7 +286,7 @@ def d007(ctx):
     d_search(ctx, "budget")
     d.wait(lambda: _results(ctx), 3)
     d.press("AXButton", "~, ", window=W)
-    r.ok("«budget» opens Fornitori › Chiavi API", d_at(ctx, "Fornitori", "Chiavi API"), d_crumb(ctx))
+    r.ok("«budget» opens Fornitori › Chiavi API", d_at(ctx, "Modelli", "Fornitori cloud"), d_crumb(ctx))
     r.changed(*("«budget» lands on Fornitori › Chiavi API (the cloud row moved to Fornitori), not Modelli › Nel cloud", "SettingsSections.swift", "SettingsItem(id: \"cloud\""))
     return r.verdict()
 
@@ -408,8 +408,8 @@ d014 = menu_entry("Modelli di Arc…", ["Modelli", "Sul Mac"], gone="Scarica Arc
                   change=("«Scarica Arc Heavy…» is gone; «Modelli di Arc…» opens Modelli › Sul Mac", "SettingsSections.swift", "L(\"Modelli di Arc…\"), section: .models, pane: 0"))
 d015 = menu_entry("Esporta diagnostica runtime (24 ore)…", ["Diagnostica", "Diagnostica runtime"])
 d016 = menu_entry("Verifica Earendel…", ["Diagnostica", "Verifica"])
-d017 = menu_entry("Modelli cloud…", ["Fornitori"],
-                  change=("opens the Fornitori page", "SettingsSections.swift", "L(\"Modelli cloud…\"), section: .providers, pane: 0"))
+d017 = menu_entry("Modelli cloud…", ["Modelli", "Fornitori cloud"],
+                  change=("opens the Fornitori page", "SettingsSections.swift", "L(\"Modelli cloud…\"), section: .models, pane: 1"))
 d018 = menu_entry("Progetti locali…", ["Progetti"])
 d019 = menu_entry("App collegate…", ["Connessioni", "App collegate"])
 d020 = menu_entry("Sviluppo con un piano per giro…", ["Avanzate", "Motore dei progetti"])
@@ -1184,43 +1184,40 @@ d073 = _folder_row("Sessioni", "Progetti nuovi", "Cartella dei progetti nuovi", 
 
 
 
-# --- D.7 Modelli (now Fornitori › Arc, Fornitori › Chiavi API, Modelli › Sotto-agenti / Riserva) ---------
-
-def _level_card(ctx, title):
-    """The card of a level in «Arc oggi usa»: its accessibility label is «title, model, facts, state»."""
-    return next((x for x in ctx.d.find("AXGroup", "^" + title + ",", window=d_settings_window(ctx))), None)
-
+# --- D.7 Modelli --------------------------------------------------------------------------------
 
 def _local_model(title, purpose):
-    """Fornitori › Arc › «Arc oggi usa» (3313df7c): one card per level with what it is for, the
-    model's name from the engine, size and context, its state and «Cambia»."""
+    """The role card names its model and purpose and filters the library when pressed."""
     def run(ctx):
         r, d, L = DRun(ctx), ctx.d, ctx.L
-        W = d_open(ctx, "Fornitori", "Arc")
-        r.ok("group «Arc oggi usa»", d_shows(ctx, L("Arc oggi usa"), 6))
-        card = d.wait(lambda: _level_card(ctx, title), 6) or {}
-        label = card.get("desc", "")
+        window = d_open(ctx, "Modelli", "Sul Mac")
+        match = "^" + title + ","
+        cards = d.wait(lambda: d.find("AXButton", match, window=window, limit=1), 6) or []
+        card = cards[0] if cards else {}
+        label = card.get("desc") or card.get("title", "")
         parts = label.split(", ")
-        r.ok(f"{title}'s card", d.dry or card, label)
-        r.ok("the model's name from the engine", d.dry or (len(parts) >= 2 and parts[1] not in ("", "—")), label)
-        states = [L(x) for x in ("in memoria", "scaricato", "da scaricare")]
-        r.ok("its state", d.dry or any(s in label for s in states) or L("scarico…") in label, label)
-        r.ok(f"what it is for: «{purpose}»", d_shows(ctx, L(purpose), 2))
-        r.ok("«Cambia» for that level", d.exists("AXButton", "=" + L(f"Cambia il modello di {title}"), window=W))
-        silent = d_shows(ctx, L("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto."), 1)
-        r.ok("the engine answered", r.dry or not silent, silent)
-        r.changed(("moved to Fornitori › Arc, a card of «Arc oggi usa»", "SettingsWindow.swift", "private func levelCard"))
+        r.ok("role, model and purpose", d.dry or (len(parts) >= 3 and parts[1] not in ("", "—") and L(purpose) in label), label)
+        state = card.get("value", "")
+        states = [L(x) for x in ("in memoria", "scaricato", "da scaricare", "scarico…")]
+        r.ok("role shows the model state", d.dry or any(s in state for s in states), state)
+        d.press("AXButton", match, window=window)
+        try:
+            r.ok("the card filters the library", d_shows(ctx, L("Libreria") + " · " + title.split()[-1], 3))
+        finally:
+            d.press("AXButton", match, window=window)
+        r.ok("all levels restored", d_shows(ctx, L("Libreria dei modelli"), 3))
+        r.changed(("role cards filter the model library on the same page", "LocalModelLibrary.swift", "private func roleCard"))
         return r.verdict()
     return run
 
 
-d074 = _local_model("Arc Light", "veloce, smista le richieste")
-d075 = _local_model("Arc Medium", "livello di lavoro su 64 GB")
+d074 = _local_model("Arc Light", "Smistamento rapido")
+d075 = _local_model("Arc Medium", "Lavori e chat lunghe")
 d076 = not_run("requires the operator: «Scarica e configura» downloads a model (shown only when a download is paused, missing or failed)")
 
 
 def d077(ctx):
-    status, evidence = _local_model("Arc Heavy", "il più grande, lavori difficili")(ctx)
+    status, evidence = _local_model("Arc Heavy", "Lavori impegnativi")(ctx)
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_settings_window(ctx)
     r.ok("no «Scarica Arc Heavy…» button", d.dry or not d.find("AXButton", "^" + L("Scarica Arc Heavy"), window=W, limit=1))
@@ -1233,7 +1230,7 @@ def d077(ctx):
 
 def d078(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    d_open(ctx, "Fornitori", "Chiavi API")
+    d_open(ctx, "Modelli", "Fornitori cloud")
     name = L("Usa i modelli cloud")
     original, stored = d_switch(ctx, name), d_store("cloud", "enabled")
     # The master switch's own row text (CloudSettingsView.swift:186-189, masterDetail).
@@ -1254,7 +1251,7 @@ def d078(ctx):
 
 def d079(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    d_open(ctx, "Fornitori", "Chiavi API")
+    d_open(ctx, "Modelli", "Fornitori cloud")
     master = L("Usa i modelli cloud")
     master0 = d_switch(ctx, master)
     within = "=Anthropic"
@@ -1283,7 +1280,7 @@ d080 = not_run("requires the operator: saving an API key (the check never types 
 
 def d081(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    W = d_open(ctx, "Fornitori", "Chiavi API")
+    W = d_open(ctx, "Modelli", "Fornitori cloud")
     if not d.find("AXButton", "=" + L("Rimuovi"), window=W, within="=Anthropic", limit=1) and not r.dry:
         return "NOT_RUN", "no Anthropic key saved: «Rimuovi» shows only with a key"
     cloud = d_json("cloud.json")
@@ -1301,7 +1298,7 @@ def d081(ctx):
 def _gone(control, change):
     def run(ctx):
         r, d, L = DRun(ctx), ctx.d, ctx.L
-        W = d_open(ctx, "Fornitori", "Chiavi API")
+        W = d_open(ctx, "Modelli", "Fornitori cloud")
         r.ok(f"no «{control}»", d.dry or not d.find("*", "~" + L(control), window=W, limit=1))
         r.ok("«Collega» is there instead", d.exists("AXButton", "=" + L("Collega"), window=W))
         r.changed(change)
@@ -1343,7 +1340,7 @@ def _dollars(v: float) -> str:
 
 def d084(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    W = d_open(ctx, "Fornitori", "Chiavi API")
+    W = d_open(ctx, "Modelli", "Fornitori cloud")
     budget0 = d_store("cloud", "daily_budget_usd")
     r.ok("the budget menu", _budget_popup(ctx), str(_budget_popup(ctx)))
     try:
@@ -1381,7 +1378,7 @@ def d084(ctx):
 
 def d085(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    W = d_open(ctx, "Fornitori", "Chiavi API")
+    W = d_open(ctx, "Modelli", "Fornitori cloud")
     line = d.wait(lambda: next((l for l in d.texts(window=W) if "$" in l and (l.startswith("Oggi") or l.startswith("Today"))), ""), 4)
     r.ok("«Oggi X $ di Y $»", line, line or "")
     r.ok("the bar of today's spend", d.exists("AXProgressIndicator", "*", window=W) or d.exists("AXLevelIndicator", "*", window=W))

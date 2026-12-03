@@ -2710,3 +2710,44 @@ fn the_first_request_is_saved_listed_and_readable_again_while_its_route_waits() 
         assert_eq!(history["messages"].as_object().unwrap().len(), 2);
     });
 }
+
+#[test]
+fn observed_chat_content_is_active_until_an_actual_terminal_outcome() {
+    use super::{handle::progress_of, recall::note_phase, workspace::stack_payload};
+    let turn = Turn::new(json!({"kind":"chat","english":true,"started_at":1.0,"phase":"attesa"}), true);
+    let status = || stack_payload(None, &progress_of(&lock(&turn.data), 4.0, None));
+    let partial = json!({"role":"assistant","content":"Here is", "done":false});
+    note_phase(&turn, Some(&partial), "Here is").unwrap();
+    assert_eq!(status()["step"], "Writing the answer…");
+    assert_eq!(status()["active"], true);
+    assert!(!turn.truthy("settled"));
+    let tool = json!({"output":[{"type":"function_call","call_id":"c","name":"write_file","status":"completed"}]});
+    note_phase(&turn, Some(&tool), "Here is").unwrap();
+    assert_eq!(status()["step"], "Writing the file…");
+    turn.update(&[("outcome", json!("fallita")), ("phase", json!("fallita")), ("settled", json!(true))]);
+    note_phase(&turn, Some(&partial), "Here is").unwrap();
+    assert_eq!(turn.str("phase"), "fallita");
+}
+
+#[test]
+fn observed_chat_content_does_not_hide_a_disconnected_watcher() {
+    let reads = std::sync::atomic::AtomicUsize::new(0);
+    let (host, _, _) = fixture(move |call| {
+        if call.path == "/api/v1/chats/chat" && call.method == "GET" {
+            if reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                return ok(200, &saved_chat("A partial sentence", false));
+            }
+            return Err(super::Fail::new("OSError", "connection reset"));
+        }
+        ok(200, b"{}")
+    });
+    let turn = chat_turn("analysis", 30.0, monotonic());
+    run(&host, async {
+        let result = recall(host.clone(), json!({"id":"asst"}), headers(&[("authorization","Bearer test")]),
+                            "chat".into(), "asst".into(), turn.clone(), Task::new()).await;
+        assert!(result.is_err());
+        assert_eq!(turn.str("outcome"), "fallita");
+        assert_eq!(turn.str("phase"), "fallita");
+        assert!(turn.truthy("settled") && turn.truthy("notice"));
+    });
+}

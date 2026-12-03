@@ -157,6 +157,8 @@ enum ChatBrowserCheck {
         let ids = Set(allButtons(browser).compactMap { $0.identifier?.rawValue })
         expect(ids == ["chat-browser-back", "chat-browser-forward", "chat-browser-reload", "chat-browser-more", "chat-browser-close"],
                "a browser's controls and no play or run button: \(ids)")
+        browser.openAttachment(html: "<button id='play' onclick='document.title=42'>Play</button><script>document.getElementById('play').click()</script>", name: "game.html")
+        expect(wait("42") == "42", "standalone HTML attachment runs interactively in the real browser")
         browser.close.performClick(nil)
         expect(browser.isHidden && closed, "the ✕ closes it and lets the server stop")
         print("ok")

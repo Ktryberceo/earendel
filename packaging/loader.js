@@ -486,6 +486,15 @@
             body.appendChild(link);
             return;
           }
+          var native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.earendelAttachmentDocument;
+          if (native && text.length <= 10 * 1024 * 1024) {
+            var files = window.__earendelProjectFiles;
+            var path = files && files.chat === chatId() && Array.isArray(files.files) && files.files.includes(name) ? name : "";
+            native.postMessage({name: name || "File", text: text, path: path,
+              html: /\.html?$/i.test(name || "") || /^text\/html\b/i.test(type)});
+            closeAttachment();
+            return;
+          }
           body.textContent = text;
         });
       })

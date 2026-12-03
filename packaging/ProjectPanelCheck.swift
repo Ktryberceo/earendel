@@ -503,6 +503,9 @@ enum ProjectPanelCheck {
         let file = folder.appendingPathComponent("pagina.swift")
         let text = "import Cocoa\n// a note\nlet greeting = \"hello\"\nfunc run() -> Int { 42 }\n"
         try! Data(text.utf8).write(to: file)
+        expect(EditorText.matchesAttachment(path: "pagina.swift", text: text, in: folder), "matching attachment opens the project file")
+        expect(!EditorText.matchesAttachment(path: "pagina.swift", text: "earlier version", in: folder), "old messages keep their snapshot")
+        expect(!EditorText.matchesAttachment(path: "../pagina.swift", text: text, in: folder), "a path cannot escape its project")
         view.editor.open(file, project: folder, text: text, ends: .lf)
         func js(_ script: String) -> Any? {
             var result: Any?
@@ -605,6 +608,22 @@ enum ProjectPanelCheck {
         expect(took < 5 && drawn > 0 && drawn < 1_000, "2 MB: open in \(took) s, \(drawn) lines drawn")
         expect((js("return document.querySelectorAll('.tok-keyword').length") as? Int ?? 0) > 0, "2 MB: what is on screen is coloured")
         withExtendedLifetime(window) {}
+        view.editor.close()
+        view.showAttachment(text: "print(42)", name: "result.py")
+        wait(5) { js("return EarendelEditor.text()") as? String == "print(42)" }
+        expect(view.name.stringValue == "result.py" && view.showsFile && !view.saveButton.isEnabled, "attachment uses the Files editor without inventing a writable path")
+        expect(js("return EarendelEditor.text()") as? String == "print(42)", "attachment bytes reached the editor")
+
+        let game = "<button onclick='document.title=42'>Play</button>"
+        var played: (String, String)?
+        view.onOpenHTML = { played = ($0, $1) }
+        view.showAttachment(text: game, name: "game.html", html: true)
+        wait(5) { js("return EarendelEditor.text()") as? String == game }
+        expect(played == nil && js("return EarendelEditor.text()") as? String == game, "opening HTML displays its source first")
+        expect(!view.browserButton.isHidden, "a standalone HTML attachment offers the browser")
+        view.browserButton.performClick(nil)
+        expect(played?.0 == game && played?.1 == "game.html", "Open in browser receives the same attachment bytes")
+
     }
 
     /// The Files tab's dot while an edit is unsaved.

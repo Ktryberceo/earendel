@@ -3132,7 +3132,7 @@ def b160(ctx):
     c = BCheck(ctx)
     ctx.d.press("*", "~qwen3.6:35b-coding", window=W, web=True)
     W2 = ctx.L("Impostazioni")
-    c.ok("opens Impostazioni › Fornitori › Arc", ctx.d.wait(lambda: ctx.d.value("AXGroup", "=" + ctx.L("Percorso"), window=W2).endswith("Arc"), 6))
+    c.ok("opens Impostazioni › Modelli › Sul Mac", ctx.d.wait(lambda: ctx.d.value("AXGroup", "=" + ctx.L("Percorso"), window=W2).endswith("Arc"), 6))
     b_close_settings(ctx)
     return c.done()
 
@@ -3523,19 +3523,18 @@ def _mem_delete_strict(ctx, c: BCheck, text: str, what: str) -> None:
 
 
 def _heavy_card(ctx) -> dict:
-    """Impostazioni › Fornitori › Arc, «Arc oggi usa»: the Arc Heavy card's texts (title, purpose
-    «codice e progetti», model, facts, state; SettingsWindow.swift:916-968, SettingsSections.swift:
-    181-195) and whether it offers «Scarica e configura». Leaves Impostazioni open (title in "W")."""
-    W2 = b_settings(ctx, "Fornitori", "Arc")
-    ctx.d.wait(lambda: ctx.L("Arc oggi usa") in b_text(ctx, window=W2) or ctx.L("Arc oggi usa").upper() in b_text(ctx, window=W2), 10)
-    texts = ctx.d.texts(window=W2)
-    i = next((n for n, t in enumerate(texts) if t == "Arc Heavy"), -1)
-    card = texts[i:i + 8] if i >= 0 else []
-    state = next((t for t in card if any(t.startswith(s) for s in HEAVY_STATES)), "")
+    """Read each selectable role and its announced model state in the local library."""
+    W2 = b_settings(ctx, "Modelli", "Sul Mac")
+    card = lambda role: ctx.d.find("AXButton", "^Arc " + role + ",", window=W2, limit=1)
+    ctx.d.wait(lambda: card("Heavy"), 6)
+    cards = [c for role in ("Light", "Medium", "Heavy") for c in card(role)]
+    heavy = next((c for c in cards if (c["desc"] or c["title"]).startswith("Arc Heavy,")), {})
+    label = heavy.get("desc") or heavy.get("title", "")
+    states = [next((ctx.L(s) for s in HEAVY_STATES if ctx.L(s) in c.get("value", "")), "") for c in cards]
+    state = next((ctx.L(s) for s in HEAVY_STATES if ctx.L(s) in heavy.get("value", "")), "")
     downloads = len(ctx.d.find("AXButton", "=" + ctx.L("Scarica e configura"), window=W2, limit=4))
-    states = [t for t in texts if any(t.startswith(s) for s in HEAVY_STATES)]
-    return {"W": W2, "texts": card, "state": state, "ready": state in ("in memoria", "scaricato"),
-            "download_buttons": downloads, "stopped_cards": sum(s == "da scaricare" for s in states),
+    return {"W": W2, "texts": label.split(", ") + [heavy.get("value", "")], "state": state, "ready": state in (ctx.L("in memoria"), ctx.L("scaricato")),
+            "download_buttons": downloads, "stopped_cards": states.count(ctx.L("da scaricare")),
             "old": ctx.d.find("AXButton", "~Arc Heavy…", window=W2, limit=1), "windows": ctx.d.windows()}
 
 
@@ -3548,9 +3547,9 @@ def b159(ctx):
     c = BCheck(ctx)
     h = _heavy_card(ctx)
     _no_old_heavy(c, h)
-    c.ok("«Arc oggi usa» has the Arc Heavy card: «codice e progetti», the model, its state", h["texts"] and ctx.L("codice e progetti") in h["texts"]
+    c.ok("Heavy card shows the model, its purpose and state", h["texts"] and ctx.L("Lavori impegnativi") in h["texts"]
          and h["state"], " · ".join(h["texts"][:6]))
-    c.ok("with «Cambia il modello di Arc Heavy»", ctx.d.find("AXButton", "=" + ctx.L("Cambia il modello di Arc Heavy"), window=h["W"], limit=1))
+    c.ok("the Heavy card is selectable", ctx.d.find("AXButton", "^Arc Heavy,", window=h["W"], limit=1))
     b_close_settings(ctx)
     return c.done()
 
@@ -3627,13 +3626,13 @@ def b165(ctx):
 
 def b166(ctx):
     """The «Completa prima la preparazione» guard went with the window: the way in is the menu's
-    «Modelli di Arc…», which opens Impostazioni › Fornitori › Arc (SettingsSections.swift:90)."""
+    «Modelli di Arc…», which opens Impostazioni › Modelli › Sul Mac (SettingsSections.swift:90)."""
     c = BCheck(ctx)
     W2 = ctx.open_settings(ctx.L("Modelli di Arc…"))
     crumb = lambda: ctx.d.value("AXGroup", "=" + ctx.L("Percorso"), window=W2)
-    want = " › ".join([ctx.L("Impostazioni"), ctx.L("Fornitori"), ctx.L("Arc")])
-    c.ok("«Modelli di Arc…» opens Impostazioni › Fornitori › Arc", ctx.d.wait(lambda: crumb() == want, 6), crumb())
-    c.ok("with the Arc Heavy card", ctx.d.wait(lambda: "Arc Heavy" in ctx.d.texts(window=W2), 8))
+    want = " › ".join([ctx.L("Impostazioni"), ctx.L("Modelli"), ctx.L("Sul Mac")])
+    c.ok("«Modelli di Arc…» opens Impostazioni › Modelli › Sul Mac", ctx.d.wait(lambda: crumb() == want, 6), crumb())
+    c.ok("with the Arc Heavy card", ctx.d.wait(lambda: ctx.d.find("AXButton", "^Arc Heavy,", window=W2, limit=1), 8))
     b_close_settings(ctx)
     return c.done()
 

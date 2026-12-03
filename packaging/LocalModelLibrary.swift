@@ -46,14 +46,18 @@ final class ModelLibraryStore: ObservableObject {
         return result
     }
     func pairingSummary(for model: LibraryModel) -> String {
-        guard let choice = model.choice, choice.fits, choice.role != "light" else { return model.offer?.about ?? "" }
+        guard let choice = model.choice, choice.fits, choice.role != "light" else { return model.offer.map { catalogText($0.about) } ?? "" }
         return choice.lightBeside ? L("Arc Light accanto") : L("da solo, senza Arc Light")
     }
     var select: (LibraryModel) -> Void = { _ in }
     var download: (LibraryModel) -> Void = { _ in }
     var cancel: (LibraryModel) -> Void = { _ in }
     var remove: (LibraryModel) -> Void = { _ in }
-    var showManagement: () -> Void = {}
+    var assign: (LibraryModel, String) -> Void = { _, _ in }
+    var reset: (String) -> Void = { _ in }
+    var configure: (String) -> Void = { _ in }
+    @Published var activeRole: String?
+
     var transfers: [LibraryModel] { models.filter { $0.offer?.downloading == true } }
 }
 
@@ -70,19 +74,30 @@ private struct LibraryAction: View {
                             ProgressView(value: Double(transfer.done), total: Double(max(transfer.done, transfer.total)))
                         } else { ProgressView().controlSize(.small) }
                         Button { store.cancel(model) } label: { Image(systemName: "xmark.circle") }
-                            .buttonStyle(.plain).accessibilityLabel(L("Annulla download"))
+                            .buttonStyle(.plain).accessibilityLabel(L("Annulla download")).accessibilityIdentifier("library-cancel-" + model.id)
                     }
                     Text(transfer.state == "verifying" ? offer.stateText :
                          L10n.size(transfer.done) + " / " + L10n.size(transfer.total)).font(.caption.monospacedDigit())
                 }
             } else if store.installed.contains(model.id) {
+                if offer.installed && offer.path != nil {
+                    Menu {
+                        ForEach(LibraryRoles.roles, id: \.self) { role in
+                            Button(L("Usa come") + " Arc " + role) { store.assign(model, role.lowercased()) }
+                                .disabled(store.selected[role] == model.id)
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityLabel(L("Usa per un altro livello…"))
+                    .accessibilityIdentifier("library-assign-" + model.id)
+                }
                 if offer.arcLevel == nil && offer.path != nil {
                     Button { store.remove(model) } label: { Image(systemName: "trash") }
-                        .buttonStyle(.plain).accessibilityLabel(L("Rimuovi dal Mac")).help(L("Rimuovi dal Mac"))
+                        .buttonStyle(.plain).accessibilityLabel(L("Rimuovi dal Mac")).help(L("Rimuovi dal Mac")).accessibilityIdentifier("library-remove-" + model.id)
                 }
             } else if model.compatible {
                 Button { store.download(model) } label: { Image(systemName: "arrow.down.circle") }
-                    .buttonStyle(.plain).accessibilityLabel(L("Scarica")).help(L("Scarica"))
+                    .buttonStyle(.plain).accessibilityLabel(L("Scarica")).help(L("Scarica")).accessibilityIdentifier("library-download-" + model.id)
             }
         }
     }
@@ -119,7 +134,6 @@ struct SettingsDisclosureMark: View {
 
 struct LibraryRoles: View {
     @ObservedObject var store: ModelLibraryStore
-    @Binding var activeRole: String?
     static let roles = ["Light", "Medium", "Heavy"]
 
     private func symbol(_ role: String) -> String {
@@ -150,32 +164,60 @@ struct LibraryRoles: View {
     }
 
     private func roleCard(_ role: String) -> some View {
-        let modelName = store.levels.first { levelName($0.role) == role }?.model ?? assigned(role)?.name ?? L("Non assegnato")
-        let selected = activeRole == role
-        return Button {
-            activeRole = selected ? nil : role
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 7) {
-                    Image(systemName: symbol(role)).foregroundStyle(selected ? Color.modelSelection : .secondary)
-                    Text(role).font(.system(size: 13, weight: .semibold))
-                    Spacer(minLength: 0)
-                    Text("\(store.models.filter { $0.role == role }.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                Text(modelName)
-                    .font(.system(size: 17, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(purpose(role)).font(.callout).foregroundStyle(.secondary)
+        let level = store.levels.first { levelName($0.role) == role }
+        let modelName = level.flatMap { $0.model.isEmpty ? nil : $0.model } ?? assigned(role)?.name ?? L("Non assegnato")
+        let selected = store.activeRole == role
+        let roleID = role.lowercased()
+        let accessibilityName: String = ["Arc " + role, modelName, purpose(role)].joined(separator: ", ")
+        let roleHelp: String = [level?.facts ?? "", level?.path ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        let roleStatus = [level?.cardFacts ?? "", level?.cardState ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let roleButton = Button {
+                store.activeRole = selected ? nil : role
+            } label: {
+                roleLabel(role, modelName: modelName, level: level, selected: selected)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.modelSelection.opacity(0.06) : Color.primary.opacity(0.025)))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.modelSelection : Color.primary.opacity(0.12), lineWidth: 1))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(accessibilityName))
+            .accessibilityValue(Text(roleStatus))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("library-change-" + roleID)
+            .help(Text(roleHelp))
+        return VStack(alignment: .leading, spacing: 5) {
+            roleButton
+            if store.info?.changed[roleID] != nil {
+                Button(L("Torna al modello di Arc")) { store.reset(roleID) }
+                    .buttonStyle(.link).accessibilityIdentifier("library-reset-" + roleID)
+            } else if level?.canDownload == true {
+                Button(L("Scarica e configura")) { store.configure(roleID) }
+                    .buttonStyle(.link).accessibilityIdentifier("library-configure-" + roleID)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Arc " + role + ", " + modelName + ", " + purpose(role))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func roleLabel(_ role: String, modelName: String, level: LocalModelRow?, selected: Bool) -> some View {
+        let count = store.models.filter { $0.role == role }.count
+        let facts = [level?.cardFacts, level?.cardState].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol(role)).foregroundStyle(selected ? Color.modelSelection : .secondary)
+                Text(role).font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 0)
+                Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Text(modelName)
+                .font(.system(size: 17, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(purpose(role)).font(.callout).foregroundStyle(.secondary)
+            if !facts.isEmpty {
+                Text(facts)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.modelSelection.opacity(0.06) : Color.primary.opacity(0.025)))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.modelSelection : Color.primary.opacity(0.12), lineWidth: 1))
+        .contentShape(Rectangle())
     }
 
 }
@@ -187,7 +229,9 @@ struct LocalModelLibrary: View {
     @State private var hoveredFilter: LibraryFilter?
     @FocusState private var focusedFilter: LibraryFilter?
     @State private var query = ""
-    @State private var activeRole: String?
+    @State private var availableWidth: CGFloat = 0
+    @State private var showMachineDetails = false
+    private var activeRole: String? { store.activeRole }
 
     private var roleModels: [LibraryModel] {
         store.models.filter { activeRole == nil || $0.role == activeRole }
@@ -203,71 +247,74 @@ struct LocalModelLibrary: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 16) {
+            LibraryRoles(store: store)
+            if !store.transfers.isEmpty && filter != .downloads {
+                Button {
+                    store.activeRole = nil
+                    query = ""
+                    filter = .downloads
+                } label: {
                     HStack {
-                        Text(L("Modelli locali")).font(.system(size: 28, weight: .semibold))
-                        Spacer()
-                        Button(L("Gestione avanzata")) { store.showManagement() }.buttonStyle(SettingsPillStyle())
-                    }
-                    LibraryRoles(store: store, activeRole: $activeRole)
-                    if !store.transfers.isEmpty && filter != .downloads {
-                        Button {
-                            activeRole = nil
-                            query = ""
-                            filter = .downloads
-                        } label: {
-                            HStack {
-                                Image(systemName: "arrow.down.circle")
-                                VStack(alignment: .leading) {
-                                    ForEach(store.transfers) { model in
-                                        if let transfer = model.offer?.download {
-                                            Text(model.name + " · " + (model.offer?.stateText ?? ""))
-                                            Text(L10n.size(transfer.done) + " / " + L10n.size(transfer.total))
-                                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                        }
-                                    }
+                        Image(systemName: "arrow.down.circle")
+                        VStack(alignment: .leading) {
+                            ForEach(store.transfers) { model in
+                                if let transfer = model.offer?.download {
+                                    Text(model.name + " · " + (model.offer?.stateText ?? ""))
+                                    Text(L10n.size(transfer.done) + " / " + L10n.size(transfer.total))
+                                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                 }
-                                Spacer()
-                                Image(systemName: "chevron.right")
                             }
-                            .padding(10)
-                            .background(Color.modelSelection.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        }.buttonStyle(.plain)
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 18) { machine; engine }
-                        VStack(alignment: .leading, spacing: 5) { machine; engine }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    if let warning = store.warning { Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(Color.modelWarning) }
-                    Divider()
-                    HStack {
-                        heading
+                        }
                         Spacer()
-                        if activeRole != nil {
-                            Button(L("Mostra tutti i livelli")) { activeRole = nil }.buttonStyle(SettingsPillStyle())
-                        }
+                        Image(systemName: "chevron.right")
                     }
-                    tools
-                    if matching.isEmpty {
-                        Label(filter == .downloads && query.isEmpty ? L("Nessun download in corso") : L("Nessun modello corrispondente"),
-                              systemImage: filter == .downloads ? "arrow.down.circle" : "magnifyingglass")
-                            .foregroundStyle(.secondary).padding(.vertical, 22)
-                    } else {
-                        let columnWidth: CGFloat? = geometry.size.width >= 730 ? geometry.size.width * 0.108 : nil
-                        ForEach(LibraryRoles.roles, id: \.self) { role in
-                            let members = matching.filter { $0.role == role }
-                            if !members.isEmpty { group(role, members, columnWidth) }
-                        }
+                    .padding(10)
+                    .background(Color.modelSelection.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }.buttonStyle(.plain)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 18) { machine; engine }
+                VStack(alignment: .leading, spacing: 5) { machine; engine }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup(L("Questo Mac"), isExpanded: $showMachineDetails) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let budget = store.info?.budgetGB {
+                        Text(L("Fino a \(MachineInfo.gb(budget)) per i modelli di Arc insieme: il resto resta a macOS e alle tue app."))
                     }
+                    if store.info != nil { Text(MachineInfo.footnote) }
+                    Text(L("llama.cpp gira dentro l’app: i modelli scaricati qui funzionano solo su questo Mac, senza account e senza internet."))
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+            if let warning = store.warning { Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(Color.modelWarning) }
+            Divider()
+            HStack {
+                heading
+                Spacer()
+                if activeRole != nil {
+                    Button(L("Mostra tutti i livelli")) { store.activeRole = nil }.buttonStyle(SettingsPillStyle())
                 }
-                .padding(.horizontal, geometry.size.width < 600 ? 14 : 22)
-                .padding(.top, 6).padding(.bottom, 20)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            tools
+            if matching.isEmpty {
+                Label(filter == .downloads && query.isEmpty ? L("Nessun download in corso") : L("Nessun modello corrispondente"),
+                      systemImage: filter == .downloads ? "arrow.down.circle" : "magnifyingglass")
+                    .foregroundStyle(.secondary).padding(.vertical, 22)
+            } else {
+                let columnWidth: CGFloat? = availableWidth >= 730 ? availableWidth * 0.108 : nil
+                ForEach(LibraryRoles.roles, id: \.self) { role in
+                    let members = matching.filter { $0.role == role }
+                    if !members.isEmpty { group(role, members, columnWidth) }
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(GeometryReader { proxy in
+            Color.clear.onAppear { availableWidth = proxy.size.width }
+                .onChange(of: proxy.size.width) { availableWidth = $0 }
+        })
     }
 
     private var machine: some View { Label(store.machine, systemImage: "desktopcomputer") }
@@ -278,7 +325,6 @@ struct LocalModelLibrary: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(activeRole.map { L("Libreria") + " · " + $0 } ?? L("Libreria dei modelli")).font(.system(size: 22, weight: .bold))
                 Text("\(roleModels.count) " + L("modelli") + "  ·  \(roleModels.filter { store.installed.contains($0.id) }.count) " + L("su disco") + "  ·  \(roleModels.filter { store.loaded.contains($0.id) }.count) " + L("in memoria")).font(.callout).foregroundStyle(.secondary)
-                    .font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -325,6 +371,7 @@ struct LocalModelLibrary: View {
                 }
                 .accessibilityLabel(item.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("library-filter-" + item.rawValue)
                 .onMoveCommand { direction in
                     let choices = LibraryFilter.allCases
                     guard direction == .left || direction == .right,
@@ -405,6 +452,11 @@ struct LocalModelLibrary: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(model.name).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             Text(store.pairingSummary(for: model)).font(.caption).foregroundStyle(.secondary)
+            if let offer = model.offer, !offer.badges.isEmpty {
+                Text(offer.badges.map(catalogText).joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let note = model.note { Text(note).font(.caption).foregroundStyle(Color.modelWarning) }
             if let offer = model.offer, offer.download?.state == "failed" {
                 Text(offer.stateText).font(.caption).foregroundStyle(Color.modelWarning)
@@ -414,12 +466,16 @@ struct LocalModelLibrary: View {
                     Label(L("Assegnato a") + " " + model.role, systemImage: "checkmark.circle.fill")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.modelSelection)
-                } else if model.compatible && model.offer != nil {
+                } else if model.compatible, let offer = model.offer, !offer.downloading {
                     Button(L("Usa come") + " " + model.role) { store.select(model) }
                         .buttonStyle(SettingsPillStyle())
-                        .help(store.installed.contains(model.id) ? L("Scegli questo modello") : L("Scarica e scegli questo modello"))
+                        .help(store.installed.contains(model.id) ? L("Scegli questo modello") : L("Scarica e scegli questo modello")).accessibilityIdentifier("library-action-" + model.id)
                 } else if !model.compatible {
                     CompatibilityNotice(model: model)
+                }
+                if let offer = model.offer {
+                    Text([offer.params, offer.license].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
+                        .help(offer.detail)
                 }
                 if model.isDefault { Text(L("Predefinito")).foregroundStyle(.secondary) }
             }.font(.caption)

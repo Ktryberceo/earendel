@@ -348,6 +348,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     // confusing a new download with a reused ObjectIdentifier.
     private let downloadStates = NSMapTable<WKDownload, DownloadState>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+    private var attachmentEditor: CodeEditorView?
     private var filePanel: NSView?
     private var chatBesideFile: NSLayoutConstraint?
     private var chatAtEdge: NSLayoutConstraint?
@@ -414,7 +415,12 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var urlObservation: NSKeyValueObservation?
     private var shownChat: String? {
         // Another chat: the page delivered in the one before closes with it.
-        didSet { if oldValue != shownChat, chatBrowser?.isHidden == false { chatBrowser?.closePressed(nil) } }
+        didSet {
+            if oldValue != shownChat {
+                if chatBrowser?.isHidden == false { chatBrowser?.closePressed(nil) }
+                if filePanel?.isHidden == false { hideFile() }
+            }
+        }
     }
     /// The shown chat's project as the host reads it for the turn (`/earendel/chat-files`).
     private var shownProject: String?
@@ -983,6 +989,21 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             if self.prefs.rightColumnOpen { self.closePanel() }
         }
         configuration.userContentController.add(attachment, name: "earendelAttachment")
+        let document = ChatPageBridge()
+        document.receive = { [weak self] url, body in
+            guard let self, self.webView?.url?.path == url.path,
+                  let name = body["name"] as? String, let text = body["text"] as? String else { return }
+            if let path = body["path"] as? String, !path.isEmpty,
+                      chatID(fromPath: url.path) == self.shownChat,
+                      let folder = self.rightColumn.folder, folder.lastPathComponent == self.projectOfShownChat(),
+                      EditorText.matchesAttachment(path: path, text: text, in: folder) {
+                self.openPanel(.files)
+                self.rightColumn.select(path: path)
+            } else {
+                self.showAttachment(text: text, name: name, html: body["html"] as? Bool == true)
+            }
+        }
+        configuration.userContentController.add(document, name: "earendelAttachmentDocument")
         let choices = ChatPageBridge()
         choices.receive = { [weak self] url, body in
             guard let self, (url.path == "/" || url.path.isEmpty || chatID(fromPath: url.path) != nil),
@@ -1035,6 +1056,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             self?.client.request("POST", "/earendel/artifacts/live/stop") { _, _ in }
         }
         chatBrowser = browser
+        rightColumn.editor.onOpenHTML = { [weak self] html, name in
+            self?.openPanel(.browser)
+            self?.chatBrowser?.openAttachment(html: html, name: name)
+        }
         chatAtEdge = layout.chatAtEdge
         workspaceLayout = layout
         layout.toggle.target = self
@@ -1114,6 +1139,28 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         }
     }
 
+    private func showAttachment(text: String, name: String, html: Bool) {
+        if prefs.rightColumnOpen { closePanel() }
+        let panel = ensureFilePanel()
+        guard let page = fileWebView else { return }
+        let editor = attachmentEditor ?? CodeEditorView(frame: .zero)
+        if attachmentEditor == nil {
+            editor.onOpenHTML = rightColumn.editor.onOpenHTML
+            panel.addSubview(editor)
+            NSLayoutConstraint.activate([
+                editor.topAnchor.constraint(equalTo: page.topAnchor), editor.bottomAnchor.constraint(equalTo: page.bottomAnchor),
+                editor.leadingAnchor.constraint(equalTo: page.leadingAnchor), editor.trailingAnchor.constraint(equalTo: page.trailingAnchor)
+            ])
+            attachmentEditor = editor
+        }
+        page.isHidden = true
+        editor.isHidden = false
+        editor.showAttachment(text: text, name: name, html: html)
+        panel.isHidden = false
+        chatAtEdge?.isActive = false
+        chatBesideFile?.isActive = true
+    }
+
     private func showFile(_ url: URL) {
         webView?.evaluateJavaScript("window.__earendelCloseAttachment?.()")
         if prefs.rightColumnOpen { closePanel() }
@@ -1121,6 +1168,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         panel.isHidden = false
         chatAtEdge?.isActive = false
         chatBesideFile?.isActive = true
+        attachmentEditor?.isHidden = true
+        fileWebView?.isHidden = false
         fileWebView?.load(URLRequest(url: url))
     }
 
@@ -1149,6 +1198,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         workspaceLayout?.refit()
         filePanel?.removeFromSuperview()
         fileWebView = nil
+        attachmentEditor = nil
         filePanel = nil
         chatBesideFile = nil
         root.layoutSubtreeIfNeeded()
@@ -1176,6 +1226,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let panel = NSView()
         panel.translatesAutoresizingMaskIntoConstraints = false
         let close = NSButton(title: L("Chiudi"), target: self, action: #selector(closeFile(_:)))
+        close.keyEquivalent = "\u{1b}"
+        close.keyEquivalentModifierMask = []
         close.bezelStyle = .rounded
         close.translatesAutoresizingMaskIntoConstraints = false
         let configuration = WKWebViewConfiguration()

@@ -203,6 +203,18 @@ vm.runInNewContext(src, context);
   assert.equal(controlled,true, 'the WebUI file dialog never receives this chip click');
   assert.equal(opened.length,2, 'opening the new HTML tells the native panel to close');
   assert.equal(elements.get('earendel-file-body').textContent,'<title>Letture Segnate</title>');
+  const documents = [];
+  context.window.webkit.messageHandlers.earendelAttachmentDocument = {postMessage: (body) => documents.push(body)};
+  click(recent);
+  await new Promise(setImmediate);
+  assert.equal(documents[0].html, true);
+  assert.equal(documents[0].text, '<title>Letture Segnate</title>');
+  assert.ok(!elements.has('earendel-file'), 'native IDE takes the place of the plain-text pane');
+  context.fetch = async () => response(inertText);
+  click(nodes[0]);
+  await new Promise(setImmediate);
+  assert.equal(documents.at(-1).text, inertText, 'source is passed verbatim as data');
+  assert.equal(documents.at(-1).path, '', 'the loader does not infer a project path');
   // Svelte replaces the button while its old sibling link survives the branch switch.
   nodes.splice(0, nodes.length, old);
   old.style = {};

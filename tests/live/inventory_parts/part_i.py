@@ -25,20 +25,20 @@ WORK = sc.WORK
 SET = cg.SET
 WEBUI_DB = SUPPORT / "open-webui" / "webui.db"
 KEY_2, KEY_DOWN = 19, 125  # macOS virtual key codes
-CARDS = ["Questo Mac", "ChatGPT", "Anthropic", "OpenAI", "xAI", "Endpoint compatibile"]
+CARDS = ["ChatGPT", "OpenAI", "Anthropic", "xAI", "Endpoint compatibile"]
 
 
 def i001(ctx):
-    crumb = cg.g_settings(ctx, "Fornitori")
+    crumb = cg.g_settings(ctx, "Modelli", "Fornitori cloud")
     blob = cg.g_blob(ctx)
     places = [blob.find(ctx.L(name)) for name in CARDS]
     old = [n for n in ("Account", "Chiavi API", "Endpoint personalizzati") if ctx.d.find("AXButton", "=" + ctx.L(n), window=SET, limit=1)]
-    ok = crumb == " › ".join([ctx.L("Impostazioni"), ctx.L("Fornitori")]) and all(p >= 0 for p in places) and places == sorted(places) and not old
+    ok = crumb == " › ".join([ctx.L("Impostazioni"), ctx.L("Modelli"), ctx.L("Fornitori cloud")]) and all(p >= 0 for p in places) and places == sorted(places) and not old
     return cg.g_ok(ctx, ok, f"breadcrumb «{crumb}»; cards at {places}; old subsections still in the sidebar: {old or 'none'}")
 
 
 def i002(ctx):
-    cg.g_settings(ctx, "Fornitori")
+    cg.g_settings(ctx, "Modelli", "Fornitori cloud")
     before = cg.g_blob(ctx)
     ctx.d.press("AXButton", "=" + ctx.L("Apri Anthropic"), window=SET)
     time.sleep(0.6)
@@ -52,8 +52,8 @@ def i002(ctx):
 
 
 def i003(ctx):
-    cg.g_settings(ctx, "Fornitori")
-    ctx.d.press("AXButton", "=" + ctx.L("Apri i modelli di Arc"), window=SET)
+    cg.g_settings(ctx, "Modelli", "Fornitori cloud")
+    ctx.d.press("AXButton", "=" + ctx.L("Sul Mac"), window=SET)
     want = " › ".join([ctx.L("Impostazioni"), ctx.L("Modelli"), ctx.L("Sul Mac")])
     reached = ctx.d.wait(lambda: cg.g_crumb(ctx) == want, 5)
     blob = cg.g_blob(ctx)
@@ -63,18 +63,18 @@ def i003(ctx):
 
 def i004(ctx):
     cg.g_settings(ctx, "Modelli")
-    subs = [n for n in ("Sul Mac", "Nel cloud", "Sotto-agenti", "Riserva") if ctx.d.find("AXButton", "=" + ctx.L(n), window=SET, limit=1)]
-    cg.g_settings(ctx, "Modelli", "Nel cloud")
+    subs = [n for n in ("Sul Mac", "Fornitori cloud", "Sotto-agenti", "Riserva") if ctx.d.find("AXButton", "=" + ctx.L(n), window=SET, limit=1)]
+    cg.g_settings(ctx, "Modelli", "Fornitori cloud")
     blob = cg.g_blob(ctx)
-    listed = ctx.L("Nessun modello cloud") in blob or ctx.L("Con questi modelli i messaggi della chat escono dal Mac.")[:40] in blob
-    return cg.g_ok(ctx, len(subs) == 4 and listed, f"Modelli's pages {subs}; Nel cloud lists the chosen models or says there are none")
+    listed = all(ctx.L(name) in blob for name in CARDS)
+    return cg.g_ok(ctx, len(subs) == 4 and listed, f"Modelli's pages {subs}; Cloud providers lists the supported providers")
 
 
 def i005(ctx):
     arc = cg.g_settings(ctx, item="Modelli di Arc…")
     cloud = cg.g_settings(ctx, item="Modelli cloud…")
     want_arc = " › ".join([ctx.L("Impostazioni"), ctx.L("Modelli"), ctx.L("Sul Mac")])
-    want_cloud = " › ".join([ctx.L("Impostazioni"), ctx.L("Fornitori")])
+    want_cloud = " › ".join([ctx.L("Impostazioni"), ctx.L("Modelli"), ctx.L("Fornitori cloud")])
     return cg.g_ok(ctx, arc == want_arc and cloud == want_cloud, f"«Modelli di Arc…» → «{arc}», «Modelli cloud…» → «{cloud}»")
 
 
@@ -120,7 +120,7 @@ def i008(ctx):
 CHECKS = [
     Row("I-001", "Fornitori: one page, one card per provider, in order", i001),
     Row("I-002", "Fornitori: a card opens and closes with its chevron", i002),
-    Row("I-003", "Fornitori › Questo Mac opens Modelli › Sul Mac", i003),
+    Row("I-003", "Modelli › Fornitori cloud opens Modelli › Sul Mac", i003),
     Row("I-004", "Modelli: Sul Mac, Nel cloud, Sotto-agenti, Riserva", i004),
     Row("I-005", "menu «Modelli di Arc…» and «Modelli cloud…»", i005),
     Row("I-006", "selector records: short names, PNG icons, provider tags", i006),
