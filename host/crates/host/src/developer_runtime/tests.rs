@@ -2975,3 +2975,26 @@ fn separate_cli_in_a_window_project_has_its_own_interface_at_admission() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn workspace_admission_preserves_the_refusal_in_the_receipt_and_message() {
+    let env = ChatFollowupEnv::default();
+    let rt = Rt::new(&env);
+    let turn = obj_ref("turn");
+    rt.require_workspace_admission(&turn, &json!({"ok":true})).unwrap();
+    assert!(env.turn.borrow().get("developer_failure_reason").is_none());
+    for (reported, expected) in [
+        ("workspace_busy", "workspace_busy"),
+        ("sandbox_unavailable", "sandbox_unavailable"),
+        ("sandbox_probe_failed", "sandbox_probe_failed"),
+        ("", "project_confinement_unavailable"),
+        ("/private/path/from/a/backend", "project_confinement_unavailable"),
+    ] {
+        let refusal = rt.require_workspace_admission(&turn, &json!({"ok":false, "reason":reported})).unwrap_err();
+        assert_eq!(refusal.message(), expected);
+        assert_eq!(env.turn.borrow()["developer_failure_reason"], expected);
+        let text = super::broken_job_text(expected, "");
+        assert_ne!(text, super::broken_job_text("unknown", ""));
+    }
+    assert_ne!(super::broken_job_text("workspace_busy", ""), super::broken_job_text("sandbox_probe_failed", ""));
+}

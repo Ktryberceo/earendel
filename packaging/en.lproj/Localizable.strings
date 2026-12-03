@@ -2209,3 +2209,37 @@
 
 "Allegato in sola lettura" = "Read-only attachment";
 "Apri nel browser" = "Open in browser";
+
+"12 miliardi" = "12B";
+"24 miliardi" = "24B";
+"25,2 miliardi, 3,8 attivi" = "25.2B, 3.8B active";
+"26 miliardi, 4 attivi" = "26B, 4B active";
+"26 miliardi, 5,4 attivi" = "26B, 5.4B active";
+"27 miliardi" = "27B";
+"27,8 miliardi" = "27.8B";
+"29,3 miliardi" = "29.3B";
+"30,5 miliardi, 3 attivi" = "30.5B, 3B active";
+"31,2 miliardi, esperti misti" = "31.2B, MoE";
+"36 miliardi, 3 attivi" = "36B, 3B active";
+"4 miliardi" = "4B";
+"40 miliardi" = "40B";
+"7,5 miliardi" = "7.5B";
+"8,2 miliardi" = "8.2B";
+"8,8 miliardi" = "8.8B";
+"8,9 miliardi" = "8.9B";
+"9 miliardi" = "9B";
+
+"Dettagli del modello" = "Model details";
+"Parametri" = "Parameters";
+"Licenza" = "License";
+
+"Consigliati per questo Mac" = "Recommended for this Mac";
+"Nome A–Z" = "Name A–Z";
+"Dimensione download" = "Download size";
+"Classifica Artificial Analysis" = "Artificial Analysis model rankings";
+
+"Ruolo" = "Role";
+"Q4_K_M per documenti e strumenti. Memoria stimata a 32K; esecuzione su Mac da verificare." = "Q4_K_M for documents and tools. Memory estimated at 32K. Operation on Mac has yet to be verified.";
+"124 miliardi, 5,5 attivi" = "124 billion, 5.5 billion active";
+"MXFP4 per ragionamento e codice. Memoria stimata a 32K; esecuzione su Mac da verificare." = "MXFP4 for reasoning and coding. Memory estimated at 32K. Operation on Mac has yet to be verified.";
+"117 miliardi, 5,1 attivi" = "117 billion, 5.1 billion active";

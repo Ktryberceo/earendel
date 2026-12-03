@@ -4352,9 +4352,14 @@ pub(crate) fn disk_free_gb(path: &std::path::Path) -> Option<f64> {
 pub fn quantization(tag: &str) -> String {
     // A Hugging Face level's tag is its file name (`Qwen3.5-4B-Q8_0.gguf`).
     let tag = tag.strip_suffix(".gguf").unwrap_or(tag);
-    tag.rsplit('-').next().filter(|q| q.to_ascii_lowercase().starts_with('q') && q.len() > 1 && q[1..2].chars().all(|c| c.is_ascii_digit()))
-        .map(str::to_ascii_uppercase)
-        .unwrap_or_default()
+    let quant = tag.rsplit('-').next().unwrap_or_default();
+    if quant.eq_ignore_ascii_case("MXFP4")
+        || (quant.starts_with(['q', 'Q']) && quant.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
+    {
+        quant.to_ascii_uppercase()
+    } else {
+        String::new()
+    }
 }
 
 /// The quantization of the model a level uses: the chosen file's, else its tag's ("" when none).

@@ -805,6 +805,14 @@ enum SettingsCheck {
                library.selected["Light"] == "g8.gguf", "group by engine tier and identify the selected model")
         let gemma = ModelOffer(["role": "medium", "name": "Gemma 4 26B-A4B", "file": "gemma.gguf", "params": "25,2 miliardi, 3,8 attivi", "size_bytes": 27_000_000_000])!
         expect(gemma.tier == "medium", "a catalog model is under the level the engine gives it: \(gemma.tier)")
+        let unknown = LibraryModel(choice: nil, offer: ModelOffer(["role": "heavy", "name": "Unmeasured", "file": "unknown.gguf"]), note: nil)
+        let exampleGroup = [model("big.gguf"), unknown, model("glm.gguf"), coder]
+        expect(exampleGroup.sorted(by: LibraryOrder.recommended.precedes).map(\.id) ==
+               ["coder.gguf", "glm.gguf", "unknown.gguf", "big.gguf"], "recommended: known fit and recommendation before unknown and excluded")
+        expect(exampleGroup.sorted(by: LibraryOrder.size.precedes).map(\.id) ==
+               ["glm.gguf", "coder.gguf", "big.gguf", "unknown.gguf"], "download size: numeric bytes, stable ties and missing size last")
+        expect(exampleGroup.sorted(by: LibraryOrder.name.precedes).map(\.id) ==
+               ["big.gguf", "glm.gguf", "coder.gguf", "unknown.gguf"], "name: alphabetical within the model group")
         let page = page2 as! SettingsPageView
         page.reveal(page.stack)
         settings.window?.layoutIfNeeded()

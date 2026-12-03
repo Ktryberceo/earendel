@@ -432,6 +432,20 @@ impl<'e> Rt<'e> {
         }
     }
 
+    pub(super) fn require_workspace_admission(&self, turn: &Value, admission: &Value) -> R<()> {
+        if py::truthy(&self.get(admission, "ok")?) {
+            return Ok(());
+        }
+        let reported = self.get(admission, "reason")?;
+        // Workspace::admission reports fixed codes. Keep arbitrary payloads out of receipts.
+        let reason = match reported.as_str() {
+            Some(code @ ("workspace_busy" | "sandbox_probe_failed" | "sandbox_unavailable")) => code,
+            _ => "project_confinement_unavailable",
+        };
+        self.set(turn, "developer_failure_reason", s(reason))?;
+        Err(RtErr::value(reason))
+    }
+
     /// The admission's tool check: every tool `runtime` needs must be in `tools` (the workspace's
     /// `prerequisites.tools`). The missing ones are named (as job_runner.rs does), so the chat says
     /// which and how to get it; an unknown runtime is a `KeyError`.
@@ -596,9 +610,7 @@ impl<'e> Rt<'e> {
         self.publication_remaining(turn)?;
         self.event(lp, turn, &s(tr("Verifico gli strumenti e lo spazio del progetto.")))?;
         let admission = self.awaited(workspace, Some("admission"), vec![], Map::new())?;
-        if !py::truthy(&self.get(&admission, "ok")?) {
-            return Err(RtErr::value("project_confinement_unavailable"));
-        }
+        self.require_workspace_admission(turn, &admission)?;
         let tools = self.item(&self.item(&admission, "prerequisites")?, "tools")?;
         let runtime = self.item(&self.item(turn, "developer_contract")?, Field::Runtime.name())?;
         if let Err(missing) = self.check_prerequisites(&runtime, &tools) {

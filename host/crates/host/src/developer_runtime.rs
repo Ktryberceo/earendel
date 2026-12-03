@@ -1963,6 +1963,18 @@ pub fn broken_job_text_with(reason: &str, notice: &str, status: &Value) -> Strin
             tr("Il lavoro non è partito: su questo Mac manca lo strumento che serve a questo tipo di progetto (rustc e clang per Rust, python3 per Python, node per Node)."),
             tr("Installalo e riprova, oppure chiedi lo stesso programma in un altro linguaggio."),
         ),
+        "workspace_busy" => (
+            tr("Il lavoro non è partito perché un altro comando sta usando il progetto."),
+            tr("Attendi che finisca oppure interrompilo prima di riprovare."),
+        ),
+        "sandbox_probe_failed" => (
+            tr("Il lavoro non è partito perché la verifica dell’isolamento del progetto non è riuscita."),
+            tr("Riavvia Earendel e riprova la richiesta."),
+        ),
+        "sandbox_unavailable" => (
+            tr("Il lavoro non è partito perché Earendel non trova sandbox-exec su questo Mac."),
+            tr("Controlla che /usr/bin/sandbox-exec sia disponibile e riprova."),
+        ),
         "project_confinement_unavailable" => (
             tr("Il lavoro non è partito: lo spazio protetto in cui Earendel esegue i comandi non è disponibile."),
             tr("Riavvia Earendel e riprova la richiesta."),

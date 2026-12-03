@@ -147,6 +147,17 @@ pub const OFFERS: &[Offer] = &[
             sha256: "d57542f8aea5d7639beba5fc4ae7f584754916f63ac5d5a69328c27f652f45da",
             mmproj: Some(("mmproj-Inkling-2-Mini-Q8_0.gguf", 345_910_944, "233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb")),
             license: "apache-2.0", params: "26 miliardi, 5,4 attivi", context: 262_144, recommended: true, arc: Some("qwen3.6:35b-coding"), measured_gb: Some(38.82), ubatch: Some(128) },
+    // Optional on 128 GiB. Memory is estimated until an Earendel load has been measured.
+    Offer { role: H, name: "Ling-3.2-air", about: "Q4_K_M per documenti e strumenti. Memoria stimata a 32K; esecuzione su Mac da verificare.", repo: "bloomer010/Ling-3.2-air-GGUF",
+            origin: Origin::HuggingFace("b4d05e16a431f55094981ae4acd6ee5fa22c6c67"), file: "Ling-3.2-air-Q4_K_M.gguf", size_bytes: 77_010_147_616,
+            sha256: "3c3ee37038b3368987f4364f4759494308ae3bae0ae62f3bbde4dec983597291",
+            mmproj: Some(("mmproj-model-f16.gguf", 874_635_264, "e84f2f9abeec73dd876a5a4ed1e0181224df0f2343e37675aa302ccf2222955b")),
+            license: "mit", params: "124 miliardi, 5,5 attivi", context: 32_768, recommended: false, arc: None, measured_gb: None, ubatch: None },
+    // Upstream llama.cpp conversion of OpenAI's original MXFP4 weights; no auxiliary model required.
+    Offer { role: H, name: "gpt-oss-120b", about: "MXFP4 per ragionamento e codice. Memoria stimata a 32K; esecuzione su Mac da verificare.", repo: "ggml-org/gpt-oss-120b-GGUF",
+            origin: Origin::HuggingFace("f59990363fbbb67f01bce03e5e7bf0929e3e320b"), file: "gpt-oss-120b-MXFP4.gguf", size_bytes: 63_387_346_208,
+            sha256: "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d", mmproj: None,
+            license: "apache-2.0", params: "117 miliardi, 5,1 attivi", context: 32_768, recommended: false, arc: None, measured_gb: None, ubatch: None },
     // Flint 40B UD-Q6_K_XL: 5/8 Arc Bench, 40.64 GB with llama-server's measure at 256K (classifica 2026-11-25).
     Offer { role: H, name: "Flint 40B", about: "Di RecursiveSI: denso, testo soltanto; risolve meno compiti di Qwen3.6.", repo: "unsloth/flint-GGUF",
             origin: Origin::HuggingFace("20468edfc38ab43d6914cc88b08cbecb05d0fc62"), file: "flint-UD-Q6_K_XL.gguf", size_bytes: 36_319_999_424,
@@ -293,6 +304,23 @@ mod tests {
         for role in [Role::Light, Role::Medium, Role::Heavy] {
             assert_eq!(OFFERS.iter().filter(|o| o.role == role && o.recommended).count(), 1, "{role:?}: one recommended");
             assert!(OFFERS.iter().filter(|o| o.role == role).count() >= 3, "{role:?}: at least three to choose from");
+        }
+    }
+
+    #[test]
+    fn optional_large_models_keep_the_defaults_and_fit_the_128_gib_plan() {
+        for (name, bytes, quant) in [("Ling-3.2-air", 77_884_782_880, "Q4_K_M"), ("gpt-oss-120b", 63_387_346_208, "MXFP4")] {
+            let offer = OFFERS.iter().find(|offer| offer.name == name).unwrap();
+            assert_eq!(offer.total_bytes(), bytes);
+            assert_eq!(crate::facade::quantization(offer.file), quant);
+            assert_eq!(offer.context, 32_768);
+            assert!(offer.measured_gb.is_none() && offer.arc.is_none() && !offer.recommended);
+            for (gib, fits) in [(64, false), (128, true)] {
+                let budget = crate::catalog::models_budget_gb(gib << 30);
+                for one_model in [false, true] {
+                    assert_eq!(offer.row_for(Some(budget), None, one_model)["fits"], fits, "{name} on {gib} GiB");
+                }
+            }
         }
     }
 

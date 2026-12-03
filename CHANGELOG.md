@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.4.0 RC6 candidate
+
+- In Settings → Models → On the Mac, sort the library by recommendation, name or download size. Open the information button next to a model for its description, compatibility and license. Each row keeps the role and download controls aligned.
+- When a project cannot start, the chat reports the reason returned by the host.
+
 - Project jobs can start on Macs where the Open terminal uses Python from Apple’s developer tools.
 
 ### 0.4.0 RC5 candidate

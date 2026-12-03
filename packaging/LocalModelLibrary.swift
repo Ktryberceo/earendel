@@ -65,6 +65,13 @@ private struct LibraryAction: View {
     let model: LibraryModel
     @ObservedObject var store: ModelLibraryStore
 
+    @State private var choosingRole = false
+
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol).resizable().scaledToFit().frame(width: 15, height: 15)
+            .frame(width: 28, height: 28).contentShape(Rectangle())
+    }
+
     var body: some View {
         if let offer = model.offer {
             if let transfer = offer.download, offer.downloading {
@@ -73,30 +80,44 @@ private struct LibraryAction: View {
                         if transfer.total > 0 {
                             ProgressView(value: Double(transfer.done), total: Double(max(transfer.done, transfer.total)))
                         } else { ProgressView().controlSize(.small) }
-                        Button { store.cancel(model) } label: { Image(systemName: "xmark.circle") }
+                        Button { store.cancel(model) } label: { icon("xmark.circle") }
                             .buttonStyle(.plain).accessibilityLabel(L("Annulla download")).accessibilityIdentifier("library-cancel-" + model.id)
                     }
                     Text(transfer.state == "verifying" ? offer.stateText :
                          L10n.size(transfer.done) + " / " + L10n.size(transfer.total)).font(.caption.monospacedDigit())
                 }
             } else if store.installed.contains(model.id) {
-                if offer.installed && offer.path != nil {
-                    Menu {
-                        ForEach(LibraryRoles.roles, id: \.self) { role in
-                            Button(L("Usa come") + " Arc " + role) { store.assign(model, role.lowercased()) }
-                                .disabled(store.selected[role] == model.id)
-                        }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).fixedSize()
-                    .accessibilityLabel(L("Usa per un altro livello…"))
-                    .accessibilityIdentifier("library-assign-" + model.id)
-                }
                 if offer.arcLevel == nil && offer.path != nil {
-                    Button { store.remove(model) } label: { Image(systemName: "trash") }
+                    Button { store.remove(model) } label: { icon("trash") }
                         .buttonStyle(.plain).accessibilityLabel(L("Rimuovi dal Mac")).help(L("Rimuovi dal Mac")).accessibilityIdentifier("library-remove-" + model.id)
                 }
+                if offer.installed && offer.path != nil {
+                    Button { choosingRole.toggle() } label: { icon("ellipsis.circle") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L("Usa per un altro livello…"))
+                        .help(L("Usa per un altro livello…"))
+                        .accessibilityIdentifier("library-assign-" + model.id)
+                        .popover(isPresented: $choosingRole) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(LibraryRoles.roles, id: \.self) { role in
+                                    Button {
+                                        choosingRole = false
+                                        store.assign(model, role.lowercased())
+                                    } label: {
+                                        Text(L("Usa come") + " Arc " + role)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 8).frame(height: 28)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(store.selected[role] == model.id)
+                                }
+                            }.padding(6).fixedSize()
+                                .onExitCommand { choosingRole = false }
+                        }
+                }
             } else if model.compatible {
-                Button { store.download(model) } label: { Image(systemName: "arrow.down.circle") }
+                Button { store.download(model) } label: { icon("arrow.down.circle") }
                     .buttonStyle(.plain).accessibilityLabel(L("Scarica")).help(L("Scarica")).accessibilityIdentifier("library-download-" + model.id)
             }
         }
@@ -226,6 +247,8 @@ struct LibraryRoles: View {
 struct LocalModelLibrary: View {
     @ObservedObject var store: ModelLibraryStore
     var onContentHeight: (CGFloat) -> Void = { _ in }
+    @State private var order = LibraryOrder.recommended
+    @State private var choosingOrder = false
     @State private var filter = LibraryFilter.all
     @State private var hoveredFilter: LibraryFilter?
     @FocusState private var focusedFilter: LibraryFilter?
@@ -244,7 +267,7 @@ struct LocalModelLibrary: View {
             (filter == .all || (filter == .disk && store.installed.contains(model.id)) ||
              (filter == .downloads && model.offer?.downloading == true) ||
              (filter == .excluded && !model.compatible))
-        }
+        }.sorted(by: order.precedes)
     }
 
     var body: some View {
@@ -303,7 +326,7 @@ struct LocalModelLibrary: View {
                       systemImage: filter == .downloads ? "arrow.down.circle" : "magnifyingglass")
                     .foregroundStyle(.secondary).padding(.vertical, 22)
             } else {
-                let columnWidth: CGFloat? = availableWidth >= 730 ? availableWidth * 0.108 : nil
+                let columnWidth: CGFloat? = availableWidth >= 730 ? min(availableWidth * 0.068, 66) : nil
                 ForEach(LibraryRoles.roles, id: \.self) { role in
                     let members = matching.filter { $0.role == role }
                     if !members.isEmpty { group(role, members, columnWidth) }
@@ -336,16 +359,50 @@ struct LocalModelLibrary: View {
 
     private var tools: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) { filters; Spacer(minLength: 4); search.frame(width: 175) }
-            VStack(alignment: .leading, spacing: 8) { filters; search }
+            HStack(spacing: 10) { filters; Spacer(minLength: 4); sortPicker; search.frame(width: 145) }
+            VStack(alignment: .leading, spacing: 8) { filters; HStack { sortPicker; search } }
             VStack(alignment: .leading, spacing: 8) {
                 Picker(L("Filtra la libreria"), selection: $filter) {
                     ForEach(LibraryFilter.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                sortPicker
                 search
             }
         }
     }
+
+    private var sortPicker: some View {
+        Button { choosingOrder.toggle() } label: {
+            HStack(spacing: 5) {
+                Label(L("Ordina"), systemImage: "arrow.up.arrow.down")
+                Image(systemName: "chevron.down").font(.caption2)
+            }.padding(.horizontal, 10).frame(height: 26)
+                .background(Color.primary.opacity(0.045), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.15)))
+        }
+        .buttonStyle(.plain)
+        .fixedSize().accessibilityValue(order.title).accessibilityIdentifier("library-sort")
+        .popover(isPresented: $choosingOrder) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(LibraryOrder.allCases, id: \.self) { option in
+                    Button {
+                        order = option
+                        choosingOrder = false
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark").opacity(order == option ? 1 : 0)
+                            Text(option.title)
+                            Spacer()
+                        }.padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(order == option ? .isSelected : [])
+                }
+            }.padding(6).fixedSize()
+                .onExitCommand { choosingOrder = false }
+        }
+    }
+
     private var filters: some View {
         HStack(spacing: 3) {
             ForEach(LibraryFilter.allCases, id: \.self) { item in
@@ -412,28 +469,35 @@ struct LocalModelLibrary: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 if let columnWidth {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Text(L("Modello")).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(L("Ruolo")).frame(width: 138)
                         ForEach(LibraryMetric.allCases, id: \.self) { Text($0.title).frame(width: columnWidth, alignment: .leading) }
-                        Text(L("Copia locale")).frame(width: 154, alignment: .leading)
+                        Text(L("Copia locale")).frame(width: 138, alignment: .leading)
                     }.font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(Color.primary.opacity(0.035))
                     Divider()
                 }
                 ForEach(models) { model in
                     VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 10) {
-                            identity(model).frame(maxWidth: .infinity, alignment: .leading)
-                            if let columnWidth {
+                        if let columnWidth {
+                            HStack(spacing: 8) {
+                                modelTitle(model).frame(maxWidth: .infinity, alignment: .leading)
+                                assignment(model).frame(width: 138)
                                 ForEach(LibraryMetric.allCases, id: \.self) { metric in
                                     Text(metric.value(model)).font(.callout).monospacedDigit()
                                         .frame(width: columnWidth, alignment: .leading)
                                 }
+                                local(model).frame(width: 138, alignment: .leading)
                             }
-                            local(model).frame(width: 154, alignment: .leading)
-                        }
-                        if columnWidth == nil {
+                        } else {
+                            modelTitle(model)
+                            HStack(spacing: 8) {
+                                assignment(model)
+                                Spacer(minLength: 0)
+                                local(model).frame(width: 138, alignment: .leading)
+                            }
                             HStack(alignment: .top, spacing: 4) {
                                 ForEach(LibraryMetric.allCases, id: \.self) { metric in
                                     VStack(alignment: .leading, spacing: 1) {
@@ -443,8 +507,14 @@ struct LocalModelLibrary: View {
                                 }
                             }
                         }
-                    }.padding(.horizontal, 12).padding(.vertical, 9)
-                    if model.id != models.last?.id { Divider() }
+                        if let note = model.note {
+                            Text(note).font(.caption).foregroundStyle(Color.modelWarning)
+                        }
+                        if let offer = model.offer, offer.download?.state == "failed" {
+                            Text(offer.stateText).font(.caption).foregroundStyle(Color.modelWarning)
+                        }
+                    }.padding(.horizontal, 14).padding(.vertical, 11)
+                    if model.id != models.last?.id { Divider().padding(.horizontal, 14) }
                 }
             }.background(Color(nsColor: .controlBackgroundColor).opacity(0.7), in: RoundedRectangle(cornerRadius: 9))
                 .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -452,44 +522,53 @@ struct LocalModelLibrary: View {
         }
     }
 
-    private func identity(_ model: LibraryModel) -> some View {
-        let selected = store.selected[model.role] == model.id
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(model.name).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-            Text(store.pairingSummary(for: model)).font(.caption).foregroundStyle(.secondary)
-            if let offer = model.offer, !offer.badges.isEmpty {
-                Text(offer.badges.map(catalogText).joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func modelTitle(_ model: LibraryModel) -> some View {
+        let title = Text(model.name).font(.system(size: 13, weight: .semibold))
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        return HStack(spacing: 2) {
+            ViewThatFits(in: .horizontal) {
+                title
+                ScrollView(.horizontal, showsIndicators: false) { title }
+                    .frame(height: 22)
             }
-            if let note = model.note { Text(note).font(.caption).foregroundStyle(Color.modelWarning) }
-            if let offer = model.offer, offer.download?.state == "failed" {
-                Text(offer.stateText).font(.caption).foregroundStyle(Color.modelWarning)
-            }
-            HStack(spacing: 6) {
-                if selected {
-                    Label(L("Assegnato a") + " " + model.role, systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.modelSelection)
-                } else if model.compatible, let offer = model.offer, !offer.downloading {
-                    Button(L("Usa come") + " " + model.role) { store.select(model) }
-                        .buttonStyle(SettingsPillStyle())
-                        .help(store.installed.contains(model.id) ? L("Scegli questo modello") : L("Scarica e scegli questo modello")).accessibilityIdentifier("library-action-" + model.id)
-                } else if !model.compatible {
-                    CompatibilityNotice(model: model)
-                }
-                if let offer = model.offer {
-                    Text([offer.params, offer.license].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
-                        .help(offer.detail)
-                }
-                if model.isDefault { Text(L("Predefinito")).foregroundStyle(.secondary) }
-            }.font(.caption)
+            .help(model.name)
+            ModelInfoButton(model: model, pairing: store.pairingSummary(for: model))
+                .fixedSize()
         }
-        .frame(minHeight: 54, alignment: .topLeading)
+    }
+
+    @ViewBuilder private func assignment(_ model: LibraryModel) -> some View {
+        if store.selected[model.role] == model.id {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark").accessibilityHidden(true)
+                Text(model.role)
+            }
+                .font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.9)
+                .foregroundStyle(Color.modelSelection)
+                .frame(width: 118, height: 26)
+                .background(Color.modelSelection.opacity(0.08), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.modelSelection.opacity(0.15)))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L("Assegnato a") + " " + model.role)
+                .help(L("Assegnato a") + " " + model.role)
+        } else if model.compatible, let offer = model.offer, !offer.downloading {
+            Button { store.select(model) } label: {
+                Text(L("Usa come") + " " + levelName(offer.target))
+                    .font(.caption.weight(.medium)).frame(width: 118, height: 26)
+                    .background(Color.primary.opacity(0.045), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.17)))
+                    .contentShape(Rectangle())
+            }
+                .buttonStyle(.plain)
+                .help(store.installed.contains(model.id) ? L("Scegli questo modello") : L("Scarica e scegli questo modello"))
+                .accessibilityIdentifier("library-action-" + model.id)
+        } else if !model.compatible {
+            CompatibilityNotice(model: model)
+        }
     }
 
     private func local(_ model: LibraryModel) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 2) {
             if model.offer?.downloading != true {
                 if store.loaded.contains(model.id) {
                     HStack(spacing: 5) {
@@ -510,6 +589,54 @@ struct LocalModelLibrary: View {
     }
 }
 
+private struct ModelInfoButton: View {
+    let model: LibraryModel
+    let pairing: String
+    @State private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            Image(systemName: "info.circle").font(.system(size: 13))
+                .frame(width: 26, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(L("Dettagli del modello") + ": " + model.name)
+        .accessibilityIdentifier("library-info-" + model.id)
+        .help(L("Dettagli del modello"))
+        .popover(isPresented: $open) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(model.name).font(.headline)
+                let about = model.offer.map { catalogText($0.about) } ?? ""
+                if !about.isEmpty { Text(about) }
+                Divider()
+                if let fits = model.fits {
+                    Label(fits ? L("Ci sta sul tuo Mac") : model.reason,
+                          systemImage: fits ? "checkmark.circle" : "exclamationmark.triangle")
+                        .foregroundStyle(fits ? Color.modelSelection : Color.modelWarning)
+                }
+                if !pairing.isEmpty && pairing != about { Text(pairing) }
+                if let offer = model.offer {
+                    let badges = offer.badges.filter { $0 != "Ci sta sul tuo Mac" && $0 != "Troppo grande per questo Mac" }
+                    if !badges.isEmpty { Text(badges.map(catalogText).joined(separator: " · ")) }
+                    if !offer.params.isEmpty { LabeledContent(L("Parametri"), value: catalogText(offer.params)) }
+                    if !offer.license.isEmpty { LabeledContent(L("Licenza"), value: offer.license) }
+                }
+                if model.isDefault { Text(L("Predefinito")).fontWeight(.semibold) }
+                if let url = URL(string: "https://artificialanalysis.ai/models") {
+                    Link(destination: url) {
+                        Label(L("Classifica Artificial Analysis"), systemImage: "arrow.up.right.square")
+                    }
+                }
+                if let note = model.note { Text(note).foregroundStyle(Color.modelWarning) }
+            }
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            .padding(16).frame(width: 304, alignment: .leading)
+            .onExitCommand { open = false }
+        }
+    }
+}
+
 private struct CompatibilityNotice: View {
     let model: LibraryModel
     @State private var showReason = false
@@ -523,6 +650,7 @@ private struct CompatibilityNotice: View {
                 Text(L("Incompatibile"))
                 Image(systemName: "info.circle")
             }
+            .font(.caption).lineLimit(1).fixedSize()
             .foregroundStyle(Color.modelWarning)
         }
         .buttonStyle(.plain)
@@ -534,6 +662,39 @@ private struct CompatibilityNotice: View {
             }
             .padding(14)
             .frame(width: 260, alignment: .leading)
+        }
+    }
+}
+
+enum LibraryOrder: CaseIterable {
+    case recommended, name, size
+
+    var title: String {
+        switch self {
+        case .recommended: return L("Consigliati per questo Mac")
+        case .name: return L("Nome A–Z")
+        case .size: return L("Dimensione download")
+        }
+    }
+
+    func precedes(_ lhs: LibraryModel, _ rhs: LibraryModel) -> Bool {
+        switch self {
+        case .recommended:
+            func priority(_ model: LibraryModel) -> (Int, Int) {
+                let fit = model.fits == true ? 0 : (model.fits == nil ? 1 : 2)
+                return (fit, model.offer?.recommended == true ? 0 : 1)
+            }
+            // Stable ties keep the engine's capability order, followed by catalog-only offers.
+            return priority(lhs) < priority(rhs)
+        case .name:
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        case .size:
+            func bytes(_ model: LibraryModel) -> Int64 {
+                if let size = model.offer?.size, size > 0 { return size }
+                if let size = model.choice?.diskBytes, size > 0 { return size }
+                return .max
+            }
+            return bytes(lhs) < bytes(rhs)
         }
     }
 }
