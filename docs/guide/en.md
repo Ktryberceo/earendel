@@ -32,7 +32,7 @@ You need an Apple Silicon Mac running macOS 14 or later. The 0.3.1 alpha was tri
 64 GB M2 Max. Allow about 48 GB of free disk on that configuration. Memory decides
 which models stay loaded: see [Memory and models](#memory-and-models).
 
-1. Use the checksum for the exact build you received. The [0.4.0 release notes](../releases/0.4.0.md) identify the earlier signed archive.
+1. Download the ZIP and its matching `.sha256` file from the [RC4 release](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.4). In the download folder run `shasum -a 256 -c Earendel-0.4.0-rc.4.zip.sha256` and check for `OK`.
 2. Open the ZIP and drag `Earendel.app` to Applications.
 3. Open Earendel. If macOS reports a problem, keep the exact message for your report.
 

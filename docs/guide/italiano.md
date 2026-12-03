@@ -2,6 +2,11 @@
 
 Guida rapida per la candidata Earendel 0.4.0. [Guida estesa in inglese](en.md) · [Stato del collaudo 0.4.0](../releases/0.4.0.md)
 
+## Installazione
+
+1. Scarica lo ZIP e il relativo file `.sha256` dalla [pagina della RC4](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.4). Nella cartella del download esegui `shasum -a 256 -c Earendel-0.4.0-rc.4.zip.sha256` e verifica che compaia `OK`.
+2. Estrai lo ZIP, trascina Earendel in Applicazioni e aprila.
+
 ## Collaudo del gioco Bevy sulla 0.4.0
 
 Il 2 dicembre la prova è partita alle 15:19:42 dall’app estratta dallo ZIP, con Inkling 2 Mini. Il primo ZIP del progetto è arrivato dopo 40 min 56 s. Il gioco compilava e tutti gli otto test passavano, ma all’avvio si interrompeva con il panic Bevy `B0001`.

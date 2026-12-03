@@ -1,8 +1,8 @@
 # Earendel 0.4.0 release candidate qualification
 
-## RC4 qualification in progress
+## RC4 build 6 for Apple Silicon
 
-Candidate product source and regression tests are included in [82568f96](https://github.com/formray/earendel/commit/82568f966022180c8e7ef1d41c2439793c352006).
+The archive `Earendel-0.4.0-rc.4.zip` is 869,908,273 bytes. Its SHA-256 is `d40d06eab46e7d2b60ada293b0fe6bd5e62eeaa8185b41b35ab64d8c8bbf3119`. [Release assets](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.4) · [public product source](https://github.com/formray/earendel/commit/1bc7202ec8290a81a2ee818354c163eb1658d3c7)
 
 | Area | Evidence on candidate source |
 | --- | --- |
@@ -16,7 +16,7 @@ The same build exposed a collapsed editor when opening an attachment from chat. 
 
 Build 6 passed eight Settings checks. At window widths of 1,100 and 1,500 points, the five provider disclosure arrows aligned at the right inset, within a point. The tests also checked the adjacent action and the placement of Save and the key creation link. A visual check in light appearance used a populated fixture catalog and three assigned roles at widths of 1,100 and 1,600 points. The heading stayed above the cards. Reopening the page in the isolated app bundle also preserved the separation with an empty catalog.
 
-For the final archive, record its checksum, Apple submission result, stapled ticket, Gatekeeper assessment and launch from a fresh extraction. Live checks still include a fresh model download and removal, cloud-provider persistence and the separate helper reasoning levels. The RC3 distribution details below identify the earlier archive.
+Apple accepted submission `f4a65904-c0bb-4f1b-9d9a-52bf7344cf88`. On the extracted app, strict recursive signature verification passed, the stapled ticket validated and Gatekeeper returned `accepted` with source `Notarized Developer ID`. Live checks still include a fresh model download and removal, cloud-provider persistence and the separate helper reasoning levels. The RC3 distribution details below identify the earlier archive.
 
 ## RC3 first install on a 128 GiB Mac
 
