@@ -704,10 +704,16 @@ enum SettingsCheck {
         var keyPages: [URL] = []
         cloud.open = { keyPages.append($0) }
         for (id, section) in cloud.sections {
-            let frame = section.create.convert(section.create.bounds, to: section.createRow)
+            let frame = section.create.convert(section.create.bounds, to: section.keyRow)
             let inWindow = section.create.convert(section.create.bounds, to: nil)
-            expect(!section.create.isHidden && frame.width >= section.create.intrinsicContentSize.width - 0.5 && section.createRow.bounds.contains(frame)
-                   && inWindow.minX >= shown.minX && inWindow.maxX <= shown.maxX + 0.5, "\(id): «\(section.create.title)» whole: \(frame) in \(section.createRow.bounds)")
+            expect(!section.create.isHidden && frame.width >= section.create.intrinsicContentSize.width - 0.5 && section.keyRow.bounds.contains(frame)
+                   && inWindow.minX >= shown.minX && inWindow.maxX <= shown.maxX + 0.5, "\(id): «\(section.create.title)» whole: \(frame) in \(section.keyRow.bounds)")
+            let field = section.key.convert(section.key.bounds, to: nil)
+            let save = section.save.convert(section.save.bounds, to: nil)
+            expect(abs(field.midY - save.midY) <= 2 && save.minX >= field.maxX - 1,
+                   "save sits next to the key field: \(field), \(save)")
+            expect(inWindow.maxY <= field.minY + 1 && field.minY - inWindow.maxY <= 18,
+                   "the key creation link sits just below the field: \(inWindow), \(field)")
             section.create.performClick(nil)
             expect(keyPages.last == cloudKeyPages[id] && keyPages.last != nil, "\(id): opens its key page: \(keyPages.last?.absoluteString ?? "nothing")")
         }
@@ -803,6 +809,22 @@ enum SettingsCheck {
         page.reveal(page.stack)
         settings.window?.layoutIfNeeded()
         let libraryView = all(page).first { $0.identifier?.rawValue == "localModels" }!
+        let heading = (page.stack.arrangedSubviews.first as! NSStackView).arrangedSubviews.first!
+        for width in [SettingsStyle.windowSize.width, CGFloat(1500)] {
+            let window = settings.window!
+            window.setContentSize(NSSize(width: width, height: window.contentView!.bounds.height))
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            window.layoutIfNeeded()
+            let measured = libraryView.constraints.first { $0.identifier == "localLibraryContentHeight" && $0.isActive }
+            let titleFrame = heading.convert(heading.bounds, to: page.documentView!)
+            let libraryFrame = libraryView.convert(libraryView.bounds, to: page.documentView!)
+            expect(measured != nil && abs(libraryFrame.height - measured!.constant) <= 1
+                   && libraryFrame.minY >= titleFrame.maxY + 12, "model content fits below the title: \(titleFrame) \(libraryFrame) at \(width)")
+        }
+        settings.window!.setContentSize(SettingsStyle.windowSize)
+        settings.window!.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         // Press the center of the third role card through the real window hit-test path.
         let point = NSPoint(x: libraryView.bounds.width * 5 / 6, y: libraryView.isFlipped ? 25 : libraryView.bounds.height - 25)
         let window = settings.window!
@@ -945,6 +967,28 @@ enum SettingsCheck {
         }
         expect(anthropicCard.header.detailLabel.stringValue == "Claude Opus 5.5 · Claude Sonnet 5.5" && anthropicCard.actions.arrangedSubviews.first === settings.cloud.sections["anthropic"]?.enabled,
                "a provider with a key: its models and its switch: \(anthropicCard.header.detailLabel.stringValue)")
+        let providerWindow = settings.window!
+        let originalSize = providerWindow.contentView!.bounds.size
+        for width in [SettingsStyle.windowSize.width, CGFloat(1500)] {
+            providerWindow.setContentSize(NSSize(width: width, height: originalSize.height))
+            providerWindow.layoutIfNeeded()
+            var chevrons: [CGFloat] = []
+            for cardID in order {
+                let card = providers.cards[cardID]!
+                let arrow = card.chevron.convert(card.chevron.bounds, to: providerWindow.contentView!)
+                let row = card.header.convert(card.header.bounds, to: providerWindow.contentView!)
+                let controls = card.actions.arrangedSubviews.filter { $0 !== card.chevron }
+                let actionFrame = controls.first.map { $0.convert($0.bounds, to: providerWindow.contentView!) }
+                FileHandle.standardError.write(Data("provider layout \(width) \(cardID) row=\(row) arrow=\(arrow) action=\(String(describing: actionFrame))\n".utf8))
+                chevrons.append(arrow.midX)
+                expect(abs(row.maxX - SettingsStyle.rowInset.right - arrow.maxX) <= 1, "chevron at the trailing inset: \(cardID), \(row), \(arrow)")
+                if let actionFrame {
+                    expect(abs(arrow.minX - actionFrame.maxX - 8) <= 1, "provider action beside chevron: \(cardID) \(actionFrame), \(arrow)")
+                }
+            }
+            expect(chevrons.max()! - chevrons.min()! <= 1, "all five chevrons share a column at \(width): \(chevrons)")
+        }
+        providerWindow.setContentSize(originalSize)
         let openaiCard = providers.cards["openai"]!
         expect(openaiCard.header.detailLabel.stringValue == "Nessuna chiave" && (openaiCard.actions.arrangedSubviews.first as? NSButton)?.title == "Collega", "no key: Collega")
         (openaiCard.actions.arrangedSubviews.first as? NSButton)?.performClick(nil)

@@ -45,9 +45,9 @@ final class CloudSettingsView: NSView {
         var editingKey = false
         let remove = SettingsControl.button(L("Rimuovi"), role: .danger)
         let connect = SettingsControl.button(L("Aggiorna"))
-        let create = SettingsControl.button(L("Crea una chiave…"))
+        let create = SettingsControl.button(L("Crea una chiave…"), role: .link)
+        let keyEditor = NSStackView()
         var activeRow: SettingsRow!
-        var createRow: SettingsRow!
         var keyRow: SettingsRow!
         var connectRow: SettingsRow!
         let modelsSlot = NSStackView()
@@ -111,20 +111,24 @@ final class CloudSettingsView: NSView {
             s.key.placeholderString = L("Incolla la chiave (\(placeholder))")
             s.key.translatesAutoresizingMaskIntoConstraints = false
             s.key.widthAnchor.constraint(equalToConstant: SettingsStyle.fieldWidth).isActive = true
-            // The field under the words, the buttons in the control column: both stay whole at the
-            // window's least width (final27d: «Rimuovi» was cut by the page's edge).
-            s.keyRow = SettingsRow(title: L("Chiave API"), detail: L("Nessuna chiave"), control: line([s.edit, s.save, s.cancelEdit, s.remove]), below: s.key)
-            s.connectRow = SettingsRow(title: L("Modelli di \(label)"), detail: "", control: s.connect)
+            s.keyEditor.orientation = .vertical
+            s.keyEditor.alignment = .leading
+            s.keyEditor.spacing = 6
+            s.keyEditor.addArrangedSubview(line([s.key, s.save]))
+            let keyActions = line([s.cancelEdit, s.remove])
+            if cloudKeyPages[id] != nil {
+                (s.create as? SettingsButton)?.symbol = "arrow.up.right"
+                keyActions.insertArrangedSubview(s.create, at: 0)
+            }
+            s.keyEditor.addArrangedSubview(keyActions)
+            s.keyRow = SettingsRow(title: L("Chiave API"), detail: L("Nessuna chiave"), control: nil, below: s.keyEditor, accessory: s.edit)
+            s.connectRow = SettingsRow(title: L("Modelli di \(label)"), detail: "", control: nil, accessory: s.connect)
             s.modelsSlot.orientation = .vertical
             s.modelsSlot.alignment = .leading
             s.modelsSlot.spacing = 0
             sections[id] = s
             s.activeRow = SettingsRow(title: L("Attivo"), detail: L("Le chat possono scegliere i modelli di \(label)."), control: s.enabled)
             var rows: [NSView] = [s.activeRow, s.keyRow, s.connectRow, s.modelsSlot]
-            if cloudKeyPages[id] != nil {
-                s.createRow = SettingsRow(title: L("Nuova chiave"), detail: L("Si crea sul sito di \(label), con il tuo account: poi salvala qui."), control: s.create)
-                rows.insert(s.createRow, at: 1)
-            }
             if custom {
                 saveAddress.target = self
                 saveAddress.action = #selector(saveAddressPressed(_:))
@@ -234,7 +238,7 @@ final class CloudSettingsView: NSView {
             section.save.isHidden = section.key.isHidden
             section.cancelEdit.isHidden = !section.editingKey
             section.remove.isHidden = !saved || !section.editingKey
-            section.createRow?.isHidden = ready && !section.editingKey
+            section.keyEditor.isHidden = saved && !section.editingKey
             section.connectRow.isHidden = !ready
             section.modelsSlot.isHidden = !ready
             if !ready {

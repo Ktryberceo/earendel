@@ -164,7 +164,7 @@ final class SettingsProviderCard: NSStackView {
             nameButton.topAnchor.constraint(equalTo: header.topAnchor),
             nameButton.bottomAnchor.constraint(equalTo: header.bottomAnchor),
         ])
-        actions.addArrangedSubview(chevron)
+        actions.addView(chevron, in: .trailing)
         addArrangedSubview(header)
         header.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         body.orientation = .vertical
@@ -192,7 +192,7 @@ final class SettingsProviderCard: NSStackView {
     /// The action beside the chevron: a switch or a button, or nothing.
     func setAction(_ view: NSView?) {
         for old in actions.arrangedSubviews where old !== chevron { actions.removeArrangedSubview(old); old.removeFromSuperview() }
-        if let view { actions.insertArrangedSubview(view, at: 0) }
+        actions.setViews((view.map { [$0] } ?? []) + [chevron], in: .trailing)
     }
 
     func open(_ open: Bool) {
@@ -241,7 +241,7 @@ final class ProvidersPage: NSView {
         var list: [SettingsProviderCard] = [chatgpt]
         for (id, title) in [("openai", "OpenAI"), ("anthropic", "Anthropic"), ("xai", "xAI")] {
             guard let s = cloud.sections[id] else { continue }
-            var rows: [NSView] = [s.connectRow, s.modelsSlot, s.keyRow, s.createRow].compactMap { $0 }
+            var rows: [NSView] = [s.connectRow, s.modelsSlot, s.keyRow].compactMap { $0 }
             if id == "anthropic" {
                 rows.append(SettingsRow(title: L("Abbonamento Claude"), detail: L("Anthropic non consente di usarlo in altre app: qui serve la chiave."), control: nil))
             }

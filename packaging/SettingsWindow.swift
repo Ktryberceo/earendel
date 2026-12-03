@@ -737,6 +737,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         library.sizingOptions = [.intrinsicContentSize]
         library.translatesAutoresizingMaskIntoConstraints = false
         library.identifier = NSUserInterfaceItemIdentifier("localModels")
+        // The ideal height changes with the actual width, model list and expanded rows.
+        // Match the hosting view to that height so SwiftUI cannot draw over the page heading.
+        let libraryHeight = library.heightAnchor.constraint(equalToConstant: 1)
+        libraryHeight.identifier = "localLibraryContentHeight"
+        library.rootView.onContentHeight = { height in
+            guard height > 0 else { return }
+            libraryHeight.constant = ceil(height)
+            libraryHeight.isActive = true
+        }
         page.stack.addArrangedSubview(library)
         library.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         modelSearch.view.identifier = NSUserInterfaceItemIdentifier("modelSearch")

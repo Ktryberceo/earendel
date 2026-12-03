@@ -225,6 +225,7 @@ struct LibraryRoles: View {
 
 struct LocalModelLibrary: View {
     @ObservedObject var store: ModelLibraryStore
+    var onContentHeight: (CGFloat) -> Void = { _ in }
     @State private var filter = LibraryFilter.all
     @State private var hoveredFilter: LibraryFilter?
     @FocusState private var focusedFilter: LibraryFilter?
@@ -312,8 +313,12 @@ struct LocalModelLibrary: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { proxy in
-            Color.clear.onAppear { availableWidth = proxy.size.width }
-                .onChange(of: proxy.size.width) { availableWidth = $0 }
+            Color.clear.onAppear {
+                availableWidth = proxy.size.width
+                onContentHeight(proxy.size.height)
+            }
+            .onChange(of: proxy.size.width) { availableWidth = $0 }
+            .onChange(of: proxy.size.height) { onContentHeight($0) }
         })
     }
 
