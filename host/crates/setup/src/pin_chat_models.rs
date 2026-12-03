@@ -467,7 +467,7 @@ impl Pins {
         }
     }
 
-    pub fn ollama_names(&self) -> PyResult<Vec<Val>> {
+    fn listed_models(&self) -> PyResult<Vec<(Val, bool)>> {
         let (status, payload) = self.request("GET", &format!("{}/api/tags", self.ollama_url), None, None, 5.0)?;
         let Some(d) = payload.dict().filter(|_| status == 200) else { return Ok(vec![]) };
         let mut names = Vec::new();
@@ -478,23 +478,27 @@ impl Pins {
                 _ => get(&model, "model")?,
             };
             if let Some(n) = name.filter(|n| n.truthy()) {
-                names.push(n);
+                let pending = model.get("details").and_then(|d| d.get("format")).and_then(Val::as_str) == Some("pending");
+                names.push((n, pending));
             }
         }
         Ok(names)
     }
 
-    /// The model a new chat proposes: the level the engine keeps for work (`working` in `GET
-    /// /earendel/downloads`: Medium on 64 GB, Light on smaller Macs, Heavy where it fits) when it is
-    /// listed; from an engine that does not say, Heavy whenever it is listed (a stand-in answers
-    /// while it downloads), Light while Heavy is absent.
-    pub fn default_model<'a>(&self, available: &[&'a str]) -> PyResult<&'a str> {
+    /// The global suggestion at setup. Per-user defaults and existing chats take precedence.
+    fn default_model<'a>(&self, candidates: &[&'a str]) -> PyResult<&'a str> {
         let (status, payload) = self.request("GET", &format!("{}/earendel/downloads", self.ollama_url), None, None, 5.0)?;
         let working = payload.dict().filter(|_| status == 200).and_then(|d| d.get("working").cloned());
-        if let Some(found) = available.iter().find(|m| working.as_ref().is_some_and(|w| py_eq(w, &s(m)))) {
-            return Ok(found);
+        if let Some(working) = working.as_ref().and_then(Val::as_str) {
+            if let Some(&model) = candidates.iter().find(|&&model| model == working) {
+                return Ok(model);
+            }
+            // The engine serves the nearest available stand-in while the working role downloads.
+            if CHAT_MODELS.contains(&working) && candidates.contains(&CHAT_MODELS[1]) {
+                return Ok(CHAT_MODELS[1]);
+            }
         }
-        Ok(if available.contains(&CHAT_MODELS[2]) { CHAT_MODELS[2] } else { available[0] })
+        Ok(if candidates.contains(&CHAT_MODELS[2]) { CHAT_MODELS[2] } else { candidates[0] })
     }
 
     /// The cloud models the engine lists (`/api/tags`, `format: "cloud"`): id → (label, provider).
@@ -964,18 +968,21 @@ impl Pins {
             Err(_) => return Ok(1),
         };
         let mut failed = false;
-        let names = self.ollama_names()?;
-        let available: Vec<&str> = CHAT_MODELS.iter().copied().filter(|m| names.iter().any(|n| py_eq(n, &s(m)))).collect();
+        let listed = self.listed_models()?;
+        let available: Vec<&str> = CHAT_MODELS.iter().copied().filter(|m| listed.iter().any(|(n, _)| n.as_str() == Some(*m))).collect();
+        let ready: Vec<&str> = available.iter().copied().filter(|m| listed.iter().any(|(n, pending)| !pending && n.as_str() == Some(*m))).collect();
         if available.is_empty() {
             self.say(tr("Nessun modello della chat è installato. Riapri Earendel per completare il download."));
             return Ok(1);
         }
+        // Some installations have only pending roles. Keep the menu (including cloud choices) usable.
+        let default_candidates = if ready.is_empty() { &available } else { &ready };
         self.post("/api/v1/evaluations/config", &dict(vec![("ENABLE_EVALUATION_ARENA_MODELS", Val::Bool(false))]), &token)?;
         let order = Val::List(available.iter().map(|m| s(m)).collect());
         self.post(
             "/api/v1/configs/models",
             &dict(vec![
-                ("DEFAULT_MODELS", s(self.default_model(&available)?)),
+                ("DEFAULT_MODELS", s(self.default_model(default_candidates)?)),
                 ("DEFAULT_PINNED_MODELS", s(&available.join(","))),
                 ("MODEL_ORDER_LIST", order),
                 ("DEFAULT_MODEL_METADATA", Val::Dict(vec![])),
@@ -1010,7 +1017,7 @@ impl Pins {
         failed |= !self.ensure_memories_off(&token)?;
         // dict.fromkeys([*names, *CHAT_MODELS])
         let mut order: Vec<Val> = Vec::new();
-        for name in names.iter().cloned().chain(CHAT_MODELS.iter().map(|m| s(m))) {
+        for name in listed.into_iter().map(|(name, _)| name).chain(CHAT_MODELS.iter().map(|m| s(m))) {
             hashable(&name)?;
             if !order.iter().any(|o| py_eq(o, &name)) {
                 order.push(name);
@@ -1746,26 +1753,29 @@ mod tests {
         }
     }
 
-    /// A new chat proposes the level the engine keeps for work (`working` in `GET
-    /// /earendel/downloads`: Medium on 64 GB, Light on smaller Macs, Heavy where it fits), when the
-    /// engine lists it. Prova guidata 2026-11-27: on a fresh 64 GB Mac every new chat proposed «Arc
-    /// Heavy», not downloaded and not the working level, and each answer began «Arc Heavy is queued
-    /// for download: answering with Arc Light.». An engine that does not say keeps the old rule:
-    /// Heavy whenever it is listed (installed or still downloading), Light while Heavy is absent.
+    /// On a fresh installation the engine advertises both downloaded and pending slots.
+    /// A pending role stays selectable, but the default must name a model that can answer.
     #[test]
-    fn the_working_level_is_the_default_and_heavy_only_when_the_engine_does_not_say() {
+    fn new_chat_defaults_to_a_ready_model_and_keeps_pending_slots_selectable() {
         use crate::testing::{respond, FakeServer};
         let all = &b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.8:27b\", \"details\": {\"format\": \"pending\"}}, {\"name\": \"qwen3.6:35b-coding\", \"details\": {\"format\": \"pending\"}}]}"[..];
+        let heavy_pending = br#"{"models":[{"name":"qwen3.5:9b"},{"name":"qwen3.8:27b","details":{"format":"gguf"}},{"name":"qwen3.6:35b-coding","details":{"format":"pending"}}]}"#;
+        let installed = br#"{"models":[{"name":"qwen3.5:9b"},{"name":"qwen3.8:27b"},{"name":"qwen3.6:35b-coding"}]}"#;
         for (tags, working, default) in [
-            (all, Some("qwen3.8:27b"), "qwen3.8:27b"),
+            (all, Some("qwen3.8:27b"), "qwen3.5:9b"),
             (all, Some("qwen3.5:9b"), "qwen3.5:9b"),
-            (all, Some("qwen3.6:35b-coding"), "qwen3.6:35b-coding"),
+            (all, Some("qwen3.6:35b-coding"), "qwen3.5:9b"),
+            (&br#"{"models":[{"name":"qwen3.5:9b","details":{"format":"pending"}},{"name":"qwen3.6:35b-coding","details":{"format":"pending"}}]}"#[..], Some("qwen3.6:35b-coding"), "qwen3.6:35b-coding"),
+            (&heavy_pending[..], Some("qwen3.6:35b-coding"), "qwen3.8:27b"),
+            (&installed[..], Some("qwen3.8:27b"), "qwen3.8:27b"),
+            (&installed[..], Some("qwen3.6:35b-coding"), "qwen3.6:35b-coding"),
             // A working level the engine does not list (an older catalog): the old rule.
             (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\"}]}"[..], Some("qwen3.8:27b"), "qwen3.6:35b-coding"),
             (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\"}]}"[..], None, "qwen3.6:35b-coding"),
-            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\", \"details\": {\"format\": \"pending\"}}]}"[..], None, "qwen3.6:35b-coding"),
+            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\", \"details\": {\"format\": \"pending\"}}]}"[..], None, "qwen3.5:9b"),
             (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.8:27b\"}]}"[..], None, "qwen3.5:9b"),
         ] {
+            let menu_has_all_roles = tags == all;
             let tags = tags.to_vec();
             let downloads = working.map(|w| format!("{{\"working\": \"{w}\", \"models\": []}}").into_bytes());
             let server = FakeServer::start(move |seen, stream| {
@@ -1797,6 +1807,9 @@ mod tests {
             pins.main().unwrap();
             let config = server.requests().iter().find(|r| r.path.ends_with("/configs/models")).unwrap().json();
             assert_eq!(config["DEFAULT_MODELS"], default, "working {working:?}");
+            if menu_has_all_roles {
+                assert_eq!(config["DEFAULT_PINNED_MODELS"], CHAT_MODELS.join(","));
+            }
         }
     }
 
@@ -1817,6 +1830,11 @@ mod tests {
              INSERT INTO model VALUES ('qwen3.5:9b', '{\"temperature\": 0.6}'), ('qwen3.6:35b-coding', 'not json');",
         )
         .unwrap();
+        let saved_choices = ["qwen3.6:35b-coding", "cloud/openai/chosen"];
+        for model in saved_choices {
+            db.execute("INSERT INTO user (id, settings) VALUES (?1, ?2)",
+                       [model, &serde_json::json!({"ui": {"models": [model]}}).to_string()]).unwrap();
+        }
         let server = FakeServer::start(|seen, stream| {
             let body: &[u8] = match seen.path.as_str() {
                 "/api/v1/auths/signin" => b"{\"token\": \"test\"}",
@@ -1855,6 +1873,9 @@ mod tests {
         let settings = |id: &str| -> serde_json::Value {
             serde_json::from_str(&db.query_row("SELECT settings FROM \"user\" WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap()
         };
+        for model in saved_choices {
+            assert_eq!(settings(model)["ui"]["models"], serde_json::json!([model]));
+        }
         assert_eq!(settings("a")["memory"], false);
         assert_eq!(settings("b")["memory"], false);
         assert_eq!(settings("a")["ui"]["models"], serde_json::json!(["qwen3.5:9b"]));
