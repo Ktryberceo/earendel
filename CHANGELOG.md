@@ -7,7 +7,7 @@
 - A text attachment opens in the Files code editor. A matching project file can be edited. Older attachments and attachments without a project path open read-only. The attachment pane keeps its width as the window is resized. An HTML source has an Open in browser action for playing it inside Earendel.
 - Local model search, GGUF import, storage and transfer management now share the same page as model roles. A transfer in progress or being verified cannot be requested twice.
 - Chat progress changes from waiting to writing when the host observes reply text. An interrupted stream settles with a failure notice.
-- Cloud providers is the second page under Models. Settings search, the application menu, and saved provider destinations open that page. It uses the existing provider accounts, keys, model catalog and budget.
+- Cloud providers is the second page under Models. Settings search, the application menu, and saved provider destinations open that page. The provider list aligns the disclosure arrows and connection controls. Save sits beside the key field, with the key creation link directly below.
 
 ## 0.4.0-rc.3 — 2026-12-03
 
