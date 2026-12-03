@@ -390,7 +390,7 @@ for (const english of [true, false]) {
       ['search_web', {query:'pasta'}, 'found'],
       ['search_web', {query:'bread'}, 'more'],
       ['fetch_url', {url:'https://python.org/docs'}, '<script>literal output</script>'],
-      ['write_file', {path:'notes.txt'}, 'saved'],
+      ['write_file', {path:'notes.txt'}, JSON.stringify({ok:true, operation:'write_file', file:{id:'n1',name:'notes.txt'}})],
       ['search_document', {text:'total'}, '{"files":[{"name":"budget.xlsx"}]}'],
       ['query_table', {sql:'SELECT 1'}, '1'],
       ['search_web', {query:'rice'}, ''],
@@ -418,6 +418,33 @@ for (const english of [true, false]) {
     assert.ok(w.message.querySelectorAll('.earendel-chat-tools').every(e => !e.open));
   });
 }
+
+test('write summary counts delivered files; the disclosure keeps failed and repeated calls', async () => {
+  const w = world('it');
+  await w.poll({active:true, english:false, message_id:'m1', elapsed_ms:1000, plan:[]});
+  const write = (i, name, output) => w.content.appendChild(chatCall('m1-'+i+'-tc','write_file',{path:name},output));
+  const result = (id, name) => JSON.stringify({ok:true,operation:'write_file',file:{id,name}});
+  const wrap = text => JSON.stringify([{type:'input_text',text}]);
+  const error = 'I did not create the file: the complete content is missing.';
+  function summary() {
+    w.scan(); w.scan();
+    return w.message.querySelector('.earendel-chat-tools').querySelector('summary').textContent;
+  }
+  write(1,'scarto.txt',wrap(error));
+  assert.equal(summary(),'Tentativo di scrittura');
+  write(2,'nota.txt',wrap(result('id-1','nota.txt')));
+  assert.equal(summary(),'Ha scritto nota.txt');
+  write(3,'nota.txt',result('id-1','nota.txt'));
+  assert.equal(summary(),'Ha scritto nota.txt');
+  write(4,'dati.csv',result('id-2','dati.csv'));
+  assert.equal(summary(),'Ha scritto 2 file');
+  const row = w.message.querySelector('.earendel-chat-tools');
+  row.open = true;
+  w.scan();
+  const trace = row.querySelector('pre').textContent;
+  assert.ok(trace.includes(error));
+  assert.equal(trace.split('Ingresso\n').length - 1,4);
+});
 
 test('prose separates two reads; filenames come from view_file output; a later turn keeps their language', async () => {
   const w = world('en');

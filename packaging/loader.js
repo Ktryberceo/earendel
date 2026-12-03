@@ -3476,6 +3476,36 @@
     }
   }
 
+  // write_file returns the attachment's receipt after storage succeeds. A retry or a
+  // replacement can return the same filename; its individual call still belongs in the trace.
+  function writtenFilesTitle(calls, en) {
+    var files = new Set();
+    calls.forEach(function (call) {
+      if (!call.output) return;
+      var result;
+      try {
+        result = JSON.parse(call.output.textContent);
+        if (Array.isArray(result)) {
+          var part = result.find(function (item) { return item && item.type === "input_text"; });
+          result = part && part.text;
+        }
+        if (typeof result === "string") result = JSON.parse(result);
+      } catch (error) {
+        // ToolCallDisplay can truncate a long receipt even when the group is closed.
+        var more = call.output.parentElement.querySelector("button");
+        if (more && !call.output.__earendelExpandedWrite) {
+          call.output.__earendelExpandedWrite = true;
+          drive(more);
+        }
+        return;
+      }
+      if (result && result.ok === true && result.operation === "write_file" && result.file &&
+          result.file.id && typeof result.file.name === "string" && result.file.name) files.add(result.file.name);
+    });
+    if (!files.size) return en ? "File write attempt" : "Tentativo di scrittura";
+    return actionTitle({kind: "write_file", subject: files.values().next().value}, files.size, en, false);
+  }
+
   function chatGroups(message, en) {
     var groups = [], last = null, live = "";
     var steps = "[id$='-tc'], [id$='-tool-call']";
@@ -3507,7 +3537,8 @@
       row.__earendelCalls = calls;
       if (row.nextElementSibling !== first.node) first.node.before(row);
       var running = calls.find(function (call) { return call.running; });
-      var title = running ? actionTitle(running, 1, en, true) : actionTitle(first, calls.length, en, false);
+      var title = running ? actionTitle(running, 1, en, true) :
+        first.kind === "write_file" ? writtenFilesTitle(calls, en) : actionTitle(first, calls.length, en, false);
       if (running && calls.length > 1) title += " (" + calls.length + ")";
       if (row.children[0].textContent !== title) row.children[0].textContent = title;
       if (row.open) fillChatGroup(row, en);
