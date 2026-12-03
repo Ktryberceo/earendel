@@ -1,5 +1,11 @@
 # Earendel 0.4.0 release candidate qualification
 
+## RC6 for Apple Silicon
+
+The public release is **0.4.0-rc.6, build 10**. The ZIP is 869,934,668 bytes. SHA-256 is `e1af812a1094757068ae3eda3469500744f1dc193cbaf729340b25b98c2efdc3`. Apple accepted submission `9aa6debc-89fd-4c5f-adf5-79e03f4a8992`. The app extracted from that ZIP passed deep signature verification, ticket validation and Gatekeeper assessment. All 74,799 members matched the stapled app. [Public tag and assets](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.6)
+
+The source gate passed with 2,990 Rust tests, zero retries, 913 Python tests reported (30 skipped), 39 Node groups and 14 SDK tests. The native settings checks exercised recommendation, name and size sorting. The two optional Heavy offers passed catalog tests against the 64 and 128 GiB budgets at 32K. Inference, speed, peak memory and tool use of those two downloads remain unmeasured.
+
 ## RC5 for Apple Silicon
 
 The RC5 build 7 archive for Apple Silicon is `Earendel-0.4.0-rc.5.zip` (869,856,221 bytes). Its SHA-256 is `8eef3f05198523686eefa5184dc3857a86b520968890c7a509cb1db36517fd61`. [RC5 release assets](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.5)
