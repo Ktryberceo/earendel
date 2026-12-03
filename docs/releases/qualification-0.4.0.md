@@ -8,7 +8,11 @@ Apple accepted submission `f47335bb-8518-42ee-9798-92ab4e02cee8`. The app extrac
 
 The seven Files checks passed, including a native AppKit executable that loaded a source file, filtered the tree and exercised saving. The empty panel hid the editor and Save action. The 16 chat progress tests passed, including the M4 tool-output format with a failed write, a successful retry, a repeated receipt and a second distinct file. The activity counted two files and retained all four calls in the disclosure.
 
-The clean installations, first responses and independent M4 download verification below were on RC4 build 6. A first-run check of the automatically proposed model on a clean RC5 profile remains open.
+The clean installations, first responses and independent M4 download verification below were on RC4 build 6. The following check used the public RC5 build 7.
+
+### First model shown on a clean RC5 profile on the 128 GiB M4 Max
+
+Before launch, the test profile had no Earendel preferences, WebKit data, chat database or models. At 13:59:19 CET on December 3, after skipping the introduction, the empty chat displayed **Arc Light · Gemma 4 E4B Q8**. The same window showed Arc Heavy downloading at 2% and 54.5 MB/s. The partial Inkling file grew from 1,078,984,704 to 1,138,753,536 bytes between 13:59:23 and 13:59:24. The tester observed the initial selection without opening the picker or sending a message. Afterward the personal profile reopened with its preferences, three chats and both complete models.
 
 ### Five new requests on the 64 GB M2 Max
 

@@ -4,6 +4,10 @@ One entry per session, the most recent at the top, at most ten lines: date, task
 measured result, next step. The log is in English from 2026-11-29; it keeps the ten most recent
 entries of the earlier Italian log, translated.
 
+## 2026-12-03 — RC5 first-run selection verified on M4 Max
+
+The untouched composer showed Arc Light on the clean 128 GiB profile while Arc Heavy downloaded at 54.5 MB/s. Disk growth confirmed the transfer. The personal profile was restored. [Qualification](releases/qualification-0.4.0.md)
+
 ## 2026-12-03 — RC5 first-run and Files fixes
 
 Integrated the native Files update, first-run model suggestion and write-receipt count. Seven Files checks and 16 chat progress tests passed. The two explicit model trials on the M4 Max ran on RC4 build 6. [Qualification](releases/qualification-0.4.0.md)

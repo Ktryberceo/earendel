@@ -91,7 +91,7 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-RC5 integrates the Files panel update and two corrections from RC4 qualification on the 128 GiB Mac: the initial model suggestion and the count of delivered files in chat activity. Five fresh RC5 requests passed on the M2 Max. The M4 Max reopened the original Heavy chat with the corrected one-file summary. A fresh-profile check of the first model suggestion remains open. [Qualification record](docs/releases/qualification-0.4.0.md)
+RC5 integrates the Files panel update and two corrections from RC4 qualification on the 128 GiB Mac: the initial model suggestion and the count of delivered files in chat activity. Five fresh RC5 requests passed on the M2 Max. The M4 Max reopened the original Heavy chat with the corrected one-file summary. On a clean RC5 profile, the initial chat selected Arc Light while Arc Heavy was downloading. [Qualification record](docs/releases/qualification-0.4.0.md)
 
 The next live comparison uses the same coding request in Arc Light and Medium, with per-chat model selection. Measure effective model, elapsed time, operator interventions and downloaded program behavior. The new project's brief optimization still needs a paired live timing and fidelity check before release.
 
