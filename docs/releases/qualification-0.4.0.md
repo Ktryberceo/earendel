@@ -1,5 +1,13 @@
 # Earendel 0.4.0 release candidate qualification
 
+## RC3 for Apple Silicon
+
+[Download the notarized RC3](https://github.com/formray/earendel/releases/tag/v0.4.0-rc.3). The archive is `Earendel-0.4.0-rc.3.zip` (869,860,046 bytes). Its SHA-256 is `32e62ee75d8045ab125901a2da9e9c2579c9d072be1ed4c2b45456844dc782ed`.
+
+On the 64 GB M2 Max the app extracted from this ZIP passed Gatekeeper, signature and stapled-ticket checks. The native Settings window offers **Below** and **Above** for the project selector. **Below** is the default.
+
+Apple submission `3c70d1c5-c5bc-43f8-98fe-1ad7c6f5225c` was accepted on December 3, 2026 (Europe/Rome). The five native requests ran on the earlier signed RC3 before the final presentation-only changes. The Lua output handled positive and negative integer arguments and zero distance. It rejected an explicit leading plus sign.
+
 ## Same-prompt comparison on the published RC1
 
 On the M2 Max with 64 GB, local Inkling 2 Mini received the same 132-byte Python game request on baseline `d04d134f2` and RC1 `f8f3f2ab6`. From submission to completed chat response, the time fell from 17 min 16 s to 14 min 25 s. First write moved from 9 min 00 s to 5 min 34 s. The tester closed two generated test windows on the baseline. RC1 finished without intervention. This is one paired trial.

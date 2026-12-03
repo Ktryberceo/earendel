@@ -91,6 +91,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
+The RC3 composer and its native Settings controls shipped in the [notarized Mac prerelease](docs/releases/0.4.0.md). The next distribution check is first launch on a clean Mac.
+
 The next live comparison uses the same coding request in Arc Light and Medium, with per-chat model selection. Measure effective model, elapsed time, operator interventions and downloaded program behavior. The new project's brief optimization still needs a paired live timing and fidelity check before release.
 
 The post-RC2 repair for requests phrased as a copy of a named file passed HTTP replay against the saved Bevy branch. Verify the integrated host through the native composer alongside the separate cloud-consent cancellation case.
