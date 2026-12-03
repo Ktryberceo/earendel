@@ -52,8 +52,9 @@ enum ChatBrowserCheck {
 
         // Chromium's cookies: a database as Chrome writes it (version 24, value encrypted with the
         // Safe Storage key, the host's SHA-256 first), read back and filtered by site. No real cookie.
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("chat-browser-check-\(getpid())")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("chat-browser-check-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
         let key = chromiumCookieKey(password: "test-safe-storage")
         expect(key.count == 16 && key != chromiumCookieKey(password: "other"), "a 16-byte key from the password")
         func sealed(_ value: String, host: String) -> Data {
@@ -97,19 +98,34 @@ enum ChatBrowserCheck {
         const ctx = new AudioContext();
         const tone = ctx.createOscillator(); const quiet = ctx.createGain(); quiet.gain.value = 0;
         tone.connect(quiet); quiet.connect(ctx.destination); tone.start();
-        setTimeout(() => { document.title = 'ran:' + ctx.state; }, 600);
+        function showState() { document.title = 'ran:' + ctx.state; }
+        ctx.addEventListener('statechange', showState);
+        showState();
         </script>
         """.write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         try! "<!doctype html><title>second</title><script>setTimeout(() => { document.title = 'second:' + document.cookie; }, 100);</script>"
             .write(to: folder.appendingPathComponent("second.html"), atomically: true, encoding: .utf8)
-        let port = 47000 + Int(getpid() % 900)
         let server = Process()
+        let ready = Pipe()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        server.arguments = ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", folder.path]
-        server.standardOutput = FileHandle.nullDevice
+        server.arguments = ["-c", """
+            import http.server, os, sys
+            os.chdir(sys.argv[1])
+            with http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler) as server:
+                print(server.server_port, flush=True)
+                server.timeout = 1
+                while os.getppid() == int(sys.argv[2]):
+                    server.handle_request()
+            """, folder.path, String(getpid())]
+        server.standardOutput = ready
         server.standardError = FileHandle.nullDevice
         try! server.run()
-        defer { server.terminate() }
+        defer { if server.isRunning { server.terminate() } }
+        let announcement = String(decoding: ready.fileHandleForReading.availableData, as: UTF8.self)
+        guard let port = UInt16(announcement.trimmingCharacters(in: .whitespacesAndNewlines)), port > 0 else {
+            expect(false, "loopback fixture did not report its listening port")
+            return
+        }
         let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
         let root = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = root
@@ -132,11 +148,11 @@ enum ChatBrowserCheck {
             }
             return seen
         }
-        Thread.sleep(forTimeInterval: 0.5)
         let start = "http://127.0.0.1:\(port)/index.html"
         browser.open(URL(string: start)!, name: "index.html")
         expect(!browser.isHidden, "shown")
-        expect(wait("ran:") == "ran:running", "the script ran and its sound started without a click")
+        let audioTitle = wait("ran:running")
+        expect(audioTitle == "ran:running", "the script ran and its sound started without a click; last page title: \(audioTitle)")
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         expect(browser.address.stringValue == start, "the address bar shows the page: \(browser.address.stringValue)")
         var imported = false
